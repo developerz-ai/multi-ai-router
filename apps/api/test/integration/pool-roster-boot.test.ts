@@ -13,13 +13,11 @@ async function boot(path?: string, forbidRead = false) {
       process.execPath,
       "--no-env-file",
       "-e",
-      `import { readEnv } from ${JSON.stringify(bootUrl)};
-     ${
-       forbidRead
-         ? 'const fs = await import("node:fs"); fs.default.readFileSync = () => { throw new Error("unexpected filesystem read") };'
-         : ""
-     }
-     process.stdout.write(JSON.stringify(readEnv().poolRoster));`,
+      `import { readEnv } from ${JSON.stringify(bootUrl)};\n${
+        forbidRead
+          ? 'const fs = await import("node:fs"); fs.default.readFileSync = () => { throw new Error("unexpected filesystem read") };'
+          : ""
+      }\n     process.stdout.write(JSON.stringify(readEnv().poolRoster));\n     process.exit(0);`,
     ],
     {
       env: {
@@ -57,13 +55,32 @@ function refused(result: Awaited<ReturnType<typeof boot>>, path: string, issue: 
   expect(result.stderr).not.toContain(marker)
 }
 
-test("actual readEnv skips filesystem reads when unset or blank", async () => {
+/**
+ * One `boot()` spawn of the real boot module graph costs more than bun's default 5000 ms
+ * per-test budget on a loaded box: every single-child case in this file measured 2.7-4.8 s
+ * (the slowest, 4844 ms, already sits inside the default), and the two-child site needs
+ * roughly double that, so it failed at 5007 ms and left a child the runner had to kill.
+ *
+ * The budget is raised for the four spawn-based sites below alone, never globally: a
+ * bunfig or `--timeout` change would hand every other suite in the repo 30 s of hang
+ * slack, and hang detection is the only thing a per-test timeout is for. 30 s is about six
+ * times the worst measured single spawn: headroom for a slower runner, still cheap enough
+ * that a wedged child is noticed rather than swallowed.
+ */
+const SPAWN_TEST_TIMEOUT_MS = 30_000
+
+/** A test that spends its budget on real boot-child spawns, not on its assertions. */
+function bootTest(name: string, run: () => Promise<void>) {
+  test(name, run, SPAWN_TEST_TIMEOUT_MS)
+}
+
+bootTest("actual readEnv skips filesystem reads when unset or blank", async () => {
   for (const path of [undefined, " \t"]) {
     expect(await boot(path, true)).toEqual({ exit: 0, stdout: "null", stderr: "" })
   }
 })
 
-test("actual readEnv loads valid mounted snapshot", async () => {
+bootTest("actual readEnv loads valid mounted snapshot", async () => {
   await fixture(async (directory) => {
     const path = join(directory, "roster.json")
     const roster = { version: 1, pools: [pool] }
@@ -75,7 +92,7 @@ test("actual readEnv loads valid mounted snapshot", async () => {
   })
 })
 
-test("missing file and directory refuse boot without relying on permission bits", async () => {
+bootTest("missing file and directory refuse boot without relying on permission bits", async () => {
   await fixture(async (directory) => {
     for (const path of [join(directory, "missing.json"), directory]) {
       refused(await boot(path), path, "cannot read roster file")
@@ -135,7 +152,7 @@ const refusals: Array<[string, string, string]> = [
 ]
 
 for (const [name, contents, issue] of refusals) {
-  test(`actual readEnv refuses ${name} with only a sanitized first issue`, async () => {
+  bootTest(`actual readEnv refuses ${name} with only a sanitized first issue`, async () => {
     await fixture(async (directory) => {
       const path = join(directory, "roster.json")
       await writeFile(path, contents)
