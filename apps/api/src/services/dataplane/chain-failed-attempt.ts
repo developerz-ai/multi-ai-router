@@ -1,3 +1,4 @@
+import type { RateLimitSignal } from "../../providers"
 import {
   type AttemptFailure,
   type FailoverProgress,
@@ -12,6 +13,7 @@ import type { AttemptOutcome, UpstreamError } from "./attempt"
 import { logAttemptFailure } from "./attempt-log"
 import type { ChainContext } from "./chain"
 import { answeredFailure, type ChainFailure, foldChainFailure } from "./chain-error"
+import { modelThrottle } from "./chain-recovery"
 import type { AttemptClock, AttemptRelay } from "./chain-relay"
 import { DEFAULT_LOG_REASON_MAX_CHARS } from "./dispatcher-config"
 import type { ServableCandidate } from "./plan"
@@ -79,12 +81,18 @@ export function finishFailedAttempt(
   // nothing only from a fully spent one (`routing/plan-reset.ts`, `keyCapResetFor`). Read once;
   // absent evidence yields null and leaves the client's credits-exhausted answer untouched.
   const keyCapResetsAt = runtime.health.keyCapResetAt(servable.account.id, now, outcome.failure)
+  // The classification's own reading outranks the attempt's in `toRouterError`; both get the hold.
+  const hold = heldReading(ctx, servable, outcome, now)
+  const classification =
+    outcome.classification === null || hold === null
+      ? outcome.classification
+      : { ...outcome.classification, rateLimit: hold }
   const failure = answeredFailure(
-    outcome.classification,
+    classification,
     outcome.upstream,
     servable.translation === null ? null : runtime.ingressDialect,
     {
-      rateLimit: outcome.rateLimit,
+      rateLimit: hold ?? outcome.rateLimit,
       now,
       ...(keyCapResetsAt === undefined || keyCapResetsAt === null ? {} : { keyCapResetsAt }),
       ...(runtime.unknownResetRetryAfterSeconds === undefined
@@ -96,6 +104,32 @@ export function finishFailedAttempt(
     },
   )
   return foldChainFailure(held, failure === null ? null : { ...failure, winner })
+}
+
+/**
+ * The reading a model throttle's client `Retry-After` is derived from, or `null` to keep the
+ * attempt's own. One that named no reset took a hold the router knows (its backoff step, or a
+ * learned pace's full minute, `model-pace.ts`): that instant is when the model serves again, labeled
+ * `estimated`. Without it the client heard the generic unknown-reset wait (30 s) and came back while
+ * the pair was still held, drawing the router's own `429`.
+ */
+function heldReading(
+  ctx: ChainContext,
+  servable: ServableCandidate,
+  outcome: Extract<AttemptOutcome, { kind: "failure" }>,
+  now: Date,
+): RateLimitSignal | null {
+  if (!modelThrottle(servable, outcome.failure)) return null
+  const reading = outcome.classification?.rateLimit ?? outcome.rateLimit
+  if (reading?.resetsAt !== undefined || reading?.retryAfterSeconds !== undefined) return null
+  const held = ctx.runtime.health.stateOf(servable.account.id).refusedModels
+  const until = held?.get(servable.upstreamModel)?.until
+  if (until === undefined || until.getTime() <= now.getTime()) return null
+  return {
+    ...(reading ?? { limited: true, windows: [] }),
+    resetsAt: until,
+    resetSource: "estimated",
+  }
 }
 
 export function recordAttemptFailure(

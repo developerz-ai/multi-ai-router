@@ -206,7 +206,11 @@ with no success teaches nothing, since a soft throttle refuses some requests on 
 pace of zero would refuse everything. Once the minute holds `pace` successes (counted at the `429`
 that learns the pace too), the pair is held, labeled `estimated`, until the oldest leaves it. That
 deadline is not cut to `ROUTING_MODEL_THROTTLE_WAIT_MS`: a pair reopened early draws the same vendor
-`429`, so a request that cannot wait for room hears the `429` with its `Retry-After` instead.
+`429`, so a request that cannot wait for room hears the `429` with its `Retry-After` instead. That
+`Retry-After` is the hold's own instant (`estimated`) whenever the vendor's `429` named no reset, not
+the generic unknown-reset wait, so the client comes back when the model serves again. A throttle
+entry is remembered for at least one pace window past its hold even under a shorter
+`ROUTING_MAX_BACKOFF_MS`, or the minute's successes would be gone before the `429` they explain.
 Each step down of the hold (a run of `ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP` successes) lifts the
 pace one, so a vendor that raised its limit is found again, and the pace lapses with the strikes. A
 served reply whose rate-limit headers read that model's own limiter spent (`remaining: 0`) and name

@@ -10,7 +10,7 @@ import {
 import { boundedReportedReset, reportedResetSource } from "../routing/backoff"
 import type { AccountHealthState, HealthStore } from "./health"
 import type { HealthStoreOptions } from "./health-options"
-import { paceCarried, pacedUntil, paceServed } from "./model-pace"
+import { PACE_WINDOW_MS, paceCarried, pacedUntil, paceServed } from "./model-pace"
 
 /**
  * The per-(account, model) holds the health store keeps in `refusedModels` — pure, split from the
@@ -161,8 +161,8 @@ export function depletedHeld(
 }
 
 /**
- * The holds worth keeping: a refusal until it lapses, a throttle's strikes for one `maxBackoffMs`
- * span past its hold — the longest hold the schedule issues — so the map stays bounded by the models
+ * The holds worth keeping: a refusal until it lapses, a throttle's strikes and pace for one
+ * `maxBackoffMs` span (at least one pace window) past its hold — the longest hold the schedule issues — so the map stays bounded by the models
  * an account refused or throttled recently.
  */
 function liveRefusals(
@@ -170,7 +170,9 @@ function liveRefusals(
   now: Date,
   options: BreakerOptions = {},
 ): Map<string, ModelRefusal> {
-  const memoryMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS
+  // Never under one pace window: the minute's successes after a hold are what the next `429` learns
+  // a pace from, and a shorter `ROUTING_MAX_BACKOFF_MS` would drop them before it lands.
+  const memoryMs = Math.max(options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS, PACE_WINDOW_MS)
   return new Map(
     [...(state.refusedModels ?? [])].filter(([, held]) =>
       held.reason === "rate-limited"

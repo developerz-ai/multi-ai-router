@@ -96,7 +96,8 @@ export function recordChainFailure(
   return null
 }
 
-function modelThrottle(servable: ServableCandidate, failure: AttemptFailure): boolean {
+/** A `429` about this model on this account alone, which the chain holds as a model throttle. */
+export function modelThrottle(servable: ServableCandidate, failure: AttemptFailure): boolean {
   if (failure.kind !== "rate-limited") return false
   // The Agent-SDK transport states a model window per answer; it has no per-model rule of its own.
   if (servable.kind === "sdk") return failure.modelScoped === true
