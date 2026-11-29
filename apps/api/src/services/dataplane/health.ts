@@ -82,6 +82,16 @@ export interface HealthStore {
   ): void
   /** `upstreamModel` served here: a run of these steps its throttle hold down (`servedHeld`). */
   modelServed(accountId: string, upstreamModel: string, now: Date): void
+  /**
+   * A served reply said this model's own limiter is spent and when it refills: hold the model to
+   * that reset, no strike (`depletedHeld`).
+   */
+  modelDepleted(
+    accountId: string,
+    upstreamModel: string,
+    reading: Pick<RateLimitSignal, "limited" | "resetsAt" | "retryAfterSeconds">,
+    now: Date,
+  ): void
   admitProbe(accountId: string, now: Date): ProbeAdmission
   releaseProbe(accountId: string, token?: number): void
   /** The live probe hold's own expiry, else a whole fresh hold from `now`: the honest wait. */

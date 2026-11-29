@@ -82,3 +82,61 @@ describe("a model throttle on the only account, failure case first", () => {
     expect(upstream.calls).toHaveLength(1)
   })
 })
+
+describe("a served reply whose model limiter reads spent", () => {
+  test("holds that model to the vendor's refill before the next request draws a 429", async () => {
+    const spent = () => {
+      const answer = ok()
+      answer.headers.set("x-ratelimit-limit-requests", "40")
+      answer.headers.set("x-ratelimit-remaining-requests", "0")
+      answer.headers.set("x-ratelimit-reset-requests", "20s")
+      return answer
+    }
+    const { app, health, clock, upstream } = setup([spent, ok], 0)
+    const served = await app.request("/v1/chat/completions", post(chat(), bearer()))
+    expect(served.status).toBe(200)
+    await served.text()
+    // With waiting off, the next request is refused on the stored refill, never sent upstream.
+    const next = await app.request("/v1/chat/completions", post(chat(), bearer()))
+    expect(next.status).toBe(429)
+    expect(next.headers.get("retry-after")).toBe("20")
+    await next.text()
+    expect(upstream.calls).toHaveLength(1)
+    const held = health.stateOf("nv").refusedModels?.get(MODEL)
+    expect(held?.until).toEqual(new Date(clock.now().getTime() + 20_000))
+    expect(held?.strikes).toBe(0)
+    // The account itself is untouched: only the model's own limiter was spent.
+    expect(health.stateOf("nv").breaker.status).toBe("active")
+  })
+})
+
+describe("a learned pace longer than the wait budget, failure case first", () => {
+  test("the learning 429 is answered with the pace's Retry-After and no upstream retry", async () => {
+    // 429, then two successes, then a 429: the vendor took two in the minute. The backoff step for
+    // that second strike (40 ms) fits the 5 s budget; the learned hold (the minute's first success
+    // leaving it, ~60 s) does not, so the chain must not retry on the shorter backoff.
+    const { app, upstream, health, clock } = setup([throttle, ok, ok, throttle, ok], 5_000)
+    const send = async () => {
+      const answer = await app.request("/v1/chat/completions", post(chat(), bearer()))
+      await answer.clone().text()
+      return answer
+    }
+    // The first 429's 20 ms hold is waited out inside the budget: one success.
+    expect((await send()).status).toBe(200)
+    const firstSuccess = clock.now().getTime()
+    clock.advance(1_000)
+    expect((await send()).status).toBe(200)
+    clock.advance(1_000)
+    const refused = await send()
+    expect(refused.status).toBe(429)
+    // No retry on the 40 ms backoff: the fifth answer was never asked for.
+    expect(upstream.calls).toHaveLength(4)
+    const held = health.stateOf("nv").refusedModels?.get(MODEL)
+    expect(held?.pace).toBe(2)
+    expect(held?.until.getTime()).toBe(firstSuccess + 60_000)
+    const retryAfter = Number(refused.headers.get("retry-after"))
+    // The learned deadline, ~58 s out, not the 40 ms backoff step.
+    expect(retryAfter).toBeGreaterThanOrEqual(57)
+    expect(retryAfter).toBeLessThanOrEqual(59)
+  })
+})
