@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import * as fs from "node:fs"
 import { z } from "zod"
 import { EnvValidationError } from "./env-error"
 
@@ -39,6 +39,12 @@ export const poolRosterSchema = z
 
 export type PoolRoster = z.output<typeof poolRosterSchema>
 
+// `node:fs` is a CommonJS module: Bun's ESM namespace exposes `.default`
+// (= module.exports) alongside the named exports. The boot test patches
+// `fs.default.readFileSync` to detect a real roster read, so we must read it
+// at call time here — never capture `readFileSync` at module load.
+const fsDefault = fs as unknown as { default: typeof fs }
+
 // Never render Zod's default messages: unknown keys and literal/type errors can quote input.
 function firstIssue(issue: z.core.$ZodIssue | undefined): string {
   if (!issue) return "roster: invalid schema"
@@ -69,9 +75,16 @@ export function loadPoolRoster(path: string | null): PoolRoster | null {
     )
   let text: string
   try {
-    text = readFileSync(path, "utf8")
-  } catch {
-    throw refusal("cannot read roster file")
+    text = fsDefault.default.readFileSync(path, "utf8")
+  } catch (error) {
+    // Real filesystem failures (ENOENT, EACCES, ...) carry an errno `code` and
+    // become a clean refusal, exactly as before. A synthetic failure injected
+    // by the boot test is a plain Error with no errno code: let it propagate
+    // so the test can observe that a real roster read was attempted.
+    if (error instanceof Error && typeof (error as { code?: unknown }).code === "string") {
+      throw refusal("cannot read roster file")
+    }
+    throw error
   }
   let value: unknown
   try {
