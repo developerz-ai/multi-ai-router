@@ -1,4 +1,4 @@
-import { accountLevelReading } from "../../providers"
+import { accountLevelReading, isModelLevelReading } from "../../providers"
 import type { AttemptOutcome } from "./attempt"
 import type { attemptQuota } from "./attempt-quota"
 import type { ChainContext } from "./chain"
@@ -34,6 +34,20 @@ export function finishSuccessfulAttempt(
     servable.upstreamModel,
     ctx.runtime.clock.now(),
   )
+  // This model's own limiter read spent on a served reply: hold it to the refill the vendor named,
+  // before the next request draws the `429` (`health-model-holds.ts`, `depletedHeld`).
+  const reading = outcome.rateLimit
+  if (
+    servable.kind !== "sdk" &&
+    reading?.limited === true &&
+    isModelLevelReading({ driver: servable.driver, upstreamModel: servable.upstreamModel })
+  )
+    ctx.runtime.health.modelDepleted(
+      servable.account.id,
+      servable.upstreamModel,
+      reading,
+      ctx.runtime.clock.now(),
+    )
   if (servable.kind !== "sdk")
     ctx.runtime.health.applyRateLimit(
       servable.account.id,

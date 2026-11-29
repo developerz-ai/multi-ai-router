@@ -199,6 +199,19 @@ incident and steps nothing unless it names a reset of its own, and an estimated 
 `ROUTING_MODEL_THROTTLE_WAIT_MS` when that is above zero, so a request can always wait one out
 (2.83.0's first hour in prod: holds of two to five minutes, 241 of 756 requests refused on them).
 
+**A throttled model is paced to the requests a minute its vendor takes** (`dataplane/model-pace.ts`).
+While a pair holds a throttle entry it records its successes in the trailing minute. A `429` that
+follows `n` of them teaches a pace of `n` (never above a pace already learned); a `429` on a minute
+with no success teaches nothing, since a soft throttle refuses some requests on an idle minute and a
+pace of zero would refuse everything. Once the minute holds `pace` successes, the pair is held until
+the oldest leaves it, labeled `estimated` and bounded like any estimated hold by
+`ROUTING_MODEL_THROTTLE_WAIT_MS`, so the next request waits for room instead of drawing the `429`.
+Each step down of the hold (a run of `ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP` successes) lifts the
+pace one, so a vendor that raised its limit is found again, and the pace lapses with the strikes. A
+served reply whose rate-limit headers read that model's own limiter spent (`remaining: 0`) and name
+its refill holds the model to that instant with no strike (`depletedHeld`); one that names no reset
+holds nothing, because the router invents none.
+
 **A request waits a model hold out instead of answering `429`.** Within `ROUTING_MODEL_THROTTLE_WAIT_MS`
 (default 30000, one budget per chain and one per request's re-selections; `0` disables both):
 

@@ -35,9 +35,13 @@ describe("a model throttle interleaved with successes, failure case first", () =
     health.modelServed("a", MODEL, at(15))
     health.throttleModel("a", MODEL, THROTTLE, at(20))
 
-    // Third strike: 1 s, 2 s, then 4 s past the last 429.
-    expect(hold(health)?.strikes).toBe(3)
-    expect(hold(health)?.until).toEqual(at(24))
+    // Never reset by the 200s: the 429 at 10 s is the second strike, and it learned a pace of one
+    // from the success at 5 s (`model-pace.ts`), so the success at 15 s holds the pair until it
+    // leaves the minute. The 429 at 20 s, a request the pace would not have sent, lands inside that
+    // hold and steps nothing.
+    expect(hold(health)?.strikes).toBe(2)
+    expect(hold(health)?.pace).toBe(1)
+    expect(hold(health)?.until).toEqual(at(15 + 60))
   })
 
   test("a run of successes steps the hold down one strike, never to nothing at once", () => {
@@ -66,6 +70,16 @@ describe("a model throttle interleaved with successes, failure case first", () =
     // The last hold lapsed at 24 s; 300 s later nothing is remembered.
     health.throttleModel("a", MODEL, THROTTLE, at(24 + 300 + 1))
     expect(hold(health)?.strikes).toBe(1)
+  })
+
+  test("successes landing inside a standing hold never lift it, even at zero strikes", () => {
+    const health = store()
+    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    // Responses already in flight when the 429 landed: a full run steps the strike to zero, and the
+    // hold they say nothing about still stands until its own instant.
+    for (const second of [0.2, 0.4, 0.6]) health.modelServed("a", MODEL, at(second))
+    expect(hold(health)?.strikes).toBe(0)
+    expect(hold(health)?.until).toEqual(at(1))
   })
 
   test("another model's success does not step this model's hold", () => {

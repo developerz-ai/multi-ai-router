@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A model-scoped throttle paces its (account, model) to the requests a minute the vendor takes. A `429` after `n` successes in the trailing minute learns a pace of `n`; once the minute holds that many, the pair is held (estimated, within `ROUTING_MODEL_THROTTLE_WAIT_MS`) until the oldest leaves it, instead of firing into the next `429`. Each step down of the hold lifts the pace one, and it lapses with the strikes. A served reply whose headers read the model's own limiter spent holds the model to the refill it names, with no strike. Prod 2026-11-28: 36% of `/v1/messages` answered `429`, mostly one free key on one model, and one task drew 625 of them on its pinned model. Pinned by `test/unit/dataplane/model-pace.test.ts` and `test/integration/model-throttle-wait.test.ts`. Spec: `docs/idea/05-routing-and-failover.md`.
+
 ## [2.83.1] — 2026-11-28
 
 ### Fixed

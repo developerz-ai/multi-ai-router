@@ -82,3 +82,24 @@ describe("a model throttle on the only account, failure case first", () => {
     expect(upstream.calls).toHaveLength(1)
   })
 })
+
+describe("a served reply whose model limiter reads spent", () => {
+  test("holds that model to the vendor's refill before the next request draws a 429", async () => {
+    const spent = () => {
+      const answer = ok()
+      answer.headers.set("x-ratelimit-limit-requests", "40")
+      answer.headers.set("x-ratelimit-remaining-requests", "0")
+      answer.headers.set("x-ratelimit-reset-requests", "20s")
+      return answer
+    }
+    const { app, health, clock } = setup([spent], 0)
+    const served = await app.request("/v1/chat/completions", post(chat(), bearer()))
+    expect(served.status).toBe(200)
+    await served.text()
+    const held = health.stateOf("nv").refusedModels?.get(MODEL)
+    expect(held?.until).toEqual(new Date(clock.now().getTime() + 20_000))
+    expect(held?.strikes).toBe(0)
+    // The account itself is untouched: only the model's own limiter was spent.
+    expect(health.stateOf("nv").breaker.status).toBe("active")
+  })
+})

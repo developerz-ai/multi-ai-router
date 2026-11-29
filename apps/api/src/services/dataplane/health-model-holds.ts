@@ -1,3 +1,4 @@
+import type { RateLimitSignal } from "../../providers"
 import {
   type AttemptFailure,
   type BreakerOptions,
@@ -6,9 +7,10 @@ import {
   type ModelRefusal,
   recordFailure,
 } from "../routing"
-import { boundedReportedReset } from "../routing/backoff"
+import { boundedReportedReset, reportedResetSource } from "../routing/backoff"
 import type { AccountHealthState, HealthStore } from "./health"
 import type { HealthStoreOptions } from "./health-options"
+import { paceCarried, paceServed } from "./model-pace"
 
 /**
  * The per-(account, model) holds the health store keeps in `refusedModels` — pure, split from the
@@ -82,6 +84,8 @@ export function throttleHeld(
     reason: "rate-limited",
     ...(resetSource === undefined ? {} : { resetSource }),
     strikes: tripped.consecutiveFailures,
+    // The successes this minute took before the vendor refused: the pace (`model-pace.ts`).
+    ...paceCarried(throttled ? prior : undefined, now.getTime()),
   })
   return kept
 }
@@ -89,7 +93,8 @@ export function throttleHeld(
 /**
  * The model served on this account: one more success in the run, and a full run of
  * `successesPerStep` steps the hold down one strike. A standing hold keeps its instant (a response
- * already in flight when the `429` landed says nothing about the next one). `null`: nothing to change.
+ * already in flight when the `429` landed says nothing about the next one), and a learned pace may
+ * push it out until the minute has room (`model-pace.ts`). `null`: nothing to change.
  */
 export function servedHeld(
   state: AccountHealthState,
@@ -97,23 +102,57 @@ export function servedHeld(
   now: Date,
   options: BreakerOptions,
   successesPerStep = DEFAULT_MODEL_THROTTLE_SUCCESSES_PER_STEP,
+  maxHoldMs?: number,
 ): Map<string, ModelRefusal> | null {
   const prior = state.refusedModels?.get(upstreamModel)
   if (prior === undefined || prior.reason !== "rate-limited") return null
   const kept = liveRefusals(state, now, options)
   if (!kept.has(upstreamModel)) return kept
   const served = (prior.served ?? 0) + 1
-  if (served < successesPerStep) {
-    kept.set(upstreamModel, { ...prior, served })
-    return kept
-  }
-  const strikes = Math.max(0, (prior.strikes ?? 0) - 1)
-  if (strikes === 0 && prior.until.getTime() <= now.getTime()) {
-    kept.delete(upstreamModel)
-    return kept
-  }
+  const stepped = served >= successesPerStep
+  const paced = paceServed(prior, now.getTime(), stepped, maxHoldMs)
   const { served: _run, ...rest } = prior
-  kept.set(upstreamModel, { ...rest, strikes })
+  const strikes = stepped ? Math.max(0, (prior.strikes ?? 0) - 1) : (prior.strikes ?? 0)
+  const pacedUntil = paced.until !== undefined && paced.until > prior.until.getTime()
+  // Kept at zero strikes too: the minute's successes are what the next `429` learns a pace from, and
+  // the entry still lapses one `maxBackoffMs` span past its hold (`liveRefusals`).
+  kept.set(upstreamModel, {
+    ...rest,
+    ...paced.fields,
+    strikes,
+    ...(stepped ? {} : { served }),
+    ...(pacedUntil ? { until: new Date(paced.until ?? 0), resetSource: "estimated" } : {}),
+  })
+  return kept
+}
+
+/**
+ * A served reply whose rate-limit headers say this model's limiter is spent (`remaining: 0`) and name
+ * when it refills: hold the model to that instant before the next request draws the `429`. No strike
+ * (nothing was refused) and a standing hold is never shortened. `null`: the reading named no reset,
+ * and the router invents none.
+ */
+export function depletedHeld(
+  state: AccountHealthState,
+  upstreamModel: string,
+  reading: Pick<RateLimitSignal, "limited" | "resetsAt" | "retryAfterSeconds">,
+  now: Date,
+  options: BreakerOptions,
+): Map<string, ModelRefusal> | null {
+  if (!reading.limited) return null
+  const reset = boundedReportedReset(reading, now, options.maxReportedResetSeconds)
+  if (reset === null || reset.at.getTime() <= now.getTime()) return null
+  const kept = liveRefusals(state, now, options)
+  const prior = kept.get(upstreamModel)
+  const throttled = prior?.reason === "rate-limited" ? prior : undefined
+  if (throttled !== undefined && throttled.until.getTime() >= reset.at.getTime()) return null
+  kept.set(upstreamModel, {
+    ...throttled,
+    reason: "rate-limited",
+    until: reset.at,
+    resetSource: reportedResetSource(reset, undefined),
+    strikes: throttled?.strikes ?? 0,
+  })
   return kept
 }
 
@@ -144,7 +183,7 @@ export function modelHoldMethods(
   options: HealthStoreOptions,
   configured: BreakerOptions,
   breakerOptions: (caller?: BreakerOptions) => BreakerOptions,
-): Pick<HealthStore, "refuseModel" | "throttleModel" | "modelServed"> {
+): Pick<HealthStore, "refuseModel" | "throttleModel" | "modelServed" | "modelDepleted"> {
   return {
     refuseModel(accountId, upstreamModel, now) {
       const ttlMs = options.modelRefusalTtlMs
@@ -168,7 +207,12 @@ export function modelHoldMethods(
     },
     modelServed(accountId, upstreamModel, now) {
       const perStep = options.modelThrottleSuccessesPerStep
-      const held = servedHeld(read(accountId), upstreamModel, now, configured, perStep)
+      const maxHoldMs = options.modelThrottleMaxHoldMs
+      const held = servedHeld(read(accountId), upstreamModel, now, configured, perStep, maxHoldMs)
+      if (held !== null) write(accountId, { refusedModels: held })
+    },
+    modelDepleted(accountId, upstreamModel, reading, now) {
+      const held = depletedHeld(read(accountId), upstreamModel, reading, now, configured)
       if (held !== null) write(accountId, { refusedModels: held })
     },
   }
