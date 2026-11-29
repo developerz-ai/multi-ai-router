@@ -80,15 +80,20 @@ bootTest("actual readEnv skips filesystem reads when unset or blank", async () =
   }
 })
 
-bootTest("actual readEnv loads valid mounted snapshot", async () => {
+bootTest("actual readEnv loads valid mounted snapshot and a real read is detectable", async () => {
   await fixture(async (directory) => {
     const path = join(directory, "roster.json")
     const roster = { version: 1, pools: [pool] }
     await writeFile(path, JSON.stringify(roster))
-    const result = await boot(path)
-    expect(result.exit).toBe(0)
-    expect(result.stderr).toBe("")
-    expect(JSON.parse(result.stdout)).toEqual(roster)
+    const normal = await boot(path)
+    expect(normal.exit).toBe(0)
+    expect(normal.stderr).toBe("")
+    expect(JSON.parse(normal.stdout)).toEqual(roster)
+    // Forbidding reads must fail the boot: a real roster read happened.
+    const forbidden = await boot(path, true)
+    expect(forbidden.exit).toBe(1)
+    expect(forbidden.stdout).toBe("")
+    expect(forbidden.stderr).toContain("unexpected filesystem read")
   })
 })
 
