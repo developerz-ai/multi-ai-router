@@ -43,21 +43,42 @@ describe("a model's requests-per-minute, learned from its 429s, failure case fir
     expect(hold(health)?.pace).toBe(4)
   })
 
-  test("a full minute holds the pair until its oldest success leaves the window", () => {
+  test("the 429 that learns the pace holds the pair at once when the minute is already full", () => {
     const health = store()
     learnFour(health)
-    // 4, 6, 8 and 12 fill the minute's pace of four: nothing more until 4 s leaves it.
-    health.modelServed("a", MODEL, at(12))
+    // 2, 4, 6 and 8 already fill a pace of four: the first retry may not go before 2 s leaves the
+    // minute, not when the 2 s backoff hold lapses at 12 s.
     const held = hold(health)
-    expect(held?.until).toEqual(at(4 + 60))
+    expect(held?.until).toEqual(at(2 + 60))
     expect(held?.resetSource).toBe("estimated")
   })
 
-  test("the pace hold never outgrows the request wait budget", () => {
+  test("a success that fills the minute holds the pair until its oldest success leaves it", () => {
+    const health = store()
+    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    for (const second of [2, 4]) health.modelServed("a", MODEL, at(second))
+    health.throttleModel("a", MODEL, THROTTLE, at(10))
+    expect(hold(health)?.pace).toBe(2)
+    // The 429 at 10 s found 2 and 4 in the minute: full, held to 62 s.
+    expect(hold(health)?.until).toEqual(at(2 + 60))
+    // At 63 s, 2 s has left the minute: 4 and 63 fill it again until 4 s leaves at 64 s.
+    health.modelServed("a", MODEL, at(63))
+    expect(hold(health)?.until).toEqual(at(4 + 60))
+    health.modelServed("a", MODEL, at(65))
+    expect(hold(health)?.until).toEqual(at(63 + 60))
+  })
+
+  test("the wait budget never reopens a full minute early", () => {
+    // A request that cannot wait past the budget hears the 429 and its Retry-After; the pair stays
+    // held until the minute has room, or the next attempt draws the same vendor 429.
     const health = store(30_000)
-    learnFour(health)
-    health.modelServed("a", MODEL, at(12))
-    expect(hold(health)?.until).toEqual(at(12 + 30))
+    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    health.modelServed("a", MODEL, at(2))
+    health.throttleModel("a", MODEL, THROTTLE, at(10))
+    expect(hold(health)?.pace).toBe(1)
+    expect(hold(health)?.until).toEqual(at(2 + 60))
+    health.modelServed("a", MODEL, at(63))
+    expect(hold(health)?.until).toEqual(at(63 + 60))
   })
 
   test("a 429 on an idle minute teaches nothing: a soft throttle is not a zero pace", () => {
@@ -78,8 +99,8 @@ describe("a model's requests-per-minute, learned from its 429s, failure case fir
   test("the pace is forgotten with the strikes, so the entry stays bounded", () => {
     const health = store()
     learnFour(health)
-    // The second hold lapsed at 12 s; a whole max-backoff span later nothing is remembered.
-    health.throttleModel("a", MODEL, THROTTLE, at(12 + 300 + 1))
+    // The pace held the pair to 62 s; a whole max-backoff span later nothing is remembered.
+    health.throttleModel("a", MODEL, THROTTLE, at(62 + 300 + 1))
     expect(hold(health)?.pace).toBeUndefined()
     expect(hold(health)?.strikes).toBe(1)
   })
@@ -105,7 +126,7 @@ describe("the pace math, pure", () => {
 
   test("servedAt keeps at most the pace's newest successes", () => {
     const servedAt = [ms(1), ms(2), ms(3)]
-    const { fields } = paceServed(prior({ pace: 2, servedAt }), ms(4), false, undefined)
+    const { fields } = paceServed(prior({ pace: 2, servedAt }), ms(4), false)
     expect(fields.servedAt).toEqual([ms(3), ms(4)])
   })
 })

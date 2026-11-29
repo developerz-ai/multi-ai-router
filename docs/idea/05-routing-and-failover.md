@@ -203,9 +203,10 @@ incident and steps nothing unless it names a reset of its own, and an estimated 
 While a pair holds a throttle entry it records its successes in the trailing minute. A `429` that
 follows `n` of them teaches a pace of `n` (never above a pace already learned); a `429` on a minute
 with no success teaches nothing, since a soft throttle refuses some requests on an idle minute and a
-pace of zero would refuse everything. Once the minute holds `pace` successes, the pair is held until
-the oldest leaves it, labeled `estimated` and bounded like any estimated hold by
-`ROUTING_MODEL_THROTTLE_WAIT_MS`, so the next request waits for room instead of drawing the `429`.
+pace of zero would refuse everything. Once the minute holds `pace` successes (counted at the `429`
+that learns the pace too), the pair is held, labeled `estimated`, until the oldest leaves it. That
+deadline is not cut to `ROUTING_MODEL_THROTTLE_WAIT_MS`: a pair reopened early draws the same vendor
+`429`, so a request that cannot wait for room hears the `429` with its `Retry-After` instead.
 Each step down of the hold (a run of `ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP` successes) lifts the
 pace one, so a vendor that raised its limit is found again, and the pace lapses with the strikes. A
 served reply whose rate-limit headers read that model's own limiter spent (`remaining: 0`) and name

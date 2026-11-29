@@ -92,10 +92,16 @@ describe("a served reply whose model limiter reads spent", () => {
       answer.headers.set("x-ratelimit-reset-requests", "20s")
       return answer
     }
-    const { app, health, clock } = setup([spent], 0)
+    const { app, health, clock, upstream } = setup([spent, ok], 0)
     const served = await app.request("/v1/chat/completions", post(chat(), bearer()))
     expect(served.status).toBe(200)
     await served.text()
+    // With waiting off, the next request is refused on the stored refill, never sent upstream.
+    const next = await app.request("/v1/chat/completions", post(chat(), bearer()))
+    expect(next.status).toBe(429)
+    expect(next.headers.get("retry-after")).toBe("20")
+    await next.text()
+    expect(upstream.calls).toHaveLength(1)
     const held = health.stateOf("nv").refusedModels?.get(MODEL)
     expect(held?.until).toEqual(new Date(clock.now().getTime() + 20_000))
     expect(held?.strikes).toBe(0)

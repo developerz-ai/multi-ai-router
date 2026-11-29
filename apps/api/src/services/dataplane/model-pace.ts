@@ -52,22 +52,31 @@ export function paceCarried(
 }
 
 /**
+ * When a minute holding `pace` successes has room again: its oldest leaves the window. `undefined`:
+ * no pace, or room now. Never cut to the request wait budget (`ROUTING_MODEL_THROTTLE_WAIT_MS`): a
+ * request that cannot wait this long hears the `429` with its `Retry-After`, and a pair reopened
+ * early draws the same vendor `429`.
+ */
+export function pacedUntil(fields: Pick<ModelRefusal, "servedAt" | "pace">): number | undefined {
+  const { pace, servedAt = [] } = fields
+  if (pace === undefined || servedAt.length < pace) return undefined
+  const oldest = servedAt[servedAt.length - pace]
+  return oldest === undefined ? undefined : oldest + PACE_WINDOW_MS
+}
+
+/**
  * One more success at `nowMs`: recorded, the pace lifted by one when the hold stepped down
- * (`stepped`), and the instant the pair may next be sent once the minute holds `pace` successes —
- * bounded by `maxHoldMs` so a request can always wait the pace out (`ROUTING_MODEL_THROTTLE_WAIT_MS`).
+ * (`stepped`), and the instant the pair may next be sent once the minute holds `pace` successes.
  */
 export function paceServed(
   prior: ModelRefusal,
   nowMs: number,
   stepped: boolean,
-  maxHoldMs: number | undefined,
 ): { readonly fields: Pick<ModelRefusal, "servedAt" | "pace">; readonly until?: number } {
   const pace = prior.pace === undefined ? undefined : prior.pace + (stepped ? 1 : 0)
   const window = [...inWindow(prior.servedAt, nowMs), nowMs]
   const servedAt = pace === undefined ? window : window.slice(-pace)
   const fields = { servedAt, ...(pace === undefined ? {} : { pace }) }
-  if (pace === undefined || servedAt.length < pace) return { fields }
-  const oldest = servedAt[0] ?? nowMs
-  const free = oldest + PACE_WINDOW_MS
-  return { fields, until: maxHoldMs === undefined ? free : Math.min(free, nowMs + maxHoldMs) }
+  const until = pacedUntil(fields)
+  return until === undefined ? { fields } : { fields, until }
 }

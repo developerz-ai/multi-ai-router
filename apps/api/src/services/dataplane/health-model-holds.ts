@@ -10,7 +10,7 @@ import {
 import { boundedReportedReset, reportedResetSource } from "../routing/backoff"
 import type { AccountHealthState, HealthStore } from "./health"
 import type { HealthStoreOptions } from "./health-options"
-import { paceCarried, paceServed } from "./model-pace"
+import { paceCarried, pacedUntil, paceServed } from "./model-pace"
 
 /**
  * The per-(account, model) holds the health store keeps in `refusedModels` — pure, split from the
@@ -77,15 +77,20 @@ export function throttleHeld(
   if (tripped.cooldownUntil === undefined) return kept
   // A hold still standing is never shortened by a later, shorter one (the breaker's own rule).
   const standing = prior !== undefined && prior.until.getTime() > tripped.cooldownUntil.getTime()
+  const held = standing ? prior.until : tripped.cooldownUntil
+  // The successes this minute took before the vendor refused: the pace (`model-pace.ts`). A minute
+  // already full holds the pair until it has room, past the backoff step and the wait budget alike.
+  const pace = paceCarried(throttled ? prior : undefined, now.getTime())
+  const room = pacedUntil(pace)
+  const paced = room !== undefined && room > held.getTime()
   // The label travels with the instant that wins.
-  const resetSource = standing ? prior.resetSource : tripped.cooldownSource
+  const resetSource = paced ? "estimated" : standing ? prior.resetSource : tripped.cooldownSource
   kept.set(upstreamModel, {
-    until: standing ? prior.until : tripped.cooldownUntil,
+    until: paced ? new Date(room) : held,
     reason: "rate-limited",
     ...(resetSource === undefined ? {} : { resetSource }),
     strikes: tripped.consecutiveFailures,
-    // The successes this minute took before the vendor refused: the pace (`model-pace.ts`).
-    ...paceCarried(throttled ? prior : undefined, now.getTime()),
+    ...pace,
   })
   return kept
 }
@@ -102,7 +107,6 @@ export function servedHeld(
   now: Date,
   options: BreakerOptions,
   successesPerStep = DEFAULT_MODEL_THROTTLE_SUCCESSES_PER_STEP,
-  maxHoldMs?: number,
 ): Map<string, ModelRefusal> | null {
   const prior = state.refusedModels?.get(upstreamModel)
   if (prior === undefined || prior.reason !== "rate-limited") return null
@@ -110,7 +114,7 @@ export function servedHeld(
   if (!kept.has(upstreamModel)) return kept
   const served = (prior.served ?? 0) + 1
   const stepped = served >= successesPerStep
-  const paced = paceServed(prior, now.getTime(), stepped, maxHoldMs)
+  const paced = paceServed(prior, now.getTime(), stepped)
   const { served: _run, ...rest } = prior
   const strikes = stepped ? Math.max(0, (prior.strikes ?? 0) - 1) : (prior.strikes ?? 0)
   const pacedUntil = paced.until !== undefined && paced.until > prior.until.getTime()
@@ -207,8 +211,7 @@ export function modelHoldMethods(
     },
     modelServed(accountId, upstreamModel, now) {
       const perStep = options.modelThrottleSuccessesPerStep
-      const maxHoldMs = options.modelThrottleMaxHoldMs
-      const held = servedHeld(read(accountId), upstreamModel, now, configured, perStep, maxHoldMs)
+      const held = servedHeld(read(accountId), upstreamModel, now, configured, perStep)
       if (held !== null) write(accountId, { refusedModels: held })
     },
     modelDepleted(accountId, upstreamModel, reading, now) {

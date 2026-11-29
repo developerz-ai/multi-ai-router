@@ -52,7 +52,10 @@ describe("a model throttle interleaved with successes, failure case first", () =
     expect(hold(health)?.strikes).toBe(2)
     health.throttleModel("a", MODEL, THROTTLE, at(40))
     expect(hold(health)?.strikes).toBe(3)
-    expect(hold(health)?.until).toEqual(at(44))
+    // The 429 at 40 s also learned the minute's pace, three (30, 31, 32): the minute is full, so the
+    // pair is held until 30 s leaves it, past the 4 s backoff step (`model-pace.ts`).
+    expect(hold(health)?.pace).toBe(3)
+    expect(hold(health)?.until).toEqual(at(30 + 60))
   })
 
   test("a lapsed hold still refuses nothing: the strikes are memory, not a block", () => {
