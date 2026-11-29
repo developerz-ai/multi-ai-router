@@ -17,7 +17,7 @@ async function boot(path?: string, forbidRead = false) {
         forbidRead
           ? 'const fs = await import("node:fs"); fs.default.readFileSync = () => { throw new Error("unexpected filesystem read") };'
           : ""
-      }\n     process.stdout.write(JSON.stringify(readEnv().poolRoster));\n     process.exit(0);`,
+      }\n     process.stdout.write(JSON.stringify(readEnv().poolRoster));`,
     ],
     {
       env: {
@@ -56,15 +56,15 @@ function refused(result: Awaited<ReturnType<typeof boot>>, path: string, issue: 
 }
 
 /**
- * One `boot()` spawn of the real boot module graph costs more than bun's default 5000 ms
- * per-test budget on a loaded box: every single-child case in this file measured 2.7-4.8 s
- * (the slowest, 4844 ms, already sits inside the default), and the two-child site needs
- * roughly double that, so it failed at 5007 ms and left a child the runner had to kill.
+ * Spawning the real boot module graph costs more than bun's default 5000 ms per-test budget
+ * on a loaded box: the two-child cases below measured 4121 ms and 4162 ms at rest, and
+ * 12897 ms and 14607 ms under six CPU spinners, so they timed out at 5000 ms and left a
+ * child the runner had to kill. Single-child cases measured 1.5-2.5 s.
  *
  * The budget is raised for the four spawn-based sites below alone, never globally: a
  * bunfig or `--timeout` change would hand every other suite in the repo 30 s of hang
- * slack, and hang detection is the only thing a per-test timeout is for. 30 s is about six
- * times the worst measured single spawn: headroom for a slower runner, still cheap enough
+ * slack, and hang detection is the only thing a per-test timeout is for. 30 s leaves about
+ * twice the worst measured two-spawn total: headroom for a slower runner, still cheap enough
  * that a wedged child is noticed rather than swallowed.
  */
 const SPAWN_TEST_TIMEOUT_MS = 30_000
