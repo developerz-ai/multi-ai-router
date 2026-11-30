@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -21,10 +21,14 @@ function scheme(name: "dark" | "light") {
     if (!/^#[0-9a-f]{6}$/.test(value)) throw new Error(`--${token} is not a hex colour: ${value}`)
     return [1, 3, 5].map((at) => Number.parseInt(value.slice(at, at + 2), 16)) as unknown as Rgb
   }
-  const soft = /rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/.exec(tokens.get("accent-soft") ?? "")
-  if (soft === null) throw new Error("--accent-soft is not an rgb() with alpha")
-  const [r, g, b, alpha] = soft.slice(1).map(Number) as [number, number, number, number]
-  return { hex, soft: { color: [r, g, b] as Rgb, alpha } }
+  /** A tint token: one colour at an alpha, composed over whatever surface it lands on. */
+  const tint = (token: string): { readonly color: Rgb; readonly alpha: number } => {
+    const match = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(tokens.get(token) ?? "")
+    if (match === null) throw new Error(`--${token} is not an rgb() with alpha`)
+    const [r, g, b, alpha] = match.slice(1).map(Number) as [number, number, number, number]
+    return { color: [r, g, b] as Rgb, alpha }
+  }
+  return { hex, tint, soft: tint("accent-soft") }
 }
 
 const mix = (top: Rgb, under: Rgb, alpha: number): Rgb =>
@@ -54,14 +58,18 @@ test("a button's resting edge is the one that clears 3:1", () => {
 })
 
 const SURFACES = ["surface", "surface-raised", "surface-overlay", "surface-sunken"] as const
-const TEXT = ["text", "text-muted", "accent", "ok", "warn", "danger"] as const
+const TEXT = ["text", "text-muted", "text-subtle", "accent", "ok", "warn", "danger"] as const
 
 for (const name of ["dark", "light"] as const) {
-  const { hex, soft } = scheme(name)
+  const { hex, tint, soft } = scheme(name)
+  // One list per scheme, emptied as each test starts, so a test reports only its own misses.
   const failures: string[] = []
   const check = (what: string, value: number, floor: number) => {
     if (value < floor) failures.push(`${what} ${value.toFixed(2)} < ${floor}`)
   }
+  beforeEach(() => {
+    failures.length = 0
+  })
 
   test(`${name}: every text token clears 4.5:1 on every surface and tint it sits on`, () => {
     for (const surface of SURFACES) {
@@ -87,6 +95,48 @@ for (const name of ["dark", "light"] as const) {
       check(`accent-contrast on ${fill}`, ratio(hex("accent-contrast"), hex(fill)), 4.5)
     }
     expect(failures).toEqual([])
+  })
+
+  test(`${name}: a status wash keeps its tone and the body text readable on a card`, () => {
+    // The redesign's card hero: the status tone at a low alpha over the card or the page, carrying
+    // the status pill, the big countdown in the tone itself, and body text.
+    for (const tone of ["ok", "warn", "danger"] as const) {
+      const wash = tint(`${tone}-soft`)
+      expect(wash.color).toEqual(hex(tone))
+      for (const surface of ["surface", "surface-raised", "surface-overlay"] as const) {
+        const under = mix(wash.color, hex(surface), wash.alpha)
+        for (const token of ["text", "text-muted", tone] as const) {
+          check(`${token} on ${tone}-soft over ${surface}`, ratio(hex(token), under), 4.5)
+        }
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  test(`${name}: a selected line keeps its text readable`, () => {
+    const selected = tint("surface-selected")
+    expect(selected.color).toEqual(hex("accent"))
+    for (const surface of ["surface", "surface-raised", "surface-overlay"] as const) {
+      const under = mix(selected.color, hex(surface), selected.alpha)
+      for (const token of ["text", "text-muted", "warn", "danger"] as const) {
+        check(`${token} on surface-selected over ${surface}`, ratio(hex(token), under), 4.5)
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  test(`${name}: text on a solid status fill clears 4.5:1`, () => {
+    for (const fill of ["ok", "warn", "danger"] as const) {
+      check(`on-solid on ${fill}`, ratio(hex("on-solid"), hex(fill)), 4.5)
+    }
+    expect(failures).toEqual([])
+  })
+
+  test(`${name}: the hairline is a colour, quieter than the border`, () => {
+    expect(luminance(hex("hairline"))).not.toBe(luminance(hex("border")))
+    expect(ratio(hex("hairline"), hex("surface"))).toBeLessThan(
+      ratio(hex("border"), hex("surface")),
+    )
   })
 
   test(`${name}: a control's edge and the focus ring clear 3:1`, () => {
