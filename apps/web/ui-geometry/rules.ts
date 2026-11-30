@@ -156,10 +156,22 @@ export function assertKeys(c: Checker, meas: PageMeas): PageReport {
   return assertCards(c, meas, "keys", false)
 }
 
-/** A phone: one column of cards, so every card starts at the same x. */
+/**
+ * A phone: one column of cards. Stacked cards never share a y-range, so any two cards that
+ * overlap vertically are not one column — whether their boxes sit apart or overlap
+ * horizontally. Left edges are not compared: a stacked card with its own inset is fine.
+ */
 export function assertOneColumn(c: Checker, meas: PageMeas, page: string): void {
-  const lefts = new Set(meas.cards.map((card) => Math.round(card.box.x)))
-  c.check(lefts.size <= 1, `${page}: ${lefts.size} card columns at phone width, expected 1`)
+  const sideBySide = meas.cards.some((a, i) =>
+    meas.cards
+      .slice(i + 1)
+      .some(
+        (b) =>
+          Math.min(a.box.y + a.box.height, b.box.y + b.box.height) - Math.max(a.box.y, b.box.y) >
+          EPS,
+      ),
+  )
+  c.check(!sideBySide, `${page}: cards sit side by side at phone width, expected one column`)
 }
 
 /** The numbers the PR body records, one line per page per width. */

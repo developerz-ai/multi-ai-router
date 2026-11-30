@@ -72,8 +72,13 @@ function stubFetch(calls: string[]): void {
 /** The three responses this screen needs, plus empty lists for everything else. */
 function responseFor(method: string, url: string): unknown {
   if (url.endsWith("/reveal")) {
-    const row = [keyRow(), attributedRow()].find((key) => url.includes(key.id)) ?? keyRow()
-    return { ...row, value: PLAINTEXT }
+    const rows = [
+      ...((listOverride ?? []) as ReturnType<typeof keyRow>[]),
+      keyRow(),
+      attributedRow(),
+    ]
+    const row = rows.find((key) => url.endsWith(`/keys/${key.id}/reveal`)) ?? keyRow()
+    return { ...row, value: row.id === KEY_ID ? PLAINTEXT : `value-of-${row.name}` }
   }
   if (url.endsWith("/keys"))
     return method === "POST"
@@ -487,6 +492,102 @@ describe("KeysRoute", () => {
       buttonLabelled("Done").click()
       await settle()
     } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a slow Copy from before a filter remount never overwrites a later Copy", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const written: string[] = []
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    const release = new Map<string, () => void>()
+    revealGate = (url) => new Promise((resolve) => release.set(url, resolve))
+    listOverride = [
+      { ...attributedRow(), id: "a", name: "k-a", owner: "ci-team", tool: "aider" },
+      { ...attributedRow(), id: "b", name: "k-b", owner: "marta", tool: "claude-code" },
+    ]
+    const { dispose, container } = mount()
+    const copyOn = (name: string) =>
+      Array.from(cardOf(name).querySelectorAll("button"))
+        .find((button) => button.textContent?.trim() === "Copy")
+        ?.click()
+    try {
+      await settle()
+      copyOn("k-a")
+      // Filter to nothing — every card unmounts — then back.
+      buttonLabelled("ci-team").click()
+      buttonLabelled("claude-code").click()
+      await settle()
+      buttonLabelled("Clear filters").click()
+      await settle()
+      copyOn("k-b")
+      await settle()
+
+      release.get("/api/admin/keys/b/reveal")?.()
+      await settle()
+      release.get("/api/admin/keys/a/reveal")?.()
+      await settle()
+
+      expect(written).toEqual(["value-of-k-b"])
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard")
+      else Object.defineProperty(navigator, "clipboard", original)
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a slow Copy whose card stays mounted through a filter change never overwrites a later Copy", async () => {
+    // The remount test above passes on KeyCardValue's unmount guard alone. Here A's card is never
+    // unmounted, so only the shared gate can stop A's late reveal from reaching the clipboard.
+    const calls: string[] = []
+    stubFetch(calls)
+    const written: string[] = []
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    const release = new Map<string, () => void>()
+    revealGate = (url) => new Promise((resolve) => release.set(url, resolve))
+    listOverride = [
+      { ...attributedRow(), id: "a", name: "k-a", owner: "ci-team", tool: "aider" },
+      { ...attributedRow(), id: "b", name: "k-b", owner: "marta", tool: "claude-code" },
+    ]
+    const { dispose, container } = mount()
+    const copyOn = (name: string) =>
+      Array.from(cardOf(name).querySelectorAll("button"))
+        .find((button) => button.textContent?.trim() === "Copy")
+        ?.click()
+    try {
+      await settle()
+      const cardA = cardOf("k-a")
+      copyOn("k-a")
+      // Narrow to A's owner (B's card goes, A's stays), then widen again.
+      buttonLabelled("ci-team").click()
+      await settle()
+      buttonLabelled("ci-team").click()
+      await settle()
+      expect(cardOf("k-a") === cardA).toBe(true)
+      expect(cardA.isConnected).toBe(true)
+      copyOn("k-b")
+      await settle()
+
+      release.get("/api/admin/keys/b/reveal")?.()
+      await settle()
+      release.get("/api/admin/keys/a/reveal")?.()
+      await settle()
+
+      expect(written).toEqual(["value-of-k-b"])
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, "clipboard")
+      else Object.defineProperty(navigator, "clipboard", original)
       dispose()
       container.remove()
     }

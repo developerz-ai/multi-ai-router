@@ -244,6 +244,95 @@ describe("Menu across a poll", () => {
   })
 })
 
+describe("Menu when the focused item disappears", () => {
+  test("focus moves to the nearest remaining enabled item", () => {
+    const [list, setList] = createSignal<readonly MenuItem[]>([
+      { id: "a", label: "A", onSelect: () => {} },
+      { id: "b", label: "B", onSelect: () => {} },
+      { id: "c", label: "C", onSelect: () => {} },
+    ])
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(() => <Menu items={list()} label="More" />, container)
+    try {
+      trigger(container).click()
+      key(items(container)[0] as Element, "ArrowDown")
+      // B is focused; B goes away, A and C remain — the next one down takes focus.
+      setList([
+        { id: "a", label: "A", onSelect: () => {} },
+        { id: "c", label: "C", onSelect: () => {} },
+      ])
+      expect((document.activeElement as HTMLElement | null)?.dataset.itemId).toBe("c")
+      // C goes too, and nothing after it: the one before it takes focus.
+      setList([{ id: "a", label: "A", onSelect: () => {} }])
+      expect((document.activeElement as HTMLElement | null)?.dataset.itemId).toBe("a")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a poll that disables the focused item in place (same ids) moves focus off it at once", () => {
+    const [list, setList] = createSignal<readonly MenuItem[]>([
+      { id: "a", label: "A", onSelect: () => {} },
+      { id: "b", label: "B", onSelect: () => {} },
+      { id: "c", label: "C", onSelect: () => {} },
+    ])
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(() => <Menu items={list()} label="More" />, container)
+    try {
+      trigger(container).click()
+      key(items(container)[0] as Element, "ArrowDown")
+      expect((document.activeElement as HTMLElement | null)?.dataset.itemId).toBe("b")
+      setList([
+        { id: "a", label: "A", onSelect: () => {} },
+        { id: "b", label: "B", disabled: true },
+        { id: "c", label: "C", onSelect: () => {} },
+      ])
+      // The ids never changed, and B's button is still mounted — focus must not stay on it.
+      expect((document.activeElement as HTMLElement | null)?.dataset.itemId).toBe("c")
+      expect(items(container)[1]?.tabIndex).toBe(-1)
+      // Disabled in place with nothing below it: the one above takes focus.
+      setList([
+        { id: "a", label: "A", onSelect: () => {} },
+        { id: "b", label: "B", disabled: true },
+        { id: "c", label: "C", disabled: true },
+      ])
+      expect((document.activeElement as HTMLElement | null)?.dataset.itemId).toBe("a")
+      // And every item disabled in place closes onto the trigger.
+      setList([
+        { id: "a", label: "A", disabled: true },
+        { id: "b", label: "B", disabled: true },
+        { id: "c", label: "C", disabled: true },
+      ])
+      expect(menu(container)).toBeNull()
+      expect(document.activeElement === trigger(container)).toBe(true)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("with nothing pressable left, the menu closes onto its trigger", () => {
+    const [list, setList] = createSignal<readonly MenuItem[]>([
+      { id: "a", label: "A", onSelect: () => {} },
+    ])
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(() => <Menu items={list()} label="More" />, container)
+    try {
+      trigger(container).click()
+      setList([{ id: "x", label: "X", disabled: true }])
+      expect(menu(container)).toBeNull()
+      expect(document.activeElement === trigger(container)).toBe(true)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+})
+
 describe("Menu with nothing pressable", () => {
   const allDisabled: readonly MenuItem[] = [{ id: "x", label: "X", disabled: true }]
 

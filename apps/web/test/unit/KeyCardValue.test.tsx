@@ -103,6 +103,34 @@ describe("KeyCardValue", () => {
     })
   })
 
+  test("a card unmounted mid-copy never writes to the clipboard", async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    let release: (value: string) => void = () => {}
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <KeyCardValue
+          apiKey={apiKey}
+          claimCopy={() => () => true}
+          fetchValue={() => new Promise((resolve) => (release = resolve))}
+        />
+      ),
+      container,
+    )
+    button(container, "Copy").click()
+    dispose()
+    container.remove()
+    release(SECRET)
+    await settle()
+    await settle()
+    expect(written).toEqual([])
+  })
+
   test("a refused clipboard says so and shows the value for a manual copy", () => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,

@@ -36,6 +36,10 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
   const [snippetKeyId, setSnippetKeyId] = createSignal<string | null>(null)
   const [cardError, setCardError] = createSignal<unknown>(null)
   const snippetGate = createLatestGate()
+  // The card copies' gate lives here, with the route, not in the card list: the list remounts when
+  // the filters empty it, and a fresh gate would let a copy from before the remount overwrite one
+  // pressed after it.
+  const copyGate = createLatestGate()
 
   const fetchValue = async (key: ApiKeyView): Promise<string | null> => {
     setCardError(null)
@@ -65,5 +69,5 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
     }
   }
 
-  return { reveal, fetchValue, showSnippets, snippetKeyId, cardError }
+  return { reveal, fetchValue, showSnippets, snippetKeyId, cardError, claimCopy: copyGate.claim }
 }

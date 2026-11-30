@@ -150,10 +150,40 @@ describe("assertKeys", () => {
 })
 
 describe("assertOneColumn", () => {
+  test("stacked cards with different left edges are still one column", () => {
+    const c = new Checker()
+    const meas = page([
+      card({ box: { x: 16, y: 60, width: 358, height: 300 } }),
+      card({ box: { x: 24, y: 400, width: 342, height: 300 } }),
+    ])
+    assertOneColumn(c, meas, "accounts @390")
+    expect(c.failures).toEqual([])
+  })
+
+  test("side-by-side cards overlapping vertically are two columns", () => {
+    const c = new Checker()
+    const meas = page([
+      card({ box: { x: 16, y: 60, width: 170, height: 300 } }),
+      card({ box: { x: 200, y: 120, width: 170, height: 300 } }),
+    ])
+    assertOneColumn(c, meas, "accounts @390")
+    expect(c.failures.join("\n")).toContain("side by side")
+  })
+
+  test("same-row cards whose boxes overlap horizontally are still not one column", () => {
+    const c = new Checker()
+    const meas = page([
+      card({ box: { x: 16, y: 60, width: 204, height: 300 } }),
+      card({ box: { x: 180, y: 60, width: 194, height: 300 } }),
+    ])
+    assertOneColumn(c, meas, "accounts @390")
+    expect(c.failures.join("\n")).toContain("side by side")
+  })
+
   test("two card columns at phone width fail; one passes", () => {
     const bad = new Checker()
     assertOneColumn(bad, page([card(), card({ box: { ...CARD, x: 460 } })]), "accounts @390")
-    expect(bad.failures.join("\n")).toContain("2 card columns")
+    expect(bad.failures.join("\n")).toContain("side by side")
     const good = new Checker()
     assertOneColumn(good, page([card(), card({ box: { ...CARD, y: 400 } })]), "accounts @390")
     expect(good.failures).toEqual([])

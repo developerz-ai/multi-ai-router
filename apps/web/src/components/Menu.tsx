@@ -1,4 +1,13 @@
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from "solid-js"
 import styles from "./Menu.module.scss"
 
 export interface MenuItem {
@@ -117,6 +126,25 @@ export function Menu(props: MenuProps) {
     close(true)
     item.onSelect?.()
   }
+
+  // A poll that removes (or disables) the focused item would drop focus to <body>. Hand it to the
+  // nearest survivor in the old order — the next one down, else the one above — and close onto the
+  // trigger when nothing pressable is left. `enabled()` is read tracked on purpose: a poll can
+  // disable the focused item in place, ids unchanged, and that must move focus too.
+  let previous: readonly string[] = []
+  createEffect(() => {
+    const order = ids()
+    const live = enabled()
+    const current = untrack(active)
+    const before = previous
+    previous = order
+    if (!untrack(open) || current === null || live.includes(current)) return
+    if (live.length === 0) return close(true)
+    const at = before.indexOf(current)
+    const after = before.slice(at + 1).find((id) => live.includes(id))
+    const above = [...before.slice(0, Math.max(at, 0))].reverse().find((id) => live.includes(id))
+    focusItem(after ?? above ?? live[0])
+  })
 
   const onOutside = (event: Event) => {
     if (open() && root !== undefined && !root.contains(event.target as Node | null)) close(false)

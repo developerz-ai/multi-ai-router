@@ -33,6 +33,10 @@ export function primaryAction(
   provider: ProviderDescriptor | undefined,
   loginLost: boolean,
 ): CardAction {
+  // A state the hero leads with outranks the login: an exhausted card says "top up, then Re-check"
+  // and a disabled one "Enable", so the button agrees. Reconnect stays in the overflow menu.
+  if (account.status === "disabled") return { id: "enable", label: "Enable" }
+  if (account.status === "exhausted") return { id: "recheck", label: "Re-check" }
   const canConnect = (provider?.connectFlow ?? null) !== null
   if (canConnect && (loginLost || connectLabel(account) === "Connect")) {
     return { id: "connect", label: connectLabel(account) }
@@ -40,12 +44,7 @@ export function primaryAction(
   if (isCredentialRejected(account) || account.status === "needs_reauth") {
     return { id: "edit", label: "Rotate key" }
   }
-  if (account.status === "disabled") return { id: "enable", label: "Enable" }
-  if (
-    account.status === "exhausted" ||
-    account.status === "cooling_down" ||
-    hasSpentWindow(account.availability?.quotaWindows)
-  ) {
+  if (account.status === "cooling_down" || hasSpentWindow(account.availability?.quotaWindows)) {
     return { id: "recheck", label: "Re-check" }
   }
   return { id: "test", label: "Test now" }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { ApiKeyView } from "../../src/lib/api/types"
+import { createLatestGate } from "../../src/lib/key-latest"
 import { KeyCardList, type KeyCardListProps } from "../../src/routes/keys/KeyCardList"
 
 /**
@@ -23,9 +24,12 @@ function withMount(
 ): Promise<void> {
   const container = document.createElement("div")
   document.body.appendChild(container)
+  // Created once: a JSX prop is a getter, and a gate built inside it would be a new one per read.
+  const copyGate = createLatestGate()
   const dispose = render(
     () => (
       <KeyCardList
+        claimCopy={copyGate.claim}
         fetchValue={async () => null}
         keys={keys}
         nowMs={NOW}
@@ -305,6 +309,7 @@ describe("KeyCardList", () => {
     const dispose = render(
       () => (
         <KeyCardList
+          claimCopy={createLatestGate().claim}
           fetchValue={async () => "mar_live_abcd_SECRET"}
           keys={keys()}
           nowMs={NOW}
