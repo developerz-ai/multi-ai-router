@@ -191,7 +191,9 @@ Semantic tokens only. A raw hex in a component is a bug; the palette lives in on
 | `--surface-selected` | A selected list line or palette item (the accent as a quieter tint) |
 | `--ok` / `--warn` / `--danger` | `active`; `cooling_down`; `exhausted` and `needs_reauth` |
 | `--ok-soft` / `--warn-soft` / `--danger-soft` | Each status tone as a wash, behind a card's status hero |
-| `--on-solid` | Text on a solid status fill |
+| `--on-solid` | Text on a solid status fill (the urgent count, a Reconnect or Top up button) |
+| `--lane-track` / `--fresh` / `--focus-strip` | Capacity timeline: the empty track; capacity after a reset; the zoomed next-12-hours strip. "Now" is `--accent` |
+| `--heat-0…4` / `--eheat-1…4` | Usage heatmaps: a quiet day, then requests on the accent ramp, errors on the danger ramp. Step 1 clears 3:1 on the card |
 | `--hatch` | Diagonal hatching in `currentColor`: notional spend, a spent quota window |
 | `--scrim`, `--shadow-1`, `--shadow-2` | Modal backdrop; the only two elevation levels |
 | `--space-1…8`, `--radius-1/2/full`, `--text-xs…2xl`, `--weight-*`, `--line-*`, `--tracking-*` | The scales. Nothing in a component is an off-scale magic number |
@@ -205,14 +207,15 @@ removes the attribute rather than writing a value.
 
 **Contrast is checked, not assumed.** `test/unit/contrast.test.ts` reads `_tokens.scss` and computes
 it, both schemes: every text token clears WCAG AA (4.5:1) on every surface and on the tints composed at
-runtime (a danger or warn banner, a selected segment or line, a status wash), text on a solid status
-fill clears it too, and `--border-strong` and the focus ring clear 3:1. A control's edge is `--border-strong`; `--border` is for separators, which nobody has to find to
+runtime (a danger or warn banner, a selected segment or line, a status wash, a timeline bar's track,
+fresh stretch and focus strip), text on a solid status fill clears it too, and `--border-strong` and the focus ring clear 3:1. A control's edge is `--border-strong`; `--border` is for separators, which nobody has to find to
 use. The light `--accent`, `--ok`, `--warn` and `--danger` are darker than their dark-scheme twins for
 this reason.
 
-**Explanations live behind `?`.** A page's purpose goes in `PageHeader`'s `about`, which renders an
-`InfoTip` beside the title instead of a printed subtitle; a table's `caption` names its region for
-assistive tech and is not printed. Labels are sentence case; only status pills keep capitals.
+**Explanations are printed.** A page's purpose is `PageHeader`'s `subtitle`, one line under the
+title; a table's `caption` is printed above its header and also names its scroll region for
+assistive tech. Labels (table headers, field labels, tile labels) are sentence case; only status
+pills keep capitals.
 
 `reset.scss` is the only other global sheet: focus-visible is restyled and never removed, and
 `prefers-reduced-motion: reduce` neutralises transitions and animations app-wide. The skeleton

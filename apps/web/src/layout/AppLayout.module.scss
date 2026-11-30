@@ -189,15 +189,6 @@
   white-space: nowrap;
 }
 
-// A total, quiet; it is read on purpose.
-.count {
-  @include tabular-figures;
-
-  color: var(--text-subtle);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-}
-
 // What needs a person: a solid pill, so it reads by shape as well as colour.
 .countUrgent {
   @include tabular-figures;
