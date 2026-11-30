@@ -58,7 +58,7 @@ test("a button's resting edge is the one that clears 3:1", () => {
 })
 
 const SURFACES = ["surface", "surface-raised", "surface-overlay", "surface-sunken"] as const
-const TEXT = ["text", "text-muted", "text-subtle", "accent", "ok", "warn", "danger"] as const
+const TEXT = ["text", "text-muted", "accent", "ok", "warn", "danger"] as const
 
 for (const name of ["dark", "light"] as const) {
   const { hex, tint, soft } = scheme(name)
@@ -97,30 +97,21 @@ for (const name of ["dark", "light"] as const) {
     expect(failures).toEqual([])
   })
 
-  test(`${name}: a status wash keeps its tone and the body text readable on a card`, () => {
-    // The redesign's card hero: the status tone at a low alpha over the card or the page, carrying
-    // the status pill, the big countdown in the tone itself, and body text.
-    for (const tone of ["ok", "warn", "danger"] as const) {
-      const wash = tint(`${tone}-soft`)
-      expect(wash.color).toEqual(hex(tone))
-      for (const surface of ["surface", "surface-raised", "surface-overlay"] as const) {
-        const under = mix(wash.color, hex(surface), wash.alpha)
-        for (const token of ["text", "text-muted", tone] as const) {
-          check(`${token} on ${tone}-soft over ${surface}`, ratio(hex(token), under), 4.5)
-        }
-      }
+  test(`${name}: a timeline bar's label reads on the track, the fresh stretch and the focus strip`, () => {
+    // Bar labels ("5h 71%", "back 10:47") sit on the empty lane, on the faint green after a
+    // reset, and inside the zoomed next-12-hours strip; each keeps the text tokens at AA.
+    const track = hex("lane-track")
+    const fresh = tint("fresh")
+    const focus = tint("focus-strip")
+    expect(fresh.color).toEqual(hex("ok"))
+    expect(focus.color).toEqual(hex("accent"))
+    const grounds = {
+      "lane-track": track,
+      "fresh over lane-track": mix(fresh.color, track, fresh.alpha),
+      "focus-strip over lane-track": mix(focus.color, track, focus.alpha),
     }
-    expect(failures).toEqual([])
-  })
-
-  test(`${name}: a selected line keeps its text readable`, () => {
-    const selected = tint("surface-selected")
-    expect(selected.color).toEqual(hex("accent"))
-    for (const surface of ["surface", "surface-raised", "surface-overlay"] as const) {
-      const under = mix(selected.color, hex(surface), selected.alpha)
-      for (const token of ["text", "text-muted", "warn", "danger"] as const) {
-        check(`${token} on surface-selected over ${surface}`, ratio(hex(token), under), 4.5)
-      }
+    for (const [ground, under] of Object.entries(grounds)) {
+      for (const token of TEXT) check(`${token} on ${ground}`, ratio(hex(token), under), 4.5)
     }
     expect(failures).toEqual([])
   })
@@ -130,13 +121,6 @@ for (const name of ["dark", "light"] as const) {
       check(`on-solid on ${fill}`, ratio(hex("on-solid"), hex(fill)), 4.5)
     }
     expect(failures).toEqual([])
-  })
-
-  test(`${name}: the hairline is a colour, quieter than the border`, () => {
-    expect(luminance(hex("hairline"))).not.toBe(luminance(hex("border")))
-    expect(ratio(hex("hairline"), hex("surface"))).toBeLessThan(
-      ratio(hex("border"), hex("surface")),
-    )
   })
 
   test(`${name}: a control's edge and the focus ring clear 3:1`, () => {

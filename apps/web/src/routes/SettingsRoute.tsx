@@ -69,7 +69,7 @@ export default function SettingsRoute() {
   return (
     <>
       <PageHeader
-        about="Session, providers, pricing, egress proxies, retention, scheduler health, and audit trail."
+        subtitle="Session, providers, pricing, egress proxies, retention, scheduler health, and audit trail."
         title="Settings"
       />
 

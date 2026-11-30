@@ -161,7 +161,7 @@ export default function OverviewRoute() {
             </Button>
           </div>
         }
-        about="Fleet health at a glance: exhausted accounts, degraded pools, traffic for the chosen window."
+        subtitle="Fleet health at a glance: exhausted accounts, degraded pools, traffic for the chosen window."
         title="Overview"
       />
 

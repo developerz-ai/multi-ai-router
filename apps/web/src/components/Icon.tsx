@@ -14,7 +14,6 @@ export type IconName =
   | "menu"
   | "close"
   | "chevron"
-  | "help"
   | "themeSystem"
   | "themeDark"
   | "themeLight"
@@ -34,8 +33,6 @@ const PATHS: Readonly<Record<IconName, string>> = {
   close: "M4 4l8 8M12 4l-8 8",
   // Points down; a group header rotates it to point at a folded panel.
   chevron: "M4 6l4 4 4-4",
-  // A question mark in a ring — "more about this" beside a heading.
-  help: "M8 14.25a6.25 6.25 0 1 0 0-12.5 6.25 6.25 0 0 0 0 12.5ZM6.25 6.25a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.75.65-.75 1.15v.5M8 11.5h.01",
   // A screen — follow the operating system.
   themeSystem: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
   // A crescent — dark.
