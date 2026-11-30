@@ -1068,7 +1068,7 @@ lists a file that is missing or opens with another version, misses a file on dis
 `docs/changelog/unreleased.md` (or its `# Unreleased` title) fails the gate. So does a release since
 2.25.0, the start of the fully-linked era, whose footer link is missing or duplicated (a release
 whose index row says "never tagged" or "not released" is exempt and carries none), a row that does
-not show its footer link as `[vX.Y.Z][X.Y.Z]` or shows one with no definition, and so do footer links out of ascending order — ascending by full semver precedence, so an
+not show its footer link as `[vX.Y.Z][X.Y.Z]` or shows one with no definition, index rows that do not run Unreleased first and then newest to oldest, and so do footer links out of ascending order — ascending by full semver precedence, so an
 rc section's link precedes the final release that superseded it (#267). The 2.37.0–2.37.4 links
 shipped missing once (#265), and a release gate is the right place for that to be loud.
 

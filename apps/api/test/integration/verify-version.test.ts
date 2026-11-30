@@ -141,6 +141,11 @@ async function fixture(tree: Tree): Promise<string> {
   for (const [path, contents] of Object.entries(log.files)) await write(root, path, contents)
   // The script resolves its own location, so it has to live where it would really live.
   await write(root, "bin/verify-version", await Bun.file(SCRIPT).text())
+  await write(
+    root,
+    "bin/lib/semver.awk",
+    await Bun.file(join(REPO_ROOT, "bin/lib/semver.awk")).text(),
+  )
   await Bun.$`chmod +x ${join(root, "bin/verify-version")}`.quiet()
 
   // The gate reads the release tags from `origin`, so the fixture is a repository whose `origin`
@@ -604,6 +609,33 @@ describe("bin/verify-version", () => {
     expect(hiddenRan.output).toContain("rows and footer links disagree: 2.38.0")
     expect(danglingRan.exitCode).toBe(1)
     expect(danglingRan.output).toContain("rows and footer links disagree: 2.0.0")
+  })
+
+  test("refuses index rows out of newest-first order", async () => {
+    // Footer links ascending says nothing about the rows: a maintenance release listed above the
+    // newer release it follows reads as the latest one.
+    const swapped = await fixture({
+      constant: "2.38.0",
+      changelog: changelog(["2.37.10 — 2026-10-21", "2.38.0 — 2026-10-20"], ["2.37.10", "2.38.0"]),
+    })
+    const log = changelog(["2.38.0 — 2026-10-20"], ["2.38.0"])
+    const unreleasedRow = "- [Unreleased](docs/changelog/unreleased.md)\n"
+    const releaseRow = "- [2.38.0](docs/changelog/2.38.0.md) — 2026-10-20 · [v2.38.0][2.38.0]\n"
+    const below = await fixture({
+      constant: "2.38.0",
+      changelog: {
+        ...log,
+        index: log.index.replace(`${unreleasedRow}${releaseRow}`, `${releaseRow}${unreleasedRow}`),
+      },
+    })
+
+    const swappedRan = await verify(swapped)
+    const belowRan = await verify(below)
+
+    expect(swappedRan.exitCode).toBe(1)
+    expect(swappedRan.output).toContain("found 2.37.10 above 2.38.0")
+    expect(belowRan.exitCode).toBe(1)
+    expect(belowRan.output).toContain("found 2.38.0 above Unreleased")
   })
 
   test("refuses an unreleased.md without the title bin/bump releases from", async () => {
