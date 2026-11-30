@@ -85,7 +85,7 @@ Postgres is the house standard and the current decision — earlier drafts said 
 | Dev database shell / migrate / reset | `bin/db psql` · `bin/db migrate` · `bin/db reset` |
 | Build release image locally | `docker build -t multi-ai-router:dev .` |
 | Build the deployable layout (`dist/`) without Docker | `bin/build` |
-| Move the version everywhere at once (source, manifests, `bun.lock`, image label, CHANGELOG heading + link) | `bin/bump X.Y.Z` · `bin/bump --print-pin` prints the published `tag@sha256:…` for deployment pins |
+| Move the version everywhere at once (source, manifests, `bun.lock`, image label; `docs/changelog/unreleased.md` → `docs/changelog/X.Y.Z.md`, plus its `CHANGELOG.md` index line + footer link) | `bin/bump X.Y.Z` · `bin/bump --print-pin` prints the published `tag@sha256:…` for deployment pins |
 | What `release.yml` asks before it builds: the commit is on `main` and its required checks passed | `bin/release-gate <sha>` |
 | Local admin sign-in and sessions | `bin/admin set-password` · `delete-password` · `revoke-sessions` |
 | Usage-summary, binding and Gemini thought-signature benches (not the overhead budget) | `bin/bench-usage` · `bin/bench-binding` · `bin/bench-gemini-signature` |
@@ -141,7 +141,7 @@ Changes are made the way a senior engineer on this codebase would make them.
 - **The router's job is to serve.** When accounts go bad, wait briefly and reroute to a good one; slower is fine. A router-made `429` while an eligible account is in scope is a bug, except a capacity answer after the bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`): every eligible account was at its in-flight limit, or the replica at its global one, for the whole wait. Bookkeeping (recovery permits, probe holds, bindings) must never keep a healthy account out of rotation.
 - **Every gate needs an exit.** Any state that blocks routing or background work must name what clears it and when. A state that only a request can clear needs that request to actually arrive.
 - **Tests ship with the fix, failure case first,** asserting the prod fingerprint. Update a test that encoded the wrong rule; never delete it.
-- **Leave the trail straight.** The same PR updates `docs/idea/` and `CHANGELOG.md` under `## [Unreleased]`. It does not bump the version or tag: releases are weekly (owner, 2026-11-26). The Monday `release-due` checkup (`.dz/schedules/release-due.md`) decides and files a **Release due** issue; whoever takes that issue opens the release PR and tags. The one off-cycle release is a fix for a published advisory rated high/critical (CVSS ≥ 7.0) or KEV-listed. Done means merged.
+- **Leave the trail straight.** The same PR updates `docs/idea/` and `docs/changelog/unreleased.md` (`CHANGELOG.md` is only the index of `docs/changelog/`; one file per release). It does not bump the version or tag: releases are weekly (owner, 2026-11-26). The Monday `release-due` checkup (`.dz/schedules/release-due.md`) decides and files a **Release due** issue; whoever takes that issue opens the release PR and tags. The one off-cycle release is a fix for a published advisory rated high/critical (CVSS ≥ 7.0) or KEV-listed. Done means merged.
 
 ## Testing
 

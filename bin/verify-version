@@ -18,8 +18,9 @@
 # image whose /healthz says 1.0.0 — passing the old check, and wrong.
 #
 # So this checks the source, checks every manifest against it, checks the OCI
-# `version` label the image carries against it, checks the changelog's release
-# links, and checks the tag against the source. All five or nothing.
+# `version` label the image carries against it, checks the changelog index (its
+# files under docs/changelog/ and its release links), and checks the tag against
+# the source. All five or nothing.
 #
 # Pure shell (jq, sed and grep, all present on any runner) rather than
 # `bun test`: it runs before install, on a cold checkout, in about a second.
@@ -107,26 +108,100 @@ label=$(sed -n 's/.*org\.opencontainers\.image\.version="\([^"]*\)".*/\1/p' "$do
 [ "$label" = "$version" ] ||
   die "$dockerfile labels the image $label; $source_file says $version"
 
-# The changelog is the release index a reader lands on, and 2.37.0–2.37.4 shipped
-# with sections and pushed tags but no footer links — nothing noticed for five
-# releases (#265). So: since 2.25.0, the start of the fully-linked era, every
-# section must carry exactly one footer link, and the links must run in ascending
-# order. Sections older than the floor predate the linked-footer convention and
-# stay as history; the pinned floor is what keeps that exemption explicit instead
-# of the gate silently passing whatever the links happen to stop at.
+# The changelog is an index: CHANGELOG.md lists one file per release under
+# docs/changelog/, newest first, as `- [X.Y.Z](docs/changelog/X.Y.Z.md) — date`,
+# below `- [Unreleased](docs/changelog/unreleased.md)`, where new entries are
+# written (its first line is `# Unreleased`); each file opens `# X.Y.Z — date`.
+# A row may end in an `<a id="…"></a>` keeping a pre-split heading's fragment. bin/bump moves unreleased.md into
+# the release's file and lists it. So: unreleased.md exists and is listed, every
+# listed file exists, is listed once and opens with its own version, every file
+# on disk is listed, and the version this tree reports is among them — a release
+# whose entries nobody can find from the index is a release without notes.
 #
-# Pre-release suffixes are tolerated in the patterns (an rc section must not
+# The footer links stay in the index, and 2.37.0–2.37.4 shipped with sections
+# and pushed tags but no footer links — nothing noticed for five releases
+# (#265). So: since 2.25.0, the start of the fully-linked era, every listed
+# release must carry exactly one footer link, and the links must run in
+# ascending order. A release superseded before its tag says so in its index line
+# ("never tagged; first released in …", or "not released") and carries none.
+# Releases older than the floor predate the linked-footer convention and stay as
+# history; the pinned floor is what keeps that exemption explicit instead of the
+# gate silently passing whatever the links happen to stop at.
+#
+# Pre-release suffixes are tolerated in the patterns (an rc release must not
 # false-positive), and the order comparison is full semver precedence: on equal
 # cores a pre-release sorts before its final, so an rc link followed by the
 # release it was superseded by ascends instead of reading as a tie (#267). The
 # floor comparison stays numeric-triples-only — the floor is a stable release.
 changelog="CHANGELOG.md"
+entries_dir="docs/changelog"
 [ -f "$changelog" ] || die "$changelog is missing — nothing to verify the release links against"
+[ -f "$entries_dir/unreleased.md" ] ||
+  die "$entries_dir/unreleased.md is missing — new changelog entries have nowhere to go"
+# The same title bin/bump releases from: without it, bump refuses on release day.
+[ "$(head -n 1 "$entries_dir/unreleased.md")" = "# Unreleased" ] ||
+  die "$entries_dir/unreleased.md must open with \`# Unreleased\`"
+# A row may end in the explicit anchor that keeps a pre-split heading's fragment working.
+grep -Eq -- "^- \[Unreleased\]\($entries_dir/unreleased\.md\)( |\$)" "$changelog" ||
+  die "$changelog does not list $entries_dir/unreleased.md as \`- [Unreleased]($entries_dir/unreleased.md)\`"
 
 link_base="https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
+semver_pattern='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'
+entry_pattern="^- \\[($semver_pattern)\\]\\($entries_dir/\\1\\.md\\)"
 
-headings=$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)\].*/\1/p' "$changelog")
-linked=$(sed -nE "s|^\[([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)\]: ${link_base}\\1\$|\\1|p" "$changelog")
+listed=$(sed -nE "s|$entry_pattern.*|\\1|p" "$changelog")
+
+duplicated=$(printf '%s\n' $listed | sort | uniq -d | tr '\n' ' ')
+[ -z "$duplicated" ] || die "$changelog lists a release more than once: $duplicated"
+
+for entry in $listed; do
+  entry_file="$entries_dir/$entry.md"
+  [ -f "$entry_file" ] || die "$changelog lists $entry_file, which is missing"
+  title=$(head -n 1 "$entry_file")
+  case "$title" in
+    "# $entry" | "# $entry "*) ;;
+    *) die "$entry_file must open with \`# $entry — YYYY-MM-DD\`; it opens with: $title" ;;
+  esac
+done
+
+printf '%s\n' $listed | grep -qxF "$version" ||
+  die "$changelog lists no $entries_dir/$version.md — bin/bump $version moves unreleased.md there and lists it"
+
+unlisted=$(printf '%s\n' "$entries_dir"/*.md | awk -v listed="$listed" -v dir="$entries_dir" '
+  BEGIN {
+    known[dir "/unreleased.md"] = 1
+    n = split(listed, L, "\n")
+    for (i = 1; i <= n; i++) known[dir "/" L[i] ".md"] = 1
+  }
+  !($0 in known) { printf " %s", $0 }
+')
+[ -z "$unlisted" ] || die "$changelog does not list:$unlisted — every release file needs its index line"
+
+headings=$(grep -E "$entry_pattern" "$changelog" | grep -vF '(never tagged' | grep -vF '(not released' |
+  sed -nE "s|$entry_pattern.*|\\1|p")
+linked=$(sed -nE "s|^\[($semver_pattern)\]: ${link_base}\\1\$|\\1|p" "$changelog")
+
+# A footer link nobody can click is not a release link: a row whose version has one must show it
+# as `[vX.Y.Z][X.Y.Z]`, and a row showing that reference needs the definition it points at, or it
+# renders as literal brackets. Two passes over the index: definitions first, then the rows.
+unreferenced=$(awk -v base="$link_base" -v dir="$entries_dir" '
+  FNR == NR {
+    p = index($0, "]: ")
+    if (substr($0, 1, 1) == "[" && p) {
+      v = substr($0, 2, p - 2)
+      if ($0 == "[" v "]: " base v) defined[v] = 1
+    }
+    next
+  }
+  index($0, "- [") == 1 && index($0, "](" dir "/") {
+    v = substr($0, 4)
+    v = substr(v, 1, index(v, "]") - 1)
+    if (v == "Unreleased") next
+    if ((v in defined) != (index($0, "[v" v "][" v "]") > 0)) printf " %s", v
+  }
+' "$changelog" "$changelog")
+[ -z "$unreferenced" ] ||
+  die "$changelog rows and footer links disagree:$unreferenced — a row with a footer link shows it as \`[vX.Y.Z][X.Y.Z]\`, and only then"
 
 out_of_order=$(printf '%s\n' $linked | awk '
   # Full semver precedence (spec §11), not numeric triples: on equal cores a
@@ -202,7 +277,7 @@ unlinked=$(printf '%s\n' $headings | awk -v floor="$linked_floor" -v base="$link
   }
 ')
 [ -z "$unlinked" ] ||
-  die "$changelog sections missing their footer link:$unlinked — every section since $linked_floor needs exactly one"
+  die "$changelog releases missing their footer link:$unlinked — every release since $linked_floor needs exactly one"
 
 # Present and ascending is not the same as real: eight versions were committed and
 # superseded before a tag was cut, and their footer links 404'd through every check

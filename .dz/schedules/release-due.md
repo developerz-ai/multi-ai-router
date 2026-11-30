@@ -13,7 +13,7 @@ git log --oneline "$last"..origin/main
 gh run list --workflow ci.yml --branch main --event push --limit 1 --json conclusion,headSha
 ```
 
-Read the window's diffs and `## [Unreleased]` in `CHANGELOG.md`. Operators get something from a
+Read the window's diffs and `docs/changelog/unreleased.md` (`CHANGELOG.md` is only the index). Operators get something from a
 release when the window holds a fix they can hit or a feature. Docs, CI and test-only changes do not
 earn one. A red `main` never gets a release: leave that to the platform's red-main ask.
 
@@ -37,7 +37,7 @@ the body, because it changes whenever a PR tags), unless an open issue already h
 which case rewrite its body with this run's window. Patch for fixes, minor for a feature or a
 migration, and a breaking change goes to a human (`escalate`). The body lists the commits since `$last` and any migration, and states the steps:
 version in all five manifests, `packages/core/src/version.ts` and the Dockerfile label, changelog
-finalized, `bin/verify-version v<next>`, tag, then roll the deployment image pins: one PR in each deployment repository that pins the
+finalized (`bin/bump` moves `docs/changelog/unreleased.md` to `docs/changelog/<next>.md` and lists it in `CHANGELOG.md`), `bin/verify-version v<next>`, tag, then roll the deployment image pins: one PR in each deployment repository that pins the
 router (the operator keeps that list; this public repository does not name them), each linked from
 the GitHub Release (`docs/RELEASING.md` § 6). A release is not done until the deployments run it.
 

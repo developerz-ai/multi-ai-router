@@ -92,14 +92,15 @@ Other commands you'll use often:
 
 ## Version bumps
 
-A PR adds its entry under `## [Unreleased]` in `CHANGELOG.md` and does not
+A PR adds its entry to `docs/changelog/unreleased.md` (`CHANGELOG.md` is the index of
+`docs/changelog/`, one file per release) and does not
 bump the version. Releases are weekly (owner, 2026-11-26): the Monday
 `release-due` checkup (`.dz/schedules/release-due.md`) judges the window and
 files a **Release due** issue; whoever takes it opens the release PR, which bumps the version in every file `docs/RELEASING.md` step 1
 lists, with `bin/verify-version` proving the tree agrees with itself. The one
 off-cycle release is a fix for a published advisory rated high or critical,
 or KEV-listed, cut only when the owner asks for it. Which digit the release moves is a
-rule, not a mood (#258), read off everything under `## [Unreleased]`:
+rule, not a mood (#258), read off everything in `docs/changelog/unreleased.md`:
 
 - An **addition** takes a **minor** bump (`2.37.9` → `2.38.0`): a new price
   row, a new endpoint, a new env knob, a new provider — anything that ships

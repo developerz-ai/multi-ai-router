@@ -39,8 +39,8 @@ interface Tree {
   readonly label?: string
   /** Omit the Dockerfile entirely — the gate must refuse rather than skip. */
   readonly noDockerfile?: boolean
-  /** Full override for `CHANGELOG.md`. Omitted writes a changelog that satisfies the gate. */
-  readonly changelog?: string
+  /** Full override for the changelog. Omitted writes one that satisfies the gate. */
+  readonly changelog?: Changelog
   /**
    * The release tags `origin` serves, as versions without the `v`. Omitted tags one per footer
    * link, so the existence check passes and the fixtures above it test what they always tested.
@@ -52,18 +52,44 @@ interface Tree {
 
 const BASE_MEMBERS = ["apps/api", "apps/web", "packages/core", "packages/db"] as const
 
-/** A changelog that satisfies the gate: the section at `version` carries its footer link. */
-function defaultChangelog(version: string): string {
-  return [
-    "## [Unreleased]",
+/** `CHANGELOG.md` (the index) and the files under `docs/changelog/` it lists, by path. */
+interface Changelog {
+  readonly index: string
+  readonly files: Readonly<Record<string, string>>
+}
+
+const LINK_BASE = "https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
+
+/**
+ * An index listing `releases` newest first, each the text after `- [X.Y.Z](…)`'s link up to the
+ * version (`"2.37.7 — 2026-10-16"`), one file per release opening with that same text, an empty
+ * unreleased.md, and one footer link per entry of `links`, in the order given. A release with a
+ * footer link shows it on its row as `[vX.Y.Z][X.Y.Z]`, the way bin/bump writes it.
+ */
+function changelog(releases: readonly string[], links: readonly string[]): Changelog {
+  const files: Record<string, string> = { "docs/changelog/unreleased.md": "# Unreleased\n" }
+  const entries = releases.map((release) => {
+    const [version = ""] = release.split(" ", 1)
+    const rest = release.slice(version.length)
+    files[`docs/changelog/${version}.md`] = `# ${release}\n\n- ${version} shipped.\n`
+    const link = links.includes(version) ? ` · [v${version}][${version}]` : ""
+    return `- [${version}](docs/changelog/${version}.md)${rest}${link}`
+  })
+  const index = [
+    "# Changelog",
     "",
-    `## [${version}] — 2026-01-01`,
+    "- [Unreleased](docs/changelog/unreleased.md)",
+    ...entries,
     "",
-    `- ${version} shipped.`,
-    "",
-    `[${version}]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v${version}`,
+    ...links.map((version) => `[${version}]: ${LINK_BASE}${version}`),
     "",
   ].join("\n")
+  return { index, files }
+}
+
+/** A changelog that satisfies the gate: `version` is listed, has its file and its footer link. */
+function defaultChangelog(version: string): Changelog {
+  return changelog([`${version} — 2026-01-01`], [version])
 }
 
 async function write(root: string, path: string, contents: string): Promise<void> {
@@ -110,8 +136,9 @@ async function fixture(tree: Tree): Promise<string> {
       ].join("\n"),
     )
   }
-  const changelog = tree.changelog ?? defaultChangelog(tree.constant)
-  await write(root, "CHANGELOG.md", changelog)
+  const log = tree.changelog ?? defaultChangelog(tree.constant)
+  await write(root, "CHANGELOG.md", log.index)
+  for (const [path, contents] of Object.entries(log.files)) await write(root, path, contents)
   // The script resolves its own location, so it has to live where it would really live.
   await write(root, "bin/verify-version", await Bun.file(SCRIPT).text())
   await Bun.$`chmod +x ${join(root, "bin/verify-version")}`.quiet()
@@ -119,7 +146,7 @@ async function fixture(tree: Tree): Promise<string> {
   // The gate reads the release tags from `origin`, so the fixture is a repository whose `origin`
   // is itself, holding one tag per footer link unless the test says otherwise.
   const linked = [
-    ...changelog.matchAll(
+    ...log.index.matchAll(
       /^\[([^\]]+)\]: https:\/\/github\.com\/developerz-ai\/multi-ai-router\/releases\/tag\/v/gm,
     ),
   ].map((match) => match[1])
@@ -186,21 +213,7 @@ describe("bin/verify-version", () => {
   test("skips only the tag-existence check offline, and says so", async () => {
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "## [2.37.6] — 2026-10-15",
-        "",
-        "- never tagged.",
-        "",
-        "[2.37.6]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.6",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.37.7 — 2026-10-16", "2.37.6 — 2026-10-15"], ["2.37.6", "2.37.7"]),
       tags: ["2.37.7"],
     })
 
@@ -220,21 +233,7 @@ describe("bin/verify-version", () => {
     })
     const disordered = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "## [2.37.6] — 2026-10-15",
-        "",
-        "- prior.",
-        "",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "[2.37.6]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.6",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.37.7 — 2026-10-16", "2.37.6 — 2026-10-15"], ["2.37.7", "2.37.6"]),
     })
 
     expect((await verifyWith(offline, drifted)).exitCode).toBe(1)
@@ -360,26 +359,10 @@ describe("bin/verify-version", () => {
     // 2.37.5 sit above the linked era's floor, so each must carry a link.
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "## [2.37.6] — 2026-10-15",
-        "",
-        "- prior.",
-        "",
-        "## [2.37.4] — 2026-10-15",
-        "",
-        "- the gap.",
-        "",
-        "[2.37.5]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.5",
-        "[2.37.6]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.6",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-      ].join("\n"),
+      changelog: changelog(
+        ["2.37.7 — 2026-10-16", "2.37.6 — 2026-10-15", "2.37.4 — 2026-10-15"],
+        ["2.37.5", "2.37.6", "2.37.7"],
+      ),
     })
 
     const ran = await verify(root)
@@ -393,21 +376,7 @@ describe("bin/verify-version", () => {
     // versions were superseded before a tag was cut (#399). Presence is not existence.
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "## [2.37.6] — 2026-10-15",
-        "",
-        "- superseded before its tag.",
-        "",
-        "[2.37.6]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.6",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.37.7 — 2026-10-16", "2.37.6 — 2026-10-15"], ["2.37.6", "2.37.7"]),
       tags: ["2.37.7"],
     })
 
@@ -417,24 +386,17 @@ describe("bin/verify-version", () => {
     expect(ran.output).toContain("never tagged: 2.37.6")
   })
 
-  test("accepts a superseded version as a plain heading with no footer link", async () => {
+  test("accepts a superseded version marked never tagged in the index, with no footer link", async () => {
     // The remedy the refusal names: the section stays as history, outside the linked-section rule.
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "## 2.37.6 — 2026-10-15 (never tagged; first released in [v2.37.7](https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7))",
-        "",
-        "- superseded before its tag.",
-        "",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-      ].join("\n"),
+      changelog: changelog(
+        [
+          "2.37.7 — 2026-10-16",
+          "2.37.6 — 2026-10-15 (never tagged; first released in [v2.37.7](https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7))",
+        ],
+        ["2.37.7"],
+      ),
       tags: ["2.37.7"],
     })
 
@@ -463,18 +425,7 @@ describe("bin/verify-version", () => {
     // and left a stale copy behind.
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.37.7 — 2026-10-16"], ["2.37.7", "2.37.7"]),
     })
 
     const ran = await verify(root)
@@ -486,17 +437,7 @@ describe("bin/verify-version", () => {
   test("refuses footer links that do not ascend", async () => {
     const root = await fixture({
       constant: "2.37.7",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.37.7] — 2026-10-16",
-        "",
-        "- latest.",
-        "",
-        "[2.37.7]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.7",
-        "[2.37.6]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.37.6",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.37.7 — 2026-10-16"], ["2.37.7", "2.37.6"]),
     })
 
     const ran = await verify(root)
@@ -512,21 +453,10 @@ describe("bin/verify-version", () => {
     // (#267) — a numeric-triple-only comparison reads that pair as equal and refuses it.
     const root = await fixture({
       constant: "2.40.0",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.40.0] — 2026-10-16",
-        "",
-        "- final.",
-        "",
-        "## [2.40.0-rc.1] — 2026-10-15",
-        "",
-        "- candidate.",
-        "",
-        "[2.40.0-rc.1]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.40.0-rc.1",
-        "[2.40.0]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.40.0",
-        "",
-      ].join("\n"),
+      changelog: changelog(
+        ["2.40.0 — 2026-10-16", "2.40.0-rc.1 — 2026-10-15"],
+        ["2.40.0-rc.1", "2.40.0"],
+      ),
     })
 
     expect((await verify(root)).exitCode).toBe(0)
@@ -537,21 +467,10 @@ describe("bin/verify-version", () => {
     // can never precede the candidate it superseded.
     const root = await fixture({
       constant: "2.40.0",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.40.0] — 2026-10-16",
-        "",
-        "- final.",
-        "",
-        "## [2.40.0-rc.1] — 2026-10-15",
-        "",
-        "- candidate.",
-        "",
-        "[2.40.0]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.40.0",
-        "[2.40.0-rc.1]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.40.0-rc.1",
-        "",
-      ].join("\n"),
+      changelog: changelog(
+        ["2.40.0 — 2026-10-16", "2.40.0-rc.1 — 2026-10-15"],
+        ["2.40.0", "2.40.0-rc.1"],
+      ),
     })
 
     const ran = await verify(root)
@@ -564,22 +483,8 @@ describe("bin/verify-version", () => {
   test("accepts consecutive rc footer links in ascending order", async () => {
     // A second re-spin: precedence is per identifier (semver §11.4), not just pre-release versus
     // final, so rc.1 → rc.2 ascends and rc.2 → rc.1 does not.
-    const rcChangelog = (first: string, second: string): string =>
-      [
-        "## [Unreleased]",
-        "",
-        `## [${second}] — 2026-10-16`,
-        "",
-        "- newer candidate.",
-        "",
-        `## [${first}] — 2026-10-15`,
-        "",
-        "- older candidate.",
-        "",
-        `[${first}]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v${first}`,
-        `[${second}]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v${second}`,
-        "",
-      ].join("\n")
+    const rcChangelog = (first: string, second: string): Changelog =>
+      changelog([`${second} — 2026-10-16`, `${first} — 2026-10-15`], [first, second])
 
     const ascending = await fixture({
       constant: "2.40.0-rc.2",
@@ -599,20 +504,7 @@ describe("bin/verify-version", () => {
     // links; the gate must not demand a retro-linking of the whole history to fix one gap.
     const root = await fixture({
       constant: "2.30.0",
-      changelog: [
-        "## [Unreleased]",
-        "",
-        "## [2.30.0] — 2026-10-15",
-        "",
-        "- linked.",
-        "",
-        "## [2.0.0] — 2026-09-01",
-        "",
-        "- history without a link, and that is fine.",
-        "",
-        "[2.30.0]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.30.0",
-        "",
-      ].join("\n"),
+      changelog: changelog(["2.30.0 — 2026-10-15", "2.0.0 — 2026-09-01"], ["2.30.0"]),
     })
 
     expect((await verify(root)).exitCode).toBe(0)
@@ -626,6 +518,141 @@ describe("bin/verify-version", () => {
 
     expect(ran.exitCode).toBe(1)
     expect(ran.output).toContain("CHANGELOG.md")
+  })
+
+  test("refuses an index that does not list the version the code reports", async () => {
+    // The release's entries exist nowhere a reader can reach from CHANGELOG.md: bin/bump lists
+    // the file it moves unreleased.md into, so a tree without that line was bumped by hand.
+    const root = await fixture({
+      constant: "2.37.7",
+      changelog: changelog(["2.37.6 — 2026-10-15"], ["2.37.6"]),
+    })
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("lists no docs/changelog/2.37.7.md")
+  })
+
+  test("refuses an index line whose release file is missing", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    await rm(join(root, "docs/changelog/2.38.0.md"))
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("docs/changelog/2.38.0.md, which is missing")
+  })
+
+  test("refuses a release file that opens with another version", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    await write(root, "docs/changelog/2.38.0.md", "# 2.37.9 — 2026-01-01\n\n- copied.\n")
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("must open with `# 2.38.0")
+  })
+
+  test("refuses a release file the index does not list", async () => {
+    // A file on disk with no index line is a release nobody browsing the changelog will find.
+    const root = await fixture({ constant: "2.38.0" })
+    await write(root, "docs/changelog/2.37.9.md", "# 2.37.9 — 2026-01-01\n\n- orphaned.\n")
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("does not list: docs/changelog/2.37.9.md")
+  })
+
+  test("refuses an index that lists a release twice", async () => {
+    const twice = changelog(["2.38.0 — 2026-01-01"], ["2.38.0"])
+    const line = "- [2.38.0](docs/changelog/2.38.0.md) — 2026-01-01"
+    const root = await fixture({
+      constant: "2.38.0",
+      changelog: { ...twice, index: twice.index.replace(line, `${line}\n${line}`) },
+    })
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("more than once: 2.38.0")
+  })
+
+  test("refuses a row that hides its release's footer link, and a row pointing at none", async () => {
+    // The footer definition is what the release gate checks against origin; a row that stops
+    // showing it leaves readers without the release page, and a reference with no definition
+    // renders as literal brackets.
+    const hidden = await fixture({ constant: "2.38.0" })
+    const index = await Bun.file(join(hidden, "CHANGELOG.md")).text()
+    await write(hidden, "CHANGELOG.md", index.replace(" · [v2.38.0][2.38.0]", ""))
+    const dangling = await fixture({
+      constant: "2.38.0",
+      changelog: changelog(["2.38.0 — 2026-01-01", "2.0.0 — 2025-12-01"], ["2.38.0"]),
+    })
+    const danglingIndex = await Bun.file(join(dangling, "CHANGELOG.md")).text()
+    await write(
+      dangling,
+      "CHANGELOG.md",
+      danglingIndex.replace("— 2025-12-01", "— 2025-12-01 · [v2.0.0][2.0.0]"),
+    )
+
+    const hiddenRan = await verify(hidden)
+    const danglingRan = await verify(dangling)
+
+    expect(hiddenRan.exitCode).toBe(1)
+    expect(hiddenRan.output).toContain("rows and footer links disagree: 2.38.0")
+    expect(danglingRan.exitCode).toBe(1)
+    expect(danglingRan.output).toContain("rows and footer links disagree: 2.0.0")
+  })
+
+  test("refuses an unreleased.md without the title bin/bump releases from", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    await write(root, "docs/changelog/unreleased.md", "### Added\n\n- untitled.\n")
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("unreleased.md must open with `# Unreleased`")
+  })
+
+  test("accepts rows ending in the anchor that keeps a pre-split fragment working", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    const index = await Bun.file(join(root, "CHANGELOG.md")).text()
+    await write(
+      root,
+      "CHANGELOG.md",
+      index
+        .replace(
+          "(docs/changelog/unreleased.md)",
+          '(docs/changelog/unreleased.md) <a id="unreleased"></a>',
+        )
+        .replace("[v2.38.0][2.38.0]", '[v2.38.0][2.38.0] <a id="2380--2026-01-01"></a>'),
+    )
+
+    expect((await verify(root)).exitCode).toBe(0)
+  })
+
+  test("refuses a tree with nowhere to write the next entries", async () => {
+    // docs/changelog/unreleased.md is where every PR writes; missing, or missing from the index,
+    // the next entry lands somewhere the next bin/bump never reads.
+    const noFile = await fixture({ constant: "2.38.0" })
+    await rm(join(noFile, "docs/changelog/unreleased.md"))
+    const noLine = await fixture({ constant: "2.38.0" })
+    const index = await Bun.file(join(noLine, "CHANGELOG.md")).text()
+    await write(
+      noLine,
+      "CHANGELOG.md",
+      index.replace("- [Unreleased](docs/changelog/unreleased.md)\n", ""),
+    )
+
+    const missingFile = await verify(noFile)
+    const missingLine = await verify(noLine)
+
+    expect(missingFile.exitCode).toBe(1)
+    expect(missingFile.output).toContain("docs/changelog/unreleased.md is missing")
+    expect(missingLine.exitCode).toBe(1)
+    expect(missingLine.output).toContain("does not list docs/changelog/unreleased.md")
   })
 
   test("refuses to pass by finding nothing — an empty sweep is not agreement", async () => {
