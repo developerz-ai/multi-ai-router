@@ -100,7 +100,7 @@ export default function PoolsRoute() {
     <>
       <PageHeader
         actions={newPool}
-        about="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
+        subtitle="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
         title="Pools"
       />
 

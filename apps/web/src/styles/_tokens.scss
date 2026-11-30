@@ -24,8 +24,9 @@
 
   --text: #e9edf5;
   --text-muted: #99a3b3;
-  // Tertiary text: group labels and quiet metadata. Still AA on every surface.
-  --text-subtle: #7d8796;
+  // Tertiary text: group labels and quiet metadata. Still AA on every surface and on the
+  // timeline lanes below, which is what sets its value.
+  --text-subtle: #858f9e;
 
   --border: #232a37;
   --border-strong: #636f81;
@@ -47,8 +48,30 @@
   --ok-soft: rgb(70 196 106 / 0.12);
   --warn-soft: rgb(221 166 58 / 0.13);
   --danger-soft: rgb(247 107 98 / 0.12);
-  // Text on a solid status fill (a Top up button, an Exhausted chip).
+  // Text on a solid status fill: the urgent count, a Top up button, an Exhausted chip.
   --on-solid: #0b0e14;
+
+  // Capacity timeline. A window bar sits on the lane track; the stretch after a
+  // reset is "fresh" (the ok tone, faint) so a cooling account reads as a clock;
+  // the zoomed next-12-hours strip is the accent, fainter still. Bar labels sit on
+  // all three, so each keeps the text tokens at AA. "Now" is drawn in `--accent`.
+  --lane-track: #141923;
+  --fresh: rgb(70 196 106 / 0.1);
+  --focus-strip: rgb(91 157 255 / 0.05);
+
+  // Usage heatmaps: requests on the accent ramp, errors on the danger ramp; both start
+  // from the neutral quiet day `--heat-0` and end on the tone itself. Step 1 clears 3:1
+  // on the card (a busy day is findable without its label), and each step reads apart
+  // from the one below; the steps between are spaced evenly in contrast.
+  --heat-0: #161b25;
+  --heat-1: #3c649f;
+  --heat-2: #4675bd;
+  --heat-3: #5089dd;
+  --heat-4: #5b9dff;
+  --eheat-1: #9e4945;
+  --eheat-2: #ba544e;
+  --eheat-3: #d85f58;
+  --eheat-4: #f76b62;
 
   --scrim: rgb(4 6 11 / 0.66);
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
@@ -66,7 +89,7 @@
 
   --text: #0f1319;
   --text-muted: #59636f;
-  --text-subtle: #646d79;
+  --text-subtle: #606975;
 
   --border: #e2e6eb;
   --border-strong: #7c8795;
@@ -84,6 +107,20 @@
   --warn-soft: rgb(127 91 0 / 0.1);
   --danger-soft: rgb(189 36 34 / 0.07);
   --on-solid: #ffffff;
+
+  --lane-track: #f2f4f7;
+  --fresh: rgb(21 112 58 / 0.08);
+  --focus-strip: rgb(20 86 196 / 0.04);
+
+  --heat-0: #eef0f4;
+  --heat-1: #6790d6;
+  --heat-2: #4c7dd0;
+  --heat-3: #3069ca;
+  --heat-4: #1456c4;
+  --eheat-1: #d67371;
+  --eheat-2: #cf5b59;
+  --eheat-3: #c64240;
+  --eheat-4: #bd2422;
 
   --scrim: rgb(15 19 25 / 0.42);
   --shadow-1: 0 1px 2px rgb(15 19 25 / 0.06);

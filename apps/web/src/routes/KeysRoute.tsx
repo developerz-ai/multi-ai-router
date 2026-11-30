@@ -186,7 +186,7 @@ export default function KeysRoute() {
     <>
       <PageHeader
         actions={mintButton()}
-        about="Router keys are named and retrievable — view and copy a value at any time, no 'shown once' flow."
+        subtitle="Router keys are named and retrievable — view and copy a value at any time, no 'shown once' flow."
         title="Keys"
       />
 

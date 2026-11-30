@@ -1,12 +1,11 @@
 import { type JSX, Show } from "solid-js"
-import { InfoTip } from "./InfoTip"
 import styles from "./PageHeader.module.scss"
 
 export interface PageHeaderProps {
   readonly title: string
-  /** A visible line under the title. For a page whose one job is that sentence (Not found). */
+  /** What the page is for, printed under the title. */
   readonly subtitle?: string
-  /** What the page is for, behind a `?` beside the title rather than printed under it. */
+  /** @deprecated Printed as `subtitle`; kept only until every route passes `subtitle`. */
   readonly about?: string
   /** Page-level actions — "Add account", "Mint key", window pickers. */
   readonly actions?: JSX.Element
@@ -16,13 +15,8 @@ export function PageHeader(props: PageHeaderProps) {
   return (
     <header class={styles.root}>
       <div>
-        <div class={styles.heading}>
-          <h1 class={styles.title}>{props.title}</h1>
-          <Show when={props.about}>
-            {(about) => <InfoTip label={`About ${props.title}`}>{about()}</InfoTip>}
-          </Show>
-        </div>
-        <Show when={props.subtitle}>
+        <h1 class={styles.title}>{props.title}</h1>
+        <Show when={props.subtitle ?? props.about}>
           {(subtitle) => <p class={styles.subtitle}>{subtitle()}</p>}
         </Show>
       </div>

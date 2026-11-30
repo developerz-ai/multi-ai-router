@@ -125,6 +125,49 @@ for (const name of ["dark", "light"] as const) {
     expect(failures).toEqual([])
   })
 
+  test(`${name}: a timeline bar's label reads on the track, the fresh stretch and the focus strip`, () => {
+    // Bar labels ("5h 71%", "back 10:47") sit on the empty lane, on the faint green after a
+    // reset, and inside the zoomed next-12-hours strip; each keeps the text tokens at AA.
+    const track = hex("lane-track")
+    const fresh = tint("fresh")
+    const focus = tint("focus-strip")
+    expect(fresh.color).toEqual(hex("ok"))
+    expect(focus.color).toEqual(hex("accent"))
+    const grounds = {
+      "lane-track": track,
+      "fresh over lane-track": mix(fresh.color, track, fresh.alpha),
+      "focus-strip over lane-track": mix(focus.color, track, focus.alpha),
+    }
+    for (const [ground, under] of Object.entries(grounds)) {
+      for (const token of TEXT) check(`${token} on ${ground}`, ratio(hex(token), under), 4.5)
+    }
+    expect(failures).toEqual([])
+  })
+
+  test(`${name}: a heatmap's first busy day is findable on its card and every step reads apart`, () => {
+    // No text sits on a cell (its label is the tooltip and the accessible name), so the bar is
+    // WCAG 1.4.11's 3:1 for a graphic: a day with any traffic against the card it sits on. Step 0
+    // is the quiet day, deliberately near the card. Each step then reads apart from the one below,
+    // darker-to-lighter in dark and the reverse in light, so the scale reads without hue.
+    const card = hex("surface-raised")
+    for (const ramp of [
+      ["heat-0", "heat-1", "heat-2", "heat-3", "heat-4"],
+      ["heat-0", "eheat-1", "eheat-2", "eheat-3", "eheat-4"],
+    ] as const) {
+      check(`${ramp[1]} on surface-raised`, ratio(hex(ramp[1]), card), 3)
+      for (let step = 1; step < ramp.length; step++) {
+        const [below, above] = [ramp[step - 1] ?? "", ramp[step] ?? ""]
+        check(`${above} against ${below}`, ratio(hex(above), hex(below)), 1.2)
+        check(
+          `${above} further from surface-raised than ${below}`,
+          ratio(hex(above), card) - ratio(hex(below), card),
+          Number.EPSILON,
+        )
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
   test(`${name}: text on a solid status fill clears 4.5:1`, () => {
     for (const fill of ["ok", "warn", "danger"] as const) {
       check(`on-solid on ${fill}`, ratio(hex("on-solid"), hex(fill)), 4.5)
