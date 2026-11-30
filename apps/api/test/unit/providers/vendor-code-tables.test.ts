@@ -89,17 +89,22 @@ describe("minimax, in a 200", () => {
 })
 
 describe("groq", () => {
-  test("a prompt over the per-minute allowance moves to another vendor and cools nothing", () => {
+  // Prod 2026-11-30 (v2.83.1): 32 of these on `openai/gpt-oss-120b`, each one skipping every Groq
+  // account in the chain. The limit is the organization's tier, so a Groq key on a larger tier
+  // serves the same prompt.
+  test("a prompt over the tier's per-minute allowance moves to the next account and cools nothing", () => {
     for (const code of ["rate_limit_exceeded", undefined]) {
       const result = classify("groq", 413, {
         message:
-          "Request too large for model `openai/gpt-oss-120b` in organization on tokens per minute (TPM): Limit 8000, Requested 33128, please reduce your message size and try again.",
+          "Request too large for model `openai/gpt-oss-120b` in organization `org_test` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 33128, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
         type: "tokens",
         ...(code === undefined ? {} : { code }),
       })
 
       expect(result?.kind).toBe("invalid-request")
-      expect(result?.providerScoped).toBe(true)
+      expect(result?.signal).toBe("groq:request-too-large")
+      expect(result?.accountScoped).toBe(true)
+      expect(result?.providerScoped).toBeUndefined()
       expect(result?.rateLimit?.limited ?? false).toBe(false)
     }
   })

@@ -1,5 +1,11 @@
 import { createHttpDriver } from "../driver"
-import { type ClassificationRule, codeRule, messageRule, providerScoped } from "../failure/classify"
+import {
+  accountScoped,
+  type ClassificationRule,
+  codeRule,
+  messageRule,
+  providerScoped,
+} from "../failure/classify"
 import { genericCreditsRule, throttleStatusRule } from "./compatible-rules"
 
 /**
@@ -49,10 +55,13 @@ const flexCapacityRule: ClassificationRule = {
 }
 
 /**
- * Provenance: `413 "Request too large for model … on tokens per minute (TPM): Limit 8000, Requested
- * 33128"` (community.groq.com/t/1411): one request over the tier's per-minute allowance, so no wait
- * clears it. Another vendor takes the same prompt. Read ahead of the throttle code, which Groq may put
- * beside it. Blast radius: read as a throttle, every long prompt cooled a healthy key.
+ * Provenance: `413 "Request too large for model … in organization `…` service tier `on_demand` on
+ * tokens per minute (TPM): Limit 8000, Requested 33128"` (community.groq.com/t/1411; prod
+ * 2026-11-30, 32 on `openai/gpt-oss-120b`): one request over **this organization's tier** per-minute
+ * allowance, so no wait clears it on this key. Account-scoped, not provider-scoped: a key on a paid
+ * tier has a larger allowance, so other Groq accounts stay in the chain, in candidate order. Read
+ * ahead of the throttle code, which Groq may put beside it. Blast radius: read as a throttle, every
+ * long prompt cooled a healthy key; read as Groq's wire, a paid Groq key in the pool was never asked.
  */
 const REQUEST_TOO_LARGE = /^request too large for model/i
 
@@ -89,7 +98,7 @@ export const groqDriver = createHttpDriver({
   surfaces: [{ dialect: "openai-chat", baseUrl: BASE_URL }],
   modelScopedRateLimits: PER_MODEL_LIMITS,
   rules: [
-    providerScoped(
+    accountScoped(
       messageRule("invalid-request", "groq:request-too-large", REQUEST_TOO_LARGE, {
         statuses: [413],
       }),
