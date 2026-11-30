@@ -40,6 +40,8 @@ export function adminFixture(auth: AdminServices["auth"]): AdminServices {
       create: unexpected,
       update: unexpected,
       remove: unexpected,
+      addMember: unexpected,
+      removeMember: unexpected,
     },
     poolReaper: { reap: unexpected },
     keys: {

@@ -4,6 +4,7 @@ import {
   createPool,
   deletePool,
   listPools,
+  removePoolMember,
   type UpdatePoolInput,
   updatePool,
 } from "../api/pools"
@@ -42,6 +43,15 @@ export function useUpdatePool() {
   return useMutation(() => ({
     mutationFn: (args: { readonly id: string; readonly patch: UpdatePoolInput }) =>
       updatePool(args),
+    onSuccess: () => invalidatePoolReaders(client),
+  }))
+}
+
+export function useRemovePoolMember() {
+  const client = useQueryClient()
+  return useMutation(() => ({
+    mutationFn: (args: { readonly poolId: string; readonly accountId: string }) =>
+      removePoolMember(args),
     onSuccess: () => invalidatePoolReaders(client),
   }))
 }

@@ -5,9 +5,9 @@ import { Modal } from "../../components/Modal"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, PoolView } from "../../lib/api/types"
 import { loadedData } from "../../lib/loaded"
-import { removalConsequences, removalPatch } from "../../lib/pool-actions"
+import { removalConsequences } from "../../lib/pool-actions"
 import { useTestAccount, useUpdateAccount } from "../../lib/queries/accounts"
-import { useUpdatePool } from "../../lib/queries/pools"
+import { useRemovePoolMember } from "../../lib/queries/pools"
 import { useProviders } from "../../lib/queries/providers"
 import { AccountConnect } from "../accounts/AccountConnect"
 import { AccountEditDialog } from "../accounts/AccountEditDialog"
@@ -34,7 +34,7 @@ export function MemberDialogs(props: MemberDialogsProps) {
   const providers = useProviders()
   const update = useUpdateAccount()
   const test = useTestAccount()
-  const updatePool = useUpdatePool()
+  const removeMember = useRemovePoolMember()
 
   const account = createMemo(() => {
     const dialog = props.dialog
@@ -70,7 +70,7 @@ export function MemberDialogs(props: MemberDialogsProps) {
 
   const close = () => {
     update.reset()
-    updatePool.reset()
+    removeMember.reset()
     props.onClose()
   }
 
@@ -134,23 +134,18 @@ export function MemberDialogs(props: MemberDialogsProps) {
       <Show when={removal()}>
         {(target) => (
           <ConfirmDialog
-            busy={updatePool.isPending}
+            busy={removeMember.isPending}
             confirmLabel="Remove from pool"
             consequences={removalConsequences(
               target().pool,
               target().member.accountId,
               props.accounts,
             )}
-            error={updatePool.error}
+            error={removeMember.error}
             onClose={close}
-            // A full membership replacement built from this snapshot: a concurrent edit to the
-            // same pool can be lost until removal is an atomic server-side operation (#580).
             onConfirm={() =>
-              updatePool.mutate(
-                {
-                  id: target().pool.id,
-                  patch: removalPatch(target().pool, target().member.accountId),
-                },
+              removeMember.mutate(
+                { poolId: target().pool.id, accountId: target().member.accountId },
                 { onSuccess: close },
               )
             }

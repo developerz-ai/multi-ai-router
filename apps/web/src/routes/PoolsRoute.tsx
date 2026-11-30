@@ -155,6 +155,13 @@ export default function PoolsRoute() {
         busy={create.isPending || update.isPending}
         error={editing() === null ? create.error : update.error}
         onClose={closeForm}
+        onReload={async () => {
+          // The refused save is cleared only once the fresh pool is in hand: a failed refetch
+          // leaves the conflict (and the dialog's draft) where they were.
+          const fetched = await pools.refetch()
+          if (fetched.isError) throw fetched.error
+          update.reset()
+        }}
         onSubmit={(input) => {
           const target = editing()
           if (target === null) {

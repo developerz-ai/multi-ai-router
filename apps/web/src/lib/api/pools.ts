@@ -4,10 +4,11 @@ import type { DeletedView, PoolView } from "./types"
 
 // `/api/admin/pools`. Request shapes mirror `services/pools/schemas.ts`.
 //
-// There is no membership endpoint, deliberately: a pool is edited as one object
-// and `members` **replaces** the whole set in a single transaction. A pool is
-// therefore never briefly half-populated, and routing never reads a membership
-// list mid-edit. Sending a partial array here removes everything not in it.
+// Two ways to change membership (multi-ai-router#580). `PATCH` with `members`
+// **replaces** the whole set, so it carries the `revision` the set was built
+// from and a stale one is refused (`409 pool_revision_conflict`) rather than
+// dropping or restoring another operator's change. Removing one member goes
+// through `removePoolMember`, which never sends the set at all.
 
 export interface PoolMemberInput {
   readonly accountId: string
@@ -31,6 +32,8 @@ export interface UpdatePoolInput {
   readonly members?: readonly PoolMemberInput[]
   /** `null` clears the overflow account. */
   readonly overflowAccountId?: string | null
+  /** The `PoolView.revision` this edit was built from. */
+  readonly revision?: string
 }
 
 export function listPools(): Promise<readonly PoolView[]> {
@@ -46,6 +49,17 @@ export function updatePool(args: {
   readonly patch: UpdatePoolInput
 }): Promise<PoolView> {
   return request<PoolView>({ method: "PATCH", path: `/pools/${args.id}`, body: args.patch })
+}
+
+/** One member out, the rest untouched. Clears the overflow if it named that account. */
+export function removePoolMember(args: {
+  readonly poolId: string
+  readonly accountId: string
+}): Promise<PoolView> {
+  return request<PoolView>({
+    method: "DELETE",
+    path: `/pools/${args.poolId}/members/${args.accountId}`,
+  })
 }
 
 /** 409s naming every key scoped to this pool — deleting it would narrow them silently. */

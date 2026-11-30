@@ -1,7 +1,9 @@
 import { AUDIT_KINDS, AUDIT_SUBJECTS, createAuditRecorder } from "../admin/audit"
-import { diffIds, namedAccounts } from "../admin/audit-diff"
+import { namedAccounts } from "../admin/audit-diff"
 import { mutationResult } from "../admin/mutation-result"
 import { conflict, notFound, ok } from "../admin/result"
+import { labelsOf, membershipChange } from "./audit-detail"
+import { revisionConflict, revisionOf } from "./revision"
 import type { PoolsService, PoolsServiceDeps } from "./service"
 import { checkReferences, idsOf, resolveTuning } from "./validation"
 import { toPoolView } from "./view"
@@ -60,6 +62,9 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
           async (tx) => {
             const current = await tx.pools.findById(id)
             if (current === undefined) return notFound(`no pool with id "${id}"`)
+            if (body.revision !== undefined && body.revision !== revisionOf(current)) {
+              return revisionConflict(current.name)
+            }
             // The runner locked this pool before these reads, so concurrent member/overflow edits
             // validate against the preceding committed mutation and retain its tuning.
             const held = await tx.pools.listMembers(id)
@@ -104,7 +109,9 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
               subjectId: pool.id,
               detail: {
                 name: pool.name,
-                fields: Object.keys(body).sort(),
+                fields: Object.keys(body)
+                  .filter((field) => field !== "revision")
+                  .sort(),
                 policyBefore: current.policy,
                 policyAfter: pool.policy,
                 ...(body.members === undefined
@@ -172,25 +179,5 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
       if (result.ok) await deps.onCommitted(id, "remove")
       return result
     },
-  }
-}
-
-function labelsOf(accounts: Iterable<{ readonly id: string; readonly label: string }>) {
-  const labels = new Map<string, string>()
-  for (const account of accounts) labels.set(account.id, account.label)
-  return labels
-}
-
-/** `pool.updated`'s member fields for a write that sent `members` (multi-ai-router#454). */
-function membershipChange(
-  before: readonly string[],
-  after: readonly string[],
-  labels: ReadonlyMap<string, string>,
-) {
-  const diff = diffIds(before, after)
-  return {
-    memberCount: after.length,
-    membersAdded: namedAccounts(diff.added, labels),
-    membersRemoved: namedAccounts(diff.removed, labels),
   }
 }

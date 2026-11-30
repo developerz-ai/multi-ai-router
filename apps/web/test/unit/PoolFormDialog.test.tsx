@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import type { CreatePoolInput } from "../../src/lib/api/pools"
+import { ApiError } from "../../src/lib/api/errors"
+import type { CreatePoolInput, UpdatePoolInput } from "../../src/lib/api/pools"
 import type { AccountView, PoolView } from "../../src/lib/api/types"
 import { PoolFormDialog } from "../../src/routes/pools/PoolFormDialog"
 import { fire, typeInto } from "../support/dom"
@@ -82,6 +84,7 @@ function pool(members: readonly AccountView[], overflowAccountId: string | null)
     })),
     createdAt: "2026-07-24T12:00:00.000Z",
     updatedAt: "2026-07-24T12:00:00.000Z",
+    revision: "2026-07-24T12:00:00.000Z",
   }
 }
 
@@ -319,6 +322,145 @@ describe("PoolFormDialog membership tuning", () => {
     })
     withMount(base({ pool: pool([SUB], null) }), () => {
       expect(document.body.textContent).toContain("This policy reads neither number")
+    })
+  })
+})
+
+describe("PoolFormDialog revision (#580)", () => {
+  type Submitted = CreatePoolInput & Pick<UpdatePoolInput, "revision">
+  const STALE = new ApiError(409, {
+    message: 'pool "team" changed after this edit was loaded.',
+    type: null,
+    code: "pool_revision_conflict",
+  })
+
+  test("an edit sends back the revision it was seeded from; a create sends none", () => {
+    let submitted: Submitted | undefined
+    withMount(base({ pool: pool([SUB], null), onSubmit: (input) => (submitted = input) }), () => {
+      submitForm()
+      expect(submitted?.revision).toBe("2026-07-24T12:00:00.000Z")
+    })
+    withMount(base({ onSubmit: (input) => (submitted = input) }), () => {
+      typeInto(nameInput(), "fresh")
+      submitForm()
+      expect(submitted).not.toHaveProperty("revision")
+    })
+  })
+
+  const FRESH = { ...pool([SUB, PAID], null), revision: "2026-07-24T12:05:00.000Z" }
+
+  /** A dialog whose pool and error move like the route's do: by poll, and by the mutation. */
+  async function withLive(
+    onReload: (live: {
+      setPool: (next: PoolView) => void
+      setError: (next: unknown) => void
+    }) => Promise<void>,
+    run: (
+      submitted: () => Submitted | undefined,
+      live: { setPool: (next: PoolView) => void },
+    ) => Promise<void>,
+  ): Promise<void> {
+    const [current, setPool] = createSignal<PoolView>(pool([SUB], null))
+    const [error, setError] = createSignal<unknown>(STALE)
+    let submitted: Submitted | undefined
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <PoolFormDialog
+          {...base({ onSubmit: (input) => (submitted = input) })}
+          error={error()}
+          onReload={() => onReload({ setPool, setError })}
+          pool={current()}
+        />
+      ),
+      container,
+    )
+    try {
+      await run(() => submitted, { setPool })
+    } finally {
+      dispose()
+      container.remove()
+    }
+  }
+
+  const alertText = () => document.body.querySelector("[role=alert]")?.textContent ?? ""
+  async function clickReload(): Promise<void> {
+    const reload = Array.from(document.body.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Reload",
+    )
+    if (reload === undefined) throw new Error("no Reload action")
+    reload.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  test("a stale save says the pool changed, and Reload re-seeds from the current pool", async () => {
+    let reloads = 0
+    await withLive(
+      async ({ setPool, setError }) => {
+        reloads += 1
+        setPool(FRESH)
+        setError(null)
+      },
+      async (submitted) => {
+        expect(alertText()).toContain("This pool changed while you were editing it")
+        await clickReload()
+
+        expect(reloads).toBe(1)
+        expect(document.body.querySelector("[role=alert]")).toBeNull()
+        expect(memberCheckbox("paid-api-key").checked).toBe(true)
+        submitForm()
+        expect(submitted()?.revision).toBe("2026-07-24T12:05:00.000Z")
+      },
+    )
+  })
+
+  test("a poll bringing a newer copy mid-edit keeps the draft and the revision it was built on", async () => {
+    await withLive(
+      async () => {},
+      async (submitted, { setPool }) => {
+        typeInto(nameInput(), "renamed-by-me")
+        setPool(FRESH)
+
+        expect(nameInput().value).toBe("renamed-by-me")
+        expect(memberCheckbox("paid-api-key").checked).toBe(false)
+        submitForm()
+        // The original revision goes back, so the server refuses the draft instead of letting it
+        // overwrite the change it never saw.
+        expect(submitted()?.revision).toBe("2026-07-24T12:00:00.000Z")
+        expect(submitted()?.name).toBe("renamed-by-me")
+      },
+    )
+  })
+
+  test("a failed reload keeps the draft and the conflict, and says why", async () => {
+    await withLive(
+      async () => {
+        throw new Error("network down")
+      },
+      async (submitted) => {
+        typeInto(nameInput(), "renamed-by-me")
+        await clickReload()
+
+        expect(alertText()).toContain("This pool changed while you were editing it")
+        expect(alertText()).toContain("The reload failed: network down")
+        expect(nameInput().value).toBe("renamed-by-me")
+        submitForm()
+        expect(submitted()?.revision).toBe("2026-07-24T12:00:00.000Z")
+      },
+    )
+  })
+
+  test("any other refusal still reads the server's own sentence", () => {
+    const clash = new ApiError(409, {
+      message: 'a pool named "team" exists',
+      type: null,
+      code: null,
+    })
+    withMount(base({ pool: pool([SUB], null), error: clash }), () => {
+      expect(document.body.querySelector("[role=alert]")?.textContent).toBe(
+        'a pool named "team" exists',
+      )
     })
   })
 })

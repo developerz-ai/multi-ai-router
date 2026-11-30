@@ -202,9 +202,13 @@ An `exhausted` Account has **no** reset by definition — that is what separates
 
 ## Pool
 
-Pool mutations commit configuration, the complete membership set and redacted audit events in one
-transaction. Existing pool edits lock the row before reading membership and validating overflow, so
-concurrent edits validate the latest committed state. The response uses the committed snapshot, and
+Pool mutations commit configuration, membership and redacted audit events in one transaction.
+Existing pool edits lock the row before reading membership and validating overflow, so concurrent
+edits validate the latest committed state. A one-member add or remove is a single statement that
+never reads the set, so it is atomic against any concurrent edit. A whole-set `PATCH` is guarded
+against a stale read only when it sends the pool's `revision` (the console always does); one that
+omits it can still drop or restore another operator's members — see
+[04-api-keys-and-access.md](04-api-keys-and-access.md#pool-membership-writes). The response uses the committed snapshot, and
 its catalog refresh finishes before success is returned.
 
 A referenced account or pool deleted between validation and the write causes an atomic rollback

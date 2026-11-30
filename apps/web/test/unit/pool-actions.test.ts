@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { AccountStatus } from "@multi-ai-router/core"
+import { ApiError } from "../../src/lib/api/errors"
 import type { AccountView, ApiKeyView, PoolMemberView, PoolView } from "../../src/lib/api/types"
 import {
   deletePoolConsequences,
+  isPoolRevisionConflict,
   liveKeysNaming,
   removalConsequences,
-  removalPatch,
 } from "../../src/lib/pool-actions"
 
 function member(id: string, status: AccountStatus = "active"): PoolMemberView {
@@ -83,21 +84,10 @@ describe("deletePoolConsequences", () => {
   })
 })
 
+// Removal itself is one server-side operation (`DELETE /pools/:id/members/:accountId`, #580): the
+// other members' tuning and the overflow clear are the server's, covered in
+// apps/api/test/integration/pool-membership-races.test.ts. These are the confirm's sentences.
 describe("removal", () => {
-  test("the patch keeps every other membership's weight and priority", () => {
-    const tuned = { ...member("b"), weight: 300, priority: 2 }
-    expect(removalPatch(pool([member("a"), tuned]), "a")).toEqual({
-      members: [{ accountId: "b", weight: 300, priority: 2 }],
-    })
-  })
-
-  test("removing the overflow member clears the overflow designation too", () => {
-    expect(removalPatch(pool([member("a"), member("paid")], "paid"), "paid")).toEqual({
-      members: [{ accountId: "a", weight: 100, priority: 0 }],
-      overflowAccountId: null,
-    })
-  })
-
   test("the confirm names the pool's resulting routable count", () => {
     const fleet = pool([member("a"), member("b"), member("c", "cooling_down")])
     const lines = removalConsequences(fleet, "a", NO_ACCOUNTS)
@@ -118,5 +108,19 @@ describe("removal", () => {
       NO_ACCOUNTS,
     )
     expect(lines.join("\n")).toContain("nothing in this pool can serve")
+  })
+})
+
+describe("isPoolRevisionConflict", () => {
+  test("is the stale-edit refusal and nothing else", () => {
+    const stale = new ApiError(409, {
+      message: 'pool "team" changed after this edit was loaded.',
+      type: null,
+      code: "pool_revision_conflict",
+    })
+    const clash = new ApiError(409, { message: "name taken", type: null, code: "conflict" })
+    expect(isPoolRevisionConflict(stale)).toBe(true)
+    expect(isPoolRevisionConflict(clash)).toBe(false)
+    expect(isPoolRevisionConflict(new Error("pool_revision_conflict"))).toBe(false)
   })
 })

@@ -10,15 +10,18 @@ import { NO_NUL, noNul } from "../admin/parse"
  * validated value and the column can only ever agree (docs/reusable-code.md,
  * "Things that must never be duplicated").
  *
- * Membership is sent as a whole set rather than patched member by member. The
- * console edits a pool as one object, and a partial membership edit has no
- * meaningful intermediate state — a pool that is briefly missing a member is a
- * pool that briefly routes somewhere else.
+ * A `PATCH` sends membership as a whole set, so it carries the pool's `revision`:
+ * a set built from a stale read would drop a member another operator added, or
+ * restore one they removed (multi-ai-router#580). Adding or removing one member
+ * goes through the membership routes instead, which never read the set at all.
  */
 
 const POOL_NAME = z.string().trim().min(1).max(120).refine(noNul, NO_NUL)
 const WEIGHT = z.number().int().min(1).max(10_000)
 const PRIORITY = z.number().int().min(0).max(10_000)
+
+/** The most members a pool holds. A one-member add past it is refused, so a pool never outgrows its own `PATCH`. */
+export const POOL_MEMBER_LIMIT = 200
 
 export const poolMemberInput = z
   .object({
@@ -36,7 +39,7 @@ export const createPoolBody = z
   .object({
     name: POOL_NAME,
     policy: RoutingPolicy.optional(),
-    members: z.array(poolMemberInput).max(200).optional(),
+    members: z.array(poolMemberInput).max(POOL_MEMBER_LIMIT).optional(),
     /**
      * The member of last resort — one of `members`, held back from the policy until the pool
      * filters empty. `null` is the same as absent: no overflow.
@@ -51,11 +54,18 @@ export const updatePoolBody = z
   .object({
     name: POOL_NAME.optional(),
     policy: RoutingPolicy.optional(),
-    members: z.array(poolMemberInput).max(200).optional(),
+    members: z.array(poolMemberInput).max(POOL_MEMBER_LIMIT).optional(),
     /** `null` clears the overflow account; an absent key leaves it alone. */
     overflowAccountId: z.uuid().nullable().optional(),
+    /**
+     * The `revision` the write was built from. A mismatch is a `409 pool_revision_conflict`;
+     * absent skips the check, for a caller that is not editing a snapshot.
+     */
+    revision: z.string().min(1).max(64).optional(),
   })
   .strict()
-  .refine((patch) => Object.keys(patch).length > 0, { message: "no fields to update" })
+  .refine((patch) => Object.keys(patch).some((field) => field !== "revision"), {
+    message: "no fields to update",
+  })
 
 export type UpdatePoolBody = z.infer<typeof updatePoolBody>
