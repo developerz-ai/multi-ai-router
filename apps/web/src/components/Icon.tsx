@@ -1,7 +1,7 @@
 import styles from "./Icon.module.scss"
 
 // Hand-drawn on a 16px grid, single stroke, `currentColor`. Inline rather than
-// a library: six glyphs do not justify a dependency, and a self-contained SPA
+// a library: a dozen glyphs do not justify a dependency, and a self-contained SPA
 // has no icon-font request to make.
 
 export type IconName =
@@ -14,6 +14,10 @@ export type IconName =
   | "menu"
   | "close"
   | "chevron"
+  | "help"
+  | "themeSystem"
+  | "themeDark"
+  | "themeLight"
 
 const PATHS: Readonly<Record<IconName, string>> = {
   // Four panes — a dashboard.
@@ -30,6 +34,15 @@ const PATHS: Readonly<Record<IconName, string>> = {
   close: "M4 4l8 8M12 4l-8 8",
   // Points down; a group header rotates it to point at a folded panel.
   chevron: "M4 6l4 4 4-4",
+  // A question mark in a ring — "more about this" beside a heading.
+  help: "M8 14.25a6.25 6.25 0 1 0 0-12.5 6.25 6.25 0 0 0 0 12.5ZM6.25 6.25a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.75.65-.75 1.15v.5M8 11.5h.01",
+  // A screen — follow the operating system.
+  themeSystem: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
+  // A crescent — dark.
+  themeDark: "M13.25 9.5A5.5 5.5 0 0 1 6.5 2.75a5.5 5.5 0 1 0 6.75 6.75Z",
+  // A sun — light.
+  themeLight:
+    "M8 10.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9",
 }
 
 export interface IconProps {

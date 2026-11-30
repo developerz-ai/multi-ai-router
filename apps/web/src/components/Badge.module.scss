@@ -3,6 +3,11 @@
 .badge {
   @include eyebrow;
 
+  // A pill keeps its capitals until the card redesign gives status its own
+  // treatment; it is a state, not a label.
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+
   display: inline-flex;
   gap: var(--space-1);
   align-items: center;

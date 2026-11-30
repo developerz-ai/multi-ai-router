@@ -1,0 +1,70 @@
+@use "../styles/mixins" as *;
+
+.root {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  // The glyph is small; the hit area is not.
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--text-subtle);
+  cursor: help;
+  transition: color var(--duration-fast) var(--ease-out);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+
+    border-radius: var(--radius-full);
+  }
+}
+
+// Elevation 2, like the drawer: it floats over the page.
+.bubble {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline-start: 50%;
+  z-index: 35;
+  width: max-content;
+  max-width: min(20rem, 80vw);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-1);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  letter-spacing: normal;
+  line-height: var(--line-snug);
+  text-align: start;
+  text-transform: none;
+  text-wrap: pretty;
+  white-space: normal;
+  transform: translateX(-50%);
+  // Hidden visually but still in the accessibility tree, because the button's
+  // description points at it.
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+
+  &[data-open="true"] {
+    opacity: 1;
+    // Hoverable: the pointer can move onto the bubble without it closing.
+    pointer-events: auto;
+  }
+}

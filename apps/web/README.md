@@ -198,6 +198,10 @@ fill clears it too, and `--border-strong` and the focus ring clear 3:1. A contro
 use. The light `--accent`, `--ok`, `--warn` and `--danger` are darker than their dark-scheme twins for
 this reason.
 
+**Explanations live behind `?`.** A page's purpose goes in `PageHeader`'s `about`, which renders an
+`InfoTip` beside the title instead of a printed subtitle; a table's `caption` names its region for
+assistive tech and is not printed. Labels are sentence case; only status pills keep capitals.
+
 `reset.scss` is the only other global sheet: focus-visible is restyled and never removed, and
 `prefers-reduced-motion: reduce` neutralises transitions and animations app-wide. The skeleton
 shimmer additionally drops its gradient under that query, because a clamped animation would

@@ -54,10 +54,14 @@ async function visit(path: string, run: (root: HTMLElement) => void): Promise<vo
 }
 
 test("a filtered view survives single sign-on, and only once", async () => {
+  // The shell's sidebar counts read the account, pool and key lists; they answer empty here.
+  const lists = /\/api\/admin\/(accounts|pools|keys)(\?|$)/
   globalThis.fetch = (async (input: RequestInfo | URL) =>
     String(input).includes("/auth/methods")
       ? Response.json({ oidc: true, local: false })
-      : Response.json({ username: "a", csrfToken: "t", version: "1" })) as typeof fetch
+      : lists.test(String(input))
+        ? Response.json([])
+        : Response.json({ username: "a", csrfToken: "t", version: "1" })) as typeof fetch
   const gone: string[] = []
   window.location.assign = (url: string | URL) => void gone.push(String(url))
 
