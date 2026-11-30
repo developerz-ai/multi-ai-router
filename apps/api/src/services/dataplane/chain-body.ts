@@ -14,7 +14,8 @@ import type { AccountReasoningSeal } from "./reasoning-seal-context"
  * The body this account gets. Passthrough: identical bytes, unless routing renamed the model — the
  * account's alias map, or a stripped context tag (`routing/context-tag.ts`) — the one edit a
  * passthrough body ever receives, plus `thinking: disabled` beside a forced tool choice for a vendor
- * that thinks by default. Translate: rebuilt field by field,
+ * that thinks by default, and a dummy signature on a foreign tool call for a vendor that refuses one
+ * unsigned (`ProviderDriver.signForeignToolCalls`). Translate: rebuilt field by field,
  * which a Claude subscription also takes since the SDK's prompt is built from Anthropic-shaped
  * bytes either way.
  *
@@ -25,8 +26,11 @@ import type { AccountReasoningSeal } from "./reasoning-seal-context"
  * @throws TranslationError when a translated body has a field with no target representation.
  */
 export function bodyFor(ctx: ChainContext, servable: ServableCandidate): Uint8Array | null {
-  const body = shapedBodyFor(ctx, servable)
-  if (body === null || servable.kind !== "http") return body
+  const shaped = shapedBodyFor(ctx, servable)
+  if (shaped === null || servable.kind !== "http") return shaped
+  // Either path: another vendor's tool call in the history, signed for an upstream that refuses it
+  // unsigned (Gemini 3). Same bytes back for a body with no tool calls or only signed ones.
+  const body = servable.driver.signForeignToolCalls?.(shaped) ?? shaped
   const preferences = servable.account.driver.providerPreferences ?? null
   if (
     preferences === null ||

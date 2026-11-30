@@ -12,6 +12,7 @@ import type {
 } from "../types"
 import { geminiModelListing } from "./gemini-models"
 import { dailyAllowanceReset, isDailyAllowance } from "./gemini-quota"
+import { signForeignToolCalls } from "./gemini-thought-signature"
 
 /**
  * `gemini` — Google's Gemini models over their **OpenAI-compatibility surface**, not the native
@@ -81,9 +82,12 @@ const PER_MODEL_LIMITS = /./
  * Provenance: ai.google.dev/gemini-api/docs/thought-signatures — a Gemini 3 turn replaying a tool call
  * without Google's signature (one another vendor's model made) answers `400 "Function call is missing
  * a thought_signature in functionCall parts"`; and Google's JSON transcoder refuses a field outside
- * its schema with `Unknown name "…": Cannot find field.` (google.rpc over JSON). The prod `400`s of
- * 2026-11-24 (31, alias `free`, other vendors untried) carried no readable message, so which of the
- * two they were is unproven. Blast radius: a match moves the request to the next vendor.
+ * its schema with `Unknown name "…": Cannot find field.` (google.rpc over JSON). Prod 2026-11-30
+ * (v2.83.1) proved the first: 16 on `gemini-3.8-flash`, each after a Gemini `503` had failed a turn
+ * over to Groq, whose unsigned tool call then refused every later turn here. Moving vendors alone
+ * looped for the conversation's life, so the router now signs foreign calls before they reach Gemini
+ * (`gemini-thought-signature.ts`) and this rule is the backstop. Blast radius: a match moves the
+ * request to the next vendor.
  */
 const THOUGHT_SIGNATURE = /thought[_ ]?signature/i
 const UNKNOWN_FIELD = /\bcannot find field\b/i
@@ -223,4 +227,8 @@ const driver = createHttpDriver({
   ],
 })
 
-export const geminiDriver: ProviderDriver = { ...driver, modelListing: geminiModelListing }
+export const geminiDriver: ProviderDriver = {
+  ...driver,
+  modelListing: geminiModelListing,
+  signForeignToolCalls,
+}

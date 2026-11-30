@@ -460,6 +460,31 @@ a field outside Google's schema is provider-scoped: the chain moves to another v
 ([05-routing-and-failover.md](05-routing-and-failover.md)). `/models` refuses undeclared query
 parameters, so none is sent, and the `models/` prefix on a listed id is stripped.
 
+**Foreign tool calls are signed.** Gemini 3 refuses a replayed tool call without its thought
+signature, and a call another vendor's model made has none. Moving vendors alone does not end that:
+once one failover puts such a call in the client's history, every later turn walks Gemini first, is
+refused, and fails over again for the conversation's life (prod 2026-11-30, v2.83.1: 16 `400`s on
+`gemini-3.8-flash`, each after a Gemini `503` had sent one turn to Groq). So every body bound for a
+Gemini account, passthrough or translated (no translator writes `extra_content`), has each assistant
+step whose **first** tool call carries no signature given Google's documented dummy,
+`skip_thought_signature_validator`, at that call's `extra_content.google.thought_signature`: the first
+call of a step is the only one Google validates (`drivers/gemini-thought-signature.ts`). It is
+inserted where a member is missing and written over in place, never shadowed by a second key, where
+the signature is anything but a non-empty string or `extra_content` / `google` is anything but an
+object (`null`, a scalar, an array). A first call already signed is Gemini's own and keeps the client's bytes,
+and later calls are never read.
+
+The path is exact, read by one forward walk: the root's `messages` member, each direct element
+object of it, that message's own `role` and `tool_calls`, the first call, and its own `extra_content`,
+`google` and `thought_signature`. Keys are compared as decoded (`"\u0072ole"` is `role`), raw bytes
+first. A step-shaped object anywhere else, in a tool's JSON Schema `default` or a message's
+metadata, is the client's and is sent as written. A body with neither a plain `"tool_calls"` nor any
+`\u` escape (the only other way to spell that key) costs two substring scans and is sent as is;
+otherwise every value off the path is stepped over without being recorded,
+strings by native search for the closing quote (`bin/bench-gemini-signature`: about 1.3–1.8 ms per
+MB). Google warns a dummy costs some reasoning quality; the alternative was a `400`. The
+provider-scoped rule stays as the backstop.
+
 ## `opencode-go` — a flat-fee plan that requires the conversation named
 
 OpenCode Go sold per member, reached with an ordinary API key. There is no login flow: the Console's

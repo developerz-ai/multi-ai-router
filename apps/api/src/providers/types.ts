@@ -184,6 +184,13 @@ export interface ProviderDriver {
   thinkingOnByDefault?(account: DriverAccount): boolean
 
   /**
+   * The body with every assistant tool call another vendor made signed the way this upstream
+   * demands (Gemini 3's thought signature, `drivers/gemini-thought-signature.ts`). Pure; the same
+   * bytes back when there is nothing to sign. Absent: the body is sent as it is.
+   */
+  signForeignToolCalls?(body: Uint8Array): Uint8Array
+
+  /**
    * Whether this upstream model on this Account's anthropic surface runs only with thinking on
    * (`ProviderSurface.thinkingRequiredModels`), so `thinking: {type: "disabled"}` is refused. Absent
    * means no model requires it.
