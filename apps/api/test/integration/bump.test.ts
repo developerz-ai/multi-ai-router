@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -16,6 +16,16 @@ const LINK_BASE = "https://github.com/developerz-ai/multi-ai-router/releases/tag
 const UNRELEASED_BODY = "\n### Added\n\n- A thing.\n\n### Fixed\n\n- Another thing.\n"
 
 const dirs: string[] = []
+
+/**
+ * Root (CAP_DAC_OVERRIDE) reads and writes through any file mode, so a test whose failure comes
+ * from a mode (0444, 0000) proves nothing there and is skipped, saying why in its name.
+ */
+const ROOT = process.getuid?.() === 0
+const permissionTest = (name: string, body: () => Promise<void>): void => {
+  if (ROOT) test.skip(`${name} (skipped: running as root, file modes do not block it)`, body)
+  else test(name, body)
+}
 
 afterAll(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })))
@@ -58,6 +68,11 @@ async function fixture(unreleased = `# Unreleased\n${UNRELEASED_BODY}`): Promise
   )
   await write(root, "docs/changelog/2.37.9.md", "# 2.37.9 — 2026-10-15\n\n- prior.\n")
   await write(root, "docs/changelog/unreleased.md", unreleased)
+  await write(
+    root,
+    "bin/lib/semver.awk",
+    await Bun.file(join(REPO_ROOT, "bin/lib/semver.awk")).text(),
+  )
   for (const script of ["bin/bump", "bin/verify-version"]) {
     await write(root, script, await Bun.file(join(REPO_ROOT, script)).text())
     await Bun.$`chmod +x ${join(root, script)}`.quiet()
@@ -87,14 +102,17 @@ async function read(root: string, path: string): Promise<string> {
   return Bun.file(join(root, path)).text()
 }
 
-/** Every file under the tree, by path, so a rerun can be compared byte for byte. */
-async function snapshot(root: string): Promise<Record<string, string>> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+/**
+ * Every file under the tree, by path, so a rerun can be compared byte for byte. `except` leaves
+ * out the one file a test made unreadable.
+ */
+async function snapshot(root: string, except?: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {}
-  for (const entry of entries) {
-    if (!entry.isFile()) continue
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    files[path] = await Bun.file(path).text()
+    if (entry.isFile() && path !== (except && join(root, except))) {
+      files[path] = await Bun.file(path).text()
+    }
   }
   return files
 }
@@ -134,13 +152,153 @@ describe("bin/bump", () => {
     expect(await snapshot(root)).toEqual(once)
   })
 
+  // 2.37.10 is cut from the 2.37 line after 2.38.0 shipped. Appended, its footer link followed
+  // 2.38.0's and the gate refused the tree for links that do not ascend; listed under Unreleased,
+  // its row sat above the newer release. A blank line after the Unreleased row once ended the scan
+  // there, so the row went above 2.38.0 anyway.
+  for (const layout of ["rows back to back", "a blank line after the Unreleased row"]) {
+    test(`puts a maintenance release cut after a newer one in its semver place (${layout})`, async () => {
+      const root = await fixture()
+      const index = await read(root, "CHANGELOG.md")
+      const unreleasedRow = '- [Unreleased](docs/changelog/unreleased.md) <a id="unreleased"></a>\n'
+      await write(
+        root,
+        "CHANGELOG.md",
+        index
+          .replace(
+            unreleasedRow,
+            layout === "rows back to back" ? unreleasedRow : `${unreleasedRow}\n`,
+          )
+          .replace(
+            "- [2.37.9]",
+            "- [2.38.0](docs/changelog/2.38.0.md) — 2026-10-20 · [v2.38.0][2.38.0]\n- [2.37.9]",
+          )
+          .replace(
+            `[2.37.9]: ${LINK_BASE}2.37.9\n`,
+            `[2.37.9]: ${LINK_BASE}2.37.9\n[2.38.0]: ${LINK_BASE}2.38.0\n`,
+          ),
+      )
+      await write(root, "docs/changelog/2.38.0.md", "# 2.38.0 — 2026-10-20\n\n- newer.\n")
+
+      const ran = await bump(root, "2.37.10")
+
+      expect(ran.exitCode).toBe(0)
+      const lines = (await read(root, "CHANGELOG.md")).split("\n")
+      const rows = lines.filter((line) => line.startsWith("- ["))
+      expect(rows.map((row) => row.slice(3, row.indexOf("]")))).toEqual([
+        "Unreleased",
+        "2.38.0",
+        "2.37.10",
+        "2.37.9",
+      ])
+      const links = lines.filter((line) => line.startsWith("[2."))
+      expect(links).toEqual([
+        `[2.37.9]: ${LINK_BASE}2.37.9`,
+        `[2.37.10]: ${LINK_BASE}2.37.10`,
+        `[2.38.0]: ${LINK_BASE}2.38.0`,
+      ])
+    })
+  }
+
+  permissionTest("leaves an unchanged read-only file alone", async () => {
+    // Nothing waiting: unreleased.md is already its bare title, so the bump leaves it as it is,
+    // and a writeback that rewrote it anyway failed after the version had moved.
+    const root = await fixture("# Unreleased\n")
+    await chmod(join(root, "docs/changelog/unreleased.md"), 0o444)
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(0)
+    expect(await read(root, "packages/core/src/version.ts")).toContain('"2.38.0"')
+  })
+
+  permissionTest(
+    "puts every written file back when a write fails, so the version never moves alone",
+    async () => {
+      // The Dockerfile label changes and cannot be written. The changelog files went first, so they
+      // are put back; the tree, release file absent, is as it was.
+      const root = await fixture()
+      await chmod(join(root, "Dockerfile"), 0o444)
+      const before = await snapshot(root)
+
+      const ran = await bump(root, "2.38.0")
+
+      expect(ran.exitCode).toBe(1)
+      expect(ran.output).toContain("could not write Dockerfile")
+      expect(await snapshot(root)).toEqual(before)
+    },
+  )
+
+  permissionTest(
+    "takes every backup before writing, so one it cannot take writes nothing",
+    async () => {
+      // An unreadable Dockerfile cannot be backed up. The backups come first, so the bump stops
+      // before the changelog files, which are written ahead of the version files, are touched.
+      const root = await fixture()
+      await chmod(join(root, "Dockerfile"), 0o000)
+      const before = await snapshot(root, "Dockerfile")
+
+      const ran = await bump(root, "2.38.0")
+      await chmod(join(root, "Dockerfile"), 0o644)
+
+      expect(ran.exitCode).toBe(1)
+      expect(ran.output).toContain("could not back up Dockerfile — nothing was written")
+      expect(await snapshot(root, "Dockerfile")).toEqual(before)
+      expect(await read(root, "Dockerfile")).toContain('image.version="2.37.9"')
+    },
+  )
+
+  test("refuses a symlinked docs directory and leaves what it points at alone", async () => {
+    // A leaf check passes here: docs/changelog/unreleased.md is a regular file, reached through a
+    // `docs` that lives outside the checkout. Every component is checked from the root down.
+    const root = await fixture()
+    const outside = await mkdtemp(join(tmpdir(), "router-bump-outside-"))
+    dirs.push(outside)
+    await rename(join(root, "docs"), join(outside, "docs"))
+    await symlink(join(outside, "docs"), join(root, "docs"))
+    const before = await snapshot(root)
+    const outsideBefore = await snapshot(outside)
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("docs is a symlink")
+    expect(await snapshot(outside)).toEqual(outsideBefore)
+    expect(await snapshot(root)).toEqual(before)
+  })
+
+  test("refuses a symlinked unreleased.md and leaves its target alone", async () => {
+    // Staging copies the link, and writing the staged copy would reset whatever it points at.
+    const root = await fixture()
+    const elsewhere = await mkdtemp(join(tmpdir(), "router-bump-target-"))
+    dirs.push(elsewhere)
+    const target = join(elsewhere, "notes.md")
+    await writeFile(target, `# Unreleased\n${UNRELEASED_BODY}`)
+    await rm(join(root, "docs/changelog/unreleased.md"))
+    await symlink(target, join(root, "docs/changelog/unreleased.md"))
+    const before = await snapshot(root)
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("docs/changelog/unreleased.md is a symlink")
+    expect(await Bun.file(target).text()).toBe(`# Unreleased\n${UNRELEASED_BODY}`)
+    expect(await snapshot(root)).toEqual(before)
+  })
+
   // Each refusal is found before a file is written: the tree, Dockerfile label included, is left
-  // byte for byte as it was, so a fix and a rerun is all it takes.
+  // byte for byte as it was, so a fix and a rerun is all it takes. Refusals about an older release
+  // come from bin/verify-version, run against a scratch copy of the bumped tree.
   const refusals: readonly {
     readonly name: string
     readonly arrange: (root: string) => Promise<void>
     readonly says: string
   }[] = [
+    {
+      name: "an index row for an older release whose file is missing",
+      arrange: (root) => rm(join(root, "docs/changelog/2.37.9.md")),
+      says: "docs/changelog/2.37.9.md, which is missing",
+    },
     {
       name: "an unreleased.md that lost its title",
       arrange: (root) => write(root, "docs/changelog/unreleased.md", UNRELEASED_BODY),

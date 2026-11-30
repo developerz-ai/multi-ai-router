@@ -66,7 +66,8 @@ decoration: `bin/verify-version` refuses a tree whose index does not list the ve
 reports, lists a file that is missing, listed twice or opens with another version, leaves a file in
 `docs/changelog/` unlisted, or has no `docs/changelog/unreleased.md` opening with `# Unreleased`; it
 refuses releases since 2.25.0 that lack their footer link, a row that does not show its footer link
-as `[vX.Y.Z][X.Y.Z]` (or shows one with no definition), and links that do not ascend — the 2.37.0–2.37.4 links
+as `[vX.Y.Z][X.Y.Z]` (or shows one with no definition), index rows not running Unreleased first and then
+newest to oldest, and links that do not ascend — the 2.37.0–2.37.4 links
 shipped missing once (#265), and this is what catches a repeat. It also refuses a
 footer link whose release was never tagged: it reads the tags from `origin`, so it
 needs the network, and failing to list them is a refusal (the test suite's run against

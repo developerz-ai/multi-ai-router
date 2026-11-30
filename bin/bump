@@ -16,8 +16,11 @@
 #
 # Changelog: docs/changelog/unreleased.md becomes docs/changelog/X.Y.Z.md under the heading
 # `# X.Y.Z — YYYY-MM-DD`, unreleased.md is reset to its bare `# Unreleased` title, CHANGELOG.md (the
-# index) lists the new file directly below its Unreleased line, and the footer link is appended
-# after the last one. Running it twice for the same version changes nothing.
+# index) lists the new file in semver order (newest first), and the footer link goes in semver
+# order (ascending), so a maintenance release cut after a newer one lands in its place. The whole
+# result is checked by bin/verify-version in a scratch copy before anything in the tree is written;
+# a refusal leaves the tree byte for byte as it was. Running it twice for the same version changes
+# nothing.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
@@ -59,14 +62,19 @@ printf '%s\n' "$next" | grep -Eq \
 
 command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
 
-# The changelog is checked before any file is written, so a refusal leaves the tree as it was. A
-# release file that exists and is listed is a rerun (nothing to move); one without the other is a
-# half-made release this script did not make, and is left to a human.
+# Nothing is written here until the whole proposed tree has passed bin/verify-version: every file
+# this changes, every file the gate reads, and the gate itself are copied into a scratch tree, the
+# bump runs there, the gate runs there, and only then do the changed files land in the repository.
+# Any refusal — ours or the gate's, about this release or an older one — leaves the tree as it was.
 changelog="CHANGELOG.md"
 entries_dir="docs/changelog"
 unreleased="$entries_dir/unreleased.md"
 release_file="$entries_dir/$next.md"
 unreleased_entry="- [Unreleased]($unreleased)"
+semver_awk=$(cat bin/lib/semver.awk) || die "bin/lib/semver.awk is missing — releases cannot be ordered"
+
+# A release file that exists and is listed is a rerun (nothing to move); one without the other is a
+# half-made release this script did not make, and is left to a human.
 listed_already=0
 grep -qF -- "- [$next]($release_file)" "$changelog" && listed_already=1
 if [ -f "$release_file" ] && [ "$listed_already" = 1 ]; then
@@ -86,6 +94,57 @@ fi
 
 [ -f Dockerfile ] || die "Dockerfile is missing — its image version label moves with the rest"
 
+manifests="package.json"
+for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
+  for member in ${pattern%\*}*/; do
+    [ -f "${member}package.json" ] && manifests="$manifests ${member}package.json"
+  done
+done
+lockfile=""
+[ ! -f bun.lock ] || lockfile="bun.lock"
+# Written back after the gate passes, changelog first and version last: the version only moves once
+# the notes have, and a failed write puts back every file already written.
+written="$release_file $unreleased $changelog $source_file $manifests $lockfile Dockerfile"
+
+# A symlink anywhere on a path this writes — `docs`, `docs/changelog` or the file itself — would
+# carry the write to wherever it points, here or while staging. Every component is checked, from
+# the repository root down.
+refuse_symlinks() {
+  checked=""
+  rest="$1"
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+    checked="${checked:+$checked/}$part"
+    [ ! -L "$checked" ] || die "$checked is a symlink — bin/bump writes only through real directories and files in the tree ($1)"
+  done
+}
+for file in $entries_dir $written; do
+  refuse_symlinks "$file"
+done
+
+stage=$(mktemp -d "${TMPDIR:-/tmp}/bump.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+
+# Every file this may overwrite is backed up first, before anything else: a backup that cannot be
+# taken stops the bump with the tree untouched, and a write that fails later restores from these.
+backup="$stage/.before"
+for file in $written; do
+  [ -f "$file" ] || continue
+  mkdir -p "$backup/$(dirname "$file")" && cp -p "$file" "$backup/$file" 2>/dev/null ||
+    die "could not back up $file — nothing was written"
+done
+for file in $source_file $manifests $lockfile Dockerfile $changelog bin/verify-version bin/lib/semver.awk; do
+  mkdir -p "$stage/$(dirname "$file")"
+  cp -p "$file" "$stage/$file"
+done
+mkdir -p "$stage/docs"
+cp -Rp "$entries_dir" "$stage/$entries_dir"
+# The scratch copy is ours to rewrite, whatever modes the originals carry.
+chmod -R u+w "$stage"
+repo=$(pwd)
+cd "$stage"
+
 # In place, without sed -i: its flag differs between GNU and BSD sed.
 rewrite() {
   file="$1"
@@ -99,12 +158,6 @@ current_pattern=$(printf '%s' "$current" | sed 's/[.]/\\./g')
 
 rewrite "$source_file" "s/^export const VERSION = \"$current_pattern\"/export const VERSION = \"$next\"/"
 
-manifests="package.json"
-for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
-  for member in ${pattern%\*}*/; do
-    [ -f "${member}package.json" ] && manifests="$manifests ${member}package.json"
-  done
-done
 for manifest in $manifests; do
   # Only the manifest's own top-level `"version"`: two spaces in, never a dependency's.
   rewrite "$manifest" "s/^  \"version\": \"$current_pattern\",\$/  \"version\": \"$next\",/"
@@ -113,25 +166,93 @@ done
 # bun.lock restates each workspace's version. `--frozen-lockfile` tolerates a stale one, which is
 # how it went unnoticed, but a lockfile that names the previous release is a diff waiting to happen
 # on the next real install. Workspace entries are the only six-space `"version"` lines in the file.
-[ ! -f bun.lock ] || rewrite bun.lock "s/^      \"version\": \"[^\"]*\",\$/      \"version\": \"$next\",/"
+[ -z "$lockfile" ] || rewrite bun.lock "s/^      \"version\": \"[^\"]*\",\$/      \"version\": \"$next\",/"
 
 rewrite Dockerfile "s/org\\.opencontainers\\.image\\.version=\"$current_pattern\"/org.opencontainers.image.version=\"$next\"/"
 
+# The row goes where semver puts it, newest first: above the first listed release it outranks, or
+# below the last one, so a maintenance release cut after a newer one (2.83.2 after 2.84.0) sits
+# below that newer one. Every release row is read, wherever blank lines fall between them.
 if [ "$move_notes" = 1 ]; then
   { printf '# %s — %s\n' "$next" "$today"; tail -n +2 "$unreleased"; } >"$release_file"
   printf '# Unreleased\n' >"$unreleased"
   tmp="$changelog.bump.$$"
-  awk -v unreleased="$unreleased_entry" -v entry="- [$next]($release_file) — $today · [v$next][$next]" '
-    { print }
-    !done && (index($0, unreleased " ") == 1 || $0 == unreleased) { print entry; done = 1 }
+  awk -v unreleased="$unreleased_entry" -v next_version="$next" -v dir="$entries_dir" \
+    -v entry="- [$next]($release_file) — $today · [v$next][$next]" "$semver_awk"'
+    { line[NR] = $0 }
+    !after && (index($0, unreleased " ") == 1 || $0 == unreleased) { after = NR; next }
+    after && index($0, "- [") == 1 && index($0, "](" dir "/") {
+      v = substr($0, 4)
+      v = substr(v, 1, index(v, "]") - 1)
+      if (!before && cmp(v, next_version) < 0) before = NR
+      last = NR
+    }
+    END {
+      # Above the first release it outranks; else below the last release; else below Unreleased.
+      at = before ? before : (last ? last + 1 : after + 1)
+      for (i = 1; i <= NR; i++) {
+        if (i == at) print entry
+        print line[i]
+      }
+      if (at > NR) print entry
+    }
   ' "$changelog" >"$tmp" && cat "$tmp" >"$changelog" && rm -f "$tmp"
 fi
-link="[$next]: $link_base$next"
-grep -qxF "$link" "$changelog" || printf '%s\n' "$link" >>"$changelog"
 
-ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, bun.lock, Dockerfile, $release_file, $changelog"
+# The footer link goes where semver puts it, ascending: before the first link it precedes, else
+# after the last one — never blindly appended, which put a maintenance release out of order.
+link="[$next]: $link_base$next"
+if ! grep -qxF "$link" "$changelog"; then
+  tmp="$changelog.bump.$$"
+  awk -v link="$link" -v next_version="$next" -v base="$link_base" "$semver_awk"'
+    { line[NR] = $0 }
+    {
+      p = index($0, "]: ")
+      if (substr($0, 1, 1) == "[" && p) {
+        v = substr($0, 2, p - 2)
+        if ($0 == "[" v "]: " base v) {
+          last = NR
+          if (!before && cmp(next_version, v) < 0) before = NR
+        }
+      }
+    }
+    END {
+      at = before ? before : (last ? last + 1 : NR + 1)
+      for (i = 1; i <= NR; i++) {
+        if (i == at) print link
+        print line[i]
+      }
+      if (at > NR) print link
+    }
+  ' "$changelog" >"$tmp" && cat "$tmp" >"$changelog" && rm -f "$tmp"
+fi
 
 # The tag for this version cannot exist yet, and verify-version exempts the version being released
 # from its tags-on-origin check; offline, so a bump works on a train.
-VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" || die "the tree does not agree on $next — see the line above"
+VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" ||
+  die "the bumped tree does not agree on $next — see the line above; nothing was written"
+
+cd "$repo"
+# Byte-identical files are not touched, so an unchanged read-only file never fails a release.
+done_files=""
+restore() {
+  for file in $done_files; do
+    # Best effort, and every file is tried: one that cannot be put back must not stop the rest.
+    if [ -f "$backup/$file" ]; then
+      cat "$backup/$file" >"$file" 2>/dev/null || printf 'could not restore %s\n' "$file" >&2
+    else
+      rm -f "$file"
+    fi
+  done
+}
+for file in $written; do
+  ! cmp -s "$stage/$file" "$file" 2>/dev/null || continue
+  done_files="$done_files $file"
+  cat "$stage/$file" >"$file" 2>/dev/null || {
+    restore
+    die "could not write $file — the files already written were put back (any that could not be are named above)"
+  }
+done
+
+ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, ${lockfile:+bun.lock, }Dockerfile, $release_file, $changelog"
 ok "bin/verify-version v$next agrees. Next: review the entries in $release_file, bin/check, PR, then tag v$next on the merged commit."
