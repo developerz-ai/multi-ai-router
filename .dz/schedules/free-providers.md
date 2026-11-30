@@ -44,7 +44,7 @@ provider that bills it for some accounts (`groq`, `gemini`): the table would cal
 
 - A change of order, a removal, a new id, or a note that no longer matches its vendor: **one PR a week**, the
   evidence in its body (source, date, and the probe's status line per model), `FREE_RANKING_AS_OF` set to
-  today, `bin/check` green, a `CHANGELOG.md` line.
+  today, `bin/check` green, a line in `docs/changelog/unreleased.md` (`CHANGELOG.md` is only the index).
 - A removal ships even when nothing else moved: a dead id costs every `free` request an attempt.
 - A provider worth a driver of its own: one issue, with its terms, limits and error bodies. Never a driver here.
 - Nothing moved: open nothing.

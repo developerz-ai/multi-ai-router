@@ -25,7 +25,7 @@ admin settings endpoint, and the console footer. Every workspace
 changelog section (§2) and runs the check:
 
 ```sh
-bin/bump 1.0.0              # every file above, bun.lock, the CHANGELOG heading + footer link
+bin/bump 1.0.0              # every file above, bun.lock, docs/changelog/1.0.0.md + its index line and footer link
 bin/verify-version          # (bin/bump already ran it) the tree agrees with itself
 bin/verify-version v1.0.0   # …and the tag you are about to push names it
 ```
@@ -40,31 +40,38 @@ what it is.
 
 ## 2. Update the changelog
 
-`bin/bump` inserts the `## [X.Y.Z] — YYYY-MM-DD` heading directly under `## [Unreleased]` (so
-whatever was written there becomes the release's section) and appends the footer link; by hand,
-add the section above the previous release. Follow [Keep a Changelog](https://keepachangelog.com/):
+`CHANGELOG.md` is an index: each release's entries live in their own file,
+`docs/changelog/X.Y.Z.md`, opening with `# X.Y.Z — YYYY-MM-DD`, and every PR writes its entries to
+`docs/changelog/unreleased.md`. `bin/bump` moves unreleased.md's body into
+`docs/changelog/X.Y.Z.md` under that dated heading, leaves unreleased.md as its bare
+`# Unreleased` title, lists the new file in `CHANGELOG.md` directly below
+`- [Unreleased](docs/changelog/unreleased.md)` as
+`- [X.Y.Z](docs/changelog/X.Y.Z.md) — YYYY-MM-DD · [vX.Y.Z][X.Y.Z]`, and appends the footer link. By
+hand, do the same. Follow [Keep a Changelog](https://keepachangelog.com/):
 group entries under `Added` / `Changed` / `Fixed` / `Documentation` as
 applicable. Pull the entries from the merged PRs since the last tag —
 `git log --oneline <last-tag>..HEAD` and `gh pr list --state merged` are
 the sources of truth, not memory.
 
-Add the new version's link reference at the bottom of the file
+The new version's link reference goes at the bottom of `CHANGELOG.md`
 (`[X.Y.Z]: https://github.com/developerz-ai/multi-ai-router/releases/tag/vX.Y.Z`),
 in ascending order after the previous last link. Ascending means full semver
 precedence: a pre-release sorts before the release it precedes, so an rc
 re-spin's links read `X.Y.Z-rc.1`, `X.Y.Z-rc.2`, …, `X.Y.Z` — rc sections do
 enter the changelog, and the gate accepts them (#267). The link is not
-decoration: `bin/verify-version` refuses a tree whose sections since 2.25.0
-lack their footer link or whose links do not ascend — the 2.37.0–2.37.4 links
+decoration: `bin/verify-version` refuses a tree whose index does not list the version the code
+reports, lists a file that is missing, listed twice or opens with another version, leaves a file in
+`docs/changelog/` unlisted, or has no `docs/changelog/unreleased.md`; it refuses releases since
+2.25.0 that lack their footer link, and links that do not ascend — the 2.37.0–2.37.4 links
 shipped missing once (#265), and this is what catches a repeat. It also refuses a
 footer link whose release was never tagged: it reads the tags from `origin`, so it
 needs the network, and failing to list them is a refusal (the test suite's run against
 this repository sets `VERIFY_VERSION_OFFLINE=1` to skip that one check out loud, so
 `bin/check` stays offline; `release.yml` never sets it). The version being released
 is exempt, because its tag does not exist yet when you run the gate by hand. A
-version superseded before its tag was cut keeps its section as a plain heading,
-`## X.Y.Z — date (never tagged; first released in [vA.B.C](…))`, with no footer
-link (#399).
+version superseded before its tag was cut keeps its file, and its index line says so,
+`- [X.Y.Z](docs/changelog/X.Y.Z.md) — date (never tagged; first released in [vA.B.C](…))`, with no
+footer link (#399).
 
 ## 3. Verify the gate is green
 
@@ -277,6 +284,6 @@ A bad tag is not un-published — `docker pull` will always find it again — bu
    version bump is not expected to require a schema rollback. If a migration
    itself is the defect, that's a `fix:` PR with its own new migration, not a
    reverted one — see the migrations convention in `CLAUDE.md`.
-4. **Note the incident in the new release's `CHANGELOG.md` entry** — what
+4. **Note the incident in the new release's changelog entry** (`docs/changelog/unreleased.md` until `bin/bump` moves it) — what
    broke, who's affected, what changed. A silent respin erodes the version
    number's meaning as a promise about what's inside.

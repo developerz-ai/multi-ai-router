@@ -9,13 +9,15 @@
 # already pushed: packages/core/src/version.ts (the source — /healthz, router_build_info, the boot
 # log and the console footer read it), the root and four workspace package.json files, bun.lock's
 # copy of those workspace versions, the Dockerfile's `org.opencontainers.image.version` label, and
-# CHANGELOG.md's section heading plus its footer link. This writes all of them and then runs
-# `bin/verify-version` — the same check release.yml runs — so "bumped" and "consistent" are one
-# command. It does not write the changelog's prose, commit, or tag: those stay deliberate.
+# the changelog: the release's file under docs/changelog/ plus its CHANGELOG.md index line and
+# footer link. This writes all of them and then runs `bin/verify-version` — the same check
+# release.yml runs — so "bumped" and "consistent" are one command. It does not write the
+# changelog's prose, commit, or tag: those stay deliberate.
 #
-# CHANGELOG.md: whatever sits under `## [Unreleased]` becomes the new section (the heading
-# `## [X.Y.Z] — YYYY-MM-DD` is inserted directly below it), and the footer link is appended after
-# the last one. Running it twice for the same version changes nothing.
+# Changelog: docs/changelog/unreleased.md becomes docs/changelog/X.Y.Z.md under the heading
+# `# X.Y.Z — YYYY-MM-DD`, unreleased.md is reset to its bare `# Unreleased` title, CHANGELOG.md (the
+# index) lists the new file directly below its Unreleased line, and the footer link is appended
+# after the last one. Running it twice for the same version changes nothing.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
@@ -89,21 +91,33 @@ done
 rewrite Dockerfile "s/org\\.opencontainers\\.image\\.version=\"$current_pattern\"/org.opencontainers.image.version=\"$next\"/"
 
 changelog="CHANGELOG.md"
-if ! grep -q "^## \[$next\]" "$changelog"; then
-  grep -q '^## \[Unreleased\]$' "$changelog" || die "$changelog has no '## [Unreleased]' heading to release from"
+entries_dir="docs/changelog"
+unreleased="$entries_dir/unreleased.md"
+release_file="$entries_dir/$next.md"
+unreleased_entry="- [Unreleased]($unreleased)"
+if [ ! -f "$release_file" ]; then
   today=$(date -u +%Y-%m-%d)
+  [ "$(head -n 1 "$unreleased" 2>/dev/null)" = "# Unreleased" ] ||
+    die "$unreleased has no '# Unreleased' title to release from"
+  { printf '# %s — %s\n' "$next" "$today"; tail -n +2 "$unreleased"; } >"$release_file"
+  printf '# Unreleased\n' >"$unreleased"
+fi
+if ! grep -qF -- "- [$next]($release_file)" "$changelog"; then
+  grep -qxF -- "$unreleased_entry" "$changelog" || die "$changelog has no '$unreleased_entry' line to list $next under"
+  # The index line carries the date the release file was opened on, not a rerun's.
+  dated=$(head -n 1 "$release_file" | sed 's/^# [^ ]*//')
   tmp="$changelog.bump.$$"
-  awk -v heading="## [$next] — $today" '
+  awk -v unreleased="$unreleased_entry" -v entry="- [$next]($release_file)$dated · [v$next][$next]" '
     { print }
-    /^## \[Unreleased\]$/ && !done { print ""; print heading; done = 1 }
+    $0 == unreleased && !done { print entry; done = 1 }
   ' "$changelog" >"$tmp" && cat "$tmp" >"$changelog" && rm -f "$tmp"
 fi
 link="[$next]: $link_base$next"
 grep -qxF "$link" "$changelog" || printf '%s\n' "$link" >>"$changelog"
 
-ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, bun.lock, Dockerfile, $changelog"
+ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, bun.lock, Dockerfile, $release_file, $changelog"
 
 # The tag for this version cannot exist yet, and verify-version exempts the version being released
 # from its tags-on-origin check; offline, so a bump works on a train.
 VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" || die "the tree does not agree on $next — see the line above"
-ok "bin/verify-version v$next agrees. Next: write the $changelog entries under ## [$next], bin/check, PR, then tag v$next on the merged commit."
+ok "bin/verify-version v$next agrees. Next: review the entries in $release_file, bin/check, PR, then tag v$next on the merged commit."

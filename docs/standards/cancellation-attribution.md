@@ -80,8 +80,8 @@ Verified in this checkout against the repaired tree:
   test can observe which classification won.
 - Two earlier router-caused `client_cancelled` paths, both from the listener's idle clock, are fixed
   and tested separately: a non-streamed answer cut after `SERVER_IDLE_TIMEOUT_SECONDS`
-  (`apps/api/src/middleware/idleClock.ts:6-14`, `CHANGELOG.md:694`) and a silent upstream event
-  stream before its first byte (`idleClock.ts:19-25`, `CHANGELOG.md:299`), exercised at
+  (`apps/api/src/middleware/idleClock.ts:6-14`, `docs/changelog/2.40.1.md:5`) and a silent upstream event
+  stream before its first byte (`idleClock.ts:19-25`, `docs/changelog/2.56.0.md:18`), exercised at
   `apps/api/test/integration/idle-clock.test.ts:49` and `:169`. Neither is the cause addressed in
   this page.
 
