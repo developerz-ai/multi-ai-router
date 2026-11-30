@@ -72,15 +72,19 @@ const KNOWN_REASONS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * An upstream's `incomplete_details.reason` as log fields. A known code is logged as it is. Any
- * other string is `<unrecognized>` with its length, so a window still shows that a new reason
- * arrived and how long it was, never what it said. A reason that is not a string is named by its
- * own marker, so absent and odd shapes stay apart.
+ * An upstream reason as log fields; by default its `incomplete_details.reason`, else the caller's
+ * own allowlist (the stop reasons, `translate/shared/stop-reason.ts`). A known code is logged as it
+ * is. Any other string is `<unrecognized>` with its length, so a window still shows that a new
+ * reason arrived and how long it was, never what it said. A reason that is not a string is named by
+ * its own marker, so absent and odd shapes stay apart.
  */
-export function loggableReason(reason: unknown): UpstreamReason {
+export function loggableReason(
+  reason: unknown,
+  known: ReadonlySet<string> = KNOWN_REASONS,
+): UpstreamReason {
   if (reason === undefined) return { reason: "<absent>", length: null }
   if (reason === null) return { reason: "<null>", length: null }
   if (typeof reason !== "string") return { reason: "<non-string>", length: null }
-  if (KNOWN_REASONS.has(reason)) return { reason, length: null }
+  if (known.has(reason)) return { reason, length: null }
   return { reason: "<unrecognized>", length: reason.length }
 }

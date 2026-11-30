@@ -145,6 +145,27 @@ const CONTENT_FILTER = "content_filter"
 const MAX_MESSAGES = "max_messages"
 
 /**
+ * Every reason a log line may carry verbatim (#579): the values the tables above define, plus what
+ * this module itself reports as unrecognized. That is a Responses `status` (`ResponsesStatus` in
+ * `responses-body.ts`, and `cancelled`, named in the spec) and its own `"absent"` / `"incomplete"`.
+ * An allowlist, because an upstream may echo request text into its reason, and an
+ * identifier-shaped word can still be private text.
+ */
+export const LOGGABLE_STOP_REASONS: ReadonlySet<string> = new Set([
+  ...ANTHROPIC_STOP_REASONS,
+  ...OPENAI_FINISH_REASONS,
+  ...TO_ANTHROPIC.keys(),
+  MAX_OUTPUT_TOKENS,
+  MAX_MESSAGES,
+  "in_progress",
+  "completed",
+  "incomplete",
+  "failed",
+  "cancelled",
+  "absent",
+])
+
+/**
  * openai-chat `finish_reason` → a Responses `status` + `incomplete_details.reason`.
  *
  * `tool_calls` is **not** an incompleteness: a response that stopped to call a tool is `completed`

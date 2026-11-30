@@ -1,7 +1,9 @@
 import type { Logger } from "../../logging/logger"
 import { REDACTED, redactValue } from "../../logging/redact"
+import { LOGGABLE_STOP_REASONS } from "../translate/shared/stop-reason"
 import type { UpstreamReason } from "../usage/response-observer-types"
 import type { SalvageDetail } from "../usage/response-salvage-loss"
+import { loggableReason } from "../usage/response-terminal"
 import type { AttemptOutcome } from "./attempt"
 import { evidenceFields } from "./attempt-evidence"
 
@@ -92,6 +94,26 @@ export function logIncomplete(
   // A limit the upstream named is ordinary; a stream that just stopped is a fault.
   if (reason === null) log?.warn("upstream response incomplete", fields)
   else log?.info("upstream response incomplete", fields)
+}
+
+/**
+ * A stop reason the translator could not map: a provider change, one line per occurrence. The reason
+ * is logged as it is only when this build defines it (`LOGGABLE_STOP_REASONS`); any other string is
+ * `<unrecognized>` with `stopReasonLength`, because an upstream may echo request text into it (#579).
+ */
+export function logUnrecognizedStopReason(
+  log: Logger | undefined,
+  accountId: string,
+  provider: string,
+  reason: string,
+): void {
+  const stop = loggableReason(reason, LOGGABLE_STOP_REASONS)
+  log?.warn("upstream reported an unrecognized stop reason", {
+    accountId,
+    provider,
+    stopReason: stop.reason,
+    ...(stop.length === null ? {} : { stopReasonLength: stop.length }),
+  })
 }
 
 /**
