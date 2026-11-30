@@ -1,0 +1,83 @@
+@use "../../styles/mixins" as *;
+
+.card {
+  @include card;
+
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.routable,
+.noneRoutable {
+  @include tabular-figures;
+
+  font-size: var(--text-sm);
+}
+
+.routable {
+  color: var(--text-muted);
+}
+
+// A pool with members and nothing to serve: an outage, not a figure.
+.noneRoutable {
+  color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+// Chips wrap; each takes at least a readable width and grows to share the row.
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// The overflow member is not in the rotation, so it is drawn outside it: a dashed tray, quieter
+// than the card it sits in.
+.parked {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-1);
+}
+
+.parkedLabel {
+  @include eyebrow;
+
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-muted);
+}
