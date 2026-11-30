@@ -1041,8 +1041,10 @@ the drift test that holds the two together included — no test knows the tag na
 cutting one ([RELEASING.md](../RELEASING.md)). The same script also reads the changelog: `CHANGELOG.md` is an index of
 one file per release under `docs/changelog/`, and an index that does not list the reported version,
 lists a file that is missing or opens with another version, misses a file on disk, or drops
-`docs/changelog/unreleased.md` fails the gate. So does a release since 2.25.0, the start of the
-fully-linked era, whose footer link is missing or duplicated, and so do footer links out of ascending order — ascending by full semver precedence, so an
+`docs/changelog/unreleased.md` (or its `# Unreleased` title) fails the gate. So does a release since
+2.25.0, the start of the fully-linked era, whose footer link is missing or duplicated (a release
+whose index row says "never tagged" or "not released" is exempt and carries none), a row that does
+not show its footer link as `[vX.Y.Z][X.Y.Z]` or shows one with no definition, and so do footer links out of ascending order — ascending by full semver precedence, so an
 rc section's link precedes the final release that superseded it (#267). The 2.37.0–2.37.4 links
 shipped missing once (#265), and a release gate is the right place for that to be loud.
 

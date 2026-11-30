@@ -59,6 +59,33 @@ printf '%s\n' "$next" | grep -Eq \
 
 command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
 
+# The changelog is checked before any file is written, so a refusal leaves the tree as it was. A
+# release file that exists and is listed is a rerun (nothing to move); one without the other is a
+# half-made release this script did not make, and is left to a human.
+changelog="CHANGELOG.md"
+entries_dir="docs/changelog"
+unreleased="$entries_dir/unreleased.md"
+release_file="$entries_dir/$next.md"
+unreleased_entry="- [Unreleased]($unreleased)"
+listed_already=0
+grep -qF -- "- [$next]($release_file)" "$changelog" && listed_already=1
+if [ -f "$release_file" ] && [ "$listed_already" = 1 ]; then
+  move_notes=0
+elif [ -f "$release_file" ]; then
+  die "$release_file exists but $changelog does not list it — finish or remove that release by hand"
+elif [ "$listed_already" = 1 ]; then
+  die "$changelog lists $release_file, which does not exist — finish or remove that row by hand"
+else
+  move_notes=1
+  today=$(date -u +%Y-%m-%d)
+  [ "$(head -n 1 "$unreleased" 2>/dev/null)" = "# Unreleased" ] ||
+    die "$unreleased has no '# Unreleased' title to release from"
+  grep -Eq -- "^- \[Unreleased\]\($entries_dir/unreleased\.md\)( |\$)" "$changelog" ||
+    die "$changelog has no '$unreleased_entry' line to list $next under"
+fi
+
+[ -f Dockerfile ] || die "Dockerfile is missing — its image version label moves with the rest"
+
 # In place, without sed -i: its flag differs between GNU and BSD sed.
 rewrite() {
   file="$1"
@@ -90,26 +117,13 @@ done
 
 rewrite Dockerfile "s/org\\.opencontainers\\.image\\.version=\"$current_pattern\"/org.opencontainers.image.version=\"$next\"/"
 
-changelog="CHANGELOG.md"
-entries_dir="docs/changelog"
-unreleased="$entries_dir/unreleased.md"
-release_file="$entries_dir/$next.md"
-unreleased_entry="- [Unreleased]($unreleased)"
-if [ ! -f "$release_file" ]; then
-  today=$(date -u +%Y-%m-%d)
-  [ "$(head -n 1 "$unreleased" 2>/dev/null)" = "# Unreleased" ] ||
-    die "$unreleased has no '# Unreleased' title to release from"
+if [ "$move_notes" = 1 ]; then
   { printf '# %s — %s\n' "$next" "$today"; tail -n +2 "$unreleased"; } >"$release_file"
   printf '# Unreleased\n' >"$unreleased"
-fi
-if ! grep -qF -- "- [$next]($release_file)" "$changelog"; then
-  grep -qxF -- "$unreleased_entry" "$changelog" || die "$changelog has no '$unreleased_entry' line to list $next under"
-  # The index line carries the date the release file was opened on, not a rerun's.
-  dated=$(head -n 1 "$release_file" | sed 's/^# [^ ]*//')
   tmp="$changelog.bump.$$"
-  awk -v unreleased="$unreleased_entry" -v entry="- [$next]($release_file)$dated · [v$next][$next]" '
+  awk -v unreleased="$unreleased_entry" -v entry="- [$next]($release_file) — $today · [v$next][$next]" '
     { print }
-    $0 == unreleased && !done { print entry; done = 1 }
+    !done && (index($0, unreleased " ") == 1 || $0 == unreleased) { print entry; done = 1 }
   ' "$changelog" >"$tmp" && cat "$tmp" >"$changelog" && rm -f "$tmp"
 fi
 link="[$next]: $link_base$next"

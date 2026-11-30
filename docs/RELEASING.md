@@ -47,7 +47,10 @@ what it is.
 `# Unreleased` title, lists the new file in `CHANGELOG.md` directly below
 `- [Unreleased](docs/changelog/unreleased.md)` as
 `- [X.Y.Z](docs/changelog/X.Y.Z.md) — YYYY-MM-DD · [vX.Y.Z][X.Y.Z]`, and appends the footer link. By
-hand, do the same. Follow [Keep a Changelog](https://keepachangelog.com/):
+hand, do the same. Rows for releases cut before the split end in an `<a id="…"></a>` carrying
+the old heading's GitHub fragment, so links to `CHANGELOG.md#…` still land; new rows need none.
+`bin/bump` checks the changelog before writing any file, so a refusal leaves the tree untouched.
+Follow [Keep a Changelog](https://keepachangelog.com/):
 group entries under `Added` / `Changed` / `Fixed` / `Documentation` as
 applicable. Pull the entries from the merged PRs since the last tag —
 `git log --oneline <last-tag>..HEAD` and `gh pr list --state merged` are
@@ -61,8 +64,9 @@ re-spin's links read `X.Y.Z-rc.1`, `X.Y.Z-rc.2`, …, `X.Y.Z` — rc sections do
 enter the changelog, and the gate accepts them (#267). The link is not
 decoration: `bin/verify-version` refuses a tree whose index does not list the version the code
 reports, lists a file that is missing, listed twice or opens with another version, leaves a file in
-`docs/changelog/` unlisted, or has no `docs/changelog/unreleased.md`; it refuses releases since
-2.25.0 that lack their footer link, and links that do not ascend — the 2.37.0–2.37.4 links
+`docs/changelog/` unlisted, or has no `docs/changelog/unreleased.md` opening with `# Unreleased`; it
+refuses releases since 2.25.0 that lack their footer link, a row that does not show its footer link
+as `[vX.Y.Z][X.Y.Z]` (or shows one with no definition), and links that do not ascend — the 2.37.0–2.37.4 links
 shipped missing once (#265), and this is what catches a repeat. It also refuses a
 footer link whose release was never tagged: it reads the tags from `origin`, so it
 needs the network, and failing to list them is a refusal (the test suite's run against

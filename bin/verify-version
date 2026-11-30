@@ -111,7 +111,8 @@ label=$(sed -n 's/.*org\.opencontainers\.image\.version="\([^"]*\)".*/\1/p' "$do
 # The changelog is an index: CHANGELOG.md lists one file per release under
 # docs/changelog/, newest first, as `- [X.Y.Z](docs/changelog/X.Y.Z.md) — date`,
 # below `- [Unreleased](docs/changelog/unreleased.md)`, where new entries are
-# written; each file opens `# X.Y.Z — date`. bin/bump moves unreleased.md into
+# written (its first line is `# Unreleased`); each file opens `# X.Y.Z — date`.
+# A row may end in an `<a id="…"></a>` keeping a pre-split heading's fragment. bin/bump moves unreleased.md into
 # the release's file and lists it. So: unreleased.md exists and is listed, every
 # listed file exists, is listed once and opens with its own version, every file
 # on disk is listed, and the version this tree reports is among them — a release
@@ -137,7 +138,11 @@ entries_dir="docs/changelog"
 [ -f "$changelog" ] || die "$changelog is missing — nothing to verify the release links against"
 [ -f "$entries_dir/unreleased.md" ] ||
   die "$entries_dir/unreleased.md is missing — new changelog entries have nowhere to go"
-grep -qxF -- "- [Unreleased]($entries_dir/unreleased.md)" "$changelog" ||
+# The same title bin/bump releases from: without it, bump refuses on release day.
+[ "$(head -n 1 "$entries_dir/unreleased.md")" = "# Unreleased" ] ||
+  die "$entries_dir/unreleased.md must open with \`# Unreleased\`"
+# A row may end in the explicit anchor that keeps a pre-split heading's fragment working.
+grep -Eq -- "^- \[Unreleased\]\($entries_dir/unreleased\.md\)( |\$)" "$changelog" ||
   die "$changelog does not list $entries_dir/unreleased.md as \`- [Unreleased]($entries_dir/unreleased.md)\`"
 
 link_base="https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
@@ -162,18 +167,41 @@ done
 printf '%s\n' $listed | grep -qxF "$version" ||
   die "$changelog lists no $entries_dir/$version.md — bin/bump $version moves unreleased.md there and lists it"
 
-unlisted=""
-for entry_file in "$entries_dir"/*.md; do
-  entry=${entry_file##*/}
-  entry=${entry%.md}
-  [ "$entry" = "unreleased" ] && continue
-  printf '%s\n' $listed | grep -qxF "$entry" || unlisted="$unlisted $entry_file"
-done
+unlisted=$(printf '%s\n' "$entries_dir"/*.md | awk -v listed="$listed" -v dir="$entries_dir" '
+  BEGIN {
+    known[dir "/unreleased.md"] = 1
+    n = split(listed, L, "\n")
+    for (i = 1; i <= n; i++) known[dir "/" L[i] ".md"] = 1
+  }
+  !($0 in known) { printf " %s", $0 }
+')
 [ -z "$unlisted" ] || die "$changelog does not list:$unlisted — every release file needs its index line"
 
 headings=$(grep -E "$entry_pattern" "$changelog" | grep -vF '(never tagged' | grep -vF '(not released' |
   sed -nE "s|$entry_pattern.*|\\1|p")
 linked=$(sed -nE "s|^\[($semver_pattern)\]: ${link_base}\\1\$|\\1|p" "$changelog")
+
+# A footer link nobody can click is not a release link: a row whose version has one must show it
+# as `[vX.Y.Z][X.Y.Z]`, and a row showing that reference needs the definition it points at, or it
+# renders as literal brackets. Two passes over the index: definitions first, then the rows.
+unreferenced=$(awk -v base="$link_base" -v dir="$entries_dir" '
+  FNR == NR {
+    p = index($0, "]: ")
+    if (substr($0, 1, 1) == "[" && p) {
+      v = substr($0, 2, p - 2)
+      if ($0 == "[" v "]: " base v) defined[v] = 1
+    }
+    next
+  }
+  index($0, "- [") == 1 && index($0, "](" dir "/") {
+    v = substr($0, 4)
+    v = substr(v, 1, index(v, "]") - 1)
+    if (v == "Unreleased") next
+    if ((v in defined) != (index($0, "[v" v "][" v "]") > 0)) printf " %s", v
+  }
+' "$changelog" "$changelog")
+[ -z "$unreferenced" ] ||
+  die "$changelog rows and footer links disagree:$unreferenced — a row with a footer link shows it as \`[vX.Y.Z][X.Y.Z]\`, and only then"
 
 out_of_order=$(printf '%s\n' $linked | awk '
   # Full semver precedence (spec §11), not numeric triples: on equal cores a

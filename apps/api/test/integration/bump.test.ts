@@ -48,7 +48,8 @@ async function fixture(unreleased = `# Unreleased\n${UNRELEASED_BODY}`): Promise
     [
       "# Changelog",
       "",
-      "- [Unreleased](docs/changelog/unreleased.md)",
+      // Anchored like the real index, which keeps the pre-split heading's fragment.
+      '- [Unreleased](docs/changelog/unreleased.md) <a id="unreleased"></a>',
       "- [2.37.9](docs/changelog/2.37.9.md) — 2026-10-15 · [v2.37.9][2.37.9]",
       "",
       `[2.37.9]: ${LINK_BASE}2.37.9`,
@@ -113,7 +114,9 @@ describe("bin/bump", () => {
 
     const date = heading.slice("# 2.38.0 — ".length)
     const index = (await read(root, "CHANGELOG.md")).split("\n")
-    const unreleasedAt = index.indexOf("- [Unreleased](docs/changelog/unreleased.md)")
+    const unreleasedAt = index.findIndex((line) =>
+      line.startsWith("- [Unreleased](docs/changelog/unreleased.md)"),
+    )
     expect(index[unreleasedAt + 1]).toBe(
       `- [2.38.0](docs/changelog/2.38.0.md) — ${date} · [v2.38.0][2.38.0]`,
     )
@@ -131,13 +134,54 @@ describe("bin/bump", () => {
     expect(await snapshot(root)).toEqual(once)
   })
 
-  test("refuses an unreleased.md that lost its title rather than guessing where entries start", async () => {
-    const root = await fixture(UNRELEASED_BODY)
+  // Each refusal is found before a file is written: the tree, Dockerfile label included, is left
+  // byte for byte as it was, so a fix and a rerun is all it takes.
+  const refusals: readonly {
+    readonly name: string
+    readonly arrange: (root: string) => Promise<void>
+    readonly says: string
+  }[] = [
+    {
+      name: "an unreleased.md that lost its title",
+      arrange: (root) => write(root, "docs/changelog/unreleased.md", UNRELEASED_BODY),
+      says: "docs/changelog/unreleased.md has no '# Unreleased' title",
+    },
+    {
+      name: "an index with no Unreleased row to list the release under",
+      arrange: async (root) => {
+        const index = await read(root, "CHANGELOG.md")
+        await write(root, "CHANGELOG.md", index.replace(/^- \[Unreleased\].*\n/m, ""))
+      },
+      says: "has no '- [Unreleased](docs/changelog/unreleased.md)' line",
+    },
+    {
+      name: "a release file the index does not list",
+      arrange: (root) => write(root, "docs/changelog/2.38.0.md", "# 2.38.0 — 2026-10-16\n"),
+      says: "docs/changelog/2.38.0.md exists but CHANGELOG.md does not list it",
+    },
+    {
+      name: "an index row whose release file is missing",
+      arrange: async (root) => {
+        const index = await read(root, "CHANGELOG.md")
+        const row = "- [2.38.0](docs/changelog/2.38.0.md) — 2026-10-16\n"
+        await write(root, "CHANGELOG.md", index.replace(/^(- \[Unreleased\].*\n)/m, `$1${row}`))
+      },
+      says: "lists docs/changelog/2.38.0.md, which does not exist",
+    },
+  ]
 
-    const ran = await bump(root, "2.38.0")
+  for (const refusal of refusals) {
+    test(`refuses ${refusal.name} and writes nothing`, async () => {
+      const root = await fixture()
+      await refusal.arrange(root)
+      const before = await snapshot(root)
 
-    expect(ran.exitCode).toBe(1)
-    expect(ran.output).toContain("docs/changelog/unreleased.md has no '# Unreleased' title")
-    expect(await Bun.file(join(root, "docs/changelog/2.38.0.md")).exists()).toBe(false)
-  })
+      const ran = await bump(root, "2.38.0")
+
+      expect(ran.exitCode).toBe(1)
+      expect(ran.output).toContain(refusal.says)
+      expect(await snapshot(root)).toEqual(before)
+      expect(await read(root, "Dockerfile")).toContain('image.version="2.37.9"')
+    })
+  }
 })

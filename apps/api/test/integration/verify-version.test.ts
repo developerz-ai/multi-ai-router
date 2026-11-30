@@ -63,7 +63,8 @@ const LINK_BASE = "https://github.com/developerz-ai/multi-ai-router/releases/tag
 /**
  * An index listing `releases` newest first, each the text after `- [X.Y.Z](…)`'s link up to the
  * version (`"2.37.7 — 2026-10-16"`), one file per release opening with that same text, an empty
- * unreleased.md, and one footer link per entry of `links`, in the order given.
+ * unreleased.md, and one footer link per entry of `links`, in the order given. A release with a
+ * footer link shows it on its row as `[vX.Y.Z][X.Y.Z]`, the way bin/bump writes it.
  */
 function changelog(releases: readonly string[], links: readonly string[]): Changelog {
   const files: Record<string, string> = { "docs/changelog/unreleased.md": "# Unreleased\n" }
@@ -71,7 +72,8 @@ function changelog(releases: readonly string[], links: readonly string[]): Chang
     const [version = ""] = release.split(" ", 1)
     const rest = release.slice(version.length)
     files[`docs/changelog/${version}.md`] = `# ${release}\n\n- ${version} shipped.\n`
-    return `- [${version}](docs/changelog/${version}.md)${rest}`
+    const link = links.includes(version) ? ` · [v${version}][${version}]` : ""
+    return `- [${version}](docs/changelog/${version}.md)${rest}${link}`
   })
   const index = [
     "# Changelog",
@@ -575,6 +577,60 @@ describe("bin/verify-version", () => {
 
     expect(ran.exitCode).toBe(1)
     expect(ran.output).toContain("more than once: 2.38.0")
+  })
+
+  test("refuses a row that hides its release's footer link, and a row pointing at none", async () => {
+    // The footer definition is what the release gate checks against origin; a row that stops
+    // showing it leaves readers without the release page, and a reference with no definition
+    // renders as literal brackets.
+    const hidden = await fixture({ constant: "2.38.0" })
+    const index = await Bun.file(join(hidden, "CHANGELOG.md")).text()
+    await write(hidden, "CHANGELOG.md", index.replace(" · [v2.38.0][2.38.0]", ""))
+    const dangling = await fixture({
+      constant: "2.38.0",
+      changelog: changelog(["2.38.0 — 2026-01-01", "2.0.0 — 2025-12-01"], ["2.38.0"]),
+    })
+    const danglingIndex = await Bun.file(join(dangling, "CHANGELOG.md")).text()
+    await write(
+      dangling,
+      "CHANGELOG.md",
+      danglingIndex.replace("— 2025-12-01", "— 2025-12-01 · [v2.0.0][2.0.0]"),
+    )
+
+    const hiddenRan = await verify(hidden)
+    const danglingRan = await verify(dangling)
+
+    expect(hiddenRan.exitCode).toBe(1)
+    expect(hiddenRan.output).toContain("rows and footer links disagree: 2.38.0")
+    expect(danglingRan.exitCode).toBe(1)
+    expect(danglingRan.output).toContain("rows and footer links disagree: 2.0.0")
+  })
+
+  test("refuses an unreleased.md without the title bin/bump releases from", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    await write(root, "docs/changelog/unreleased.md", "### Added\n\n- untitled.\n")
+
+    const ran = await verify(root)
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("unreleased.md must open with `# Unreleased`")
+  })
+
+  test("accepts rows ending in the anchor that keeps a pre-split fragment working", async () => {
+    const root = await fixture({ constant: "2.38.0" })
+    const index = await Bun.file(join(root, "CHANGELOG.md")).text()
+    await write(
+      root,
+      "CHANGELOG.md",
+      index
+        .replace(
+          "(docs/changelog/unreleased.md)",
+          '(docs/changelog/unreleased.md) <a id="unreleased"></a>',
+        )
+        .replace("[v2.38.0][2.38.0]", '[v2.38.0][2.38.0] <a id="2380--2026-01-01"></a>'),
+    )
+
+    expect((await verify(root)).exitCode).toBe(0)
   })
 
   test("refuses a tree with nowhere to write the next entries", async () => {
