@@ -25,8 +25,8 @@ import {
   type UsageFilter,
   type UsageGroupRow,
   type UsageGroupSeriesPoint,
+  type UsageHistorySeriesPoint,
   type UsageKeyAttribution,
-  type UsageSeriesPoint,
   type UsageTotals,
   type UsageWindow,
 } from "./usage-read-repository"
@@ -206,7 +206,13 @@ function historyRepository(
     // to the bucket grain; every other path bins the fact rows directly.
     return sql`with ${cte} select to_char(${attributed ? sql`at` : bucketAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at,
       ${dimension === undefined ? sql`` : sql`${sql.identifier(historyDimensions[dimension])}::text as id,`} sum(requests)::float8 as requests, sum(attempts)::float8 as attempts, sum(errors)::float8 as errors,
-      sum(tokens_in)::float8 as "tokensIn", sum(tokens_out)::float8 as "tokensOut"
+      sum(tokens_in)::float8 as "tokensIn", sum(tokens_out)::float8 as "tokensOut"${
+        // The headline series alone carries spend (the calendar's per-day cost); the per-dimension
+        // fold never selects these columns, so it is not widened for a value nobody reads.
+        dimension === undefined
+          ? sql`, coalesce(sum(cost_metered),0)::text as "costMetered", coalesce(sum(cost_notional),0)::text as "costNotional"`
+          : sql``
+      }
       from ${table} ${
         dimension === undefined || ids === undefined
           ? sql``
@@ -242,7 +248,9 @@ function historyRepository(
     exportRows: (window, filter, limit) => readUsageExportRows(db, window, filter, limit),
     weekRows: (window, ceiling) => readUsageWeekRows(db, window, ceiling),
     series: (window, bucket, width, filter) =>
-      read<UsageSeriesPoint>(seriesQuery(window, bucket, undefined, width, undefined, filter)),
+      read<UsageHistorySeriesPoint>(
+        seriesQuery(window, bucket, undefined, width, undefined, filter),
+      ),
     seriesByDimension,
     seriesByDimensions: (window, bucket, width, ids, filter, attribution) =>
       readGroupSeries(read, window, bucket, width, ids, filter, attribution),

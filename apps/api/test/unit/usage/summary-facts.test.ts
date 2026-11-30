@@ -37,7 +37,7 @@ function raw(): UsageReadRepository {
     series: async () => [],
     seriesByDimension: async () => [],
     latency: async () => ({ p50Ms: 4, p95Ms: 8, routerOverheadP95Ms: 1, ttfbP95Ms: null }),
-    outcomes: async () => [{ outcome: "success", attempts: 9 }],
+    outcomes: async () => [{ outcome: "success", attempts: 9, isoDow: null, hourUtc: null }],
   }
 }
 

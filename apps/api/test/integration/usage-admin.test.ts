@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { AdminAuthError } from "@multi-ai-router/core"
-import type { RecentAttemptRow, UsageOutcomeCount, UsageTotals } from "@multi-ai-router/db"
+import type { RecentAttemptRow, UsageOutcomeHourCount, UsageTotals } from "@multi-ai-router/db"
 import { Hono, type MiddlewareHandler } from "hono"
 import { createLogger } from "../../src/logging/logger"
 import type { AdminAuthEnv, AdminAuthGuardService } from "../../src/middleware/adminAuth"
@@ -180,10 +180,10 @@ describe("GET /api/admin/usage/recent", () => {
 describe("GET /api/admin/usage — the failure split", () => {
   test("carries the error rate taken apart, with quota and credits as two numbers", async () => {
     const response = await summaryHarness([
-      { outcome: "success", attempts: 90 },
-      { outcome: "quota_exhausted", attempts: 6 },
-      { outcome: "credits_exhausted", attempts: 3 },
-      { outcome: "scope_violation", attempts: 1 },
+      { outcome: "success", attempts: 90, isoDow: null, hourUtc: null },
+      { outcome: "quota_exhausted", attempts: 6, isoDow: 3, hourUtc: 14 },
+      { outcome: "credits_exhausted", attempts: 3, isoDow: null, hourUtc: null },
+      { outcome: "scope_violation", attempts: 1, isoDow: null, hourUtc: null },
     ]).request("/api/admin/usage?window=today")
 
     expect(response.status).toBe(200)
@@ -199,13 +199,17 @@ describe("GET /api/admin/usage — the failure split", () => {
         { outcome: "credits_exhausted", attempts: 3 },
         { outcome: "scope_violation", attempts: 1 },
       ],
+      // Wednesday (row 2), 14:00 UTC (cell 14); every other cell is a zero, never absent.
+      quotaExhaustedByHour: Array.from({ length: 7 }, (_, day) =>
+        Array.from({ length: 24 }, (_, hour) => (day === 2 && hour === 14 ? 6 : 0)),
+      ),
     })
   })
 
   test("never reports success as a failure, while still counting it in the denominator", async () => {
-    const response = await summaryHarness([{ outcome: "success", attempts: 12 }]).request(
-      "/api/admin/usage?window=today",
-    )
+    const response = await summaryHarness([
+      { outcome: "success", attempts: 12, isoDow: null, hourUtc: null },
+    ]).request("/api/admin/usage?window=today")
 
     const body = (await response.json()) as {
       failures: { attempts: number; errors: number; byOutcome: readonly { outcome: string }[] }
@@ -230,7 +234,7 @@ describe("GET /api/admin/usage — the failure split", () => {
  * Only `outcomes` and `totals` carry data; every other aggregate is empty, because the split is
  * the one thing under test and an empty series still renders a dense axis.
  */
-function summaryHarness(outcomes: readonly UsageOutcomeCount[], guard = stubSession()) {
+function summaryHarness(outcomes: readonly UsageOutcomeHourCount[], guard = stubSession()) {
   const attempts = outcomes.reduce((sum, row) => sum + row.attempts, 0)
   const service = createUsageService({
     exportMaxRows: 50_000,

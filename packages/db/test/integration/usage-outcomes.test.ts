@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test"
+import { sql } from "drizzle-orm"
 import type { Database } from "../../src/client"
 import { createUsageReadRepository } from "../../src/repositories/usage-read-repository"
 import {
@@ -33,6 +34,8 @@ const FROM = new Date("1999-01-01T00:00:00.000Z")
 const TO = new Date("1999-01-02T00:00:00.000Z")
 /** Exactly `to`, which a half-open window excludes. */
 const PAST_THE_END = TO
+/** Inside the window, thirteen hours after the midnight quota rows. */
+const QUOTA_AFTERNOON = new Date("1999-01-01T13:30:00.000Z")
 
 let db: Database
 
@@ -66,6 +69,8 @@ beforeAll(async () => {
     // The pair the whole surface exists to keep apart: same coarse fault, opposite remedies.
     row({ outcome: "quota_exhausted" }),
     row({ outcome: "quota_exhausted" }),
+    // Same day, another hour: the hour grid must place it apart from the midnight pair.
+    row({ outcome: "quota_exhausted", createdAt: QUOTA_AFTERNOON }),
     row({ outcome: "credits_exhausted" }),
     // No account was selected; retained raw readers still expose the failure.
     row({ outcome: "scope_violation", apiKeyId: null, accountId: null }),
@@ -77,14 +82,46 @@ beforeAll(async () => {
 describe.skipIf(!runnable)("the failure split against a live database", () => {
   test("counts every outcome separately, keeping quota and credits apart", async () => {
     const rows = await createUsageReadRepository(db).outcomes({ from: FROM, to: TO }, {})
-    const mine = new Map(
-      rows.filter((found) => found.attempts > 0).map((found) => [found.outcome, found.attempts]),
-    )
+    // `quota_exhausted` arrives split by hour, so a per-outcome figure is the sum of its rows.
+    const mine = new Map<string, number>()
+    for (const found of rows)
+      mine.set(found.outcome, (mine.get(found.outcome) ?? 0) + found.attempts)
 
-    expect(mine.get("quota_exhausted")).toBe(2)
+    expect(mine.get("quota_exhausted")).toBe(3)
     expect(mine.get("credits_exhausted")).toBe(1)
-    // 3 is the forbidden number: the two folded into one "capacity" bucket nobody can act on.
-    expect(mine.get("quota_exhausted")).not.toBe(3)
+    // 4 is the forbidden number: the two folded into one "capacity" bucket nobody can act on.
+    expect(mine.get("quota_exhausted")).not.toBe(4)
+  })
+
+  test("splits rate-limited attempts by UTC weekday and hour, and nothing else", async () => {
+    // Read under a non-UTC session zone: without the scan's own `at time zone 'UTC'`, the midnight
+    // pair would land on Thursday 16:00 Los Angeles time and this fails. `set local` scopes it to
+    // this transaction, so no other test inherits the zone from the fixture's one connection.
+    const rows = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local time zone 'America/Los_Angeles'`)
+      const [zone] = await tx.execute<{ zone: string }>(
+        sql`select current_setting('TimeZone') as zone`,
+      )
+      expect(zone?.zone).toBe("America/Los_Angeles")
+      return createUsageReadRepository(tx as unknown as Database).outcomes(
+        { from: FROM, to: TO },
+        {},
+      )
+    })
+    const quota = rows
+      .filter((found) => found.outcome === "quota_exhausted")
+      .map(({ isoDow, hourUtc, attempts }) => ({ isoDow, hourUtc, attempts }))
+      .sort((a, b) => (a.hourUtc ?? 0) - (b.hourUtc ?? 0))
+
+    // 1999-01-01 is a Friday: ISO day 5.
+    expect(quota).toEqual([
+      { isoDow: 5, hourUtc: 0, attempts: 2 },
+      { isoDow: 5, hourUtc: 13, attempts: 1 },
+    ])
+    // Every other outcome stays one row with no hour, so the scan cannot grow per outcome.
+    const others = rows.filter((found) => found.outcome !== "quota_exhausted")
+    expect(others.every((found) => found.isoDow === null && found.hourUtc === null)).toBe(true)
+    expect(new Set(others.map((found) => found.outcome)).size).toBe(others.length)
   })
 
   test("counts an attempt that never reached an account, which the rollup cannot", async () => {

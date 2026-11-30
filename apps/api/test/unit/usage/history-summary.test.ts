@@ -37,7 +37,7 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
       throw new Error("history group chart must not scan raw")
     },
     latency: async () => ({ p50Ms: 5, p95Ms: 9, routerOverheadP95Ms: 1, ttfbP95Ms: 2 }),
-    outcomes: async () => [{ outcome: "upstream_error", attempts: 2 }],
+    outcomes: async () => [{ outcome: "upstream_error", attempts: 2, isoDow: null, hourUtc: null }],
   }
   const history = historyFixture(raw, now, {
     earliestAt,
@@ -68,6 +68,8 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
         requests: 10,
         attempts: 20,
         errors: 2,
+        costMetered: "1.250000",
+        costNotional: "3.000000",
       },
     ]
   }
@@ -87,6 +89,9 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
   expect(summary.from).toBe(earliestAt.toISOString())
   expect(summary.axis.length).toBeLessThanOrEqual(12)
   expect(summary.series.at(-1)?.requests).toBe(10)
+  // Both spends ride on the bucket, side by side and never added; a quiet bucket is "0", not absent.
+  expect(summary.series.at(-1)).toMatchObject({ costMetered: "1.250000", costNotional: "3.000000" })
+  expect(summary.series[0]).toMatchObject({ costMetered: "0", costNotional: "0" })
   const width = widths[0]
   if (width === undefined) throw new Error("history series was not read")
   expect(summary.coverage.bucketWidth).toBe(width)
@@ -178,7 +183,7 @@ test("pending legacy detail keeps its numerator while disclosing the unfinished 
     breakdown: async () => [],
     series: async () => [],
     seriesByDimension: async () => [],
-    outcomes: async () => [{ outcome: "upstream_error", attempts: 1 }],
+    outcomes: async () => [{ outcome: "upstream_error", attempts: 1, isoDow: null, hourUtc: null }],
     latency: async () => ({ p50Ms: 5, p95Ms: 5, routerOverheadP95Ms: 1, ttfbP95Ms: null }),
   }
   const history = historyFixture(raw, now, { incomplete: true, requestsBasis: "mixed-legacy" })

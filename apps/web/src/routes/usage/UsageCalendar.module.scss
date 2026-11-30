@@ -1,0 +1,33 @@
+@use "../../styles/mixins" as *;
+
+// Cards side by side where they fit, stacked on a phone.
+.heatmaps {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+}
+
+.chart {
+  @include card;
+
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  // The chart is drawn at a fixed intrinsic width and stretched; the container
+  // is what stops it widening the page on a phone.
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.chartLabel {
+  @include eyebrow;
+
+  color: var(--text-muted);
+}
+
+.hidden {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--line-snug);
+}

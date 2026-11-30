@@ -8,9 +8,9 @@ import type {
   UsageFilter,
   UsageGroupRow,
   UsageGroupSeriesPoint,
+  UsageHistorySeriesPoint,
   UsageKeyAttribution,
   UsageReadRepository,
-  UsageSeriesPoint,
   UsageTotals,
   UsageWindow,
 } from "./usage-read-repository"
@@ -65,7 +65,7 @@ export interface UsageHistoryRepository {
     bucket: "hour" | "day",
     bucketWidth: number | undefined,
     filter: UsageFilter,
-  ): Promise<UsageSeriesPoint[]>
+  ): Promise<UsageHistorySeriesPoint[]>
   seriesByDimension(
     window: UsageWindow,
     bucket: "hour" | "day",

@@ -1,4 +1,12 @@
+// Four headline tiles, two by two on a phone and four across once they fit.
 .tiles {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+// The quieter measures: same tile, one step down the page.
+.measures {
   display: grid;
   gap: var(--space-3);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));

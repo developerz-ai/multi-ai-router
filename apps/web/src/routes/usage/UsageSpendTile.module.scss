@@ -1,0 +1,72 @@
+@use "../../styles/mixins" as *;
+
+// The same chrome as `StatTile`, with two figures where it has one.
+.tile {
+  @include card;
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.label {
+  @include eyebrow;
+
+  color: var(--text-muted);
+}
+
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+// Term first in the source, as `dl` requires, so it reads "metered, $1.00";
+// `column-reverse` puts the figure on top, where a tile's value sits.
+.figure {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--space-1);
+}
+
+.value {
+  @include tabular-figures;
+
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-tight);
+}
+
+.name {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.solid,
+.hatched {
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-inline-end: var(--space-1);
+  vertical-align: -0.0625rem;
+  border-radius: 2px;
+  color: var(--accent);
+}
+
+.solid {
+  background: currentcolor;
+}
+
+.hatched {
+  background: var(--hatch);
+  box-shadow: inset 0 0 0 1px currentcolor;
+}
+
+.note {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--line-snug);
+}

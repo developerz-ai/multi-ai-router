@@ -1,6 +1,6 @@
 import { type AnyColumn, and, countDistinct, gte, lt, type SQL, sql } from "drizzle-orm"
 import type { Database } from "../client"
-import { USAGE_OUTCOME_SUCCESS } from "../schema/enums"
+import { USAGE_OUTCOME_SUCCESS, type UsageOutcome } from "../schema/enums"
 import { usageRecords } from "../schema/usage-records"
 
 import { attributedRaw, isAttributionDimension } from "./usage-attribution"
@@ -19,6 +19,9 @@ import { createTokensSince } from "./usage-tokens-since"
 export type { UsageGroupIds, UsageGroupLatencies } from "./usage-group-latency"
 export type { UsageGroupSeries } from "./usage-history-group-series"
 export * from "./usage-read-types"
+
+/** The one outcome the summary splits by hour: a spent rate-limit window (`429`). */
+const QUOTA_EXHAUSTED = "quota_exhausted" satisfies UsageOutcome
 
 const DIMENSION_COLUMNS = {
   apiKeyId: usageRecords.apiKeyId,
@@ -177,12 +180,26 @@ export function createUsageReadRepository(db: Database): UsageReadRepository {
     groupLatency: (window, filter, attribution, ids) =>
       readGroupLatency(db, window, filter, attribution, ids),
 
+    // One scan for the failure split and the rate-limit hour grid: `quota_exhausted` rows also
+    // group by their UTC day-of-week and hour, every other outcome groups on nulls there. The same
+    // window rows are read either way, so the grid costs two expressions, not a second statement.
     outcomes: async (window, filter) =>
       db
-        .select({ outcome: usageRecords.outcome, attempts: sql<number>`count(*)::float8` })
+        .select({
+          outcome: usageRecords.outcome,
+          isoDow: sql<
+            number | null
+          >`(case when ${usageRecords.outcome} = ${QUOTA_EXHAUSTED}::text then extract(isodow from ${usageRecords.createdAt} at time zone 'UTC') end)::int`,
+          hourUtc: sql<
+            number | null
+          >`(case when ${usageRecords.outcome} = ${QUOTA_EXHAUSTED}::text then extract(hour from ${usageRecords.createdAt} at time zone 'UTC') end)::int`,
+          attempts: sql<number>`count(*)::float8`,
+        })
         .from(usageRecords)
         .where(inWindow(window, filter))
-        .groupBy(usageRecords.outcome),
+        // By ordinal: each repeated fragment binds its own parameter, which Postgres would read
+        // as a different expression from the selected one (see `seriesByDimension`).
+        .groupBy(sql`1, 2, 3`),
 
     series: async (window, bucket, filter) =>
       db

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type {
   UsageGroupRow,
   UsageHistoryRepository,
-  UsageOutcomeCount,
+  UsageOutcomeHourCount,
   UsageReadRepository,
   UsageTotals,
 } from "@multi-ai-router/db"
@@ -12,6 +12,7 @@ import {
   resolveWindow,
   usageWindowQuery,
 } from "../../../src/services/usage-read"
+import { emptyQuotaHourGrid } from "../../../src/services/usage-read/outcome-scan"
 import { composedAggregates } from "./history-fixture"
 
 /**
@@ -44,7 +45,7 @@ function groupRow(id: string | null): UsageGroupRow {
 
 interface Stub {
   /** The per-outcome scan behind the failure split. Empty unless a case cares. */
-  readonly outcomes?: readonly UsageOutcomeCount[]
+  readonly outcomes?: readonly UsageOutcomeHourCount[]
   /** The stitched total the split is folded against, for the `partial` rule. */
   readonly totals?: UsageTotals
   /** Counts snapshot reads, the unit a coalesced summary must issue once. */
@@ -218,9 +219,11 @@ describe("the failure split", () => {
   test("rides on the summary, with quota and credits as two numbers", async () => {
     const result = await service([], {
       outcomes: [
-        { outcome: "success", attempts: 90 },
-        { outcome: "quota_exhausted", attempts: 7 },
-        { outcome: "credits_exhausted", attempts: 3 },
+        { outcome: "success", attempts: 90, isoDow: null, hourUtc: null },
+        // Rate-limited attempts arrive split by hour; the split folds them back to one count.
+        { outcome: "quota_exhausted", attempts: 4, isoDow: 1, hourUtc: 9 },
+        { outcome: "quota_exhausted", attempts: 3, isoDow: 5, hourUtc: 23 },
+        { outcome: "credits_exhausted", attempts: 3, isoDow: null, hourUtc: null },
       ],
       totals: { ...ZERO, attempts: 100 },
     }).summary({ window: "today" }, {})
@@ -233,14 +236,18 @@ describe("the failure split", () => {
       { outcome: "credits_exhausted", attempts: 3 },
     ])
     expect(result.value.failures.partial).toBe(false)
+    // Monday 09:00 UTC and Friday 23:00 UTC; credits never reach the rate-limit grid.
+    expect(result.value.failures.quotaExhaustedByHour[0]?.[9]).toBe(4)
+    expect(result.value.failures.quotaExhaustedByHour[4]?.[23]).toBe(3)
+    expect(result.value.failures.quotaExhaustedByHour.flat().reduce((a, n) => a + n, 0)).toBe(7)
   })
 
   test("is folded against the summary's own total, so it can say when it is a floor", async () => {
     // The rollup counted a thousand attempts; the raw rows behind the split hold a hundred.
     const result = await service([], {
       outcomes: [
-        { outcome: "success", attempts: 98 },
-        { outcome: "upstream_timeout", attempts: 2 },
+        { outcome: "success", attempts: 98, isoDow: null, hourUtc: null },
+        { outcome: "upstream_timeout", attempts: 2, isoDow: null, hourUtc: null },
       ],
       totals: { ...ZERO, attempts: 1000 },
     }).summary({ window: "today" }, {})
@@ -256,7 +263,10 @@ describe("the failure split", () => {
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.value.failures).toEqual(EMPTY_FAILURES)
+    expect(result.value.failures).toEqual({
+      ...EMPTY_FAILURES,
+      quotaExhaustedByHour: emptyQuotaHourGrid(),
+    })
   })
 })
 

@@ -188,7 +188,7 @@ describe("UsageFailures", () => {
       const section = container.querySelector("section")
       const heading = container.querySelector("h2")
 
-      expect(heading?.textContent).toBe("Why requests failed")
+      expect(heading?.textContent).toBe("Failures by what fixes them")
       expect(section?.getAttribute("aria-labelledby")).toBe(heading?.id)
     })
   })

@@ -1,6 +1,7 @@
 import type { KeyOwnerKind } from "@multi-ai-router/core"
 import type { UsageTotals } from "@multi-ai-router/db"
 import type { UsageFailures } from "./failures"
+import type { QuotaHourGrid } from "./outcome-scan"
 
 export interface UsageSummary {
   readonly window: string
@@ -20,7 +21,7 @@ export interface UsageSummary {
    * actually was. One percentage cannot tell an operator whether to wait, to top up, or to widen a
    * scope, and those are the three answers (`failures.ts`).
    */
-  readonly failures: UsageFailures
+  readonly failures: UsageSummaryFailures
   /** Bucket starts every series is plotted against, dense — a quiet bucket is a zero, not a gap. */
   readonly axis: readonly string[]
   /** One entry per axis point, always. A bucket with no traffic is zeros, never a missing entry. */
@@ -38,11 +39,23 @@ export interface UsageSummary {
   readonly byTool: readonly UsageToolRow[]
 }
 
+/**
+ * The split plus when the rate limits hit. Same raw scan, so the same retained-detail caveat:
+ * `partial` true means the grid is a floor too.
+ */
+export interface UsageSummaryFailures extends UsageFailures {
+  /** `quota_exhausted` attempts by UTC weekday (Monday first) × hour, dense (`outcome-scan.ts`). */
+  readonly quotaExhaustedByHour: QuotaHourGrid
+}
+
 export interface UsageSeriesEntry {
   readonly at: string
   readonly requests: number
   readonly attempts: number
   readonly errors: number
+  /** Numeric text, like every cost on the wire. Never summed with `costNotional`. */
+  readonly costMetered: string
+  readonly costNotional: string
 }
 
 interface UsageBreakdownBase<Note> {

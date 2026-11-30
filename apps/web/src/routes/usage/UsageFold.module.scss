@@ -1,0 +1,61 @@
+@use "../../styles/mixins" as *;
+
+.fold {
+  min-width: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.summary {
+  @include tappable(2.25rem);
+
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  list-style: none;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+
+  // The disclosure triangle, drawn so it can turn: right when folded, down when open.
+  &::before {
+    content: "";
+    width: 0;
+    height: 0;
+    margin-inline-end: var(--space-1);
+    border-block: 0.3rem solid transparent;
+    border-inline-start: 0.4rem solid currentcolor;
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::before {
+      transition: none;
+    }
+  }
+}
+
+.fold[open] > .summary::before {
+  transform: rotate(90deg);
+}
+
+.hint {
+  color: var(--text-muted);
+  font-weight: var(--weight-normal);
+}
+
+.body {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-block: var(--space-2) var(--space-4);
+}

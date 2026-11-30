@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import UsageRoute from "../../src/routes/UsageRoute"
 import { usageCoverage } from "../support/usage-coverage"
+import { emptyHours } from "../support/usage-wire"
 
 /**
  * The usage screen mounted whole against a stubbed `fetch`.
@@ -88,7 +89,7 @@ describe("UsageRoute", () => {
       const text = container.textContent ?? ""
       // The tile is still there, and is no longer the last word on it.
       expect(text).toContain("Error rate")
-      expect(text).toContain("Why requests failed")
+      expect(text).toContain("Failures by what fixes them")
       // Three remedies, three statuses — the distinction non-negotiable 7 exists for.
       expect(text).toContain("Rate limited")
       expect(text).toContain("Out of credits")
@@ -149,7 +150,7 @@ function summary(failures: unknown): unknown {
     totals,
     coverage: usageCoverage(100),
     latency: { p50Ms: 1, p95Ms: 2, routerOverheadP95Ms: 1, ttfbP95Ms: 1 },
-    failures,
+    failures: { quotaExhaustedByHour: emptyHours(), ...(failures as object) },
     axis: [],
     series: [],
     byKey: [],
