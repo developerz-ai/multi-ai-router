@@ -51,7 +51,7 @@ export function UsageFailures(props: UsageFailuresProps) {
     <section aria-labelledby={headingId} class={styles.panel}>
       <header class={styles.head}>
         <h2 class={styles.title} id={headingId}>
-          Why requests failed
+          Failures by what fixes them
         </h2>
         <p class={styles.lead}>
           {formatCount(props.failures.errors)} of {formatCount(props.failures.attempts)} attempts ·{" "}
@@ -97,6 +97,17 @@ export function UsageFailures(props: UsageFailuresProps) {
 
               <p class={styles.hint}>{group.klass.hint}</p>
 
+              {/* A comparison between rows, not the value: the count and share are written above. */}
+              <div aria-hidden="true" class={styles.bar}>
+                <span
+                  class={styles.fill}
+                  style={{
+                    "--dot-color": `var(${faultToken(group.klass.fault)})`,
+                    width: `${barShare(group.attempts, props.failures.errors)}%`,
+                  }}
+                />
+              </div>
+
               {/* Which outcomes made up the class — printed only when the class is not simply
                   its one outcome under another name, so a row never repeats itself. */}
               <Show when={group.outcomes.length > 1}>
@@ -117,4 +128,9 @@ export function UsageFailures(props: UsageFailuresProps) {
       </ul>
     </section>
   )
+}
+
+/** The row's share of all failures, as a bar width; an empty bar when nothing failed. */
+function barShare(attempts: number, errors: number): number {
+  return errors > 0 ? (attempts / errors) * 100 : 0
 }

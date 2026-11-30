@@ -70,7 +70,13 @@ export function historyFixture(
     breakdown,
     summaryAggregates: (window, limit, filter, attribution) =>
       composedAggregates(history, window, limit, filter, attribution),
-    series: (window, bucket, _width, filter) => raw.series(window, bucket, filter),
+    // The raw series carries no spend; the fixture reads it as none rather than inventing one.
+    series: async (window, bucket, _width, filter) =>
+      (await raw.series(window, bucket, filter)).map((point) => ({
+        ...point,
+        costMetered: "0",
+        costNotional: "0",
+      })),
     seriesByDimension,
     exportRows: async () => [],
     weekRows: async () => {

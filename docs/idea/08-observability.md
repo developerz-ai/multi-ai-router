@@ -729,11 +729,29 @@ a setting.
 | `/accounts` cards | Same live per-account totals on each card, grouped by provider — trend, count and both spend figures in one usage block (`TrafficCell`) — plus a status hero and one aligned row per quota window with utilization and reset ([below](#quota-resets-and-manual-re-check)) |
 | Account detail | Full measure set, plus per-window quota history |
 | `/pools` cards | One card per pool with a chip per member account. The chips are a policy overview, not a live attempt log: `priority-failover` lists by priority (`p<n>`), `weighted` ranks the eligible members by weight (`1st · w 300`), `quota-aware` ranks them by continuous headroom (`1st`), and members that cannot serve right now follow unranked. `sticky`, `round-robin` and `least-used` rotate their head per session or by load, so they have no fixed order: their chips stay in declared order with no rank. The overflow member sits apart in a parked tray. Each chip's fill is the capacity left in its binding window (the spent or fullest one whose reset has not passed; `overage` never binds); cooling chips are hatched with their return time, exhausted ones say "needs top-up" with no time — the answer to "is my policy doing what I set it to" |
-| `/usage` | The dedicated screen: any dimension (key, owner, tool, account, pool, model), any window, charts and leaderboards, the [failure split](#the-failure-split) under the error-rate tile, the live request feed below them, and the stored [weekly reports](#weekly-usage-report) with a per-row Resend control. Owner, tool and model filters narrow every figure; see [the Usage page](#the-usage-page) |
+| `/usage` | The dedicated screen: any dimension (key, owner, tool, account, pool, model), any window, charts and leaderboards, the [failure split](#the-failure-split) under the daily heatmaps, the live request feed in a fold below them, and the stored [weekly reports](#weekly-usage-report) with a per-row Resend control. Owner, tool and model filters narrow every figure; see [the Usage page](#the-usage-page) |
 
 #### The Usage page
 
 The console reads the API above and adds no figures of its own.
+
+- **Layout: a calendar.** Four headline tiles — requests with attempts and their gap over
+  requests (not called failover: it also counts first attempts not yet settled), spend as
+  estimated metered and notional side by side (never summed), error rate, and latency p95 with
+  p50, TTFB p95 and router overhead p95 (no budget beside it: the budget is a p99 and the summary
+  serves a p95) — then the quieter measures (tokens, unpriced attempts). Below them, UTC daily
+  heatmaps of requests, metered spend (levelled on metered; notional named beside it on every cell,
+  never added) and errors: weeks as columns, Monday to Sunday as rows, levels by quartile of the
+  window's non-zero days, a quiet day step 0 and a day outside the window an empty cell. Every cell
+  names its date and value, and arrow keys walk the grid as one tab stop that survives a refresh.
+  The heatmaps need one-day buckets; any other grain (Today, a short custom range, a lifetime
+  window wide enough to widen its buckets) draws the requests/attempts/errors line chart in their
+  place and says why, and a daily window with no buckets says there are no days to draw. Then
+  provider rate limits by UTC weekday × hour (a floor when `failures.partial`; a caller's own key
+  limits are not in it), failures grouped by what fixes them, and quota. Custom range, filters and
+  weekly reports sit under **More**, which opens on arrival when the URL carries a custom range or a
+  filter; the line chart (when the heatmaps are drawn), the breakdowns and the live feed are
+  collapsed, and the feed polls only once opened.
 
 - **State is the URL.** `window` (omitted for the default, 7 days) or a custom `from` and `to`, plus
   `owner`, `tool` and `model`, each repeated once per value (`?owner=alice&owner=bob`, never
@@ -751,8 +769,9 @@ The console reads the API above and adds no figures of its own.
   distinguishable rows; a key that names no kind reads `unknown`. **Tool rows** show the tool slug.
   The `unassigned`, `deleted` and `none` buckets render under their own labels, and a key that
   survives only as a tombstone carries a `retired` marker.
-- **Unpriced attempts** is a headline tile: the count, or a dash when the window predates
-  measurement. It is never 0, and it is not part of either spend figure.
+- **Unpriced attempts** is a tile in the row under the four headline tiles, beside the token
+  counts: the count, or a dash when the window predates measurement. It is never 0, and it is not
+  part of either spend figure.
 - **Metered and notional spend** stay separate on every tile, row and leaderboard; no figure on the
   page adds them.
 - **Weekly reports** lists the stored weeks with their delivery status (`pending`, `not_configured`,
@@ -774,7 +793,7 @@ to nothing is `403` and comes back when the operator widens it. Collapsing them 
 is in the status codes.
 
 So `GET /api/admin/usage` carries a `failures` object beside `totals`, and the console renders it
-directly under the error-rate tile.
+directly under the daily heatmaps.
 
 | Property | Rule |
 |---|---|
@@ -784,6 +803,7 @@ directly under the error-rate tile.
 | Grain | One entry per outcome that occurred, biggest first, ties broken by name so a page cannot reshuffle between refreshes. An outcome that did not occur is absent, not a zero |
 | Grouping | The API reports **outcomes**; the console groups them into remedy classes. `quota_exhausted` and `credits_exhausted` are never merged at either layer |
 | Zero state | The console shows rate limited / out of credits / out of scope **even at zero**. "Nothing was rate limited today" is an answer; an absent row is a question |
+| Rate-limit hours | `failures.quotaExhaustedByHour`: `quota_exhausted` attempts by UTC weekday × hour, 7 rows (Monday = ISO day 1 first) × 24 cells (00:00 UTC first), dense zeros, summed over the whole window. Same scan as `byOutcome`, so it costs no extra statement, and `partial` makes it a floor too. `key_rate_limited` is the caller's own ceiling and is not in it |
 
 Each class on the screen prints its status and one line an operator can act on, so the panel reads
 as *what to do next* rather than as a second table of counts. Colour is never the only carrier: a
@@ -817,7 +837,7 @@ message, and no request or response body is stored anywhere to leak.
 
 | Chart | Data shape | Renderer |
 |---|---|---|
-| `/usage` time series | Bucketed series, one entry per axis point: `{ at, requests, attempts, errors }`, at an interval chosen from the range — hour for ≤ 2 days, day beyond | `UsageChart` — requests, attempts and errors on one shared y-scale (so a failover chain shows up as attempts drawing away from requests), with an axis labelled from the bucket's own `at`, not a synthetic index |
+| `/usage` time series | Bucketed series, one entry per axis point: `{ at, requests, attempts, errors, costMetered, costNotional }`, at an interval chosen from the range — hour for ≤ 2 days, day beyond; both costs are numeric text from the history facts, never summed, "0" on a quiet bucket | `UsageChart` — requests, attempts and errors on one shared y-scale (so a failover chain shows up as attempts drawing away from requests), with an axis labelled from the bucket's own `at`, not a synthetic index |
 | Time series **stacked by key or by account** | One series per member, with an "other" series capping the series count | **DEFERRED** |
 | Quota-utilization gauge | Per Account per window: `{ window, utilization 0..1, resetsAt, resetSource }` | Shipped — `QuotaWindowRow` |
 | Top-N leaderboard | Ranked `{ dimension, label, measure }` rows — keys by spend, models by volume, accounts by errors. N is a parameter, ties broken by label | Shipped — `UsageTopN` |
@@ -828,8 +848,9 @@ closed: `GET /api/admin/usage` has taken a custom `from`/`to` since `services/us
 was written, and `/usage` now has the form that reaches it, alongside the four named buttons. A
 custom range resolves to `window: "custom"` in the response, distinct from the four named labels.
 
-`latency.ttfbP95Ms` — time to first byte — is part of the response and rendered as its own stat
-tile (`Time to first byte p95`) beside router overhead. The two answer different questions: overhead
+`latency.ttfbP95Ms` — time to first byte — is part of the response and printed on the latency p95
+tile's sub-line, beside p50 and router overhead p95. The overhead is printed without the 5 ms budget:
+the budget is a p99 and the summary serves only a p95. The two answer different questions: overhead
 is the router's own added time, measured off the request's critical path; TTFT is measured on it, and
 is the only one of the two that can catch a regression in the "never buffer a stream" rule
 ([non-negotiable 8](../../CLAUDE.md)).

@@ -108,6 +108,13 @@ export interface UsageChartPoint {
   readonly requests: number
   readonly attempts: number
   readonly errors: number
+  /**
+   * Real money spent in this bucket, and attributed subscription spend beside it — two figures,
+   * never added. Absent only when the body did not carry them (a fixture older than the field);
+   * the server always sends both, so absent is "not served", never zero.
+   */
+  readonly costMetered?: number
+  readonly costNotional?: number
 }
 
 export type UsageDimension = "key" | "owner" | "tool" | "account" | "pool" | "model"
@@ -157,6 +164,13 @@ export interface UsageFailureSplit {
   readonly partial: boolean
   /** One entry per failure outcome that actually occurred, biggest first. */
   readonly byOutcome: readonly FailureCount[]
+  /**
+   * When rate limits hit: `quota_exhausted` attempts by UTC weekday × hour, seven rows Monday
+   * first, each 24 cells from 00:00 UTC, dense. Summed over the whole window and read from the
+   * same retained rows as `byOutcome`, so `partial` makes it a floor too. Absent only when the
+   * body did not carry it; the card it feeds renders only when present.
+   */
+  readonly quotaExhaustedByHour?: readonly (readonly number[])[]
 }
 
 export interface UsageSummary {

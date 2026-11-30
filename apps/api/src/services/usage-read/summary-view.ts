@@ -1,4 +1,8 @@
-import type { UsageGroupRow, UsageGroupSeriesPoint, UsageSeriesPoint } from "@multi-ai-router/db"
+import type {
+  UsageGroupRow,
+  UsageGroupSeriesPoint,
+  UsageHistorySeriesPoint,
+} from "@multi-ai-router/db"
 import type { KeyLabel, UsageBreakdownRow, UsageSeriesEntry } from "./types"
 
 /**
@@ -10,7 +14,7 @@ import type { KeyLabel, UsageBreakdownRow, UsageSeriesEntry } from "./types"
  */
 export function alignSeries(
   axis: readonly string[],
-  points: readonly UsageSeriesPoint[],
+  points: readonly UsageHistorySeriesPoint[],
 ): readonly UsageSeriesEntry[] {
   const byBucket = new Map(points.map((point) => [new Date(point.at).toISOString(), point]))
   return axis.map((at) => {
@@ -20,6 +24,8 @@ export function alignSeries(
       requests: found?.requests ?? 0,
       attempts: found?.attempts ?? 0,
       errors: found?.errors ?? 0,
+      costMetered: found?.costMetered ?? "0",
+      costNotional: found?.costNotional ?? "0",
     }
   })
 }

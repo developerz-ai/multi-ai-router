@@ -74,6 +74,9 @@ export interface WireSummary {
     readonly errors: number
     readonly partial: boolean
     readonly byOutcome: readonly { readonly outcome: UsageOutcome; readonly attempts: number }[]
+    /** 7 × 24 `quota_exhausted` counts, Monday first, hour 0 UTC first. The server always sends
+     *  it; optional only so hand-built fixtures that predate it stay valid. */
+    readonly quotaExhaustedByHour?: readonly (readonly number[])[]
   }
   readonly axis: readonly string[]
   readonly series: readonly {
@@ -81,6 +84,10 @@ export interface WireSummary {
     readonly requests: number
     readonly attempts: number
     readonly errors: number
+    /** Numeric text, like every cost. The server always sends both; optional only so hand-built
+     *  fixtures that predate them stay valid. */
+    readonly costMetered?: string
+    readonly costNotional?: string
   }[]
   readonly byKey: readonly WireKeyRow[]
   readonly byAccount: readonly WireRow[]
@@ -120,6 +127,9 @@ export async function fetchUsageSummary(
       requests: point.requests,
       attempts: point.attempts,
       errors: point.errors,
+      // Absent stays absent: a missing spend is not a zero spend.
+      ...(point.costMetered === undefined ? {} : { costMetered: Number(point.costMetered) }),
+      ...(point.costNotional === undefined ? {} : { costNotional: Number(point.costNotional) }),
     })),
     byKey: wire.byKey.map((row) => ({ ...toRow(row), retired: row.retired })),
     byAccount: wire.byAccount.map(toRow),
@@ -147,6 +157,9 @@ function parseFailures(failures: WireSummary["failures"]): UsageFailureSplit {
     errors: byOutcome.reduce((sum, row) => sum + row.attempts, 0),
     partial: failures.partial,
     byOutcome,
+    ...(failures.quotaExhaustedByHour === undefined
+      ? {}
+      : { quotaExhaustedByHour: failures.quotaExhaustedByHour }),
   }
 }
 

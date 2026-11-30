@@ -8,6 +8,7 @@ import { axisBucketWidth, buildAxis } from "./axis"
 import { attributionOf, ownerRows, toolRows } from "./buckets"
 import { foldFailures } from "./failures"
 import { groupLatencies, groupSeriesBy } from "./group-reads"
+import { foldOutcomeScan } from "./outcome-scan"
 import { resolveReadWindow } from "./read-window"
 import { groupedFacts, type SummaryFactsReader } from "./summary-facts"
 import { alignSeries, breakdownRow, groupSeries, keyNames, label } from "./summary-view"
@@ -54,9 +55,13 @@ export async function readSummary(
     deps.raw.outcomes(window, filter),
   ])
   const axis = buildAxis(window, width)
-  const retainedAttempts = outcomes.reduce((sum, row) => sum + row.attempts, 0)
+  const scan = foldOutcomeScan(outcomes)
+  const retainedAttempts = scan.outcomes.reduce((sum, row) => sum + row.attempts, 0)
   const incomplete = coverage.incomplete || retainedAttempts > totals.attempts
-  const failures = foldFailures(outcomes, totals.attempts, incomplete)
+  const failures = {
+    ...foldFailures(scan.outcomes, totals.attempts, incomplete),
+    quotaExhaustedByHour: scan.quotaExhaustedByHour,
+  }
   const selected = rows.map((group) => group.slice(0, maxRows))
   const diagnostics = await groupLatencies(
     deps.raw,

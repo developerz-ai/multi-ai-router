@@ -62,20 +62,45 @@ export interface WireSummaryOptions {
   readonly byOwner?: readonly WireRowLike[]
   readonly byTool?: readonly WireRowLike[]
   readonly byModel?: readonly WireRowLike[]
+  readonly bucket?: "hour" | "day"
+  readonly bucketWidth?: number
+  readonly series?: readonly {
+    readonly at: string
+    readonly requests: number
+    readonly attempts: number
+    readonly errors: number
+    /** Numeric text, as the server always sends it. */
+    readonly costMetered: string
+    readonly costNotional: string
+  }[]
+  /** 7 × 24, Monday first, 00:00 UTC first. Defaults to all zeros, as the server sends. */
+  readonly quotaExhaustedByHour?: readonly (readonly number[])[]
+  readonly partial?: boolean
+}
+
+/** A quiet week by UTC hour: the dense zeros the server sends when nothing was rate limited. */
+export function emptyHours(): number[][] {
+  return Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0))
 }
 
 export function wireSummary(options: WireSummaryOptions = {}) {
   return {
     window: "7d",
-    bucket: "day",
+    bucket: options.bucket ?? "day",
     from: "2026-07-18T00:00:00.000Z",
     to: "2026-07-25T00:00:00.000Z",
     totals: wireTotals(options.totals),
-    coverage: usageCoverage(10),
+    coverage: { ...usageCoverage(10), bucketWidth: options.bucketWidth ?? 1 },
     latency: { p50Ms: 1, p95Ms: 2, routerOverheadP95Ms: 1, ttfbP95Ms: 1 },
-    failures: { attempts: 10, errors: 0, partial: false, byOutcome: [] },
-    axis: [],
-    series: [],
+    failures: {
+      attempts: 10,
+      errors: 0,
+      partial: options.partial ?? false,
+      byOutcome: [],
+      quotaExhaustedByHour: options.quotaExhaustedByHour ?? emptyHours(),
+    },
+    axis: (options.series ?? []).map((point) => point.at),
+    series: options.series ?? [],
     byKey: options.byKey ?? [],
     byAccount: [],
     byPool: [],

@@ -183,7 +183,7 @@ describe.skipIf(!runnable)("usage aggregates against a live database", () => {
       HALF_OVERFLOW,
     ])
     const outcomes = await usage.outcomes(BIG_WINDOW, {})
-    expect(outcomes).toEqual([{ outcome: "success", attempts: 2 }])
+    expect(outcomes).toEqual([{ outcome: "success", attempts: 2, isoDow: null, hourUtc: null }])
   })
 
   test("totals: an empty window answers zeros, not an absent row", async () => {

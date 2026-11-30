@@ -103,6 +103,19 @@ export interface UsageOutcomeCount {
   readonly attempts: number
 }
 
+/**
+ * One row of the outcome scan. `quota_exhausted` rows are split by the UTC day-of-week and hour
+ * they happened in, for the "when do rate limits hit" grid; every other outcome carries nulls
+ * there, so the scan stays at most one row per outcome plus 7 × 24 for the one that is split.
+ * Folding back to {@link UsageOutcomeCount} is the reader's job (`usage-read/outcome-scan.ts`).
+ */
+export interface UsageOutcomeHourCount extends UsageOutcomeCount {
+  /** ISO day of week, 1 = Monday … 7 = Sunday, UTC. Null except on `quota_exhausted` rows. */
+  readonly isoDow: number | null
+  /** Hour of day 0–23, UTC. Null except on `quota_exhausted` rows. */
+  readonly hourUtc: number | null
+}
+
 /** Per-group latency, shared by the raw and the history-served breakdown rows. */
 export interface UsageGroupLatency {
   /**
@@ -190,13 +203,20 @@ export interface UsageReadRepository {
     ids: UsageGroupIds,
   ): Promise<UsageGroupLatencies>
   /**
-   * Attempts per outcome over the window — the split behind "3% failed, of which what?".
+   * Attempts per outcome over the window — the split behind "3% failed, of which what?" — and,
+   * from the same scan, when rate limits hit.
    *
-   * Unordered on purpose. It is at most one row per member of `UsageOutcome`, and which of them
-   * an operator should read first is a display decision that belongs in a pure function a test can
-   * reach without a database (`usage-read/failures.ts`), not in an `ORDER BY` nobody can assert.
+   * Grouped by `(outcome, isoDow, hourUtc)`. Every outcome is one row with null `isoDow`/`hourUtc`
+   * EXCEPT `quota_exhausted`, which is one row per UTC weekday × hour it occurred in (up to 168).
+   * **Rows are therefore not one per outcome: a caller wanting per-outcome counts must sum the
+   * rows of each outcome** — `foldOutcomeScan` (`usage-read/outcome-scan.ts`) is that fold, and the
+   * summary is its only caller.
+   *
+   * Unordered on purpose: which outcome an operator should read first is a display decision that
+   * belongs in a pure function a test can reach without a database (`usage-read/failures.ts`), not
+   * in an `ORDER BY` nobody can assert.
    */
-  outcomes(window: UsageWindow, filter: UsageFilter): Promise<UsageOutcomeCount[]>
+  outcomes(window: UsageWindow, filter: UsageFilter): Promise<UsageOutcomeHourCount[]>
   /** Request counts per time bucket, for the sparkline. Gaps are absent, not zero-filled. */
   series(
     window: UsageWindow,
@@ -244,6 +264,16 @@ export interface UsageSeriesPoint {
   readonly requests: number
   readonly attempts: number
   readonly errors: number
+}
+
+/**
+ * A headline series point from the history facts: the request counts plus both spends. Costs are
+ * numeric text like every other cost on the wire, and the two are never summed (see the top of
+ * this file).
+ */
+export interface UsageHistorySeriesPoint extends UsageSeriesPoint {
+  readonly costMetered: string
+  readonly costNotional: string
 }
 
 export interface UsageGroupSeriesPoint {
