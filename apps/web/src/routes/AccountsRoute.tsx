@@ -137,7 +137,7 @@ export default function AccountsRoute() {
             </Button>
           </>
         }
-        about="Upstream subscriptions and API keys, grouped by provider. Many accounts of the same provider is the normal case."
+        subtitle="Upstream subscriptions and API keys, grouped by provider. Many accounts of the same provider is the normal case."
         title="Accounts"
       />
 

@@ -10,10 +10,8 @@ import { initials } from "../lib/initials"
 import { loadedData } from "../lib/loaded"
 import { takeReturn } from "../lib/login-return"
 import { createMediaQuery, SIDEBAR_QUERY } from "../lib/media"
-import { countFor, countLabel, navCounts } from "../lib/nav-counts"
+import { attentionCount, countFor, countLabel } from "../lib/nav-counts"
 import { useAllAccounts } from "../lib/queries/accounts"
-import { usePools } from "../lib/queries/pools"
-import { useKeys } from "../lib/queries/router-keys"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
 import { CONSOLE_ROUTES, loginPathFor } from "../lib/routes"
@@ -47,14 +45,10 @@ export default function AppLayout(props: RouteSectionProps) {
   // running.
   const settings = useSettings()
 
-  // The sidebar counts. The same query keys the screens use, so the counts cost
-  // cache reads once any screen has loaded them, and move with the same poll.
+  // Overview's urgent count. The same query key the overview uses, so it is a
+  // cache read once that screen has loaded, and moves with the same poll.
   const accounts = useAllAccounts()
-  const pools = usePools()
-  const keys = useKeys()
-  const counts = createMemo(() =>
-    navCounts({ accounts: loadedData(accounts), pools: loadedData(pools), keys: loadedData(keys) }),
-  )
+  const attention = createMemo(() => attentionCount(loadedData(accounts)))
 
   /**
    * **The single place a lost session becomes a redirect.** Any 401, from any
@@ -162,14 +156,11 @@ export default function AppLayout(props: RouteSectionProps) {
                   <span aria-hidden="true" class={styles.navRail} />
                   <Icon name={route.icon} />
                   <span class={styles.navLabel}>{route.label}</span>
-                  <Show when={countFor(route.path, counts())}>
+                  <Show when={countFor(route.path, attention())}>
                     {(count) => (
                       <>
-                        <span
-                          aria-hidden="true"
-                          class={count().urgent ? styles.countUrgent : styles.count}
-                        >
-                          {count().value}
+                        <span aria-hidden="true" class={styles.countUrgent}>
+                          {count()}
                         </span>
                         <span class={styles.srOnly}>{countLabel(count())}</span>
                       </>

@@ -29,10 +29,12 @@
   font-size: var(--text-sm);
 }
 
-// The caption names the table's region for assistive tech, which still reads it.
-// On screen it restated the heading above it, so it is no longer printed.
 .caption {
-  @include visually-hidden;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: start;
+  border-bottom: 1px solid var(--border);
 }
 
 .headCell {

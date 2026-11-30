@@ -54,8 +54,8 @@ async function visit(path: string, run: (root: HTMLElement) => void): Promise<vo
 }
 
 test("a filtered view survives single sign-on, and only once", async () => {
-  // The shell's sidebar counts read the account, pool and key lists; they answer empty here.
-  const lists = /\/api\/admin\/(accounts|pools|keys)(\?|$)/
+  // The shell's Overview count reads the account list; it answers empty here.
+  const lists = /\/api\/admin\/accounts(\?|$)/
   globalThis.fetch = (async (input: RequestInfo | URL) =>
     String(input).includes("/auth/methods")
       ? Response.json({ oidc: true, local: false })

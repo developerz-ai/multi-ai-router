@@ -104,7 +104,7 @@ export default function UsageRoute() {
             </fieldset>
           </>
         }
-        about="Who burned what — and, in the live feed below, which request failed and why."
+        subtitle="Who burned what — and, in the live feed below, which request failed and why."
         title="Usage"
       />
 
