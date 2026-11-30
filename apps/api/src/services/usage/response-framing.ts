@@ -1,4 +1,5 @@
-import { createResponseSalvage, type ResponseSalvage } from "./response-salvage"
+import { createResponseSalvage } from "./response-salvage"
+import { type MeasuredSalvage, measuredSalvage, type SalvageDetail } from "./response-salvage-loss"
 
 const LF = 10
 const CR = 13
@@ -26,8 +27,8 @@ export function createResponseFraming(input: {
   readonly maximumBytes: number
   readonly payload: (body: unknown, event: string | undefined) => void
   readonly done: () => void
-  /** Evidence was lost, to what, and in which SSE event (its `event:` name, when it had one). */
-  readonly unavailable: (reason: ObservationLoss, event?: string) => void
+  /** Evidence was lost, to what, in which SSE event (`event:` name), and why salvage failed. */
+  readonly unavailable: (reason: ObservationLoss, event?: string, salvage?: SalvageDetail) => void
   /**
    * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
    * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.
@@ -53,7 +54,7 @@ export function createResponseFraming(input: {
   let ended = false
   // An over-cap frame is not dropped outright: its bytes stream through a bounded salvage scanner
   // that keeps only the shallow usage/terminal members (see response-salvage.ts).
-  let salvage: ResponseSalvage | null = null
+  let salvage: MeasuredSalvage | null = null
   let salvageLineBytes = 0
   let salvageField: "pending" | "data" | "skip" = "pending"
   let salvageDataSeen = false
@@ -87,14 +88,15 @@ export function createResponseFraming(input: {
     return line
   }
   /** `trailing` at end of stream: a frame with no blank line that does not close was cut. */
-  const settleSalvage = (scanner: ResponseSalvage, loss: ObservationLoss = "salvage") => {
+  const settleSalvage = (scanner: MeasuredSalvage, loss: ObservationLoss = "salvage") => {
     const body = scanner.finish()
-    if (body === null) input.unavailable(loss, event)
-    else input.payload(body, event)
+    if (body !== null) input.payload(body, event)
+    else if (scanner.loss === null) input.unavailable(loss, event)
+    else input.unavailable(loss, event, { loss: scanner.loss, frameBytes: scanner.scannedBytes })
   }
   /** SSE field handling while salvaging: only `data:` values reach the scanner, joined by LF. */
   const salvageRange = (
-    scanner: ResponseSalvage,
+    scanner: MeasuredSalvage,
     bytes: Uint8Array,
     start: number,
     end: number,
@@ -125,8 +127,8 @@ export function createResponseFraming(input: {
     }
     scanner.pushChunk(bytes, at, end)
   }
-  const startSalvage = (): ResponseSalvage => {
-    const scanner = createResponseSalvage(input.maximumBytes)
+  const startSalvage = (): MeasuredSalvage => {
+    const scanner = measuredSalvage(createResponseSalvage(input.maximumBytes))
     data.forEach((text, index) => {
       if (index > 0) scanner.push(LF)
       const bytes = encoder.encode(text)

@@ -151,6 +151,27 @@ export function slotKeys(parent: string): readonly string[] {
   return Object.hasOwn(SLOTS, parent) ? (SLOTS[parent] ?? []) : []
 }
 
+/**
+ * The slot path the scanner is at — `key` at depth 1, `parent.key` at depth 2 — when it is about to
+ * read a value under a key the slot tables name, or null.
+ */
+export function slotPath(
+  depth: number,
+  objects: readonly boolean[],
+  expectKey: readonly boolean[],
+  keys: readonly (string | null)[],
+): string | null {
+  if (depth === 1 && objects[1] && !expectKey[1]) {
+    const key = keys[1]
+    return key != null && slotKeys("").includes(key) ? key : null
+  }
+  if (depth !== 2 || !objects[2] || expectKey[2]) return null
+  const parent = keys[1]
+  const key = keys[2]
+  if (parent == null || key == null) return null
+  return slotKeys(parent).includes(key) ? `${parent}.${key}` : null
+}
+
 const HEX_ESCAPE = /^[0-9a-fA-F]{4}$/
 
 /**
