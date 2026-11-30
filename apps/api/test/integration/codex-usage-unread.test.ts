@@ -97,10 +97,11 @@ const MESSAGES_REQUEST = {
 async function drive(
   last: () => string,
   request: { readonly path: string; readonly body: object } = CHAT_REQUEST,
+  level: "info" | "warn" = "warn",
 ) {
   const lines: Record<string, unknown>[] = []
   const logger = createLogger({
-    level: "warn",
+    level,
     write: (line) => void lines.push(JSON.parse(line) as Record<string, unknown>),
   })
   const { app, usage } = harness({
@@ -142,6 +143,37 @@ describe("a translated Codex success whose usage was never read", () => {
     expect(line).toMatchObject({ reason: "no-terminal-event" })
     // The upstream's event tally is the evidence an operator reads to tell the shapes apart.
     expect(line?.eventTypes).toMatchObject({ "response.output_item.done": 1 })
+  })
+
+  /**
+   * Prod v2.83.1: six Codex incompletes, each with 101 output items, logged `reason: unknown` and
+   * nothing else. The upstream's reason is now logged when it is a known code; any other string is
+   * a marker and its length, since even an identifier-shaped word can be private text.
+   */
+  test("an incomplete with an unrecognized reason logs a marker and its length, never the text", async () => {
+    const incomplete = (reason: string) => () =>
+      frame("response.incomplete", {
+        response: {
+          ...RESPONSE,
+          status: "incomplete",
+          output: [MESSAGE],
+          incomplete_details: { reason },
+          usage: USAGE,
+        },
+      })
+    const unknown = await drive(incomplete("patient_12345"), CHAT_REQUEST, "info")
+    expect(unknown.row).toMatchObject({ errorClass: "upstream_incomplete" })
+    const marked = unknown.lines.find((entry) => entry.msg === "upstream response incomplete")
+    expect(marked).toMatchObject({
+      reason: "unknown",
+      upstreamReason: "<unrecognized>",
+      upstreamReasonLength: 13,
+    })
+    expect(JSON.stringify(marked)).not.toContain("patient")
+    const known = await drive(incomplete("max_messages"), CHAT_REQUEST, "info")
+    const line = known.lines.find((entry) => entry.msg === "upstream response incomplete")
+    expect(line).toMatchObject({ reason: "unknown", upstreamReason: "max_messages" })
+    expect(line).not.toHaveProperty("upstreamReasonLength")
   })
 
   test("a response.completed that states no usage is recorded as unreported", async () => {
@@ -192,11 +224,11 @@ describe("a translated Codex success whose usage was never read", () => {
  * `usage_unobservable` with `"terminal":"none"`, `"lostTo":"salvage"` and an event tally that
  * stops at `response.output_item.added` / `item.function_call`. A Codex `response.completed`
  * echoes instructions, tools and output, so it is over the observation cap and read by the
- * bounded salvage scanner; the scanner reads such a frame whole (`response-salvage.test.ts`). It
- * loses one only when the bytes stop before the frame closes: the stream ended inside it, and no
- * reader could take usage from a half object. The line used to call that `salvage`, which reads
- * as a scanner fault; it now says `trailing`, as for a small frame cut the same way, and the tally
- * names the frame that was lost.
+ * bounded salvage scanner; the scanner reads a well-formed frame whole (`response-salvage.test.ts`).
+ * A stream that ends inside that frame, before its blank line, is `lostTo: "trailing"`, as for a
+ * small frame cut the same way, and the tally names the frame that was lost. A frame that did get
+ * its blank line and still was not one closed object is `lostTo: "salvage"`, and the line says
+ * which way it was malformed (the describe block below); that is not a stream cut.
  */
 describe("a same-dialect Codex stream that ends inside its over-cap response.completed", () => {
   test("keeps the row as unknown usage and names the cut frame on the log line", async () => {
@@ -252,5 +284,84 @@ describe("a same-dialect Codex stream that ends inside its over-cap response.com
       "item.function_call": 1,
       "lost.response.completed": 1,
     })
+  })
+})
+
+/**
+ * Prod v2.83.1 (developerz, 2026-11-30 11:42–13:42Z): 122 `upstream usage unread` lines, every one
+ * `/v1/chat/completions` streamed through Codex, `success`, `usage_unobservable`, `terminal: none`,
+ * `lostTo: salvage` and `lost.response.completed: 1`. The over-cap `response.completed` got its
+ * blank line on a whole stream, yet the salvage scanner could not read it as one closed object,
+ * while the translator finished the client's answer from it by event name. Which malformation
+ * Codex sends is not yet known, so the line now names the scanner's reason and the frame's length.
+ * The client's answer and the row are unchanged here: that is a later call, once the data is in.
+ */
+describe("an over-cap translated Codex response.completed the salvage scanner cannot read", () => {
+  // Over the 64 KiB observation cap, so only the salvage scanner reads the frame.
+  const CANARY = "PROMPT-CANARY-7f3a"
+  const overCap = () =>
+    completed(USAGE).replace(
+      '"status":"completed"',
+      `"instructions":"${CANARY}${"i".repeat(80_000)}","status":"completed"`,
+    )
+  /** The `data:` value of a frame: what the scanner is handed, so what `frameBytes` counts. */
+  const dataBytes = (text: string) => Buffer.byteLength(text.slice(text.indexOf("data: ") + 6))
+
+  async function unread(last: () => string, salvageLoss: string, frameBytes: () => number) {
+    const { row, lines } = await drive(last)
+    expect(row).toMatchObject({ ...UNKNOWN_USAGE, errorClass: "usage_unobservable" })
+    const line = lines.find((entry) => entry.msg === "upstream usage unread")
+    expect(line).toMatchObject({
+      reason: "usage_unobservable",
+      terminal: "none",
+      lostTo: "salvage",
+      salvageLoss,
+      frameBytes: frameBytes(),
+    })
+    expect(line?.eventTypes).toMatchObject({ "lost.response.completed": 1 })
+    // A reason and a length only: no byte of the frame, which may carry the user's prompt.
+    const logged = JSON.stringify(lines)
+    expect(logged).not.toContain(CANARY)
+    expect(logged).not.toContain("iiii")
+  }
+
+  test("one whose object never closes before its blank line names it unclosed", async () => {
+    let data = ""
+    await unread(
+      () => {
+        // Drop the closing braces only: the cut lands outside a string.
+        const whole = overCap().slice(0, -2)
+        const cut = `${whole.slice(0, whole.lastIndexOf("}}}"))}\n\n`
+        data = cut.slice(0, -2)
+        return cut
+      },
+      "unclosed",
+      () => dataBytes(data),
+    )
+  })
+
+  test("one with bytes after its closing brace names them trailing-bytes", async () => {
+    let data = ""
+    await unread(
+      () => {
+        const whole = overCap().slice(0, -2)
+        data = `${whole}{}`
+        return `${data}\n\n`
+      },
+      "trailing-bytes",
+      () => dataBytes(data),
+    )
+  })
+
+  test("a well-formed one is read whole: tokens recorded, no line", async () => {
+    const { row, lines } = await drive(overCap)
+    expect(row).toMatchObject({
+      outcome: "success",
+      tokensIn: 18,
+      tokensOut: 9,
+      costBasis: "notional",
+      errorClass: null,
+    })
+    expect(lines.some((entry) => entry.msg === "upstream usage unread")).toBe(false)
   })
 })

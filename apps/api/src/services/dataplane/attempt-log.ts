@@ -1,5 +1,7 @@
 import type { Logger } from "../../logging/logger"
 import { REDACTED, redactValue } from "../../logging/redact"
+import type { UpstreamReason } from "../usage/response-observer-types"
+import type { SalvageDetail } from "../usage/response-salvage-loss"
 import type { AttemptOutcome } from "./attempt"
 import { evidenceFields } from "./attempt-evidence"
 
@@ -70,16 +72,21 @@ export function logStreamFailure(
 /**
  * A response the upstream ended short: it named a reason, or its stream just stopped. The event and
  * item kinds it carried are the only evidence of what it was doing. Names and counts, never content.
+ * `upstreamReason` is the upstream's own reason when it is a known code, else a fixed marker, with
+ * `upstreamReasonLength` for an unrecognized string (`response-terminal.ts`). Never its text.
  */
 export function logIncomplete(
   log: Logger | undefined,
   accountId: string,
   reason: string | null,
   eventTypes?: Readonly<Record<string, number>>,
+  upstream?: UpstreamReason | null,
 ): void {
   const fields = {
     accountId,
     reason: reason ?? "no-terminal-event",
+    ...(upstream === undefined || upstream === null ? {} : { upstreamReason: upstream.reason }),
+    ...(upstream?.length == null ? {} : { upstreamReasonLength: upstream.length }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   }
   // A limit the upstream named is ordinary; a stream that just stopped is a fault.
@@ -100,12 +107,17 @@ export function logUsageUnread(
   eventTypes?: Readonly<Record<string, number>>,
   /** What the first unreadable frame was lost to, when one was. */
   lostTo?: string | null,
+  /** Why the salvage scanner could not read that frame, and its length: never its bytes. */
+  salvage?: SalvageDetail | null,
 ): void {
   log?.warn("upstream usage unread", {
     accountId,
     reason,
     terminal,
     ...(lostTo === undefined || lostTo === null ? {} : { lostTo }),
+    ...(salvage === undefined || salvage === null
+      ? {}
+      : { salvageLoss: salvage.loss, frameBytes: salvage.frameBytes }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   })
 }

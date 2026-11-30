@@ -1,4 +1,5 @@
 import { createSlotCanonicalizer } from "./response-salvage-canonical"
+import type { SalvageLoss } from "./response-salvage-loss"
 import {
   BACKSLASH,
   type Capture,
@@ -18,7 +19,7 @@ import {
   rebuildSalvage,
   SLOT_MAX_BYTES,
   semanticFingerprint,
-  slotKeys,
+  slotPath,
 } from "./response-salvage-slots"
 
 export interface ResponseSalvage {
@@ -27,6 +28,8 @@ export interface ResponseSalvage {
   pushChunk(bytes: Uint8Array, start: number, end: number): void
   /** The rebuilt shallow payload, or null when the scanned bytes were not one closed object. */
   finish(): Record<string, unknown> | null
+  /** Why `finish` returned null; null before `finish` and after one that read the frame. */
+  readonly loss: SalvageLoss | null
   readonly retainedBytes: number
 }
 
@@ -51,8 +54,8 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
   const expectKey: boolean[] = [false, false, false]
   let depth = 0
   let started = false
-  let closed = false
-  let failed = false
+  let closedBy = 0 // the byte that closed the root object; 0 while it is open
+  let failed: SalvageLoss | null = null
   let inString = false
   let escaped = false
   let keyBytes: number[] | null = null
@@ -66,17 +69,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
   let primitiveRun = false
   let ceilingBlocked = false
 
-  const slotAt = (): string | null => {
-    if (depth === 1 && objects[1] && !expectKey[1]) {
-      const key = keys[1]
-      return key != null && slotKeys("").includes(key) ? key : null
-    }
-    if (depth !== 2 || !objects[2] || expectKey[2]) return null
-    const parent = keys[1]
-    const key = keys[2]
-    if (parent == null || key == null) return null
-    return slotKeys(parent).includes(key) ? `${parent}.${key}` : null
-  }
+  const slotAt = () => slotPath(depth, objects, expectKey, keys)
   const optionalMaxBytes = Math.floor(maximumBytes / 4)
   // Release completed captures for room: ceiling slots first, optional evidence only if still full.
   const release = (paths: Iterable<string>) => {
@@ -166,7 +159,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
     if (retained >= maximumBytes) release(inherited)
     if (retained >= maximumBytes) evictOptional()
     if (retained >= maximumBytes) {
-      failed = true
+      failed = "over-budget"
       capture = null
       return
     }
@@ -273,7 +266,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
     }
   }
   const push = (byte: number) => {
-    if (failed) return
+    if (failed !== null) return
     if (inString) {
       keep(byte)
       if (escaped) escaped = false
@@ -296,8 +289,8 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
       else keep(byte)
       return
     }
-    if (closed) {
-      failed = true
+    if (closedBy !== 0) {
+      failed = closedBy === CLOSE_OBJECT ? "trailing-bytes" : "mismatched-close"
       return
     }
     if (capture?.kind === "primitive" && capture.depth === depth) {
@@ -305,7 +298,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
     }
     if (!started) {
       if (byte !== OPEN_OBJECT) {
-        failed = true
+        failed = "not-object"
         return
       }
       started = true
@@ -340,13 +333,13 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
       case CLOSE_OBJECT:
       case CLOSE_ARRAY:
         if (depth === 0) {
-          failed = true
+          failed = "not-object"
           return
         }
         keep(byte)
         depth--
         if (capture?.kind === "container" && capture.depth === depth) endCapture()
-        if (depth === 0) closed = true
+        if (depth === 0) closedBy = byte
         return
       case COLON:
         if (depth <= 2) expectKey[depth] = false
@@ -358,7 +351,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
         return
       default:
         if (depth === 0) {
-          failed = true
+          failed = "not-object"
           return
         }
         primitiveRun = true
@@ -366,6 +359,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
         keep(byte)
     }
   }
+  let loss: SalvageLoss | null = null
   return {
     push,
     pushChunk(bytes, start, end) {
@@ -375,7 +369,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
       let slashAt = -2
       let at = start
       while (at < end) {
-        if (failed) return
+        if (failed !== null) return
         // A string no capture or key reads only needs its closing quote found; an escape must
         // still be stepped through byte by byte so an escaped quote does not end it.
         if (inString && !escaped && capture === null && keyBytes === null) {
@@ -390,8 +384,14 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
       }
     },
     finish() {
-      if (failed || !closed || inString) return null
-      return rebuildSalvage(captured, sawRootErrorObject, decoder)
+      loss = failed ?? (!started ? "empty" : inString ? "in-string" : !closedBy ? "unclosed" : null)
+      if (loss !== null) return null
+      const rebuilt = rebuildSalvage(captured, sawRootErrorObject, decoder)
+      if (rebuilt === null) loss = "slot-unparseable"
+      return rebuilt
+    },
+    get loss() {
+      return loss
     },
     get retainedBytes() {
       return retained

@@ -1,6 +1,7 @@
 import type { Dialect } from "@multi-ai-router/core"
 import type { FailureClassification, ResponseObservationDescriptor } from "../../providers/types"
 import type { ObservationLoss } from "./response-framing"
+import type { SalvageDetail } from "./response-salvage-loss"
 import type { TokenCounts } from "./tokens"
 
 /**
@@ -49,9 +50,20 @@ export interface ResponseObservationFacts {
    * object stays valid; the observer always states it. For the "upstream usage unread" log line.
    */
   readonly unavailableReason?: ObservationLoss | null
+  /**
+   * Why the salvage scanner could not read the frame behind `unavailableReason`, and that frame's
+   * `data` length, when the first loss was an over-cap frame. Optional, as above.
+   */
+  readonly unavailableSalvage?: SalvageDetail | null
   readonly terminal: "none" | "completed" | "explicit_error" | "explicit_incomplete"
   readonly failure: FailureClassification | null
   readonly incompleteReason: "max_output_tokens" | "content_filter" | "unknown" | null
+  /**
+   * The upstream's own `incomplete_details.reason` as log fields (`response-terminal.ts`), so a
+   * reason the mapping above calls `unknown` is still named on the log line. Optional so a
+   * hand-built facts object stays valid.
+   */
+  readonly upstreamIncompleteReason?: UpstreamReason | null
   /**
    * The driver-supplied classification, when its `inspectPayload` answered non-null on a parsed
    * frame. When set, `relay-terminal` reads this row's `signal` as the verdict's `errorClass`;
@@ -59,6 +71,14 @@ export interface ResponseObservationFacts {
    * itself is the one passed to `health.recordFailure`, not a separate value.
    */
   readonly provider: FailureClassification | null
+}
+/**
+ * An upstream reason fit for a log line: a known code, or a fixed marker. `length` is set only for
+ * `<unrecognized>`: the length of the string that was not logged.
+ */
+export interface UpstreamReason {
+  readonly reason: string
+  readonly length: number | null
 }
 export interface ResponseObserver {
   observe(chunk: Uint8Array): void

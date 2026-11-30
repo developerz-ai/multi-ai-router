@@ -1,6 +1,6 @@
 import type { Dialect } from "@multi-ai-router/core"
 import type { FailureClassification } from "../../providers/types"
-import type { ResponseObservationFacts } from "./response-observer-types"
+import type { ResponseObservationFacts, UpstreamReason } from "./response-observer-types"
 import { responseObject } from "./response-usage"
 
 export function protocolFailure(signal: string): FailureClassification {
@@ -10,10 +10,18 @@ export function readResponseTerminal(
   dialect: Dialect,
   body: unknown,
   event: string | undefined,
-): Pick<ResponseObservationFacts, "terminal" | "failure" | "incompleteReason"> {
+): Pick<
+  ResponseObservationFacts,
+  "terminal" | "failure" | "incompleteReason" | "upstreamIncompleteReason"
+> {
   const payload = responseObject(body)
   const type = payload?.type ?? event
-  const empty = { terminal: "none", failure: null, incompleteReason: null } as const
+  const empty = {
+    terminal: "none",
+    failure: null,
+    incompleteReason: null,
+    upstreamIncompleteReason: null,
+  } as const
   if (!payload) return empty
   const topError = responseObject(payload.error)
   if (
@@ -22,9 +30,9 @@ export function readResponseTerminal(
     (dialect === "openai-responses" && (type === "response.failed" || type === "error"))
   )
     return {
+      ...empty,
       terminal: "explicit_error",
       failure: protocolFailure("protocol:explicit-error"),
-      incompleteReason: null,
     }
   if (dialect === "anthropic" && type === "message_stop") return { ...empty, terminal: "completed" }
   if (dialect === "openai-responses") {
@@ -32,9 +40,9 @@ export function readResponseTerminal(
     const status = response.status
     if (type === "response.failed" || status === "failed")
       return {
+        ...empty,
         terminal: "explicit_error",
         failure: protocolFailure("protocol:response-failed"),
-        incompleteReason: null,
       }
     if (type === "response.incomplete" || status === "incomplete") {
       const reason = responseObject(response.incomplete_details)?.reason
@@ -43,10 +51,36 @@ export function readResponseTerminal(
         failure: null,
         incompleteReason:
           reason === "max_output_tokens" || reason === "content_filter" ? reason : "unknown",
+        upstreamIncompleteReason: loggableReason(reason),
       }
     }
     if (type === "response.completed" || status === "completed")
       return { ...empty, terminal: "completed" }
   }
   return empty
+}
+
+/**
+ * The incomplete reasons a log line may carry verbatim: the two OpenAI's Responses API documents for
+ * `incomplete_details.reason`, and the ChatGPT Codex backend's own (`translate/shared/stop-reason.ts`,
+ * `MAX_MESSAGES`). An allowlist, because an identifier-shaped word can still be private text.
+ */
+const KNOWN_REASONS: ReadonlySet<string> = new Set([
+  "max_output_tokens",
+  "content_filter",
+  "max_messages",
+])
+
+/**
+ * An upstream's `incomplete_details.reason` as log fields. A known code is logged as it is. Any
+ * other string is `<unrecognized>` with its length, so a window still shows that a new reason
+ * arrived and how long it was, never what it said. A reason that is not a string is named by its
+ * own marker, so absent and odd shapes stay apart.
+ */
+export function loggableReason(reason: unknown): UpstreamReason {
+  if (reason === undefined) return { reason: "<absent>", length: null }
+  if (reason === null) return { reason: "<null>", length: null }
+  if (typeof reason !== "string") return { reason: "<non-string>", length: null }
+  if (KNOWN_REASONS.has(reason)) return { reason, length: null }
+  return { reason: "<unrecognized>", length: reason.length }
 }

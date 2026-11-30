@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { miniMaxDriver } from "../../../src/providers/drivers/minimax"
 import type { ResponseObservationSpec } from "../../../src/services/usage"
 import { createResponseObserver } from "../../../src/services/usage"
+import { loggableReason } from "../../../src/services/usage/response-terminal"
 
 const encoder = new TextEncoder()
 function fixture(dialect: ResponseObservationSpec["dialect"], strict = false) {
@@ -53,8 +54,52 @@ test("explicit output-limit incomplete is distinct evidence without health failu
   expect(observer.finish()).toMatchObject({
     terminal: "explicit_incomplete",
     incompleteReason: "max_output_tokens",
+    upstreamIncompleteReason: { reason: "max_output_tokens", length: null },
     failure: null,
   })
+})
+/**
+ * Prod v2.83.1: six Codex incompletes, each with 101 output items, logged `reason=unknown`, and the
+ * upstream's own reason was never kept, so no one could say what the upstream ended them for.
+ */
+test("an unmapped incomplete reason maps to unknown and logs a marker with its length", () => {
+  const observe = (details: object) => {
+    const observer = fixture("openai-responses")
+    const frame = { type: "response.incomplete", response: { status: "incomplete", ...details } }
+    observer.observe(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
+    return observer.finish()
+  }
+  expect(observe({ incomplete_details: { reason: "max_messages" } })).toMatchObject({
+    incompleteReason: "unknown",
+    upstreamIncompleteReason: { reason: "max_messages", length: null },
+  })
+  expect(observe({ incomplete_details: { reason: "patient_12345" } })).toMatchObject({
+    incompleteReason: "unknown",
+    upstreamIncompleteReason: { reason: "<unrecognized>", length: 13 },
+  })
+  expect(observe({})).toMatchObject({
+    incompleteReason: "unknown",
+    upstreamIncompleteReason: { reason: "<absent>", length: null },
+  })
+})
+test("only a known reason code reaches the log; any other string is a marker and its length", () => {
+  for (const reason of ["max_output_tokens", "content_filter", "max_messages"])
+    expect(loggableReason(reason)).toEqual({ reason, length: null })
+  // An identifier-shaped word can still be private text: only the allowlist passes.
+  for (const reason of [
+    "patient_12345",
+    "max_turns",
+    "Max_Output_Tokens",
+    "user said hi",
+    "User-Said",
+    "a".repeat(65),
+    "",
+    "max_output_tokens ",
+  ])
+    expect(loggableReason(reason)).toEqual({ reason: "<unrecognized>", length: reason.length })
+  expect(loggableReason(null)).toEqual({ reason: "<null>", length: null })
+  expect(loggableReason(undefined)).toEqual({ reason: "<absent>", length: null })
+  expect(loggableReason(7)).toEqual({ reason: "<non-string>", length: null })
 })
 test("missing marker is derived at finish only for strict fixture contract and available evidence", () => {
   for (const strict of [false, true]) {

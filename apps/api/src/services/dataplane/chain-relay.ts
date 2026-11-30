@@ -138,6 +138,7 @@ export function relaySuccess(
           facts.terminal,
           descriptor.eventTypes?.(),
           facts.unavailableReason,
+          facts.unavailableSalvage,
         )
       if (verdict.errorClass === UPSTREAM_INCOMPLETE)
         logIncomplete(
@@ -145,6 +146,7 @@ export function relaySuccess(
           servable.account.id,
           facts.incompleteReason,
           descriptor.eventTypes?.(),
+          facts.upstreamIncompleteReason,
         )
       if (verdict.failure !== null) {
         logStreamFailure(

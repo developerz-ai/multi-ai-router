@@ -18,9 +18,11 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let reportedCost: number | null = null
   let evidenceUnavailable = false
   let unavailableReason: ResponseObservationFacts["unavailableReason"] = null
+  let unavailableSalvage: ResponseObservationFacts["unavailableSalvage"] = null
   let terminal: ResponseObservationFacts["terminal"] = "none"
   let failure: ResponseObservationFacts["failure"] = null
   let incompleteReason: ResponseObservationFacts["incompleteReason"] = null
+  let upstreamIncompleteReason: ResponseObservationFacts["upstreamIncompleteReason"] = null
   /** The first driver-supplied classification, kept separately so `relay-terminal` can read its signal. */
   let provider: ResponseObservationFacts["provider"] = null
   let finished = false
@@ -41,9 +43,11 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       reportedCost,
       evidenceUnavailable,
       unavailableReason,
+      unavailableSalvage,
       terminal,
       failure: failure === null ? null : Object.freeze({ ...failure }),
       incompleteReason,
+      upstreamIncompleteReason,
       provider: provider === null ? null : Object.freeze({ ...provider }),
     })
     return cached
@@ -60,9 +64,11 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
     contentType: spec.contentType,
     maximumBytes: spec.maximumObservationBytes,
     skip: responseFrameSkip(spec),
-    unavailable: (reason, event) => {
+    unavailable: (reason, event, salvage) => {
       changed()
       evidenceUnavailable = true
+      // The detail belongs to the first loss, as the reason does.
+      if (unavailableReason === null) unavailableSalvage = salvage ?? null
       unavailableReason ??= reason
       spec.descriptor?.lost?.(event)
     },
@@ -106,9 +112,11 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
           provider = { ...providerClassification }
         }
         incompleteReason = null
+        upstreamIncompleteReason = null
       } else if (observed.terminal === "explicit_incomplete") {
         terminal = "explicit_incomplete"
         incompleteReason = observed.incompleteReason
+        upstreamIncompleteReason = observed.upstreamIncompleteReason
       } else if (observed.terminal === "completed" && terminal === "none") terminal = "completed"
     },
   })

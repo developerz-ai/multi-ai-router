@@ -243,23 +243,52 @@ The outcome stays `success`, because the client was served. A warn line, `upstre
 records the terminal the stream reached and the upstream's event names by count (never a payload).
 A stream that ended without its terminal also logs `upstream response incomplete`: warn with
 `no-terminal-event`, info with the upstream's named reason; its `eventTypes` carries event and
-`item.<type>` counts.
+`item.<type>` counts. `reason` is the mapped value (`max_output_tokens`, `content_filter`, else
+`unknown`); `upstreamReason` is the upstream's own `incomplete_details.reason` only when it is a
+known code: `max_output_tokens` and `content_filter` (the two OpenAI's Responses API documents) or
+`max_messages` (the ChatGPT Codex backend's own, `translate/shared/stop-reason.ts`). An allowlist,
+because even an identifier-shaped word can be private text. Any other string is `<unrecognized>`
+with `upstreamReasonLength`, its length, so a window still shows that a new reason arrived;
+`<absent>` / `<null>` / `<non-string>` name a reason that is not a string. Prod v2.83.1 logged six Codex incompletes as `unknown` with nothing more to read.
 That line is how the cause is read off a live row. A response that did state a sample keeps its counts
 and price unchanged.
 
 A last SSE frame the upstream closed without its blank line is still a frame, and the observer reads
-it exactly as the translator's parser does (through 2.76.1 it discarded one: the client got its
-completion and the row said `usage_unobservable`). Evidence is lost only when a frame is not whole,
-and the `upstream usage unread` line names why in `lostTo`: `trailing` a stream cut inside its last frame,
-small or over the observation cap, `json` a frame that is not JSON, `decode` bytes that are not UTF-8,
-`salvage` an over-cap frame that ended (its blank line arrived) but was not one closed object,
-`content-type` a body that is neither SSE nor JSON. Where the line carries `eventTypes`, a lost
-frame also counts there as `lost.<event>` (`lost` when it named no event), so the tally says which
-frame was lost. Until this change an over-cap frame the stream ended inside read `salvage`, which looked
-like a scanner fault. It was a cut: one Codex account showed about 4% of passthrough rows as
-`usage_unobservable` with a tally that stopped at `response.output_item.added`, the stream having
-ended inside the over-cap `response.completed` that carries the usage. No reader can take usage
-from half an object, so those rows stay unknown usage, priced `unknown`, and are still written.
+it (through 2.76.1 it discarded one: the client got its completion and the row said
+`usage_unobservable`). The observer and the translator do **not** read frames the same way: the
+observer needs each frame to be whole JSON (or, over the cap, one closed object the salvage scanner
+can read), while the translator's parser takes a `response.completed` it cannot parse as a
+completion by its event name alone (`translate/sse/parse.ts`). So a client can be handed a clean
+completion whose usage the observer could not read. Evidence is lost only when a frame is not whole,
+and the `upstream usage unread` line names why in `lostTo`: `trailing` a stream cut inside its last
+frame, small or over the observation cap, `json` a frame that is not JSON, `decode` bytes that are
+not UTF-8, `salvage` an over-cap frame that ended (its blank line arrived) and the salvage scanner
+could not read, `content-type` a body that is neither SSE nor JSON. Where the line carries `eventTypes`, a
+lost frame also counts there as `lost.<event>` (`lost` when it named no event), so the tally says
+which frame was lost.
+
+For an over-cap frame, `salvage` and `trailing` are the salvage scanner's outcome at two framing
+boundaries, not a verdict on the frame: `salvage` means the scanner gave up on a frame that got its
+blank line, `trailing` one the body ended inside. Neither alone proves malformed JSON or a cut. A
+whole, valid object whose `usage` alone outgrows the scanner's retained-byte budget is lost too.
+So when the first loss was an over-cap frame, the line also carries `salvageLoss`, the scanner's
+reason, and `frameBytes`, the length of the frame's `data` it was handed — never a byte of the
+frame, which may carry the user's prompt. `salvageLoss` is one of `empty`, `not-object`,
+`unclosed` (ended inside the object), `in-string` (ended inside a string), `trailing-bytes` (more
+than whitespace after the closing brace, including a second `data:` object), `mismatched-close` (as
+`trailing-bytes`, but the root object was closed by `]`), `over-budget`
+(kept slots outgrew the retained-byte bound, on any frame, valid or not) or `slot-unparseable`
+(closed, but a kept slot was not JSON) (`usage/response-salvage-loss.ts`).
+
+Two shapes seen in prod. One Codex account showed about 4% of passthrough rows as
+`usage_unobservable` with a tally that stopped at `response.output_item.added`: the body ended
+inside the over-cap `response.completed`, now `trailing`. No reader can take usage from half an
+object, so those rows stay unknown usage, priced `unknown`, and are still written. Prod v2.83.1
+(2026-11-30) logged 122 translated `/v1/chat/completions` streams `lostTo: salvage`,
+`terminal: none`, `lost.response.completed: 1` on whole streams: the frame got its blank line and
+the scanner still could not read it, while the translator finished each answer as a clean
+completion. Which scanner outcome that was is what `salvageLoss` and `frameBytes` are there to
+name; until they do, the outcome and the client's answer are left as they are.
 
 These rows used to be priced `0.000000`. Prod, 2026-11-10/11: 1,644
 ChatGPT/Codex attempts translated from `/v1/chat/completions` read as free completions.
