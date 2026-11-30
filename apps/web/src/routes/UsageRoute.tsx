@@ -86,6 +86,7 @@ export default function UsageRoute() {
             <UsageTiles data={data()} />
             <UsageCalendar data={data()} />
             <UsageRateLimitHours
+              bounds={data()}
               failures={data().failures}
               windowLabel={usageSummaryWindowLabel(data().window)}
             />

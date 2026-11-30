@@ -89,11 +89,13 @@
   inset-block: 0;
   inset-inline-start: 0;
   background: var(--ok-soft);
-  border-inline-end: 2px solid var(--ok);
+  // The edge is a bar along the bottom, not a full-height line: a vertical edge at the capacity
+  // mark ran straight through the account name.
+  border-block-end: 3px solid var(--ok);
   pointer-events: none;
 
   .main[data-low="true"] & {
-    border-inline-end-color: var(--warn);
+    border-block-end-color: var(--warn);
   }
 }
 

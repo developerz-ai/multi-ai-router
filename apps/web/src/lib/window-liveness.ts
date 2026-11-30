@@ -14,9 +14,12 @@ export function liveWindows(
   windows: readonly QuotaWindowView[],
   nowMs: number,
 ): readonly QuotaWindowView[] {
-  return windows.filter((window) => {
-    if (window.spent || window.resetSource === "unknown") return true
-    const resetsAtMs = parseInstant(window.resetsAt)
-    return resetsAtMs === null || resetsAtMs > nowMs
-  })
+  return windows.filter((window) => isLiveWindow(window, nowMs))
+}
+
+/** One window's half of `liveWindows`, for a screen that draws a stale reading rather than drop it. */
+export function isLiveWindow(window: QuotaWindowView, nowMs: number): boolean {
+  if (window.spent || window.resetSource === "unknown") return true
+  const resetsAtMs = parseInstant(window.resetsAt)
+  return resetsAtMs === null || resetsAtMs > nowMs
 }

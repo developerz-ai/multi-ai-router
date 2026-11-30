@@ -16,8 +16,12 @@ export interface RunwayHeadlineProps {
 export function RunwayHeadline(props: RunwayHeadlineProps) {
   const lead = () => props.runway.families[0]
   const rest = () => props.runway.families.slice(1)
-  const meteredNote = () =>
-    props.runway.metered > 0 ? "metered accounts have no windows" : undefined
+  // Metered accounts may carry windows of their own, but the runway counts subscriptions only.
+  const meteredNote = () => {
+    const metered = props.runway.metered
+    if (metered === 0) return undefined
+    return `${metered} metered account${metered === 1 ? "" : "s"} left out of the runway`
+  }
 
   return (
     <section aria-labelledby="runway-title" class={styles.root}>

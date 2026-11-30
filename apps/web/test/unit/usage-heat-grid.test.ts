@@ -31,13 +31,15 @@ describe("calendarGrid", () => {
 
 describe("rate-limit grid", () => {
   const empty = () => Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0))
+  // A full week covers every weekday-hour.
+  const WEEK = { from: "2026-09-07T00:00:00.000Z", to: "2026-09-14T00:00:00.000Z" }
 
   test("rows are UTC weekdays from Monday, columns hours from 00:00, every cell labelled", () => {
     const byHour = empty()
     const tuesday = byHour[1]
     if (tuesday === undefined) throw new Error("fixture")
     tuesday[14] = 3
-    const grid = rateLimitGrid(byHour)
+    const grid = rateLimitGrid(byHour, WEEK)
     expect(grid?.rows).toHaveLength(7)
     expect(grid?.columns).toHaveLength(24)
     expect(grid?.columns.map((column) => column.mark).filter(Boolean)).toEqual([
@@ -52,8 +54,28 @@ describe("rate-limit grid", () => {
   })
 
   test("a body that is not 7 × 24 draws nothing rather than misplace counts", () => {
-    expect(rateLimitGrid([[1, 2, 3]])).toBeUndefined()
-    expect(rateLimitGrid(empty().slice(0, 6))).toBeUndefined()
+    expect(rateLimitGrid([[1, 2, 3]], WEEK)).toBeUndefined()
+    expect(rateLimitGrid(empty().slice(0, 6), WEEK)).toBeUndefined()
+  })
+
+  test("hours the window never covered are 'not in this window', never an observed 0", () => {
+    // Today on a Friday, at 10:30 UTC: only Friday 00:00–10:00 was ever measured.
+    const today = { from: "2026-09-11T00:00:00.000Z", to: "2026-09-11T10:30:00.000Z" }
+    const grid = rateLimitGrid(empty(), today)
+    expect(grid?.rows[0]?.cells[9]).toEqual({
+      level: null,
+      label: "Mon 09:00 UTC · not in this window",
+    })
+    expect(grid?.rows[4]?.cells[10]).toEqual({ level: 0, label: "Fri 10:00 UTC · 0 rate limited" })
+    expect(grid?.rows[4]?.cells[11]?.level).toBeNull()
+    const covered = grid?.rows.flatMap((row) => row.cells).filter((cell) => cell.level !== null)
+    expect(covered).toHaveLength(11)
+  })
+
+  test("a window spanning a week or more covers every hour", () => {
+    const long = { from: "2026-09-01T07:15:00.000Z", to: "2026-09-30T00:00:00.000Z" }
+    const cells = rateLimitGrid(empty(), long)?.rows.flatMap((row) => row.cells) ?? []
+    expect(cells.every((cell) => cell.level === 0)).toBe(true)
   })
 
   test("names the worst hour, and none when nothing was rate limited", () => {

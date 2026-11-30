@@ -151,6 +151,26 @@ describe("CapacityTimeline", () => {
     )
   })
 
+  test("a reset label is boxed inside the track on the side with more room, never clipped", () => {
+    // 5h into the phone's 24h axis is 62.5px of a 300px track: too close to the start for a label
+    // ending before the tick. The label goes after it, in a box that ends at the track's end and
+    // may only grow back from there (min-width: max-content), so neither edge clips it.
+    const early = withWindows({ label: "early" }, [window("seven_day", 0.3, NOW + 5 * HOUR)])
+    const late = withWindows({ label: "late" }, [window("seven_day", 0.3, NOW + 18 * HOUR)])
+    mount(
+      [early, late],
+      (root) => {
+        const after = lane(root, "early")?.querySelector<HTMLElement>("[class*='tickLabel']")
+        expect(after?.className).toContain("tickLabelAfter")
+        expect(after?.style.width).toBe("calc(79.167% - 4px)")
+        const before = lane(root, "late")?.querySelector<HTMLElement>("[class*='tickLabel']")
+        expect(before?.className).not.toContain("tickLabelAfter")
+        expect(before?.style.width).toBe("calc(75.000% - 4px)")
+      },
+      "day",
+    )
+  })
+
   test("a clock tick label right beside now is suppressed", () => {
     const local = new Date(NOW)
     const nearNoon = new Date(

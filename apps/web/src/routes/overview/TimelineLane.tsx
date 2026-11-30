@@ -16,10 +16,17 @@ import styles from "./CapacityTimeline.module.scss"
 import { dayName, dayTime } from "./when"
 
 /**
- * A reset label normally ends just before its tick; this close to the track's start it would be
- * clipped, so it starts just after the tick instead.
+ * A reset label sits on whichever side of its tick has more track. Its box spans from the track's
+ * edge to 4px short of the tick, and grows back over the tick only when the label is wider than
+ * that room (`min-width: max-content`), so it is never clipped by either edge, at any track width.
  */
-const LABEL_FLIP_BEFORE = 0.2
+function tickLabelStyle(position: number): {
+  readonly after: boolean
+  readonly style: JSX.CSSProperties
+} {
+  const after = position < 0.5
+  return { after, style: { width: `calc(${pct(after ? 1 - position : position)} - 4px)` } }
+}
 
 export interface TimelineLaneProps {
   readonly lane: Lane
@@ -88,17 +95,8 @@ export function TimelineLane(props: TimelineLaneProps) {
                   axisContains(axisBounds(props.nowMs, props.mode), bar().endMs)
                 }
               >
-                <span class={styles.tick} style={{ left: pct(at(bar().endMs)) }}>
-                  <span
-                    class={cx(
-                      styles.tickLabel,
-                      at(bar().endMs) < LABEL_FLIP_BEFORE && styles.tickLabelAfter,
-                    )}
-                  >
-                    {bar().label} · {dayName(bar().endMs)}
-                    {bar().estimated ? " est." : ""}
-                  </span>
-                </span>
+                <span class={styles.tick} style={{ left: pct(at(bar().endMs)) }} />
+                <TickLabel bar={bar()} position={at(bar().endMs)} />
               </Show>
             </>
           )}
@@ -146,6 +144,19 @@ function NextCell(props: TimelineLaneProps) {
         <span class={styles.srOnly}> {props.lane.account.label}</span>
       </A>
     </Show>
+  )
+}
+
+function TickLabel(props: { readonly bar: LaneBar; readonly position: number }) {
+  const label = () => tickLabelStyle(props.position)
+  return (
+    <span
+      class={cx(styles.tickLabel, label().after && styles.tickLabelAfter)}
+      style={label().style}
+    >
+      {props.bar.label} · {dayName(props.bar.endMs)}
+      {props.bar.estimated ? " est." : ""}
+    </span>
   )
 }
 

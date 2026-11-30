@@ -82,6 +82,39 @@ describe("Usage page calendar", () => {
     }
   })
 
+  test("incomplete coverage labels the heatmaps incomplete and never claims a zero", async () => {
+    const quiet = WEEK.map((point) => ({ ...point, errors: 0, costMetered: "0" }))
+    stub({ summary: { series: quiet, incomplete: true } })
+    const { container, dispose } = mount()
+    try {
+      await settle()
+      const errors = heatmap(container, "Errors per day")?.textContent ?? ""
+      expect(errors).toContain("Incomplete")
+      expect(errors).not.toContain("No failures in this window")
+      expect(errors).not.toMatch(/(^|[^\d])0 failed/)
+      expect(errors).toContain("No failures recorded in the available history")
+      const spend = heatmap(container, "Metered spend per day")?.textContent ?? ""
+      expect(spend).toContain("Incomplete")
+      expect(spend).not.toContain("No metered spend in this window")
+    } finally {
+      dispose()
+    }
+  })
+
+  test("incomplete coverage keeps a recorded worst day, marked as a floor", async () => {
+    stub({ summary: { series: WEEK, incomplete: true } })
+    const { container, dispose } = mount()
+    try {
+      await settle()
+      const errors = heatmap(container, "Errors per day")?.textContent ?? ""
+      expect(errors).toContain("Worst day · Fri Sep 11 · 30 failed")
+      expect(errors).toContain("Incomplete")
+      expect(errors).toContain("at least 33 failed")
+    } finally {
+      dispose()
+    }
+  })
+
   test("metered spend per day levels on metered money and names notional beside it, never summed", async () => {
     stub({ summary: { series: WEEK } })
     const { container, dispose } = mount()

@@ -88,3 +88,20 @@ describe("windowLane", () => {
     expect(cleared.freshEnd).not.toBeNull()
   })
 })
+
+describe("review #585: an elapsed unspent reading", () => {
+  test("is stale: the window it describes is over", () => {
+    expect(windowLane(window({ resetsAt: at(-1), utilization: 0.9 }), "active", NOW).stale).toBe(
+      true,
+    )
+    expect(windowLane(window({}), "active", NOW).stale).toBe(false)
+  })
+
+  test("a spent window past its reset is not stale: it still blocks until a fresh snapshot", () => {
+    expect(windowLane(window({ resetsAt: at(-1), spent: true }), "active", NOW).stale).toBe(false)
+  })
+
+  test("an exhausted account's readings are never called stale: no refresh is coming", () => {
+    expect(windowLane(window({ resetsAt: at(-1) }), "exhausted", NOW).stale).toBe(false)
+  })
+})

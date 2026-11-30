@@ -2,6 +2,7 @@ import type { AccountStatus, QuotaWindowKind } from "@multi-ai-router/core"
 import type { QuotaWindowView } from "./api/types"
 import { parseInstant } from "./quota-windows"
 import { axisBounds, axisContains, axisPosition, HOUR_MS } from "./time-axis"
+import { isLiveWindow } from "./window-liveness"
 
 // One quota window as a bar on the shared zoom axis (`time-axis.ts`), so the same reset lands at
 // the same x on every account card. Pure: a window, its account's status and a clock in,
@@ -37,6 +38,12 @@ export interface WindowLane {
   readonly spent: boolean
   /** No utilization reading: the bar is empty because nothing was reported, not because 0%. */
   readonly unread: boolean
+  /**
+   * The reading is from before its known reset (`liveWindows` drops it from the hero): the span it
+   * measured has refilled, so it is history awaiting a refresh, not current use. Never on an
+   * exhausted account, where no refresh is coming.
+   */
+  readonly stale: boolean
 }
 
 export function windowLane(
@@ -77,5 +84,6 @@ export function windowLane(
     estimated: resetsAtMs !== null && window.resetSource === "estimated",
     spent: window.spent,
     unread: window.utilization === null,
+    stale: status !== "exhausted" && !isLiveWindow(window, nowMs),
   }
 }

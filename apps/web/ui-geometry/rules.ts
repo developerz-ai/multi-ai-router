@@ -203,22 +203,16 @@ function maxSimultaneous(spans: readonly (readonly [number, number])[]): number 
  * E's account grid (#557): three columns from 1280px, two at 1024px. The widest row is counted —
  * cards whose y-ranges overlap share a row — so a short last row or a smaller group never fails it.
  * Cards in one row must also sit apart horizontally: three cards stacked at the same x and y share
- * a y-range too, and are one column, not three.
+ * a y-range too, and are one column, not three. Only a pair that shares vertical space counts: two
+ * cards in one column can both reach a taller neighbour's y-range without touching each other.
  */
 export function assertColumns(c: Checker, meas: PageMeas, page: string, expected: number): void {
-  const rows = meas.cards.map((a) =>
-    meas.cards.filter(
-      (b) => overlap(a.box.y, a.box.y + a.box.height, b.box.y, b.box.y + b.box.height) > EPS,
-    ),
+  const yOverlap = (a: Box, b: Box) => overlap(a.y, a.y + a.height, b.y, b.y + b.height) > EPS
+  const xOverlap = (a: Box, b: Box) => overlap(a.x, a.x + a.width, b.x, b.x + b.width) > EPS
+  const stacked = meas.cards.some((a, i) =>
+    meas.cards.slice(i + 1).some((b) => yOverlap(a.box, b.box) && xOverlap(a.box, b.box)),
   )
-  for (const row of rows) {
-    const stacked = row.some((a, i) =>
-      row
-        .slice(i + 1)
-        .some((b) => overlap(a.box.x, a.box.x + a.box.width, b.box.x, b.box.x + b.box.width) > EPS),
-    )
-    c.check(!stacked, `${page}: cards in one row overlap horizontally — not distinct columns`)
-  }
+  c.check(!stacked, `${page}: cards in one row overlap horizontally — not distinct columns`)
   const widest = maxSimultaneous(
     meas.cards.map((card) => [card.box.y, card.box.y + card.box.height]),
   )

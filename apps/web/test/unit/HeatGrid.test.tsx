@@ -66,3 +66,29 @@ describe("HeatGrid focus", () => {
     expect(stops(container)).toHaveLength(1)
   })
 })
+
+describe("HeatGrid readout", () => {
+  const readout = (container: HTMLElement) => container.querySelector("p")?.textContent
+
+  test("a refresh that changes the focused cell's value updates the readout without refocus", () => {
+    const { container, setCurrent } = mount(grid(3, 1))
+    cell(container, "0-1")?.focus()
+    expect(readout(container)).toBe("Mon c1 · 1")
+
+    setCurrent(grid(3, 2))
+
+    expect(readout(container)).toBe("Mon c1 · 2")
+  })
+
+  test("a hovered cell's readout follows a refresh too, and a cell gone falls back to the hint", () => {
+    const { container, setCurrent } = mount(grid(5, 1))
+    cell(container, "1-4")?.dispatchEvent(new MouseEvent("mouseenter"))
+    expect(readout(container)).toBe("Tue c4 · 1")
+
+    setCurrent(grid(5, 3))
+    expect(readout(container)).toBe("Tue c4 · 3")
+
+    setCurrent(grid(2, 3))
+    expect(readout(container)).toBe("hint")
+  })
+})

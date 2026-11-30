@@ -76,6 +76,8 @@ export interface WireSummaryOptions {
   /** 7 × 24, Monday first, 00:00 UTC first. Defaults to all zeros, as the server sends. */
   readonly quotaExhaustedByHour?: readonly (readonly number[])[]
   readonly partial?: boolean
+  /** `coverage.incomplete`: some history in the range lacks evidence. */
+  readonly incomplete?: boolean
 }
 
 /** A quiet week by UTC hour: the dense zeros the server sends when nothing was rate limited. */
@@ -90,7 +92,11 @@ export function wireSummary(options: WireSummaryOptions = {}) {
     from: "2026-07-18T00:00:00.000Z",
     to: "2026-07-25T00:00:00.000Z",
     totals: wireTotals(options.totals),
-    coverage: { ...usageCoverage(10), bucketWidth: options.bucketWidth ?? 1 },
+    coverage: {
+      ...usageCoverage(10),
+      bucketWidth: options.bucketWidth ?? 1,
+      incomplete: options.incomplete ?? false,
+    },
     latency: { p50Ms: 1, p95Ms: 2, routerOverheadP95Ms: 1, ttfbP95Ms: 1 },
     failures: {
       attempts: 10,
