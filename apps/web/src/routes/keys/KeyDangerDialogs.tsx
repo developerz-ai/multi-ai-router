@@ -1,10 +1,13 @@
 import { Show } from "solid-js"
 import { ConfirmDialog } from "../../components/ConfirmDialog"
 import type { ApiKeyView } from "../../lib/api/types"
+import { whoBreaks } from "../../lib/key-describe"
 
 export interface KeyDangerDialogsProps {
   readonly pendingRevoke: ApiKeyView | null
   readonly pendingDelete: ApiKeyView | null
+  /** For "used 35m ago" in the consequence lines. */
+  readonly nowMs: number
   readonly revokeBusy: boolean
   readonly revokeError: unknown
   readonly deleteBusy: boolean
@@ -29,7 +32,7 @@ export function KeyDangerDialogs(props: KeyDangerDialogsProps) {
           <ConfirmDialog
             busy={props.revokeBusy}
             confirmLabel="Revoke key"
-            consequences={revokeConsequences(key())}
+            consequences={revokeConsequences(key(), props.nowMs)}
             error={props.revokeError}
             onClose={props.onRevokeClose}
             onConfirm={() => props.onRevokeConfirm(key())}
@@ -45,7 +48,7 @@ export function KeyDangerDialogs(props: KeyDangerDialogsProps) {
           <ConfirmDialog
             busy={props.deleteBusy}
             confirmLabel="Delete key"
-            consequences={deleteConsequences(key())}
+            consequences={deleteConsequences(key(), props.nowMs)}
             error={props.deleteError}
             onClose={props.onDeleteClose}
             onConfirm={() => props.onDeleteConfirm(key())}
@@ -59,18 +62,18 @@ export function KeyDangerDialogs(props: KeyDangerDialogsProps) {
   )
 }
 
-/** Exactly what breaks — named clients, not "this cannot be undone". */
-function revokeConsequences(key: ApiKeyView): readonly string[] {
+/** Exactly what breaks — the owner, the tool and when it last ran, not "this cannot be undone". */
+function revokeConsequences(key: ApiKeyView, nowMs: number): readonly string[] {
   return [
-    `Every client presenting "${key.name}" starts failing on its next request. In-flight requests finish.`,
+    `${whoBreaks(key, nowMs)} will get 401 on its next request. In-flight requests finish.`,
     "Revocation is one-way. Mint a replacement and hand it out before revoking, not after.",
     "The key stays listed and its usage history stays attributable.",
   ]
 }
 
-function deleteConsequences(key: ApiKeyView): readonly string[] {
+function deleteConsequences(key: ApiKeyView, nowMs: number): readonly string[] {
   return [
-    `"${key.name}" is removed outright — clients presenting it fail immediately.`,
+    `${whoBreaks(key, nowMs)} is removed outright — clients presenting it get 401 immediately.`,
     "Its usage stays attributed to its name, owner and tool until the usage history it labels ages out.",
     "Revoke is the softer door: it stops the key while keeping the row and its scope visible for the revoked-key grace period.",
   ]

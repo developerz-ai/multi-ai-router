@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import type { JSX } from "solid-js"
 import { render } from "solid-js/web"
+import { loginFact } from "../../src/lib/account-card"
 import type { AccountView, SubscriptionCredentialView } from "../../src/lib/api/types"
 import { summarizeSubscriptions } from "../../src/lib/subscription-login"
-import { CredentialCell } from "../../src/routes/accounts/CredentialCell"
 import { LoginLifetimeSummary } from "../../src/routes/accounts/LoginLifetimeSummary"
 import { ReconnectActions } from "../../src/routes/accounts/ReconnectActions"
 import { SubscriptionBanner } from "../../src/routes/accounts/SubscriptionBanner"
 
 /**
- * The console's login-lifetime surfaces: the row cell and the account dialog say "login renews in
+ * The console's login-lifetime surfaces: the card footer and the account dialog say "login renews in
  * N days (reported|estimated)", the banner names the server's warn window, and "Reconnect expiring"
  * hands exactly the expiring accounts to the one guided reconnect sequence.
  */
@@ -90,33 +90,17 @@ function mount(view: () => JSX.Element, run: (container: HTMLElement) => void): 
 }
 
 describe("login lifetime in the console", () => {
-  test("the row cell says when the login renews and how the router knows", () => {
-    mount(
-      () => (
-        <CredentialCell
-          account={ESTIMATED}
-          nowMs={NOW}
-          onReconnect={() => {}}
-          provider={undefined}
-        />
-      ),
-      (container) => {
-        expect(container.textContent).toContain("Login renews in 3 days (estimated)")
-      },
-    )
-    mount(
-      () => (
-        <CredentialCell
-          account={REPORTED}
-          nowMs={NOW}
-          onReconnect={() => {}}
-          provider={undefined}
-        />
-      ),
-      (container) => {
-        expect(container.textContent).toContain("Login renews in 20 days (reported)")
-      },
-    )
+  test("the card footer says how long the login has and how the router knows", () => {
+    const estimated = loginFact(ESTIMATED, NOW)
+    expect(estimated?.text).toBe("login 3d 1h (estimated)")
+    expect(estimated?.title).toContain("Login renews in 3 days (estimated)")
+    expect(loginFact(REPORTED, NOW)?.title).toContain("Login renews in 20 days (reported)")
+  })
+
+  test("an exhausted card prints the login date, never a countdown", () => {
+    const fact = loginFact({ ...REPORTED, status: "exhausted" }, NOW)
+    expect(fact?.text.startsWith("login until ")).toBe(true)
+    expect(fact?.text).not.toMatch(/\d+[dhm]\b/)
   })
 
   test("the account dialog spells out both clocks", () => {

@@ -1,0 +1,218 @@
+import type { ResetSource } from "@multi-ai-router/core"
+import { hasSpentWindow, isCredentialRejected } from "./account-status"
+import type { AccountView, QuotaWindowView } from "./api/types"
+import { formatAbsolute, formatDate } from "./format"
+import {
+  formatUtilization,
+  orderedQuotaWindows,
+  parseInstant,
+  quotaWindowLabel,
+} from "./quota-windows"
+import { formatDuration, resetQualifier } from "./reset-countdown"
+import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+
+// An account card's headline, decided here rather than in a template. Pure: an account, one
+// provider fact and a clock in, words out — so "an exhausted card never counts down" is a unit
+// test against a fixed clock, not a hope about JSX.
+
+export type HeroKind = "routable" | "cooling" | "topup" | "reauth" | "disabled"
+
+export interface AccountHero {
+  readonly kind: HeroKind
+  /** The big line: "2h 9m", "Needs top-up", "Login expired", "38% left". */
+  readonly headline: string
+  /** The sentence under it: when and why, in words. */
+  readonly detail: string
+  /** True only when the headline is a running countdown. Never for `topup`. */
+  readonly countdown: boolean
+  /**
+   * The trust tag beside a reset instant. Reported is the quiet default and carries none, so the
+   * tag appears exactly where the operator should doubt the number.
+   */
+  readonly trust: "estimated" | "unknown" | null
+}
+
+export interface HeroInput {
+  readonly account: AccountView
+  /** The login is gone and the provider has a sign-in to offer (`needsLogin`, or an expired sub). */
+  readonly loginLost: boolean
+}
+
+export function describeHero(input: HeroInput, nowMs: number): AccountHero {
+  const { account } = input
+  // Checked first, on purpose: no clock fixes it, so nothing below may print one.
+  if (account.status === "exhausted") {
+    return {
+      kind: "topup",
+      headline: "Needs top-up",
+      detail: "Out of credit, with no reset to wait for — top up, then Re-check.",
+      countdown: false,
+      trust: null,
+    }
+  }
+  if (account.status === "disabled") {
+    return {
+      kind: "disabled",
+      headline: "Disabled",
+      detail: "Turned off by the operator. Enable brings it back.",
+      countdown: false,
+      trust: null,
+    }
+  }
+  if (isCredentialRejected(account)) {
+    return reauth("Key rejected", "key rejected — rotate it in Edit")
+  }
+  if (input.loginLost) return reauth("Login expired", "Reconnect to restore it.")
+  if (account.status === "needs_reauth") {
+    return reauth("Credential refused", "rotate the key in Edit")
+  }
+
+  const windows = orderedQuotaWindows(account.availability?.quotaWindows ?? [])
+  if (account.status === "cooling_down" || hasSpentWindow(windows)) {
+    return cooling(account, windows, nowMs)
+  }
+  return headroom(windows)
+}
+
+function reauth(headline: string, detail: string): AccountHero {
+  return { kind: "reauth", headline, detail, countdown: false, trust: null }
+}
+
+interface Binding {
+  readonly atMs: number | null
+  readonly source: ResetSource
+}
+
+/**
+ * The instant the account is back: the *latest* of everything holding it — the breaker's own
+ * reset and every spent window's — because it routes again only once all of them have cleared.
+ */
+function bindingReset(account: AccountView, spent: readonly QuotaWindowView[]): Binding {
+  const holds: Binding[] = spent.map((window) => ({
+    atMs: parseInstant(window.resetsAt),
+    source: window.resetSource,
+  }))
+  if (account.status === "cooling_down") {
+    holds.push({
+      atMs: parseInstant(account.availability?.resetsAt ?? null),
+      source: account.availability?.resetSource ?? "unknown",
+    })
+  }
+  // One unknown hold makes the whole answer unknown: a known instant beside it would be a promise.
+  const unknown = holds.find((hold) => hold.atMs === null || hold.source === "unknown")
+  if (unknown !== undefined || holds.length === 0) return { atMs: null, source: "unknown" }
+  const atMs = Math.max(...holds.map((hold) => hold.atMs ?? 0))
+  // Of the holds tied for that instant, a guess outranks a statement: the tag must not vanish
+  // because the reported one happened to be listed first.
+  const tied = holds.filter((hold) => hold.atMs === atMs)
+  const source = tied.some((hold) => hold.source === "estimated")
+    ? "estimated"
+    : "provider-reported"
+  return { atMs, source }
+}
+
+function cooling(
+  account: AccountView,
+  windows: readonly QuotaWindowView[],
+  nowMs: number,
+): AccountHero {
+  const spent = windows.filter((window) => window.spent)
+  const reason =
+    spent.length > 0
+      ? `${spent.map((window) => quotaWindowLabel(window.window)).join(" + ")} window spent${
+          account.status === "active" ? " — not routable" : ""
+        }, comes back on its own`
+      : "rate limited, comes back on its own"
+  const binding = bindingReset(account, spent)
+
+  if (binding.atMs === null) {
+    return {
+      kind: "cooling",
+      headline: "Unknown",
+      detail: `No reset reported — will retry with backoff · ${reason}`,
+      countdown: false,
+      trust: "unknown",
+    }
+  }
+  const trust = resetQualifier(binding.source) === "estimated" ? "estimated" : null
+  const remaining = binding.atMs - nowMs
+  if (remaining <= 0) {
+    return {
+      kind: "cooling",
+      headline: "Reset due",
+      // The clock passing says nothing about whether a probe has run, so none is claimed.
+      detail: `was due at ${formatAbsolute(binding.atMs)} · ${reason}`,
+      countdown: false,
+      trust,
+    }
+  }
+  return {
+    kind: "cooling",
+    headline: formatDuration(remaining),
+    detail: `back at ${formatAbsolute(binding.atMs)} · ${reason}`,
+    countdown: true,
+    trust,
+  }
+}
+
+/** Routable: the window with the least headroom is the one that decides the next hour. */
+function headroom(windows: readonly QuotaWindowView[]): AccountHero {
+  const read = windows.filter(
+    (window): window is QuotaWindowView & { utilization: number } => window.utilization !== null,
+  )
+  const binding = read.reduce<(typeof read)[number] | null>(
+    (worst, window) => (worst === null || window.utilization > worst.utilization ? window : worst),
+    null,
+  )
+  if (binding === null) {
+    return {
+      kind: "routable",
+      headline: "Routable",
+      detail: windows.length > 0 ? "No window reading yet." : "Serving requests now.",
+      countdown: false,
+      trust: null,
+    }
+  }
+  return {
+    kind: "routable",
+    headline: `${formatUtilization(Math.max(0, 1 - binding.utilization))} left`,
+    detail: `of the ${quotaWindowLabel(binding.window)} window, the tightest one.`,
+    countdown: false,
+    trust: null,
+  }
+}
+
+/**
+ * An operator-chosen name broken into the pieces a line may wrap between: after `-`, `_`, `.`,
+ * `/` and `:`. Browsers wrap after a hyphen on their own but not after the others, and a mono
+ * name with no break opportunity is what forces a mid-letter break or a clipped card.
+ */
+export function labelSegments(label: string): readonly string[] {
+  return label.match(/[^-_./:]*[-_./:]+|[^-_./:]+$/g) ?? [label]
+}
+
+export interface LoginFact {
+  readonly text: string
+  readonly title: string
+  readonly tone: "neutral" | "warn" | "danger"
+}
+
+/**
+ * "login 21d" — a subscription's remaining login, the deadline that needs a browser. An exhausted
+ * card prints the date instead of a countdown: nothing on it may read as "wait and it comes back".
+ */
+export function loginFact(account: AccountView, nowMs: number): LoginFact | null {
+  if (!isSubscriptionLogin(account)) return null
+  const login = describeLoginExpiry(account, nowMs)
+  if (login.kind === "expired") return null
+  if (login.expiresAtMs === null) {
+    return { text: "login expiry unknown", title: login.text, tone: "neutral" }
+  }
+  const title = `${login.text} · ${formatAbsolute(login.expiresAtMs)}`
+  const estimated = login.source === "estimated" ? " (estimated)" : ""
+  if (account.status === "exhausted") {
+    const until = formatDate(new Date(login.expiresAtMs).toISOString())
+    return { text: `login until ${until}${estimated}`, title, tone: login.tone }
+  }
+  return { text: `login ${login.countdown ?? "renewal due"}${estimated}`, title, tone: login.tone }
+}

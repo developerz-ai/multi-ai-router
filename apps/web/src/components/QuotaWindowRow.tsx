@@ -15,6 +15,12 @@ export interface QuotaWindowRowProps {
   readonly reset: QuotaWindowReset
   /** Names the gauge for assistive tech — the account label, so two rows are distinguishable. */
   readonly owner: string
+  /**
+   * Leave the `reported` tag off, so only estimated / unknown / spent carry one. For a surface
+   * where every row is a card's own window and reported is the quiet default; a table that lines
+   * five rows up keeps the tag on every one (see `describeQuotaWindow`).
+   */
+  readonly quietReported?: boolean
 }
 
 /**
@@ -46,6 +52,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
         note={window().utilizationNote}
         qualifier={window().utilizationQualifier}
         text={window().utilizationText}
+        hatched={window().spent}
         tone={quotaWindowTone(window())}
         value={window().utilization}
       />
@@ -70,7 +77,7 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
         </span>
       </Show>
 
-      <span class={styles.reset}>
+      <span class={styles.reset} title={resetDetail(resetsAtMs(), window().lastCheckedAtMs)}>
         <span class={reset().reset.kind === "needs_topup" ? styles.topUp : styles.text}>
           {reset().reset.text}
         </span>
@@ -79,12 +86,14 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
           <span class={styles.absolute}>{formatAbsolute(resetsAtMs() ?? 0)}</span>
         </Show>
 
-        <Badge
-          title={QUALIFIER_HINT[window().resetLabel]}
-          tone={QUALIFIER_TONE[window().resetLabel]}
-        >
-          {window().resetLabel}
-        </Badge>
+        <Show when={props.quietReported !== true || window().resetLabel !== "reported"}>
+          <Badge
+            title={QUALIFIER_HINT[window().resetLabel]}
+            tone={QUALIFIER_TONE[window().resetLabel]}
+          >
+            {window().resetLabel}
+          </Badge>
+        </Show>
 
         <Show when={window().spent}>
           <Badge title="This window is what is holding the account out of routing." tone="danger">
@@ -94,6 +103,15 @@ export function QuotaWindowRow(props: QuotaWindowRowProps) {
       </span>
     </li>
   )
+}
+
+/** The hover line: the full reset instant and when the provider last told us about this window. */
+function resetDetail(resetsAtMs: number | null, reportedAtMs: number | null): string | undefined {
+  const parts = [
+    resetsAtMs === null ? null : `Resets ${formatAbsolute(resetsAtMs)}`,
+    reportedAtMs === null ? null : `last reported ${formatAbsolute(reportedAtMs)}`,
+  ].filter((part): part is string => part !== null)
+  return parts.length === 0 ? undefined : parts.join(" · ")
 }
 
 // Keyed exhaustively over the qualifier union, for the same reason `describeReset` keys its own:

@@ -90,13 +90,38 @@ export function connectLabel(account: AccountView): "Connect" | "Reconnect" {
 }
 
 /**
+ * The pools read as a confirm needs it: the list, still `loading`, or `failed`. Kept apart from an
+ * empty list, because "in no pool" said while the pools have not arrived is a false all-clear.
+ */
+export type PoolMembership = readonly Pick<PoolView, "name" | "members">[] | "loading" | "failed"
+
+function membershipUnknown(state: "loading" | "failed"): string {
+  return state === "loading"
+    ? "Reading pool membership — the confirm unlocks once the pools it belongs to are known."
+    : "Pool membership could not be read, so the pools it would leave cannot be named — the confirm stays locked until Retry loads them."
+}
+
+/**
  * Exactly what a delete breaks, in the operator's terms — never "this cannot be undone". The
  * server adds the decisive one when it refuses: a 409 naming every key whose scope this delete
  * would narrow, which `ConfirmDialog` renders verbatim.
  */
-export function deleteConsequences(account: AccountView): readonly string[] {
+export function deleteConsequences(account: AccountView, pools: PoolMembership): readonly string[] {
+  const joined =
+    typeof pools === "string"
+      ? []
+      : pools.filter((pool) => pool.members.some((member) => member.accountId === account.id))
   return [
-    `"${account.label}" is removed from every pool it belongs to.`,
+    typeof pools === "string"
+      ? membershipUnknown(pools)
+      : joined.length === 0
+        ? `"${account.label}" is in no pool, so no pool loses a member.`
+        : `"${account.label}" leaves ${joined
+            .map(
+              (pool) =>
+                `${pool.name} (drops to ${pool.members.length - 1} of ${pool.members.length} members)`,
+            )
+            .join(", ")}.`,
     "Its usage history is kept, but those rows no longer name an account.",
     "Any key scoped to it loses a candidate — the router refuses the delete and names those keys rather than narrowing them silently.",
     needsOperator(account.status)
@@ -111,8 +136,16 @@ export function deleteConsequences(account: AccountView): readonly string[] {
  */
 export function disableConsequences(
   account: AccountView,
-  pools: readonly Pick<PoolView, "name" | "members">[],
+  membership: PoolMembership,
 ): readonly string[] {
+  if (typeof membership === "string") {
+    return [
+      `"${account.label}" stops taking new requests at once, from every key that can reach it.`,
+      membershipUnknown(membership),
+      "Enable brings it back with its id, pool memberships and usage history intact.",
+    ]
+  }
+  const pools = membership
   const joined = pools.filter((pool) =>
     pool.members.some((member) => member.accountId === account.id),
   )

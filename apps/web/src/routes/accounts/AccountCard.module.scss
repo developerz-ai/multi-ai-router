@@ -1,0 +1,131 @@
+@use "../../styles/mixins" as *;
+@use "../../styles/breakpoints" as bp;
+
+// One column on a phone; from there, as many 20rem-plus columns as fit. The
+// minimum is what keeps a five-window Claude card readable at 1024px beside the
+// sidebar, and `min(…, 100%)` keeps a 390px phone at one full-width card.
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grid > li {
+  display: grid;
+  min-width: 0;
+}
+
+.card {
+  @include card;
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  transition: border-color var(--duration-fast) var(--ease-out);
+
+  &:hover {
+    border-color: var(--border-strong);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+}
+
+.identity {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+// Prefers the <wbr> after each separator (see labelSegments); `anywhere` only
+// breaks a run that cannot fit at all, so an unbroken name stays inside the card.
+.name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-snug);
+  overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
+}
+
+.meta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.plan {
+  display: inline-flex;
+  justify-self: end;
+}
+
+.windows {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.caption {
+  @include eyebrow;
+
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.facts {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  padding-block: var(--space-1);
+  border-block-start: 1px solid var(--hairline);
+
+  dt {
+    color: var(--text-muted);
+  }
+
+  dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.test {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-1);
+}

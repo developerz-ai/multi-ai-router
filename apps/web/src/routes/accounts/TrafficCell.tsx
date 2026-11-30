@@ -11,6 +11,11 @@ export interface TrafficCellProps {
   readonly bucket: "hour" | "day"
   /** True while the usage query is still in flight. Renders a dash, never a zero. */
   readonly loading?: boolean
+  /**
+   * False for a metered-only API account with no notional spend: a `$0.00 notional` beside every
+   * API key is a figure about a billing basis the account does not have. Defaults to true.
+   */
+  readonly showNotional?: boolean
 }
 
 /**
@@ -37,16 +42,20 @@ export function TrafficCell(props: TrafficCellProps) {
               <span class={styles.unit}> req / {props.bucket}</span>
             </span>
             <span class={styles.spend}>
+              {/* Solid swatch for real money, hatched for attributed: the two never read as one. */}
               <span title="Metered — real money, from a priced model.">
+                <span aria-hidden="true" class={styles.metered} />
                 {formatCost(props.usage.costMetered)}
               </span>
-              <span aria-hidden="true"> · </span>
-              <span
-                class={styles.notional}
-                title="Notional — attributed spend on a subscription account. Not billed, never added to metered."
-              >
-                {formatCost(props.usage.costNotional)} notional
-              </span>
+              <Show when={props.showNotional !== false}>
+                <span
+                  class={styles.notional}
+                  title="Notional — attributed spend on a subscription account. Not billed, never added to metered."
+                >
+                  <span aria-hidden="true" class={styles.hatch} />
+                  {formatCost(props.usage.costNotional)} notional
+                </span>
+              </Show>
             </span>
           </div>
         </div>

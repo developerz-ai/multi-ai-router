@@ -3,16 +3,17 @@
 // pure DOM measurement returning JSON, the Node side owns every rule, so a
 // failing rule reads as a sentence about layout, not about selectors.
 //
-// Selectors: Vite compiles SCSS-module locals to `_figures_<hash>_<n>` — the
-// local name survives verbatim inside the generated class, so
-// `[class*="_figures_"]` pins TrafficCell's cost block (Accounts), the nested
-// `[class*="_spend_"]` its cost *text*, and on Keys `[class*="_spend_"]` is
-// SpendCell's own block — each surface passes its own selectors, never a union; and
-// `[class*="_badge_"]` the Badge pill (singular; CredentialCell's plural
-// `_badges_` container does not contain `_badge_`). If a component renames its
-// locals, the zero-match rule below turns the drift into a failed run instead of
-// a silently green one — that rule is the reason #94 could not happen to *this*
-// gate.
+// Both measured surfaces are card grids. Per card the gate measures: the card's
+// box, its name (h3) ink, the header pills, the whole cost block's ink (caption,
+// sparkline, request count, figures) and, on accounts, the spend span's ink.
+// Each card, cost block and card name is
+// found by a `data-geometry` hook or a plain element (`article`, `header`, `h3`)
+// rather than a compiled class; the two class selectors left — the cost *text*
+// (`[class*="_spend_"]`, TrafficCell's local) and the Badge pill
+// (`[class*="_badge_"]`) — rely on Vite keeping the SCSS-module local name
+// verbatim inside the generated class. If any hook drifts, the zero-match rules
+// turn it into a failed run instead of a silently green one — the reason #94
+// cannot happen to *this* gate.
 import type { Page } from "playwright"
 
 /** Sub-pixel tolerance: getBoundingClientRect rounds, CSS lays out in fractions. */
@@ -34,44 +35,41 @@ export interface BadgeMeas {
 }
 
 /**
- * Every Box on a row except `costCell` and badge boxes is INK: the union of what
+ * One card. Every Box but `box` and the badge boxes is INK: the union of what
  * the element's contents paint, via a Range, so text overflowing a too-narrow
  * flex item still counts. An element box says where layout put the item; only
  * the ink says where the pixels landed, and #62 was pixels painting through the
  * credential pill while every box stayed put.
  */
-export interface RowMeas {
-  readonly costCell: Box
+export interface CardMeas {
+  readonly box: Box
+  /** The card's name (its `h3`), or null when the card has none. */
+  readonly name: Box | null
   readonly costBlock: Box | null
   readonly costText: Box | null
   /** What the cost block actually printed — proves the stress figures rendered, not $0.00. */
   readonly costBlockText: string | null
-  readonly badges: readonly BadgeMeas[]
-  /** Every other cell in the row that paints anything: its box and its content ink. */
-  readonly others: readonly { readonly cell: Box; readonly ink: Box }[]
-}
-
-export interface TableMeas {
-  readonly headers: readonly string[]
-  readonly rows: readonly RowMeas[]
+  /** The pills in the card's own header: the plan / credential badge, the key's state. */
   readonly badges: readonly BadgeMeas[]
 }
 
 export interface PageMeas {
-  readonly tables: readonly TableMeas[]
+  readonly cards: readonly CardMeas[]
+  /** The page's scroll width against its viewport: wider means a horizontal page scroll. */
+  readonly scrollWidth: number
+  readonly viewportWidth: number
 }
 
-interface MeasureArgs {
-  readonly costHeaderPrefix: string
-  readonly credentialHeader: string | null
-  /** The cost block this surface owns — one selector per surface, never a union. */
+export interface MeasureArgs {
+  readonly cardSelector: string
+  /** The cost block this surface owns, searched inside each card. */
   readonly blockSelector: string
   /** The cost text, searched inside the block; null when the block is the text. */
   readonly textSelector: string | null
 }
 
 /** Serialized into the page by Playwright — no closures over gate-process state. */
-function measureTables(args: MeasureArgs): PageMeas {
+function measureCards(args: MeasureArgs): PageMeas {
   const box = (el: Element): Box => {
     const r = el.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width, height: r.height }
@@ -87,13 +85,6 @@ function measureTables(args: MeasureArgs): PageMeas {
       ? box(el)
       : { x: r.x, y: r.y, width: r.width, height: r.height }
   }
-  const hasInk = (el: Element): boolean => {
-    const range = document.createRange()
-    range.selectNodeContents(el)
-    const r = range.getBoundingClientRect()
-    return r.width > 0 || r.height > 0
-  }
-  const badgeEls = (root: ParentNode): Element[] => [...root.querySelectorAll('[class*="_badge_"]')]
   const badge = (el: Element): BadgeMeas => ({
     text: (el.textContent ?? "").trim(),
     box: box(el),
@@ -102,43 +93,28 @@ function measureTables(args: MeasureArgs): PageMeas {
   })
 
   return {
-    tables: [...document.querySelectorAll("table")].map((table) => {
-      const headers = [...table.querySelectorAll("thead th")].map((th) =>
-        (th.textContent ?? "").trim(),
-      )
-      const costIdx = headers.findIndex((h) => h.startsWith(args.costHeaderPrefix))
-      const credIdx = args.credentialHeader === null ? -1 : headers.indexOf(args.credentialHeader)
-      const rows = [...table.querySelectorAll("tbody tr")].map((tr) => {
-        const tds = [...tr.children]
-        const costTd = costIdx === -1 ? null : (tds[costIdx] ?? null)
-        const credTd = credIdx === -1 ? null : (tds[credIdx] ?? null)
-        const blockEl = costTd?.querySelector(args.blockSelector) ?? null
-        const textEl =
-          blockEl === null || args.textSelector === null
-            ? null
-            : blockEl.querySelector(args.textSelector)
-        return {
-          costCell: costTd === null ? { x: 0, y: 0, width: 0, height: 0 } : box(costTd),
-          costBlock: blockEl === null ? null : ink(blockEl),
-          costText: textEl === null ? null : ink(textEl),
-          costBlockText: blockEl === null ? null : (blockEl.textContent ?? "").trim(),
-          badges: credTd === null ? [] : badgeEls(credTd).map(badge),
-          others:
-            costIdx === -1
-              ? []
-              : tds
-                  .filter((td, i) => i !== costIdx && hasInk(td))
-                  .map((td) => ({ cell: box(td), ink: ink(td) })),
-        }
-      })
-      return { headers, rows, badges: badgeEls(table).map(badge) }
+    cards: [...document.querySelectorAll(args.cardSelector)].map((card) => {
+      const name = card.querySelector("h3")
+      const block = card.querySelector(args.blockSelector)
+      const text =
+        block === null || args.textSelector === null ? null : block.querySelector(args.textSelector)
+      return {
+        box: box(card),
+        name: name === null ? null : ink(name),
+        costBlock: block === null ? null : ink(block),
+        costText: text === null ? null : ink(text),
+        costBlockText: block === null ? null : (block.textContent ?? "").trim(),
+        badges: [...card.querySelectorAll('header [class*="_badge_"]')].map(badge),
+      }
     }),
+    scrollWidth: document.documentElement.scrollWidth,
+    viewportWidth: document.documentElement.clientWidth,
   }
 }
 
-/** Measure one rendered page. `costHeaderPrefix` picks the column the cost block lives in. */
+/** Measure one rendered page of cards. */
 export async function measure(page: Page, args: MeasureArgs): Promise<PageMeas> {
-  return (await page.evaluate(measureTables, args)) as PageMeas
+  return (await page.evaluate(measureCards, args)) as PageMeas
 }
 
 /**

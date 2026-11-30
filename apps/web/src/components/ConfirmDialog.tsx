@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { For, type JSX, Show } from "solid-js"
 import { errorMessage, isConflict } from "../lib/api/errors"
 import { Button } from "./Button"
 import styles from "./ConfirmDialog.module.scss"
@@ -17,6 +17,13 @@ export interface ConfirmDialogProps {
   readonly consequences: readonly string[]
   readonly confirmLabel: string
   readonly busy?: boolean
+  /**
+   * Locks the confirm press alone — Cancel, Escape and the scrim still close. For a dialog whose
+   * consequences are not yet known: a press then would act on a sentence that is still missing.
+   */
+  readonly confirmDisabled?: boolean
+  /** Shown under the consequences: a way to complete them, such as a Retry. */
+  readonly children?: JSX.Element
   /** The rejection, if the server refused. Rendered verbatim. */
   readonly error?: unknown
   readonly onConfirm: () => void
@@ -44,7 +51,12 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <Button disabled={props.busy === true} onClick={() => props.onClose()} tone="ghost">
             Cancel
           </Button>
-          <Button busy={props.busy === true} onClick={() => props.onConfirm()} tone="danger">
+          <Button
+            busy={props.busy === true}
+            disabled={props.confirmDisabled === true}
+            onClick={() => props.onConfirm()}
+            tone="danger"
+          >
             {props.confirmLabel}
           </Button>
         </>
@@ -63,6 +75,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           )}
         </For>
       </ul>
+
+      {props.children}
 
       <Show when={props.error !== undefined && props.error !== null}>
         <div class={styles.rejection} role="alert">

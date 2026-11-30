@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import type { Accessor } from "solid-js"
 import {
-  type AccountListFilter,
   type CreateAccountInput,
   createAccount,
   type DiscoverModelsResult,
@@ -36,14 +35,6 @@ import { queryKeys } from "./query-keys"
 //   is stale too. The API refuses the delete while a key names it, but the
 //   operator's next move after re-scoping is the delete — and the keys table
 //   must not still be showing the old scope when it lands.
-
-export function useAccounts(filter: Accessor<AccountListFilter>) {
-  return useQuery(() => ({
-    queryKey: queryKeys.accounts.list(filter()),
-    queryFn: () => listAccounts(filter()),
-    refetchInterval: LIVE_POLL_MS,
-  }))
-}
 
 /** Everything, unfiltered — what the overview and the pool editor need. */
 export function useAllAccounts() {

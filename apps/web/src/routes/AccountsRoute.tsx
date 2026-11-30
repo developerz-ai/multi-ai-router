@@ -1,26 +1,26 @@
-import type { AccountStatus, ProviderId } from "@multi-ai-router/core"
+import type { AccountStatus } from "@multi-ai-router/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
+import { matchesFilter } from "../lib/account-filters"
 import { groupAccountsByProvider, poolNamesFor } from "../lib/account-groups"
-import type { AccountListFilter } from "../lib/api/accounts"
 import { findProvider } from "../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../lib/api/types"
 import { createNow } from "../lib/clock"
 import { loadedData } from "../lib/loaded"
 import {
-  useAccounts,
+  useAllAccounts,
   useCreateAccount,
   useDeleteAccount,
   useRecheckAllAccounts,
   useUpdateAccount,
 } from "../lib/queries/accounts"
-import { usePools } from "../lib/queries/pools"
 import { useProviders } from "../lib/queries/providers"
 import { useTableUsage } from "../lib/queries/table-usage"
 import styles from "./AccountsRoute.module.scss"
+import { AccountCards } from "./accounts/AccountCards"
 import { AccountConnect } from "./accounts/AccountConnect"
 import { AccountDeleteDialog } from "./accounts/AccountDeleteDialog"
 import { AccountDeletionNotice } from "./accounts/AccountDeletionNotice"
@@ -30,8 +30,8 @@ import { AccountFormDialog } from "./accounts/AccountFormDialog"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
 import { AccountsNotices } from "./accounts/AccountsNotices"
-import { AccountsTable } from "./accounts/AccountsTable"
 import { ProviderGroup } from "./accounts/ProviderGroup"
+import { usePoolMembership } from "./accounts/pool-membership"
 import { ReconnectActions } from "./accounts/ReconnectActions"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
@@ -42,7 +42,7 @@ export default function AccountsRoute() {
   const now = createNow()
   const groupingNow = createNow(60_000)
   const [status, setStatus] = createSignal<AccountStatus | "">("")
-  const [provider, setProvider] = createSignal<ProviderId | "">("")
+  const [provider, setProvider] = createSignal("")
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<AccountView | null>(null)
   const [deferredDeletionLabel, setDeferredDeletionLabel] = createSignal<string | null>(null)
@@ -52,24 +52,21 @@ export default function AccountsRoute() {
   /** The accounts a "Reconnect all" run walks, or null while none is running. */
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
 
-  // Status filters client-side on the live status; the API's `?status=` misses live-only states.
-  const filter = createMemo<AccountListFilter>(() =>
-    provider() === "" ? {} : { provider: provider() as ProviderId },
-  )
-
-  const accounts = useAccounts(filter)
-  const pools = usePools()
-  const poolList = () => loadedData(pools) ?? []
+  // Both filters run client-side over the whole fleet: the API's `?status=` misses live-only
+  // states, and the chips count every provider, which a `?provider=` read cannot.
+  const accounts = useAllAccounts()
+  const pools = usePoolMembership()
+  const poolList = pools.list
   const providers = useProviders()
   const providerList = () => loadedData(providers) ?? []
   const accountList = () => loadedData(accounts) ?? []
-  const shown = () => accountList().filter((row) => status() === "" || row.status === status())
+  const shown = () =>
+    accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
   const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow()))
   const groupOrder = createMemo(() => groups().map((group) => group.provider))
   const groupFor = (provider: string) => groups().find((group) => group.provider === provider)
 
   const providerFor = (account: AccountView) => findProvider(providerList(), account.provider)
-
   const connectFlowFor = (account: AccountView): ProviderConnectFlow | null =>
     providerFor(account)?.connectFlow ?? null
 
@@ -161,10 +158,10 @@ export default function AccountsRoute() {
       />
 
       <AccountsFilters
+        accounts={accountList()}
         onProvider={setProvider}
         onStatus={setStatus}
         provider={provider()}
-        providers={providerList()}
         status={status()}
       />
 
@@ -198,9 +195,9 @@ export default function AccountsRoute() {
                         pools={poolNamesFor(poolList(), group().accounts)}
                         onReconnectAll={startReconnectAll}
                       >
-                        <AccountsTable
+                        <AccountCards
                           accounts={group().accounts}
-                          caption={`${group().name} — reset shown as absolute time and countdown, labelled by how much the instant can be trusted.`}
+                          label={`${group().name} accounts`}
                           nowMs={now()}
                           onConnect={setConnecting}
                           onDelete={setPendingDelete}
@@ -277,7 +274,8 @@ export default function AccountsRoute() {
       <AccountDisableDialog
         account={pendingDisable()}
         onClose={() => setPendingDisable(null)}
-        pools={poolList()}
+        onRetryPools={pools.retry}
+        pools={pools.membership()}
       />
 
       <AccountDeleteDialog
@@ -285,6 +283,8 @@ export default function AccountsRoute() {
         busy={remove.isPending}
         error={remove.error}
         onClose={closeDelete}
+        onRetryPools={pools.retry}
+        pools={pools.membership()}
         onConfirm={(account) =>
           remove.mutate(account.id, {
             onSuccess: (result) => {

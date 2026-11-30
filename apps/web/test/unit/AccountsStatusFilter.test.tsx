@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import type { AccountView } from "../../src/lib/api/types"
 import AccountsRoute from "../../src/routes/AccountsRoute"
-import { selectOption } from "../support/dom"
 
 /**
  * "Cooling down" is a live state: the server overlays it onto the stored status when it answers
@@ -66,13 +65,18 @@ test("the status filter keeps a live cooling_down row and never sends ?status=",
   )
   try {
     await settle()
-    const select = container.querySelector("select")
-    if (select === null) throw new Error("status select missing")
-    selectOption(select, "cooling_down")
+    const chip = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Filter by status"] button[data-value="cooling_down"]',
+    )
+    if (chip === null) throw new Error("status chip missing")
+    // The chip counts the live state, so "Cooling down 1" is what the press leaves.
+    expect(chip.textContent).toBe("Cooling down1")
+    chip.click()
     await settle()
 
-    expect(container.querySelector('tr[data-row-id="hot"]')).not.toBeNull()
-    expect(container.querySelector('tr[data-row-id="fine"]')).toBeNull()
+    expect(chip.getAttribute("aria-pressed")).toBe("true")
+    expect(container.querySelector('article[data-card-id="hot"]')).not.toBeNull()
+    expect(container.querySelector('article[data-card-id="fine"]')).toBeNull()
     expect(urls.filter((url) => url.includes("/accounts") && url.includes("status="))).toEqual([])
   } finally {
     dispose()

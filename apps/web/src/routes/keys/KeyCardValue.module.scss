@@ -1,0 +1,43 @@
+@use "../../styles/mixins" as *;
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+}
+
+.masked,
+.value {
+  @include tabular-figures;
+
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-sunken);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-1);
+  font-size: var(--text-xs);
+  // A 40-character key wraps rather than widening the card at 390px.
+  overflow-wrap: anywhere;
+}
+
+.masked {
+  color: var(--text-muted);
+}
+
+.value {
+  user-select: all;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.status {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--line-snug);
+}

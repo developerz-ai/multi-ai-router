@@ -1,0 +1,56 @@
+@use "../../styles/mixins" as *;
+
+// The status pill on its own line, then the one big answer, then why. Each kind
+// gets a treatment that does not lean on colour alone: cooling is amber digits,
+// top-up is words on a danger wash, reauth is a dashed outline.
+.hero {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+  border: 1px solid transparent;
+  border-radius: var(--radius-1);
+}
+
+.headline {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-tight);
+  letter-spacing: var(--tracking-tight);
+  color: var(--text);
+}
+
+// Digits keep their width while the clock ticks, so the line does not jitter.
+.headline[data-countdown="true"] {
+  @include tabular-figures;
+}
+
+.detail {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: break-word;
+}
+
+.hero[data-kind="cooling"] .headline {
+  color: var(--warn);
+}
+
+.hero[data-kind="topup"] {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.hero[data-kind="topup"] .headline {
+  color: var(--danger);
+}
+
+.hero[data-kind="reauth"] {
+  background: transparent;
+  border: 1px dashed var(--danger);
+}
+
+.hero[data-kind="disabled"] .headline {
+  color: var(--text-muted);
+}

@@ -1,3 +1,4 @@
+import { useNavigate } from "@solidjs/router"
 import { createEffect, createSignal, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { EmptyState } from "../components/EmptyState"
@@ -8,6 +9,7 @@ import { errorMessage } from "../lib/api/errors"
 import type { ApiKeyView, KeyScopeView } from "../lib/api/types"
 import type { ClaudeReach } from "../lib/client-snippets"
 import { createNow } from "../lib/clock"
+import { keyUsageHref } from "../lib/key-describe"
 import { scopeReaches } from "../lib/key-scope"
 import { loadedData } from "../lib/loaded"
 import { routerBaseUrl } from "../lib/onboarding"
@@ -17,7 +19,6 @@ import {
   useCreateKey,
   useDeleteKey,
   useKeys,
-  useRevealKey,
   useRevokeKey,
   useUpdateKey,
 } from "../lib/queries/router-keys"
@@ -31,14 +32,7 @@ import { KeyDangerDialogs } from "./keys/KeyDangerDialogs"
 import { KeyFormDialog } from "./keys/KeyFormDialog"
 import { KeyValueDialog } from "./keys/KeyValueDialog"
 import { type KeyFormValues, toCreateKeyInput, toUpdateKeyInput } from "./keys/key-form-values"
-
-interface ShownKey {
-  readonly name: string
-  readonly value: string
-  readonly minted: boolean
-  /** So the Claude Code panel can say whether this key reaches a subscription at all. */
-  readonly scope: KeyScopeView
-}
+import { type ShownKey, useKeyReveal } from "./keys/use-key-reveal"
 
 /**
  * Router keys: what clients present to reach the router.
@@ -54,6 +48,8 @@ interface ShownKey {
  * would keep a live credential in memory for the rest of the tab's life for no
  * benefit, since re-reading it is one audited click.
  *
+ * A card's own Reveal and Copy never park the value in the cache at all (`use-key-reveal.ts`).
+ *
  * Usage rides along as its own query rather than being folded into the keys
  * list: the two have different shapes of staleness — a key row changes when an
  * operator edits it, a usage figure changes every batch flush — and joining them
@@ -61,6 +57,7 @@ interface ShownKey {
  */
 export default function KeysRoute() {
   const now = createNow(30_000)
+  const navigate = useNavigate()
   const keys = useKeys()
   const pools = usePools()
   const accounts = useAllAccounts()
@@ -86,7 +83,8 @@ export default function KeysRoute() {
 
   const create = useCreateKey()
   const update = useUpdateKey()
-  const reveal = useRevealKey()
+  const [shown, setShown] = createSignal<ShownKey | null>(null)
+  const { reveal, fetchValue, showSnippets, snippetKeyId, cardError } = useKeyReveal(setShown)
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
 
@@ -94,9 +92,12 @@ export default function KeysRoute() {
   const [editing, setEditing] = createSignal<ApiKeyView | null>(null)
   /** The key a successor is being minted from — a mint that opens prefilled. */
   const [successorOf, setSuccessorOf] = createSignal<ApiKeyView | null>(null)
-  const [shown, setShown] = createSignal<ShownKey | null>(null)
-  const [pendingRevoke, setPendingRevoke] = createSignal<ApiKeyView | null>(null)
-  const [pendingDelete, setPendingDelete] = createSignal<ApiKeyView | null>(null)
+  // Ids, resolved against the latest list: an open confirm names who breaks, and a poll that
+  // reports a first use must change what it says.
+  const [pendingRevokeId, setPendingRevokeId] = createSignal<string | null>(null)
+  const [pendingDeleteId, setPendingDeleteId] = createSignal<string | null>(null)
+  const latest = (id: string | null) =>
+    id === null ? null : (keys.data?.find((key) => key.id === id) ?? null)
   const [ownerFilter, setOwnerFilter] = createSignal<string | null>(null)
   const [toolFilter, setToolFilter] = createSignal<string | null>(null)
   // Drop a selection no key carries any more. Here, not in FilteredKeys: that is unmounted
@@ -188,10 +189,12 @@ export default function KeysRoute() {
         title="Keys"
       />
 
-      <Show when={reveal.isError}>
-        <p class={styles.revealError} role="alert">
-          {errorMessage(reveal.error)}
-        </p>
+      <Show when={reveal.error ?? cardError()}>
+        {(error) => (
+          <p class={styles.revealError} role="alert">
+            {errorMessage(error())}
+          </p>
+        )}
       </Show>
 
       <QueryBoundary
@@ -213,27 +216,20 @@ export default function KeysRoute() {
               when={rows().length > 0}
             >
               <FilteredKeys
+                fetchValue={fetchValue}
                 nowMs={now()}
-                onDelete={setPendingDelete}
+                onCopySnippet={showSnippets}
+                onDelete={(key) => setPendingDeleteId(key.id)}
                 onEdit={(key) => openForm(key)}
                 onMintSuccessor={openSuccessorForm}
+                onOpenUsage={(key) => navigate(keyUsageHref(key))}
                 onOwnerFilterChange={setOwnerFilter}
-                onReveal={(key) =>
-                  reveal.mutate(key.id, {
-                    onSuccess: (revealed) =>
-                      setShown({
-                        name: revealed.name,
-                        value: revealed.value,
-                        minted: false,
-                        scope: key.scope,
-                      }),
-                  })
-                }
-                onRevoke={setPendingRevoke}
+                onRevoke={(key) => setPendingRevokeId(key.id)}
                 onToolFilterChange={setToolFilter}
                 ownerFilter={ownerFilter()}
-                revealingId={reveal.isPending ? (reveal.variables ?? null) : null}
+                pools={loadedData(pools)}
                 rows={rows()}
+                snippetKeyId={snippetKeyId()}
                 toolFilter={toolFilter()}
                 {...usage()}
               />
@@ -271,22 +267,23 @@ export default function KeysRoute() {
       <KeyDangerDialogs
         deleteBusy={remove.isPending}
         deleteError={remove.error}
+        nowMs={now()}
         onDeleteClose={() => {
           remove.reset()
-          setPendingDelete(null)
+          setPendingDeleteId(null)
         }}
         onDeleteConfirm={(key) =>
-          remove.mutate(key.id, { onSuccess: () => setPendingDelete(null) })
+          remove.mutate(key.id, { onSuccess: () => setPendingDeleteId(null) })
         }
         onRevokeClose={() => {
           revoke.reset()
-          setPendingRevoke(null)
+          setPendingRevokeId(null)
         }}
         onRevokeConfirm={(key) =>
-          revoke.mutate(key.id, { onSuccess: () => setPendingRevoke(null) })
+          revoke.mutate(key.id, { onSuccess: () => setPendingRevokeId(null) })
         }
-        pendingDelete={pendingDelete()}
-        pendingRevoke={pendingRevoke()}
+        pendingDelete={latest(pendingDeleteId())}
+        pendingRevoke={latest(pendingRevokeId())}
         revokeBusy={revoke.isPending}
         revokeError={revoke.error}
       />

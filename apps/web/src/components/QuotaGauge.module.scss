@@ -77,3 +77,9 @@
   font-size: var(--text-xs);
   color: var(--text-muted);
 }
+
+// A spent window's fill: the hatch over the tone, so the blocking bar differs
+// from a merely full one by pattern as well as colour.
+.hatched {
+  background: var(--hatch);
+}

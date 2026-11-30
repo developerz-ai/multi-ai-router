@@ -3,10 +3,10 @@ import { Button } from "../../components/Button"
 import type { ApiKeyView } from "../../lib/api/types"
 import styles from "./FilteredKeys.module.scss"
 import { distinctOwners, distinctTools, filterKeys, liveSelection } from "./filter-keys"
+import { KeyCardList, type KeyCardListProps } from "./KeyCardList"
 import { KeyFilters } from "./KeyFilters"
-import { KeysTable, type KeysTableProps } from "./KeysTable"
 
-export interface FilteredKeysProps extends Omit<KeysTableProps, "keys"> {
+export interface FilteredKeysProps extends Omit<KeyCardListProps, "keys"> {
   /** The full, unfiltered list: the chips name every owner and tool in it. */
   readonly rows: readonly ApiKeyView[]
   /** The raw selections. The caller owns them so they outlive a remount on refetch. */
@@ -17,14 +17,14 @@ export interface FilteredKeysProps extends Omit<KeysTableProps, "keys"> {
 }
 
 /**
- * The owner/tool chips and the table they narrow.
+ * The owner/tool chips and the cards they narrow.
  *
  * A chip whose value has left the list stops filtering here (see `liveSelection`);
  * the caller (KeysRoute) clears the stored selection, so the filter cannot come
  * back on its own when a key carrying that value reappears.
  */
 export function FilteredKeys(props: FilteredKeysProps) {
-  const [own, table] = splitProps(props, [
+  const [own, list] = splitProps(props, [
     "rows",
     "ownerFilter",
     "toolFilter",
@@ -52,7 +52,7 @@ export function FilteredKeys(props: FilteredKeysProps) {
       />
       <Show
         fallback={
-          // Reaching zero rows through the chips is not "no keys yet" —
+          // Reaching zero keys through the chips is not "no keys yet" —
           // the fleet is right there behind the filter, and the operator
           // needs the toggle, not an empty state, to get back to it.
           <div class={styles.filterEmpty} role="status">
@@ -62,7 +62,7 @@ export function FilteredKeys(props: FilteredKeysProps) {
         }
         when={visible().length > 0}
       >
-        <KeysTable {...table} keys={visible()} />
+        <KeyCardList {...list} keys={visible()} />
       </Show>
     </>
   )

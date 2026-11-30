@@ -1,0 +1,33 @@
+@use "../../styles/mixins" as *;
+
+.groups {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+}
+
+.group {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.heading {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.count {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+  font-weight: var(--weight-normal);
+}
+
+// One column at 390px; as many 20rem cards as fit above it. `min(100%, …)` keeps a phone's
+// single column from demanding more width than the viewport has.
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-3);
+}

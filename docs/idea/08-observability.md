@@ -695,9 +695,9 @@ a setting.
 
 | Surface | What it shows |
 |---|---|
-| `/keys` table | A live total per row — requests for the selected window plus an inline sparkline, with spend in its own COST column beside it (metered and notional apart, never summed). The operator sees the busy key without opening anything |
+| `/keys` cards | A live total per key card — requests for the selected window plus an inline sparkline, with spend in its own block beside it (metered solid and notional hatched, never summed). Cards are grouped Active / Expired / Revoked; the operator sees the busy key without opening anything |
 | Key detail | Full measure set, all windows, broken down by account and by model |
-| `/accounts` table | Same live per-row totals — trend, count and both spend figures inside one compact usage cell (`TrafficCell`, no separate COST column since #94) — plus current quota utilization and reset ([below](#quota-resets-and-manual-re-check)) |
+| `/accounts` cards | Same live per-account totals on each card, grouped by provider — trend, count and both spend figures in one usage block (`TrafficCell`) — plus a status hero and one aligned row per quota window with utilization and reset ([below](#quota-resets-and-manual-re-check)) |
 | Account detail | Full measure set, plus per-window quota history |
 | `/pools` | Per-pool totals and the observed split across members — the answer to "is my policy doing what I set it to" |
 | `/usage` | The dedicated screen: any dimension (key, owner, tool, account, pool, model), any window, charts and leaderboards, the [failure split](#the-failure-split) under the error-rate tile, the live request feed below them, and the stored [weekly reports](#weekly-usage-report) with a per-row Resend control. Owner, tool and model filters narrow every figure; see [the Usage page](#the-usage-page) |

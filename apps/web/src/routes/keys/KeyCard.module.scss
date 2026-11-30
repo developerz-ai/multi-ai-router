@@ -1,0 +1,84 @@
+@use "../../styles/mixins" as *;
+
+.card {
+  @include card;
+
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+// Revoked: refused by the router, kept for its history. Quieter by surface and border, not by
+// opacity, so every figure still clears the contrast floor.
+.quiet {
+  background: var(--surface);
+  border-color: var(--hairline);
+
+  .name {
+    color: var(--text-muted);
+  }
+}
+
+.head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.identity {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.name {
+  @include tabular-figures;
+
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.attribution {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+
+  dt {
+    @include eyebrow;
+
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 0;
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+}
+
+// Within the warning window. The countdown printed beside the date carries the same fact.
+.soon {
+  color: var(--warn);
+  font-weight: var(--weight-medium);
+}
+
+.foot {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}

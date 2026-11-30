@@ -18,7 +18,12 @@ function mount(onClose: () => void): () => void {
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <AccountDisableDialog account={ACCOUNT} onClose={onClose} pools={[]} />
+        <AccountDisableDialog
+          account={ACCOUNT}
+          onClose={onClose}
+          onRetryPools={() => {}}
+          pools={[]}
+        />
       </QueryClientProvider>
     ),
     container,
