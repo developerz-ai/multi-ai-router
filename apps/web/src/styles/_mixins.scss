@@ -58,12 +58,11 @@
   text-align: right;
 }
 
-/// Small uppercase label — table headers, eyebrows, badge text.
+/// Small label — table headers, field labels, tile labels. Sentence case: the
+/// redesign dropped ALL-CAPS labels, which shouted on every screen at once.
 @mixin eyebrow {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
 }
 
 /// A control sized for a thumb, tightening only where the pointer is precise.

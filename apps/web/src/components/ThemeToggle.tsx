@@ -1,6 +1,7 @@
 import { createEffect, createSignal } from "solid-js"
 import { nextTheme, type ThemePreference, themeLabel } from "../lib/theme"
 import { applyTheme, loadTheme, storeTheme } from "../lib/theme-dom"
+import { Icon, type IconName } from "./Icon"
 import styles from "./ThemeToggle.module.scss"
 
 /**
@@ -26,9 +27,22 @@ export function ThemeToggle() {
     storeTheme(next)
   }
 
+  // An icon for the current preference; the name says what it is and what a press does.
   return (
-    <button class={styles.button} type="button" onClick={cycle} aria-live="polite">
-      {themeLabel(preference())}
+    <button
+      aria-label={`${themeLabel(preference())}. Switch to ${themeLabel(nextTheme(preference())).toLowerCase()}`}
+      class={styles.button}
+      onClick={cycle}
+      title={themeLabel(preference())}
+      type="button"
+    >
+      <Icon name={THEME_ICON[preference()]} />
     </button>
   )
+}
+
+const THEME_ICON: Readonly<Record<ThemePreference, IconName>> = {
+  system: "themeSystem",
+  dark: "themeDark",
+  light: "themeLight",
 }

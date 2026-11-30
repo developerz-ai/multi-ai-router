@@ -6,9 +6,14 @@ import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
 import { ThemeToggle } from "../components/ThemeToggle"
 import { sessionLost } from "../lib/api/session"
 import { createFocusTrap } from "../lib/focus-trap"
+import { initials } from "../lib/initials"
 import { loadedData } from "../lib/loaded"
 import { takeReturn } from "../lib/login-return"
 import { createMediaQuery, SIDEBAR_QUERY } from "../lib/media"
+import { countFor, countLabel, navCounts } from "../lib/nav-counts"
+import { useAllAccounts } from "../lib/queries/accounts"
+import { usePools } from "../lib/queries/pools"
+import { useKeys } from "../lib/queries/router-keys"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
 import { CONSOLE_ROUTES, loginPathFor } from "../lib/routes"
@@ -41,6 +46,15 @@ export default function AppLayout(props: RouteSectionProps) {
   // bundle's: a console reloaded from a stale cache must not name a build nothing is
   // running.
   const settings = useSettings()
+
+  // The sidebar counts. The same query keys the screens use, so the counts cost
+  // cache reads once any screen has loaded them, and move with the same poll.
+  const accounts = useAllAccounts()
+  const pools = usePools()
+  const keys = useKeys()
+  const counts = createMemo(() =>
+    navCounts({ accounts: loadedData(accounts), pools: loadedData(pools), keys: loadedData(keys) }),
+  )
 
   /**
    * **The single place a lost session becomes a redirect.** Any 401, from any
@@ -130,7 +144,7 @@ export default function AppLayout(props: RouteSectionProps) {
       >
         <div class={styles.brand}>
           <span class={styles.brandName}>multi-ai-router</span>
-          <span class={styles.brandNote}>admin console</span>
+          <span class={styles.brandNote}>Admin console</span>
         </div>
 
         <ul class={styles.navList}>
@@ -148,6 +162,19 @@ export default function AppLayout(props: RouteSectionProps) {
                   <span aria-hidden="true" class={styles.navRail} />
                   <Icon name={route.icon} />
                   <span class={styles.navLabel}>{route.label}</span>
+                  <Show when={countFor(route.path, counts())}>
+                    {(count) => (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          class={count().urgent ? styles.countUrgent : styles.count}
+                        >
+                          {count().value}
+                        </span>
+                        <span class={styles.srOnly}>{countLabel(count())}</span>
+                      </>
+                    )}
+                  </Show>
                 </A>
               </li>
             )}
@@ -157,7 +184,14 @@ export default function AppLayout(props: RouteSectionProps) {
         <div class={styles.navFooter}>
           {/* Absent until the first answer: a name that flickers in from a placeholder is noise. */}
           <Show when={loadedData(session)}>
-            {(current) => <span class={styles.identity}>Signed in as {current().username}</span>}
+            {(current) => (
+              <span class={styles.identity}>
+                <span aria-hidden="true" class={styles.avatar}>
+                  {initials(current().username)}
+                </span>
+                <span>Signed in as {current().username}</span>
+              </span>
+            )}
           </Show>
           <ThemeToggle />
           <Button busy={logout.isPending} onClick={signOut} size="sm" tone="ghost">
