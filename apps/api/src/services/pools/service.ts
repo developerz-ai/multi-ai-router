@@ -8,8 +8,9 @@ import type {
 } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import { type AdminResult, notFound, ok } from "../admin/result"
+import { createPoolMembership } from "./membership"
 import { createPoolMutations, type PoolMutationKind } from "./mutations"
-import type { CreatePoolBody, UpdatePoolBody } from "./schemas"
+import type { CreatePoolBody, PoolMemberInputBody, UpdatePoolBody } from "./schemas"
 import { type PoolView, toPoolView } from "./view"
 
 /**
@@ -48,6 +49,10 @@ export interface PoolsService {
   create(body: CreatePoolBody): Promise<AdminResult<PoolView>>
   update(id: string, body: UpdatePoolBody): Promise<AdminResult<PoolView>>
   remove(id: string): Promise<AdminResult<{ readonly id: string; readonly deleted: true }>>
+  /** One membership in, without restating the others: `409 already_member` if it is held. */
+  addMember(id: string, body: PoolMemberInputBody): Promise<AdminResult<PoolView>>
+  /** One membership out; clears the overflow designation if it named that account. */
+  removeMember(id: string, accountId: string): Promise<AdminResult<PoolView>>
 }
 
 export interface PoolsServiceDeps {
@@ -96,5 +101,6 @@ export function createPoolsService(deps: PoolsServiceDeps): PoolsService {
     },
 
     ...createPoolMutations(deps),
+    ...createPoolMembership(deps),
   }
 }

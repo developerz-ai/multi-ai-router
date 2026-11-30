@@ -1,9 +1,10 @@
 import { routablePoolMembers } from "./account-groups"
-import type { UpdatePoolInput } from "./api/pools"
+import { isApiError } from "./api/errors"
 import type { AccountView, ApiKeyView, PoolView } from "./api/types"
 
 // The two destructive pool actions, said in the operator's terms. Pure: the lists the page
-// already holds in, the confirm's sentences (and the one write) out.
+// already holds in, the confirm's sentences out. Removing a member is one server-side
+// operation (`removePoolMember`), so nothing here rebuilds the membership set.
 
 /**
  * Keys whose scope names this pool and can still authenticate. These are exactly the ones the
@@ -38,16 +39,9 @@ export function deletePoolConsequences(
   ]
 }
 
-/**
- * The write that removes one member. `members` replaces the whole set, so every other
- * membership is sent back with its own weight and priority — dropping them would reset each to
- * the account's default. Removing the overflow member clears the designation with it.
- */
-export function removalPatch(pool: PoolView, accountId: string): UpdatePoolInput {
-  const members = pool.members
-    .filter((member) => member.accountId !== accountId)
-    .map(({ accountId: id, weight, priority }) => ({ accountId: id, weight, priority }))
-  return pool.overflowAccountId === accountId ? { members, overflowAccountId: null } : { members }
+/** The server refused an edit built from a pool another write has since changed (#580). */
+export function isPoolRevisionConflict(error: unknown): boolean {
+  return isApiError(error) && error.code === "pool_revision_conflict"
 }
 
 export function removalConsequences(

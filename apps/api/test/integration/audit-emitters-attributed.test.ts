@@ -161,6 +161,9 @@ const EMITTERS: Record<string, readonly Entry[]> = {
   "services/pools/mutations.ts:poolDeleted": [
     { via: "guarded", group: "routes/admin/pools.ts", driven: true },
   ],
+  "services/pools/membership.ts:poolUpdated": [
+    { via: "guarded", group: "routes/admin/pools.ts", driven: true },
+  ],
   "services/pools/reaper.ts:keyRevoked": [{ via: "task", task: "pool_reap" }],
   "services/pools/reaper.ts:poolDeleted": [{ via: "task", task: "pool_reap" }],
   "services/settings/service.ts:settingsChanged": [
@@ -360,6 +363,8 @@ describe("the guarded emitters, driven through their routes", () => {
     })
     await call("PATCH", `${ADMIN_POOLS_BASE_PATH}/${pool.id}`, { name: "renamed" })
     await call("PATCH", `${ADMIN_POOLS_BASE_PATH}/${pool.id}`, { policy: "round-robin" })
+    await call("DELETE", `${ADMIN_POOLS_BASE_PATH}/${pool.id}/members/${account.id}`)
+    await call("POST", `${ADMIN_POOLS_BASE_PATH}/${pool.id}/members`, { accountId: account.id })
 
     const key = await call("POST", ADMIN_KEYS_BASE_PATH, { name: "emitter-guard" })
     await call("PATCH", `${ADMIN_KEYS_BASE_PATH}/${key.id}`, { name: "renamed" })

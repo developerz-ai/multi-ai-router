@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test"
 import type { AccountStatus } from "@multi-ai-router/core"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
-import type { PoolMemberInput } from "../../src/lib/api/pools"
 import type {
   AccountView,
   ApiKeyView,
@@ -154,7 +153,7 @@ function stubFetch(): void {
     const method = init?.method ?? "GET"
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null
     calls.push({ method, url, body })
-    if (method === "PATCH") return json(poolsServed[0])
+    if (method === "PATCH" || url.includes("/members/")) return json(poolsServed[0])
     if (url.endsWith("/recheck")) return json({ accountId: url.split("/").at(-2), rechecked: true })
     if (url.endsWith("/pools")) return json(poolsServed)
     if (url.includes("/accounts")) return json(ACCOUNTS)
@@ -313,15 +312,13 @@ describe("PoolsRoute — pool cards", () => {
 
       buttonLabelled("Remove from pool").click()
       await settle()
-      const patch = calls.find((call) => call.method === "PATCH")
-      if (patch === undefined) throw new Error("confirm sent no PATCH")
-      expect(patch.url).toEndWith("/api/admin/pools/pool-1")
-      const sent = (patch.body as { members: PoolMemberInput[] }).members
-      expect(sent.map((entry) => entry.accountId)).not.toContain("max-1")
-      expect(sent).toHaveLength(5)
-      // The survivor's own tuning goes back unchanged: `members` replaces the whole set.
-      expect(sent).toContainEqual({ accountId: "max-4", weight: 250, priority: 3 })
-      expect(patch.body).not.toHaveProperty("overflowAccountId")
+      // One member out, server-side (#580): never a membership set rebuilt from this snapshot,
+      // which would drop a member another operator just added.
+      expect(calls.filter((call) => call.method === "PATCH")).toEqual([])
+      const removal = calls.find((call) => call.method === "DELETE")
+      if (removal === undefined) throw new Error("confirm sent no DELETE")
+      expect(removal.url).toEndWith("/api/admin/pools/pool-1/members/max-1")
+      expect(removal.body).toBeNull()
     }))
 
   test("Delete… names the live keys scoped to the pool", () =>

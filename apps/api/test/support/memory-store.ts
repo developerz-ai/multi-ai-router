@@ -201,7 +201,10 @@ export function createMemoryStore(): MemoryStore {
       findById: async (id) => pools.find((row) => row.id === id),
       findByName: async (name) => pools.find((row) => row.name === name),
       findByIds: async (ids) => pools.filter((row) => ids.includes(row.id)),
-      update: async (id, patch, now) => replace(pools, id, patch, now),
+      update: async (id, patch, now) => {
+        const current = pools.find((row) => row.id === id)
+        return replace(pools, id, patch, nextRevision(current?.updatedAt ?? now, now))
+      },
       // The two `ON DELETE CASCADE`s the schema declares on a pool's id.
       delete: async (id) => {
         drop(poolMembers, (row) => row.poolId === id)
@@ -240,6 +243,32 @@ export function createMemoryStore(): MemoryStore {
         if (pool !== undefined && created.length > 0) pool.emptySince = null
         else if (pool !== undefined && pool.emptySince === null) pool.emptySince = EPOCH
         return created
+      },
+      // One statement in SQL: the membership row and the pool's revision move together.
+      addMember: async (poolId, member, now) => {
+        const pool = pools.find((row) => row.id === poolId)
+        if (pool === undefined) return undefined
+        const held = poolMembers.some(
+          (row) => row.poolId === poolId && row.accountId === member.accountId,
+        )
+        if (held) return undefined
+        const row: PoolMemberRow = { id: crypto.randomUUID(), poolId, ...member, createdAt: EPOCH }
+        poolMembers.push(row)
+        pool.emptySince = null
+        pool.updatedAt = nextRevision(pool.updatedAt, now)
+        return row
+      },
+      removeMember: async (poolId, accountId, now) => {
+        const pool = pools.find((row) => row.id === poolId)
+        const row = poolMembers.find(
+          (candidate) => candidate.poolId === poolId && candidate.accountId === accountId,
+        )
+        if (pool === undefined || row === undefined) return undefined
+        drop(poolMembers, (candidate) => candidate === row)
+        if (pool.overflowAccountId === accountId) pool.overflowAccountId = null
+        if (!poolMembers.some((candidate) => candidate.poolId === poolId)) pool.emptySince = now
+        pool.updatedAt = nextRevision(pool.updatedAt, now)
+        return row
       },
     },
 
@@ -315,4 +344,9 @@ export function createMemoryStore(): MemoryStore {
       },
     },
   }
+}
+
+/** The repository's revision rule: every pool write moves `updatedAt` at least one millisecond. */
+function nextRevision(current: Date, now: Date): Date {
+  return new Date(Math.max(now.getTime(), current.getTime() + 1))
 }

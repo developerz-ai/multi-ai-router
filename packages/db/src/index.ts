@@ -132,6 +132,7 @@ export type {
   CreatePoolInput,
   PoolMemberInput,
   PoolRepository,
+  ResolvedPoolMember,
   UpdatePoolInput,
 } from "./repositories/pool-repository"
 export { createPoolRepository } from "./repositories/pool-repository"

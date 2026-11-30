@@ -1,14 +1,16 @@
 import type { RoutingPolicy } from "@multi-ai-router/core"
-import { createEffect, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
 import { StatusDot } from "../../components/StatusDot"
 import { errorMessage } from "../../lib/api/errors"
-import type { CreatePoolInput } from "../../lib/api/pools"
+import type { CreatePoolInput, UpdatePoolInput } from "../../lib/api/pools"
 import type { AccountView, PoolView } from "../../lib/api/types"
 import { readNumberInput } from "../../lib/number-input"
+import { isPoolRevisionConflict } from "../../lib/pool-actions"
 import styles from "./PoolFormDialog.module.scss"
+import { TuningInput } from "./TuningInput"
 
 /**
  * Presentation order for the six policies, with the one line an operator needs
@@ -54,8 +56,15 @@ export interface PoolFormDialogProps {
   readonly accounts: readonly AccountView[]
   readonly busy: boolean
   readonly error: unknown
-  readonly onSubmit: (input: CreatePoolInput) => void
+  /** An edit carries the `revision` it was seeded from, so a stale save is refused (#580). */
+  readonly onSubmit: (input: CreatePoolInput & Pick<UpdatePoolInput, "revision">) => void
   readonly onClose: () => void
+  /**
+   * Refetches the pool and clears the refused save, after a `pool_revision_conflict`; rejects
+   * when the refetch failed, leaving both. Only an edit can be refused that way, so a create-only
+   * mount may omit it.
+   */
+  readonly onReload?: () => Promise<void>
 }
 
 export function PoolFormDialog(props: PoolFormDialogProps) {
@@ -64,30 +73,43 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
   const [members, setMembers] = createSignal<readonly MemberDraft[]>([])
   const [overflow, setOverflow] = createSignal("")
 
-  // Re-seeded whenever the dialog opens on a different pool. `on` with the
-  // pool as its source keeps this a sync-from-props effect and not a place
-  // where state is derived.
-  //
-  // Weight and priority are seeded from the stored membership and re-sent on
-  // every save, because `members` replaces the whole set: a form that sent only
-  // ids would reset the pool's tuning every time an operator renamed it.
-  createEffect(
-    on(
-      () => (props.open ? props.pool : null),
-      (pool) => {
-        setName(pool?.name ?? "")
-        setPolicy(pool?.policy ?? "sticky")
-        setMembers(
-          pool?.members.map((member) => ({
-            accountId: member.accountId,
-            weight: member.weight,
-            priority: member.priority,
-          })) ?? [],
-        )
-        setOverflow(pool?.overflowAccountId ?? "")
-      },
-    ),
-  )
+  const [revision, setRevision] = createSignal<string | undefined>(undefined)
+  const [reloading, setReloading] = createSignal(false)
+  const [reloadError, setReloadError] = createSignal<unknown>(null)
+
+  // Weight and priority are seeded from the stored membership and re-sent on every save, because
+  // `members` replaces the whole set: a form that sent only ids would reset the pool's tuning every
+  // time an operator renamed it. The revision is taken with the same snapshot it describes.
+  const seed = (pool: PoolView | null) => {
+    setName(pool?.name ?? "")
+    setPolicy(pool?.policy ?? "sticky")
+    setMembers(
+      pool?.members.map(({ accountId, weight, priority }) => ({ accountId, weight, priority })) ??
+        [],
+    )
+    setOverflow(pool?.overflowAccountId ?? "")
+    setRevision(pool?.revision)
+    setReloadError(null)
+  }
+  // Seeded when the dialog opens, keyed on the pool's id, never its object: a poll that brings a
+  // newer copy of the same pool must not discard the operator's draft — or swap in the revision
+  // that would let the draft overwrite the change it never saw. Only Reload re-seeds an open edit.
+  // A memo, so a new object with the same id is no change at all.
+  const seedKey = createMemo(() => (props.open ? (props.pool?.id ?? "") : null))
+  createEffect(on(seedKey, (key) => seed(key === null ? null : props.pool)))
+
+  const reload = async () => {
+    setReloading(true)
+    try {
+      await props.onReload?.()
+      seed(props.pool)
+    } catch (error) {
+      // The draft and the conflict stay; the operator sees why the reload did not happen.
+      setReloadError(error)
+    } finally {
+      setReloading(false)
+    }
+  }
 
   const memberOf = (accountId: string) => members().find((member) => member.accountId === accountId)
 
@@ -136,13 +158,14 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
       members: members(),
       // Explicitly `null` rather than absent: on an edit that is what clears a pool's overflow.
       overflowAccountId: overflowValue().length > 0 ? overflowValue() : null,
+      ...(props.pool === null ? {} : { revision: revision() }),
     })
   }
 
   return (
     <Modal
       size="lg"
-      description="A pool turns a set of accounts into one addressable thing a key can point at. Membership is replaced as a whole set, so the pool is never briefly half-populated."
+      description="A pool turns a set of accounts into one addressable thing a key can point at. Saving replaces the membership as a whole set, and is refused if someone else changed the pool first."
       footer={
         <>
           <Button onClick={() => props.onClose()} tone="ghost">
@@ -237,47 +260,29 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
           value={overflowValue()}
         />
 
-        <Show when={props.error !== undefined && props.error !== null}>
-          <p class={styles.error} role="alert">
-            {errorMessage(props.error)}
-          </p>
+        <Show
+          fallback={
+            <div class={styles.error} role="alert">
+              <p>
+                This pool changed while you were editing it. Reload it, then make your edit again.
+              </p>
+              <Show when={reloadError() !== null}>
+                <p>The reload failed: {errorMessage(reloadError())}</p>
+              </Show>
+              <Button busy={reloading()} onClick={() => void reload()} size="sm" tone="ghost">
+                Reload
+              </Button>
+            </div>
+          }
+          when={!isPoolRevisionConflict(props.error)}
+        >
+          <Show when={props.error !== undefined && props.error !== null}>
+            <p class={styles.error} role="alert">
+              {errorMessage(props.error)}
+            </p>
+          </Show>
         </Show>
       </form>
     </Modal>
-  )
-}
-
-interface TuningInputProps {
-  readonly field: "weight" | "priority"
-  readonly accountLabel: string
-  readonly value: number
-  readonly min: number
-  /** Marked when the pool's current policy is the one that reads this number. */
-  readonly highlighted: boolean
-  readonly onInput: (raw: string) => void
-}
-
-/**
- * One membership number. Labelled per account rather than per column, because a screen reader
- * lands on "weight" forty times otherwise and none of them say whose.
- */
-function TuningInput(props: TuningInputProps) {
-  return (
-    <label class={styles.tune}>
-      <span class={props.highlighted ? styles.tuneLabelActive : styles.tuneLabel}>
-        {props.field}
-      </span>
-      <input
-        aria-label={`${props.field} for ${props.accountLabel}`}
-        class={styles.number}
-        max={10_000}
-        min={props.min}
-        onInput={(event) => props.onInput(event.currentTarget.value)}
-        required
-        step={1}
-        type="number"
-        value={props.value}
-      />
-    </label>
   )
 }

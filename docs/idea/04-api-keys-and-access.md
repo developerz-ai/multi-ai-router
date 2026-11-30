@@ -391,7 +391,7 @@ Paths and purpose only. Handler detail belongs in [01-architecture.md](01-archit
 |---|---|---|
 | `/api/admin/auth/**` | login, logout, session probe, CSRF token | yes |
 | `/api/admin/accounts/**` | upstream account CRUD, health, re-check, test, model discovery, connect/reconnect | yes — CRUD + disable + re-check + test + `POST /:id/models/discover` + `PATCH`/`PUT /:id/models`, and connect/reconnect for both flows (the `claude` CLI's login, and the authorization-code flow the router drives) |
-| `/api/admin/pools/**` | pool CRUD, membership, policy, weights, priority order, overflow account | yes |
+| `/api/admin/pools/**` | pool CRUD, membership, policy, weights, priority order, overflow account | yes — CRUD, plus `POST /:id/members` and `DELETE /:id/members/:accountId` for one membership at a time; a `PATCH` is refused when stale only if it carries `revision` (see [Pool membership writes](#pool-membership-writes)) |
 | `/api/admin/keys/**` | list, create, reveal, edit limits and bindings, revoke | yes |
 | `/api/admin/egress-proxies` | every vendor's proxies, the accounts using each, and each assigned proxy's health (`GET /`); try one (`POST /test`, `POST /accounts/:id/test`); assign, clear, and set the replace mode (`PATCH` / `DELETE /accounts/:id`, `PATCH /accounts/:id/replace`). No answer carries a proxy password or a vendor key | yes |
 | `/api/admin/providers` | the static provider registry, so the console's account form is never a second copy of it | yes |
@@ -415,6 +415,27 @@ cannot be resent. Two `400`s guard a stored credential: moving an
 account's `baseUrl` to another origin without the `credential` in the same request is
 `credential_required_for_new_endpoint`, and an egress proxy on an account that reaches a plain
 `http` endpoint with a credential is `egress_proxy_plaintext`.
+
+### Pool membership writes
+
+Several operators edit the same pools (multi-ai-router#580). Single-member writes are atomic; a
+whole-set `PATCH` is protected only when it sends `revision`:
+
+- `POST /api/admin/pools/:id/members` with `{ accountId, weight?, priority? }` adds one member
+  (`201`, the pool). Absent tuning is the account's own. `409 already_member` if it is held,
+  `409 pool_member_limit` if the pool already holds 200 (the `PATCH` cap); `404` for an unknown
+  pool or account.
+- `DELETE /api/admin/pools/:id/members/:accountId` removes one (`200`, the pool); `404` if it is not
+  a member. Removing the overflow member clears the overflow in the same write, so the overflow is
+  always one of the members.
+- Each write is one SQL statement that never reads the current set, so an add racing a remove keeps
+  both, and two removes from one snapshot both stick. Each records `pool.updated` with the member diff.
+- Every pool view carries `revision`, an opaque token that moves on every pool write. `PATCH
+  /api/admin/pools/:id` still replaces `members` as a whole set; sending the `revision` it was built
+  from makes a stale write `409 pool_revision_conflict` instead of dropping or restoring another
+  operator's change; the check runs under the pool's row lock. The console always sends it and, on
+  that `409`, offers a reload. A `PATCH` that omits it is unguarded: it can still drop or restore a
+  concurrent change, exactly as before.
 
 The connect flow under `/api/admin/accounts` is four calls, all guarded like the rest of the plane:
 `POST /:id/connect` answers with an authorization URL, `POST /:id/connect/complete` takes back the

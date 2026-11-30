@@ -1,5 +1,6 @@
 import type { AccountStatus, ProviderId, RoutingPolicy } from "@multi-ai-router/core"
 import type { AccountSummaryRow, PoolMemberRow, PoolRow } from "@multi-ai-router/db"
+import { revisionOf } from "./revision"
 
 /**
  * What the console renders for a pool.
@@ -28,6 +29,8 @@ export interface PoolView {
   readonly members: readonly PoolMemberView[]
   readonly createdAt: string
   readonly updatedAt: string
+  /** Send back on a `PATCH` to refuse it if another write landed since this read. */
+  readonly revision: string
 }
 
 export function toPoolView(
@@ -45,6 +48,7 @@ export function toPoolView(
     ),
     createdAt: pool.createdAt.toISOString(),
     updatedAt: pool.updatedAt.toISOString(),
+    revision: revisionOf(pool),
   }
 }
 

@@ -8,7 +8,6 @@ import type {
   ProviderId,
   QuotaWindowKind,
   ResetSource,
-  RoutingPolicy,
   UtilizationSource,
 } from "@multi-ai-router/core"
 import type { FreePreset, ProviderFreeTier } from "./free-tier"
@@ -175,25 +174,7 @@ export interface AccountAvailability {
   readonly quotaWindows?: readonly QuotaWindowView[]
 }
 
-/** `services/pools/view.ts` — `PoolMemberView`. */
-export interface PoolMemberView {
-  readonly accountId: string
-  readonly label: string
-  readonly provider: ProviderId
-  readonly status: AccountStatus
-  readonly weight: number
-  readonly priority: number
-}
-
-export interface PoolView {
-  readonly id: string
-  readonly name: string
-  readonly policy: RoutingPolicy
-  readonly overflowAccountId: string | null
-  readonly members: readonly PoolMemberView[]
-  readonly createdAt: string
-  readonly updatedAt: string
-}
+export type { PoolMemberView, PoolView } from "./pool-types"
 
 /** `services/keys/view.ts` — `KeyRateLimitView`. Both halves or neither. */
 export interface KeyRateLimitView {
