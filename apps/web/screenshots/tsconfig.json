@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    // Runs under Bun (types: bun, from the base); the page-side evaluate callbacks are DOM code.
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "rootDir": "..",
+    "outDir": "../dist-types-screenshots"
+  },
+  // bin/screenshots' engine and the ui-geometry static server it reuses; Bun never type-checks
+  // them, so this project is their only check.
+  "include": ["./*.ts", "../ui-geometry/server.ts"],
+  // The demo fixture imports the SPA's wire types as declarations.
+  "references": [{ "path": ".." }]
+}

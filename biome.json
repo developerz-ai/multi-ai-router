@@ -46,7 +46,8 @@
         "apps/api/bench/**",
         "apps/api/smoke/**",
         "apps/api/advisory/**",
-        "apps/web/ui-geometry/**"
+        "apps/web/ui-geometry/**",
+        "apps/web/screenshots/**"
       ],
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
     },

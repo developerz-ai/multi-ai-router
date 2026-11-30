@@ -9,6 +9,7 @@ dist/
 build/
 apps/web/dist/
 apps/web/dist-types-gate/
+apps/web/dist-types-screenshots/
 *.tsbuildinfo
 
 # Environment — real secrets, never committed
