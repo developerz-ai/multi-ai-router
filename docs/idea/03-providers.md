@@ -746,11 +746,15 @@ Four vendors word more than a dead balance, and their drivers read all of it:
   human; `1211` and `1311` are about the model.
 - **MiniMax** `base_resp` codes are one table in `drivers/minimax.ts`, from its published list. A
   code not in it is a `server-error`.
-- **Groq** limits are held per model. A `413` "Request too large for model" is provider-scoped: no
-  wait clears it, another vendor may take the prompt
-  ([05-routing-and-failover.md](05-routing-and-failover.md)). So is a `400`
-  `invalid_request_error` "property '…' is unsupported" (`groq:unsupported-field`): Groq refuses a
-  body property it does not name, such as OpenRouter's `reasoning`, that another vendor may accept.
+- **Groq** limits are held per model. A `413` "Request too large for model … service tier
+  `on_demand` … (TPM): Limit 8000" is account-scoped (`groq:request-too-large`): the prompt is over
+  this organization's tier allowance, so no wait clears it on this key, but another Groq key on a
+  larger tier, or another vendor, may take it
+  ([05-routing-and-failover.md](05-routing-and-failover.md)). Through v2.83.1 it was
+  provider-scoped, and a paid Groq key in the same pool was never asked (prod 2026-11-30). A `400`
+  `invalid_request_error` "property '…' is unsupported" (`groq:unsupported-field`) is
+  provider-scoped: Groq refuses a body property it does not name, such as OpenRouter's `reasoning`,
+  that another vendor may accept.
 - **Alibaba Model Studio** (a preset of `openai-compatible`): `AllocationQuota.FreeTierOnly` holds
   the model, `Arrearage` is `exhausted`, "Allocated quota exceeded" is a throttle.
 

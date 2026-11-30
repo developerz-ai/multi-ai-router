@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { httpDriver } from "../../../src/providers"
+import { toAttemptFailure } from "../../../src/services/dataplane/attempt-failure"
 import {
   type AttemptFailure,
   HEALTHY,
@@ -9,6 +11,7 @@ import {
   recordAttempt,
   recordFailure,
 } from "../../../src/services/routing"
+import { response } from "../providers/fixtures"
 import { account, candidates, NOW } from "./fixtures"
 
 // Prod, 2026-11-24 04:06Z: `openrouter-dz-coding-30d` answered `404 No endpoints found for the
@@ -79,5 +82,40 @@ describe("a 4xx about one account's own settings", () => {
       maxAttempts: 1,
     })
     expect(decision).toEqual({ action: "stop", reason: "provider-wall" })
+  })
+})
+
+// Prod, 2026-11-30 (v2.83.1): 32 Groq `413`s on `openai/gpt-oss-120b`, each the organization tier's
+// per-minute allowance. Read as Groq's wire, every Groq account behind the first was skipped,
+// though a key on a larger tier serves the same prompt.
+describe("groq's 413 over the tier's per-minute allowance", () => {
+  const status = 413
+  const classification = httpDriver("groq")?.classifyFailure(
+    response(status, {
+      body: {
+        error: {
+          message:
+            "Request too large for model `openai/gpt-oss-120b` in organization `org_test` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 12514, please reduce your message size and try again.",
+          type: "tokens",
+          code: "rate_limit_exceeded",
+        },
+      },
+    }),
+  )
+  const failure = toAttemptFailure(status, classification ?? null, null)
+  const groq = (id: string) => account(id, { provider: "groq" })
+  const ordered = candidates(groq("groqA"), groq("groqB"), account("nv", { provider: "nvidia" }))
+
+  test("asks the next Groq account before any other vendor", () => {
+    const progress = noteProviderScoped(recordAttempt(NO_ATTEMPTS, "groqA"), "groq", failure)
+    expect(progress.refusedProviders).toBeUndefined()
+    const decision = planNextAttempt(ordered, progress, failure)
+    expect(decision.action === "attempt" && decision.candidate.account.id).toBe("groqB")
+  })
+
+  test("is a client-error that strikes nothing and leaves the account in rotation", () => {
+    expect(failure).toMatchObject({ kind: "client-error", accountScoped: true })
+    expect(failure.providerScoped).toBeUndefined()
+    expect(recordFailure(HEALTHY, failure, NOW)).toBe(HEALTHY)
   })
 })
