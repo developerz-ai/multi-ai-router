@@ -87,6 +87,8 @@ export const usage: WireSummary = {
       [90, 80, 85, 88, 79, 84, 82],
     ),
     row(ID.accLongLabel, LONG_LABEL, totals(64, "12.00", "3.50"), [9, 10, 8, 11, 9, 10, 7]),
+    row(ID.accExhausted, "anthropic-backup-api", totals(3, "1.20", "0.40"), [1, 0, 1, 0, 1, 0, 0]),
+    row(ID.accCooling, "anthropic-burst-api", totals(40, "9.80", "1.10"), [5, 6, 7, 5, 6, 6, 5]),
   ],
   byPool: [],
   byModel: [],

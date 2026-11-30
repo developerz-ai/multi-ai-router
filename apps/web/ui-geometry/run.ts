@@ -16,13 +16,21 @@ import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
 import { accounts, keys, NOW } from "./fixture"
 import { Checker, type MeasureArgs, measure, pinnedFontsInstalled } from "./geometry"
-import { assertAccounts, assertKeys, assertOneColumn, reportLine } from "./rules"
+import { assertAccounts, assertColumns, assertKeys, assertOneColumn, reportLine } from "./rules"
 import { startStaticServer } from "./server"
 import { assertStress, type StressExpectation } from "./stress"
 
 /** The widths the gate holds: a phone, compact laptop, common default, roomy desktop. */
 const PHONE = 390
 const WIDTHS = [PHONE, 1024, 1280, 1440] as const
+
+/** E's account grid (#557): the column count each width must show. The phone is one column. */
+const ACCOUNT_COLUMNS: Readonly<Record<(typeof WIDTHS)[number], number>> = {
+  390: 1,
+  1024: 2,
+  1280: 3,
+  1440: 3,
+}
 const HEIGHT = 900
 
 /** Both stacks exist in `fonts-dejavu-core`; the gate fails if either is missing. */
@@ -162,6 +170,9 @@ async function main(): Promise<number> {
         const meas = await measure(page, surface.measure)
         const report = surface.assert(checker, meas)
         if (width === PHONE) assertOneColumn(checker, meas, `${surface.name} @${width}`)
+        else if (surface.name === "accounts") {
+          assertColumns(checker, meas, `${surface.name} @${width}`, ACCOUNT_COLUMNS[width])
+        }
         assertStress(checker, `${surface.name} @${width}`, meas, surface.stress)
         lines.push(reportLine(surface.name, width, report))
       }

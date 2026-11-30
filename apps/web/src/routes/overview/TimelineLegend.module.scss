@@ -1,0 +1,52 @@
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.legend li {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+%swatch {
+  display: inline-block;
+  flex: none;
+  width: 1.25rem;
+  height: 0.625rem;
+  border-radius: 2px;
+}
+
+.swatchBar {
+  @extend %swatch;
+
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(to right, var(--accent-soft) 60%, transparent 60%);
+}
+
+.swatchSpent {
+  @extend %swatch;
+
+  background: var(--hatch);
+  color: var(--danger);
+}
+
+.swatchFresh {
+  @extend %swatch;
+
+  background: var(--fresh);
+  outline: 1px solid var(--ok);
+}
+
+.swatchFocus {
+  @extend %swatch;
+
+  background: var(--focus-strip);
+  outline: 1px solid var(--accent);
+}

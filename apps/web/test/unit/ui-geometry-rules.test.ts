@@ -9,7 +9,7 @@ import {
   intersects,
   type PageMeas,
 } from "../../ui-geometry/geometry"
-import { assertAccounts, assertKeys, assertOneColumn } from "../../ui-geometry/rules"
+import { assertAccounts, assertColumns, assertKeys, assertOneColumn } from "../../ui-geometry/rules"
 
 // The geometry gate's rules, tested the way the repo tests everything: failure
 // case first, each one the prod fingerprint it exists to catch — the #62
@@ -201,5 +201,40 @@ describe("geometry primitives", () => {
     expect(backgroundAlpha("rgb(18, 22, 31)")).toBe(1)
     expect(backgroundAlpha("rgba(18, 22, 31, 0)")).toBe(0)
     expect(Number.isNaN(backgroundAlpha("var(--surface-raised)"))).toBe(true)
+  })
+})
+
+describe("assertColumns", () => {
+  const at = (x: number, y: number) => card({ box: { x, y, width: 300, height: 300 } })
+
+  test("two cards in a row where three were expected fails, naming both counts", () => {
+    const c = new Checker()
+    assertColumns(c, page([at(0, 0), at(320, 0), at(0, 320)]), "accounts @1280", 3)
+    expect(c.failures.some((f) => f.includes("2 cards in its widest row, expected 3"))).toBe(true)
+  })
+
+  test("three cards stacked at the same x and y are not three columns", () => {
+    const c = new Checker()
+    assertColumns(c, page([at(0, 0), at(0, 0), at(0, 0)]), "accounts @1280", 3)
+    expect(c.failures.some((f) => f.includes("overlap horizontally"))).toBe(true)
+  })
+
+  test("a staircase is not a row: no three cards share one vertical span", () => {
+    const c = new Checker()
+    assertColumns(c, page([at(0, 0), at(320, 200), at(640, 400)]), "accounts @1280", 3)
+    expect(c.failures.some((f) => f.includes("2 cards in its widest row, expected 3"))).toBe(true)
+  })
+
+  test("a fourth column where three were expected fails", () => {
+    const c = new Checker()
+    const row = [at(0, 0), at(320, 0), at(640, 0), at(960, 0)]
+    assertColumns(c, page(row), "accounts @1280", 3)
+    expect(c.failures.some((f) => f.includes("4 cards in its widest row, expected 3"))).toBe(true)
+  })
+
+  test("a full row of three passes, whatever the rows below hold", () => {
+    const c = new Checker()
+    assertColumns(c, page([at(0, 0), at(320, 0), at(640, 0), at(0, 320)]), "accounts @1280", 3)
+    expect(c.failures).toEqual([])
   })
 })

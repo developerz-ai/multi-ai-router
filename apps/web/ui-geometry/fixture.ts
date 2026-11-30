@@ -1,5 +1,10 @@
 import type { SettingsView } from "../src/lib/api/settings"
-import type { PoolView, ProviderListResponse, SessionView } from "../src/lib/api/types"
+import type {
+  PoolView,
+  ProviderListResponse,
+  QuotaWindowView,
+  SessionView,
+} from "../src/lib/api/types"
 import { ID } from "./fixture-ids"
 import { DAY, iso, LONG_LABEL, NOW } from "./fixture-time"
 import type { FixtureAccount, FixtureKey } from "./fixture-types"
@@ -112,6 +117,25 @@ const account = (
   ...over,
 })
 
+const HOUR = 3_600_000
+
+/**
+ * The subscription's windows: every lane shape a card draws — a reported reset under a day, an
+ * estimated one days out ("~" label), and a spent, hatched one that holds the account out.
+ */
+const subscriptionWindow = (over: Partial<QuotaWindowView>): QuotaWindowView => ({
+  window: "five_hour",
+  utilization: 0.62,
+  utilizationSource: "provider-reported",
+  resetsAt: iso(HOUR + 44 * 60_000),
+  resetSource: "provider-reported",
+  lastCheckedAt: iso(-60_000),
+  spent: false,
+  tokensUsed: null,
+  tokenLimit: null,
+  ...over,
+})
+
 /** `GET /accounts` — see the module comment for what each row is for. */
 export const accounts: readonly FixtureAccount[] = [
   account({
@@ -132,6 +156,29 @@ export const accounts: readonly FixtureAccount[] = [
       daysUntilRenewal: 25,
       renewalRequiredSoon: false,
       renewalWarnDays: 7,
+    },
+    availability: {
+      configuredStatus: "active",
+      resetsAt: null,
+      resetSource: "unknown",
+      lastCheckedAt: iso(-60_000),
+      consecutiveFailures: 0,
+      inFlight: 0,
+      quotaWindows: [
+        subscriptionWindow({}),
+        subscriptionWindow({
+          window: "seven_day",
+          utilization: 0.41,
+          resetsAt: iso(3 * DAY),
+          resetSource: "estimated",
+        }),
+        subscriptionWindow({
+          window: "seven_day_opus",
+          utilization: 1,
+          spent: true,
+          resetsAt: iso(20 * HOUR),
+        }),
+      ],
     },
   }),
   account({
@@ -155,6 +202,36 @@ export const accounts: readonly FixtureAccount[] = [
     baseUrl: "http://127.0.0.1:9",
     priority: 2,
     createdAt: iso(-30 * DAY),
+  }),
+  // A third card in one provider group, so the 3-column rule at 1280px has a full row to
+  // measure — out of credit, so the danger-bordered top-up card is in the gate too.
+  account({
+    id: ID.accExhausted,
+    label: "anthropic-backup-api",
+    provider: "anthropic-api",
+    status: "exhausted",
+    hasCredential: true,
+    baseUrl: "http://127.0.0.1:9",
+    priority: 3,
+  }),
+  // A fourth: the group can fill more columns than the grid allows, so a fourth column at 1280px
+  // fails the gate instead of passing for lack of cards. Cooling, so that hero is measured too.
+  account({
+    id: ID.accCooling,
+    label: "anthropic-burst-api",
+    provider: "anthropic-api",
+    status: "cooling_down",
+    hasCredential: true,
+    baseUrl: "http://127.0.0.1:9",
+    priority: 4,
+    availability: {
+      configuredStatus: "active",
+      resetsAt: iso(40 * 60_000),
+      resetSource: "provider-reported",
+      lastCheckedAt: iso(-60_000),
+      consecutiveFailures: 1,
+      inFlight: 0,
+    },
   }),
 ]
 

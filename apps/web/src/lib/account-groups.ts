@@ -1,4 +1,5 @@
 import type { AccountStatus } from "@multi-ai-router/core"
+import { type AccountSort, type NextBack, nextBack, sortAccounts } from "./account-sort"
 import {
   isCredentialRejected,
   isRoutableNow,
@@ -29,6 +30,12 @@ export interface ProviderGroup {
   readonly nextLoginExpiryMs: number | null
   /** Subscription accounts whose login is gone — the queue "Reconnect all" walks. */
   readonly reconnectable: readonly AccountView[]
+  /**
+   * When the soonest held account (cooling, or a spent window) is back, and whether that instant
+   * is an estimate. Null where none
+   * is held or none states an instant: routable and needs-a-person accounts are not "coming back".
+   */
+  readonly nextBack: NextBack | null
 }
 
 /**
@@ -63,6 +70,7 @@ export function routablePoolMembers(
 export function groupAccountsByProvider(
   accounts: readonly AccountView[],
   nowMs: number,
+  sort: AccountSort = "provider",
 ): readonly ProviderGroup[] {
   const byProvider = new Map<string, AccountView[]>()
   for (const account of accounts) {
@@ -72,7 +80,7 @@ export function groupAccountsByProvider(
   }
 
   return [...byProvider.entries()]
-    .map(([provider, members]) => describeGroup(provider, members, nowMs))
+    .map(([provider, members]) => describeGroup(provider, members, nowMs, sort))
     .sort(compareGroups)
 }
 
@@ -80,6 +88,7 @@ function describeGroup(
   provider: string,
   members: readonly AccountView[],
   nowMs: number,
+  sort: AccountSort,
 ): ProviderGroup {
   let nextLoginExpiryMs: number | null = null
   const reconnectable: AccountView[] = []
@@ -104,7 +113,7 @@ function describeGroup(
   return {
     provider,
     name: providerDisplayName(provider),
-    accounts: [...members].sort(compareAccounts),
+    accounts: sortAccounts(members, sort, nowMs),
     routable: members.filter((account) =>
       isRoutableNow(account.status, account.availability?.quotaWindows),
     ).length,
@@ -112,7 +121,19 @@ function describeGroup(
     worst: worstStatus(members),
     nextLoginExpiryMs,
     reconnectable,
+    nextBack: soonestBack(members, nowMs),
   }
+}
+
+function soonestBack(members: readonly AccountView[], nowMs: number): NextBack | null {
+  let soonest: NextBack | null = null
+  for (const account of members) {
+    if (isRoutableNow(account.status, account.availability?.quotaWindows)) continue
+    const back = nextBack(account, nowMs)
+    if (back === null || back.atMs <= nowMs) continue
+    if (soonest === null || back.atMs < soonest.atMs) soonest = back
+  }
+  return soonest
 }
 
 /** Problems first, then the bigger fleet, then a stable name order so the page does not reshuffle. */
@@ -120,12 +141,6 @@ function compareGroups(a: ProviderGroup, b: ProviderGroup): number {
   if (a.attention > 0 !== b.attention > 0) return a.attention > 0 ? -1 : 1
   if (a.accounts.length !== b.accounts.length) return b.accounts.length - a.accounts.length
   return a.name.localeCompare(b.name)
-}
-
-/** Within a group: priority, then label — the order a priority-failover pool reads them in. */
-function compareAccounts(a: AccountView, b: AccountView): number {
-  if (a.priority !== b.priority) return a.priority - b.priority
-  return a.label.localeCompare(b.label)
 }
 
 const STATUS_RANK: ReadonlyMap<AccountStatus, number> = new Map(

@@ -1,0 +1,284 @@
+@use "../../styles/breakpoints" as bp;
+@use "../../styles/mixins" as *;
+
+// Columns shared by the axis row and every lane, so the tracks line up. A phone stacks each lane
+// into a card: who, then the track on the shared 24-hour axis, then the next event.
+%columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+
+  @include bp.respond-to("sidebar") {
+    grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) 7.5rem;
+    gap: var(--space-3);
+    align-items: center;
+  }
+}
+
+.root {
+  @include card;
+
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+// On a phone each lane is a bordered, padded card; the axis takes the same inset so one instant
+// sits at one x on the axis and on every track.
+.axis {
+  @extend %columns;
+
+  padding-inline: calc(var(--space-2) + 1px);
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+
+  @include bp.respond-to("sidebar") {
+    padding-inline: 0;
+  }
+}
+
+.axisTrack {
+  position: relative;
+  height: 1.25rem;
+}
+
+.axisTick,
+.axisNow {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.axisNow {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+  transform: none;
+}
+
+.group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.groupTitle {
+  @include eyebrow;
+
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.lanes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lane {
+  @extend %columns;
+
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-1);
+
+  @include bp.respond-to("sidebar") {
+    padding: 0;
+    border: 0;
+  }
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+}
+
+.state {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+// ---------- The track ----------
+
+.track {
+  position: relative;
+  height: 2.5rem;
+  overflow: hidden;
+  border-radius: var(--radius-1);
+  background: var(--lane-track);
+}
+
+.thin {
+  height: 1.25rem;
+}
+
+.focus,
+.fresh,
+.bar,
+.outExhausted,
+.outReauth,
+.now,
+.tick {
+  position: absolute;
+}
+
+.focus {
+  inset-block: 0;
+  background: var(--focus-strip);
+}
+
+.now {
+  inset-block: 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.fresh {
+  top: 10%;
+  height: 35%;
+  background: var(--fresh);
+}
+
+.bar {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+
+.top {
+  top: 10%;
+  height: 35%;
+}
+
+.bottom {
+  top: 55%;
+  height: 35%;
+}
+
+.estimated {
+  border-style: dashed;
+}
+
+.used {
+  display: block;
+  height: 100%;
+  background: var(--accent-soft);
+}
+
+// Spent: the hatch over red, so a blocking window reads without colour too.
+.spent {
+  background: var(--hatch);
+  color: var(--danger);
+}
+
+.tick {
+  top: 55%;
+  width: 2px;
+  height: 35%;
+  background: var(--ok);
+}
+
+.tickLabel {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: -0.1rem;
+  color: var(--ok);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+// Near the track's start the label would run off the clipped edge: put it after the tick.
+.tickLabelAfter {
+  inset-inline: 4px auto;
+}
+
+// Out lanes: exhausted fills the future solid; reauth is a dashed outline. Words sit beside both.
+.outExhausted {
+  inset-block: 10%;
+  right: 0;
+  border-radius: 2px;
+  background: var(--danger);
+}
+
+.outReauth {
+  inset-block: 10%;
+  right: 0;
+  border: 1px dashed var(--danger);
+  border-radius: 2px;
+}
+
+.thinText {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+}
+
+// ---------- The next event ----------
+
+.next {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.countdown {
+  @include tabular-figures;
+
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.nextAt,
+.nextNone {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-target);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-1);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.action:focus-visible {
+  @include focus-ring;
+}
+
+.srOnly {
+  @include visually-hidden;
+}

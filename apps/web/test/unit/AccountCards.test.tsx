@@ -198,7 +198,7 @@ describe("AccountCards", () => {
     )
   })
 
-  test("reported windows render no trust tag; estimated, unknown and spent do", () => {
+  test("window rows: reported is unmarked, estimated prefixed ~, unknown in words, spent tagged", () => {
     withMount(
       [
         account({
@@ -219,7 +219,95 @@ describe("AccountCards", () => {
         const tags = rows.map((row) =>
           [...row.querySelectorAll("[class*='badge']")].map((badge) => badge.textContent),
         )
-        expect(tags).toEqual([[], ["estimated"], ["unknown"], ["spent"]])
+        expect(tags).toEqual([[], [], [], ["spent"]])
+        expect(rows[0]?.textContent).not.toContain("~")
+        expect(rows[1]?.textContent).toMatch(/~\d/)
+        expect(rows[2]?.textContent).toContain("reset unknown")
+        // Spent sits beside the reset, never in its place: the time and the countdown stay.
+        expect(rows[3]?.textContent).toContain("spent")
+        expect(rows[3]?.textContent).toContain("in 2h")
+        expect(rows[3]?.querySelector("[data-reset-at]")).not.toBeNull()
+      },
+    )
+  })
+
+  test("a spent window with an estimated reset keeps its ~ and says estimated on hover", () => {
+    withMount(
+      [
+        account({
+          provider: "anthropic-oauth",
+          availability: availability("active", {
+            quotaWindows: [window({ spent: true, utilization: 1, resetSource: "estimated" })],
+          }),
+        }),
+      ],
+      {},
+      (container) => {
+        const row = container.querySelector("li[data-spent='true']")
+        expect(row?.textContent).toContain("spent")
+        expect(row?.textContent).toMatch(/~\d/)
+        expect(row?.querySelector("[role=img]")?.getAttribute("title")).toContain("(estimated)")
+      },
+    )
+  })
+
+  test("every bar sits on one axis: the same reset lands at the same x on two cards", () => {
+    const sameReset = (id: string, kind: QuotaWindowView["window"]) =>
+      account({
+        id,
+        label: id,
+        provider: "anthropic-oauth",
+        availability: availability("active", {
+          quotaWindows: [window({ window: kind, resetsAt: "2026-07-27T06:00:00.000Z" })],
+        }),
+      })
+    withMount([sameReset("a", "seven_day"), sameReset("b", "seven_day_opus")], {}, (container) => {
+      const ticks = [...container.querySelectorAll<HTMLElement>("[data-reset-tick]")]
+      expect(ticks.length).toBe(2)
+      expect(ticks[0]?.style.left).toBe(ticks[1]?.style.left)
+      expect(container.querySelector("[class*='ticks']")?.textContent).toBe("now+12h+4d+7d")
+    })
+  })
+
+  test("an exhausted card draws no reset tick and prints no reset time", () => {
+    withMount(
+      [
+        account({
+          status: "exhausted",
+          availability: availability("exhausted", {
+            quotaWindows: [window({ spent: true, utilization: 1 })],
+          }),
+        }),
+      ],
+      {},
+      (container) => {
+        expect(container.querySelector("[data-reset-tick]")).toBeNull()
+        expect(container.querySelector("article")?.getAttribute("data-hero")).toBe("topup")
+      },
+    )
+  })
+
+  test("a metered account with no windows says so in one flat row instead of bars", () => {
+    withMount([account({})], {}, (container) => {
+      expect(container.textContent).toContain("metered · no quota windows")
+      expect(container.querySelector("li[data-spent]")).toBeNull()
+    })
+  })
+
+  test("a lost login shows no stale windows, only that they are unknown until reconnect", () => {
+    withMount(
+      [
+        account({
+          status: "needs_reauth",
+          provider: "anthropic-oauth",
+          billing: "subscription",
+          availability: availability("needs_reauth", { quotaWindows: [window({})] }),
+        }),
+      ],
+      {},
+      (container) => {
+        expect(container.textContent).toContain("windows unknown until reconnected")
+        expect(container.querySelector("li[data-spent]")).toBeNull()
       },
     )
   })
@@ -244,6 +332,8 @@ describe("AccountCards", () => {
     withMount([account({ label })], {}, (container) => {
       const name = container.querySelector("h3")
       expect(name?.textContent).toBe(label)
+      // Clamped to two lines in CSS; the full name is always on hover.
+      expect(name?.getAttribute("title")).toBe(label)
       expect(name?.querySelectorAll("wbr").length).toBe(label.split("-").length)
     })
   })
