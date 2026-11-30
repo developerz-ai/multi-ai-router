@@ -1,158 +1,116 @@
-import { createSignal, For, Show } from "solid-js"
-import { Badge } from "../components/Badge"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { EmptyState } from "../components/EmptyState"
 import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
-import { StatusDot } from "../components/StatusDot"
-import { type Column, Table } from "../components/Table"
-import { TableSkeleton } from "../components/TableSkeleton"
-import { routablePoolMembers } from "../lib/account-groups"
-import type { PoolMemberView, PoolView } from "../lib/api/types"
+import { Skeleton } from "../components/Skeleton"
+import type { PoolView } from "../lib/api/types"
+import { createNow } from "../lib/clock"
 import { loadedData } from "../lib/loaded"
-import { useAllAccounts } from "../lib/queries/accounts"
+import { deletePoolConsequences } from "../lib/pool-actions"
+import { useAllAccounts, useRecheckAccount } from "../lib/queries/accounts"
 import { useCreatePool, useDeletePool, usePools, useUpdatePool } from "../lib/queries/pools"
+import { useKeys } from "../lib/queries/router-keys"
 import styles from "./PoolsRoute.module.scss"
+import type { MemberActions } from "./pools/MemberChip"
+import { type MemberDialog, MemberDialogs } from "./pools/MemberDialogs"
+import { PoolCard } from "./pools/PoolCard"
 import { PoolFormDialog } from "./pools/PoolFormDialog"
 
 /**
- * Pools: which accounts a key can reach through one name, and how the router
- * picks between them.
+ * Pools: which accounts a key can reach through one name, and how the router picks between them.
  *
- * The column that earns its place is **Routable** — how many members are
- * eligible right now against how many are in the pool. A pool of five with one
- * routable member is a pool about to become an outage, and a membership count
- * alone does not say that.
+ * One card per pool. The figure that earns its place is **routable** — how many members are
+ * eligible right now against how many are in the pool: a pool of five with one routable member is
+ * a pool about to become an outage. The members are chips in the order the router tries them.
  */
 export default function PoolsRoute() {
   const pools = usePools()
   const accounts = useAllAccounts()
+  const keys = useKeys()
   const create = useCreatePool()
   const update = useUpdatePool()
   const remove = useDeletePool()
+  const recheck = useRecheckAccount()
+  const now = createNow()
 
-  const [editing, setEditing] = createSignal<PoolView | null>(null)
+  const [editingId, setEditingId] = createSignal<string | null>(null)
   const [formOpen, setFormOpen] = createSignal(false)
-  const [pendingDelete, setPendingDelete] = createSignal<PoolView | null>(null)
+  const [deletingId, setDeletingId] = createSignal<string | null>(null)
+  const [memberDialog, setMemberDialog] = createSignal<MemberDialog | null>(null)
 
+  const poolList = () => loadedData(pools) ?? []
   const accountList = () => loadedData(accounts) ?? []
-  const accountLabel = (id: string): string =>
-    accountList().find((account) => account.id === id)?.label ?? id
+  // One map per poll, shared by every card and chip: lookups stay O(1) as the fleet grows.
+  const poolsById = createMemo(() => new Map(poolList().map((pool) => [pool.id, pool] as const)))
+  const accountsById = createMemo(
+    () => new Map(accountList().map((account) => [account.id, account] as const)),
+  )
+  const poolById = (id: string | null): PoolView | null =>
+    id === null ? null : (poolsById().get(id) ?? null)
+  const editing = createMemo(() => poolById(editingId()))
+  const deleting = createMemo(() => poolById(deletingId()))
 
-  const openCreate = () => {
+  const openForm = (id: string | null) => {
     create.reset()
     update.reset()
-    setEditing(null)
-    setFormOpen(true)
-  }
-
-  const openEdit = (pool: PoolView) => {
-    create.reset()
-    update.reset()
-    setEditing(pool)
+    setEditingId(id)
     setFormOpen(true)
   }
 
   const closeForm = () => {
     setFormOpen(false)
-    setEditing(null)
+    setEditingId(null)
   }
 
   const closeDelete = () => {
     remove.reset()
-    setPendingDelete(null)
+    setDeletingId(null)
   }
 
-  const columns: readonly Column<PoolView>[] = [
-    {
-      id: "name",
-      header: "Pool",
-      cell: (pool) => <span class={styles.name}>{pool.name}</span>,
-    },
-    {
-      id: "policy",
-      header: "Policy",
-      cell: (pool) => <Badge tone="accent">{pool.policy}</Badge>,
-    },
-    {
-      id: "routable",
-      header: "Routable",
-      numeric: true,
-      cell: (pool) => {
-        const routable = routablePoolMembers(pool, accountList())
-        const down = routable === 0 && pool.members.length > 0
-        return (
-          <span
-            class={down ? styles.noneRoutable : undefined}
-          >{`${routable} / ${pool.members.length}`}</span>
-        )
-      },
-    },
-    {
-      id: "members",
-      header: "Members",
-      cell: (pool) => (
-        <Show
-          fallback={<span class={styles.muted}>No members</span>}
-          when={pool.members.length > 0}
-        >
-          <ul class={styles.members}>
-            <For each={pool.members}>
-              {(member) => (
-                <li class={styles.member}>
-                  <StatusDot compact status={member.status} />
-                  <span>{member.label}</span>
-                  <Show when={tuning(pool, member)}>
-                    {(label) => <span class={styles.tuning}>{label()}</span>}
-                  </Show>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-      ),
-    },
-    {
-      id: "overflow",
-      header: "Overflow",
-      cell: (pool) => (
-        <Show fallback={<span class={styles.muted}>—</span>} when={pool.overflowAccountId}>
-          {(id) => <span class={styles.muted}>{accountLabel(id())}</span>}
-        </Show>
-      ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      cell: (pool) => (
-        <div class={styles.actions}>
-          <Button onClick={() => openEdit(pool)} size="sm" tone="neutral">
-            Edit
-          </Button>
-          <Button onClick={() => setPendingDelete(pool)} size="sm" tone="danger">
-            Delete
-          </Button>
-        </div>
-      ),
-    },
-  ]
+  const memberActions: MemberActions = {
+    onOpen: (accountId) => setMemberDialog({ kind: "edit", accountId }),
+    onTest: (accountId) => setMemberDialog({ kind: "test", accountId }),
+    onReconnect: (accountId) => setMemberDialog({ kind: "reconnect", accountId }),
+    onRemove: (poolId, accountId) => setMemberDialog({ kind: "remove", poolId, accountId }),
+    onRecheck: (accountId) => recheck.mutate(accountId),
+    rechecking: (accountId) => recheck.isPending && recheck.variables === accountId,
+  }
+
+  // Cards are keyed by id, with the latest object looked up per render, so a poll never recreates
+  // one: an open menu, popover or confirm survives the refetch.
+  const poolIds = createMemo(() => poolList().map((pool) => pool.id))
+  const latestPool = (id: string) => {
+    let last: PoolView | undefined
+    return (): PoolView => {
+      last = poolById(id) ?? last
+      if (last === undefined) throw new Error(`pool ${id} has no data`)
+      return last
+    }
+  }
+
+  const newPool = (
+    <Button onClick={() => openForm(null)} tone="primary">
+      New pool
+    </Button>
+  )
 
   return (
     <>
       <PageHeader
-        actions={
-          <Button onClick={openCreate} tone="primary">
-            New pool
-          </Button>
-        }
+        actions={newPool}
         about="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
         title="Pools"
       />
 
       <QueryBoundary
         errorTitle="Pools could not be loaded"
-        loading={<TableSkeleton label="Loading pools" rows={3} />}
+        loading={
+          <div aria-busy="true" aria-label="Loading pools" class={styles.grid} role="status">
+            <For each={[0, 1, 2]}>{() => <Skeleton height="9rem" />}</For>
+          </div>
+        }
         query={pools}
       >
         {(rows) => (
@@ -160,7 +118,7 @@ export default function PoolsRoute() {
             fallback={
               <EmptyState
                 action={
-                  <Button onClick={openCreate} tone="primary">
+                  <Button onClick={() => openForm(null)} tone="primary">
                     New pool
                   </Button>
                 }
@@ -171,12 +129,23 @@ export default function PoolsRoute() {
             }
             when={rows().length > 0}
           >
-            <Table
-              caption="Pools, their policy, and how many members are eligible right now."
-              columns={columns}
-              rowId={(pool) => pool.id}
-              rows={rows()}
-            />
+            <div class={styles.grid}>
+              <For each={poolIds()}>
+                {(id) => {
+                  const pool = latestPool(id)
+                  return (
+                    <PoolCard
+                      accounts={accountsById()}
+                      memberActions={memberActions}
+                      nowMs={now()}
+                      onDelete={setDeletingId}
+                      onEdit={openForm}
+                      pool={pool()}
+                    />
+                  )
+                }}
+              </For>
+            </div>
           </Show>
         )}
       </QueryBoundary>
@@ -198,12 +167,12 @@ export default function PoolsRoute() {
         pool={editing()}
       />
 
-      <Show when={pendingDelete()}>
+      <Show when={deleting()}>
         {(pool) => (
           <ConfirmDialog
             busy={remove.isPending}
             confirmLabel="Delete pool"
-            consequences={deleteConsequences(pool())}
+            consequences={deletePoolConsequences(pool(), loadedData(keys))}
             error={remove.error}
             onClose={closeDelete}
             onConfirm={() => remove.mutate(pool().id, { onSuccess: closeDelete })}
@@ -213,28 +182,14 @@ export default function PoolsRoute() {
           />
         )}
       </Show>
+
+      <MemberDialogs
+        accounts={accountList()}
+        dialog={memberDialog()}
+        nowMs={now()}
+        onClose={() => setMemberDialog(null)}
+        pools={poolList()}
+      />
     </>
   )
-}
-
-/**
- * The membership number this pool's policy actually reads, or nothing.
- *
- * Only two of the six read one, and printing a weight next to a `sticky` pool's members would be
- * four characters of noise on every row claiming to explain a choice it has no part in. Members
- * arrive ordered by priority, so on a `priority-failover` pool the list is the failover order.
- */
-function tuning(pool: PoolView, member: PoolMemberView): string | null {
-  if (pool.policy === "weighted") return `w ${member.weight}`
-  if (pool.policy === "priority-failover") return `p ${member.priority}`
-  return null
-}
-
-/** Exactly what breaks. The 409 the server may answer with names the keys. */
-function deleteConsequences(pool: PoolView): readonly string[] {
-  return [
-    `The ${pool.members.length} membership(s) in "${pool.name}" are removed. The accounts themselves are untouched.`,
-    "Any key scoped to this pool loses those candidates — and a key left scoped to nothing fails every request.",
-    "The router refuses the delete while any key names this pool, and says which ones. Re-scope them first.",
-  ]
 }
