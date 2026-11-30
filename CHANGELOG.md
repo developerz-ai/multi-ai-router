@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Console card follow-ups (#557, #559). An overflow menu whose focused item disappears or is disabled in place moves focus to the nearest remaining item, or closes onto its trigger. An account card's primary action follows its status hero (exhausted → Re-check, disabled → Enable), with Reconnect kept in the overflow menu. Key cards: when Copy is pressed on several keys at once, only the last press lands on the clipboard; an earlier copy is dropped if it has not yet started writing, though a write already under way is not cancelled. `bin/ui-geometry` fails a phone-width layout whenever two cards share any vertical range.
 - Groq's `413` "Request too large … (TPM)" is now account-scoped: it is the organization tier's per-minute token allowance, not a vendor-wide refusal, so failover follows the candidate order without skipping the other Groq accounts (a paid tier may serve the prompt). Through v2.83.1 every Groq account in the chain was skipped. Prod 2026-11-30: 32 such `413`s on one free-tier key. Pinned by `test/unit/routing/account-scoped.test.ts` and `test/unit/providers/vendor-code-tables.test.ts`. Spec: `docs/idea/03-providers.md`, `docs/idea/05-routing-and-failover.md`.
 
 ### Changed

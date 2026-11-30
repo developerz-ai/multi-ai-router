@@ -36,6 +36,12 @@ export function KeyCardValue(props: KeyCardValueProps) {
   // Bumped by Hide. A copy still waiting on the clipboard checks it before its refusal fallback
   // shows the value, so a late failure cannot unmask a key the operator just hid.
   let hiddenAt = 0
+  // A copy still in flight when the card unmounts (a filter, a refetch dropping the key) is the
+  // operator's past intent on a card they can no longer see: it must not land on the clipboard.
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
   onCleanup(() => window.clearTimeout(resetTimer))
 
   const load = async (): Promise<string | null> => {
@@ -59,7 +65,8 @@ export function KeyCardValue(props: KeyCardValueProps) {
   }
 
   const copy = async () => {
-    const isLatest = props.claimCopy()
+    const claim = props.claimCopy()
+    const isLatest = () => claim() && !disposed
     const generation = hiddenAt
     const plaintext = await load()
     // A later Copy on any card superseded this one: its slower reveal must not overwrite the

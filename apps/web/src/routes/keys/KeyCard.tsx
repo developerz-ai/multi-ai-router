@@ -14,7 +14,11 @@ import { KeyCardUsage } from "./KeyCardUsage"
 import { KeyCardValue } from "./KeyCardValue"
 
 export interface KeyCardActions {
-  /** Shared across cards so overlapping copies resolve to the last-pressed key (`key-latest.ts`). */
+  /**
+   * Shared across cards, and owned above the filters so a remount cannot reset it: a later Copy
+   * drops any earlier copy that has not yet started writing to the clipboard (`key-latest.ts`).
+   * A write already handed to the clipboard is not cancelled.
+   */
   readonly claimCopy: () => () => boolean
   /** The audited reveal, for the card's own Reveal and Copy. Resolves `null` on failure. */
   readonly fetchValue: (key: ApiKeyView) => Promise<string | null>

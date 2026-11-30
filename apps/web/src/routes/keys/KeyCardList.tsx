@@ -1,12 +1,11 @@
 import { type Accessor, createMemo, For, Show } from "solid-js"
 import type { ApiKeyView, PoolView } from "../../lib/api/types"
-import { createLatestGate } from "../../lib/key-latest"
 import { groupKeysByState, KEY_STATES, type KeyState } from "../../lib/key-state"
 import { type UsageRowSummary, usageFor } from "../../lib/usage-index"
 import { KeyCard, type KeyCardActions } from "./KeyCard"
 import styles from "./KeyCardList.module.scss"
 
-export interface KeyCardListProps extends Omit<KeyCardActions, "claimCopy"> {
+export interface KeyCardListProps extends KeyCardActions {
   readonly keys: readonly ApiKeyView[]
   readonly nowMs: number
   readonly pools: readonly PoolView[] | undefined
@@ -33,7 +32,6 @@ const HEADING: Readonly<Record<KeyState, string>> = {
  * derived from the data, so a section is not recreated either.
  */
 export function KeyCardList(props: KeyCardListProps) {
-  const copyGate = createLatestGate()
   const byId = createMemo(() => new Map(props.keys.map((key) => [key.id, key])))
   const groups = createMemo(() => groupKeysByState(props.keys, props.nowMs))
   const poolNames = createMemo(() =>
@@ -59,7 +57,7 @@ export function KeyCardList(props: KeyCardListProps) {
                     return (
                       <KeyCard
                         apiKey={key()}
-                        claimCopy={copyGate.claim}
+                        claimCopy={props.claimCopy}
                         fetchValue={props.fetchValue}
                         nowMs={props.nowMs}
                         onCopySnippet={props.onCopySnippet}

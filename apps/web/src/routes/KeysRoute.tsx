@@ -84,7 +84,8 @@ export default function KeysRoute() {
   const create = useCreateKey()
   const update = useUpdateKey()
   const [shown, setShown] = createSignal<ShownKey | null>(null)
-  const { reveal, fetchValue, showSnippets, snippetKeyId, cardError } = useKeyReveal(setShown)
+  const { reveal, fetchValue, showSnippets, snippetKeyId, cardError, claimCopy } =
+    useKeyReveal(setShown)
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
 
@@ -216,6 +217,7 @@ export default function KeysRoute() {
               when={rows().length > 0}
             >
               <FilteredKeys
+                claimCopy={claimCopy}
                 fetchValue={fetchValue}
                 nowMs={now()}
                 onCopySnippet={showSnippets}
