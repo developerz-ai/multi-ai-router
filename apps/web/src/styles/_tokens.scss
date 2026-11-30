@@ -24,17 +24,31 @@
 
   --text: #e9edf5;
   --text-muted: #99a3b3;
+  // Tertiary text: group labels and quiet metadata. Still AA on every surface.
+  --text-subtle: #7d8796;
 
   --border: #232a37;
   --border-strong: #636f81;
+  // A separator inside a pane, quieter than `--border`, which is for edges between things.
+  --hairline: #1b212c;
 
   --accent: #5b9dff;
   --accent-soft: rgb(91 157 255 / 0.14);
   --accent-contrast: #06090f;
+  // A selected list line or palette item: the accent as a tint, like `--accent-soft` but quieter,
+  // because a selection sits under body text rather than beside it.
+  --surface-selected: rgb(91 157 255 / 0.12);
 
   --ok: #46c46a;
   --warn: #dda63a;
   --danger: #f76b62;
+  // Status washes: each tone as a tint, behind a card's status hero. The tone itself stays
+  // readable on its own wash, so a countdown can be written in amber on amber.
+  --ok-soft: rgb(70 196 106 / 0.12);
+  --warn-soft: rgb(221 166 58 / 0.13);
+  --danger-soft: rgb(247 107 98 / 0.12);
+  // Text on a solid status fill (a Top up button, an Exhausted chip).
+  --on-solid: #0b0e14;
 
   --scrim: rgb(4 6 11 / 0.66);
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
@@ -52,17 +66,24 @@
 
   --text: #0f1319;
   --text-muted: #59636f;
+  --text-subtle: #646d79;
 
   --border: #e2e6eb;
   --border-strong: #7c8795;
+  --hairline: #eceff3;
 
   --accent: #1456c4;
   --accent-soft: rgb(20 86 196 / 0.1);
   --accent-contrast: #ffffff;
+  --surface-selected: rgb(20 86 196 / 0.08);
 
   --ok: #15703a;
   --warn: #7f5b00;
   --danger: #bd2422;
+  --ok-soft: rgb(21 112 58 / 0.1);
+  --warn-soft: rgb(127 91 0 / 0.1);
+  --danger-soft: rgb(189 36 34 / 0.07);
+  --on-solid: #ffffff;
 
   --scrim: rgb(15 19 25 / 0.42);
   --shadow-1: 0 1px 2px rgb(15 19 25 / 0.06);
@@ -126,6 +147,10 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   --focus-ring: 2px;
+
+  // ---- Pattern. Diagonal hatching in the current text colour: notional spend beside metered,
+  // and a spent quota window. Scheme-independent, because `currentColor` resolves where it is used.
+  --hatch: repeating-linear-gradient(135deg, currentColor 0 1.5px, transparent 1.5px 3.5px);
 }
 
 // A viewer who never touched the toggle follows the OS.
