@@ -174,6 +174,60 @@ export function assertOneColumn(c: Checker, meas: PageMeas, page: string): void 
   c.check(!sideBySide, `${page}: cards sit side by side at phone width, expected one column`)
 }
 
+/** Overlap of two spans on one axis, in px; ≤ EPS is "apart". */
+const overlap = (a0: number, a1: number, b0: number, b1: number) =>
+  Math.min(a1, b1) - Math.max(a0, b0)
+
+/**
+ * The most intervals that share one common point — a sweep over the edges. Pairwise overlap is not
+ * enough: a staircase of cards each overlapping its neighbour is never one row.
+ */
+function maxSimultaneous(spans: readonly (readonly [number, number])[]): number {
+  // Ends before starts at the same coordinate, and EPS of slack: touching edges are not a row.
+  const edges = spans
+    .flatMap(([from, to]) => [
+      { at: from + EPS, delta: 1 },
+      { at: to, delta: -1 },
+    ])
+    .sort((a, b) => a.at - b.at || a.delta - b.delta)
+  let open = 0
+  let most = 0
+  for (const edge of edges) {
+    open += edge.delta
+    most = Math.max(most, open)
+  }
+  return most
+}
+
+/**
+ * E's account grid (#557): three columns from 1280px, two at 1024px. The widest row is counted —
+ * cards whose y-ranges overlap share a row — so a short last row or a smaller group never fails it.
+ * Cards in one row must also sit apart horizontally: three cards stacked at the same x and y share
+ * a y-range too, and are one column, not three.
+ */
+export function assertColumns(c: Checker, meas: PageMeas, page: string, expected: number): void {
+  const rows = meas.cards.map((a) =>
+    meas.cards.filter(
+      (b) => overlap(a.box.y, a.box.y + a.box.height, b.box.y, b.box.y + b.box.height) > EPS,
+    ),
+  )
+  for (const row of rows) {
+    const stacked = row.some((a, i) =>
+      row
+        .slice(i + 1)
+        .some((b) => overlap(a.box.x, a.box.x + a.box.width, b.box.x, b.box.x + b.box.width) > EPS),
+    )
+    c.check(!stacked, `${page}: cards in one row overlap horizontally — not distinct columns`)
+  }
+  const widest = maxSimultaneous(
+    meas.cards.map((card) => [card.box.y, card.box.y + card.box.height]),
+  )
+  c.check(
+    widest === expected,
+    `${page}: ${widest} cards in its widest row, expected ${expected} columns`,
+  )
+}
+
 /** The numbers the PR body records, one line per page per width. */
 export function reportLine(page: string, width: number, r: PageReport): string {
   return `[${page} @${width}px] cards=${r.cards} costBlocks=${r.costBlocks} badges=${r.badges} minCardClearance=${fmt(r.minCardClearance)}px minGap=${fmt(r.minGap)}px badgeAlphas=[${r.alphas.join(",")}]`

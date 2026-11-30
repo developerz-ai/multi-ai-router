@@ -1,16 +1,26 @@
 @use "../../styles/mixins" as *;
 @use "../../styles/breakpoints" as bp;
 
-// One column on a phone; from there, as many 20rem-plus columns as fit. The
-// minimum is what keeps a five-window Claude card readable at 1024px beside the
-// sidebar, and `min(…, 100%)` keeps a 390px phone at one full-width card.
+// E's grid (#557): one column on a phone, two at a 1024px window beside the
+// sidebar, three from 1280px. Container queries on the groups wrapper (see
+// AccountsRoute.module.scss), so the count follows the width the cards are
+// actually given rather than the viewport — the sidebar and page padding are
+// the shell's to change.
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
+
+  @container accounts (min-width: 40rem) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @container accounts (min-width: 58rem) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .grid > li {
@@ -37,6 +47,25 @@
   }
 }
 
+// Needs a person: the border says so before a word is read — solid for out of
+// credit, dashed for a login or key to replace.
+.card[data-hero="topup"],
+.card[data-hero="topup"]:hover {
+  border-color: var(--danger);
+}
+
+// Named by an Overview link: the card the operator came for, until focus leaves it.
+.card[data-linked="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card[data-hero="reauth"],
+.card[data-hero="reauth"]:hover {
+  border-style: dashed;
+  border-color: var(--danger);
+}
+
 .head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -50,9 +79,21 @@
   min-width: 0;
 }
 
+.status {
+  display: inline-flex;
+  font-size: var(--text-xs);
+}
+
 // Prefers the <wbr> after each separator (see labelSegments); `anywhere` only
 // breaks a run that cannot fit at all, so an unbroken name stays inside the card.
+// Two lines at most, the rest on hover (`title`): the clamp hides overflow, so a
+// long name can never paint into the plan badge beside it.
 .name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   margin: 0;
   font-family: var(--font-mono);
   font-size: var(--text-md);
@@ -74,12 +115,14 @@
   justify-self: end;
 }
 
-.windows {
-  display: grid;
-  gap: var(--space-3);
+// A card with no windows to draw says why in one flat row, where the bars would be.
+.flat {
   margin: 0;
-  padding: 0;
-  list-style: none;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  background: var(--lane-track);
+  border-radius: var(--radius-1);
 }
 
 .usage {

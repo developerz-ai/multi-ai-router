@@ -5,6 +5,8 @@ export const ID = {
   accSubscription: "acc-subscription",
   accApiKey: "acc-api-key",
   accLongLabel: "acc-long-label",
+  accExhausted: "acc-exhausted",
+  accCooling: "acc-cooling",
   keyBigSpender: "key-big-spender",
   keyRevoked: "key-revoked",
 } as const

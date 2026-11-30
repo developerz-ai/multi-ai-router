@@ -1,6 +1,8 @@
 // One section per provider, with room between them: the header of the next
-// group must not read as a footer of the previous table.
+// group must not read as a footer of the previous grid. Named container: the
+// card grid inside counts its columns off this width.
 .groups {
+  container: accounts / inline-size;
   display: grid;
   gap: var(--space-6);
 }

@@ -163,8 +163,58 @@ describe("describeHero", () => {
       },
       NOW,
     )
+    // The next event, big: when the tightest window resets, with the headroom under it.
+    expect(hero.headline).toBe("2h 9m")
+    expect(hero.countdown).toBe(true)
+    expect(hero.detail).toContain("until 7d resets at")
+    expect(hero.detail).toContain("38% left")
+    expect(hero.tight).toBe(false)
+  })
+
+  test("a reading whose reset has passed no longer decides the hero", () => {
+    const hero = describeHero(
+      {
+        account: account({
+          availability: availability("active", [
+            window({ utilization: 0.9, resetsAt: "2026-07-26T07:00:00.000Z" }),
+            window({ window: "seven_day", utilization: 0.4, resetsAt: "2026-07-26T10:09:00.000Z" }),
+          ]),
+        }),
+        loginLost: false,
+      },
+      NOW,
+    )
+    expect(hero.tight).toBe(false)
+    expect(hero.headline).toBe("2h 9m")
+    expect(hero.detail).toContain("60% left")
+  })
+
+  test("a routable account at 85% or more of a window reads amber", () => {
+    const hero = describeHero(
+      {
+        account: account({ availability: availability("active", [window({ utilization: 0.9 })]) }),
+        loginLost: false,
+      },
+      NOW,
+    )
+    expect(hero.kind).toBe("routable")
+    expect(hero.tight).toBe(true)
+  })
+
+  test("a routable account with no stated reset keeps the headroom as its headline", () => {
+    const hero = describeHero(
+      {
+        account: account({
+          availability: availability("active", [
+            window({ utilization: 0.62, resetsAt: null, resetSource: "unknown" }),
+          ]),
+        }),
+        loginLost: false,
+      },
+      NOW,
+    )
     expect(hero.headline).toBe("38% left")
-    expect(hero.detail).toContain("7d")
+    expect(hero.countdown).toBe(false)
   })
 
   test("a lost login and a refused key are both reauth, with the right next step", () => {

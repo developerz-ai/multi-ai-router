@@ -1,0 +1,88 @@
+@use "../../styles/breakpoints" as bp;
+@use "../../styles/mixins" as *;
+
+.list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// Stacked on a phone: name and words on their own lines, the button full width below them.
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid;
+  border-inline-start-width: var(--space-1);
+  border-radius: var(--radius-2);
+
+  @include bp.respond-to("sidebar") {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+}
+
+// The banner's red, kept: the edge carries the weight and the tint stays faint enough for text.
+.urgent {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.quiet {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.text {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+
+  @include bp.respond-to("sidebar") {
+    grid-column: auto;
+  }
+}
+
+.action {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-target);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-1);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+
+  @include bp.respond-to("sidebar") {
+    grid-column: auto;
+  }
+}
+
+.action:hover {
+  border-color: var(--accent);
+}
+
+.action:focus-visible {
+  @include focus-ring;
+}
+
+.srOnly {
+  @include visually-hidden;
+}

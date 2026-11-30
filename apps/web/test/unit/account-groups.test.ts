@@ -130,6 +130,40 @@ describe("groupAccountsByProvider", () => {
     expect(group?.accounts.map((a) => a.label)).toEqual(["s2", "s3", "s1", "s4"])
   })
 
+  test("next back: the soonest held account's return, never a routable or exhausted one", () => {
+    const held = (label: string, hours: number) =>
+      account({
+        label,
+        status: "cooling_down",
+        availability: {
+          configuredStatus: "active",
+          resetsAt: new Date(NOW + hours * 3_600_000).toISOString(),
+          resetSource: "provider-reported",
+          lastCheckedAt: null,
+          consecutiveFailures: 0,
+          inFlight: 0,
+        },
+      })
+    const [group] = groupAccountsByProvider(
+      [held("late", 5), held("soon", 1), account({ label: "out", status: "exhausted" })],
+      NOW,
+    )
+    expect(group?.nextBack).toEqual({ atMs: NOW + 3_600_000, estimated: false })
+    const [healthy] = groupAccountsByProvider([account({ label: "ok" })], NOW)
+    expect(healthy?.nextBack).toBeNull()
+  })
+
+  test("cards inside a group follow the chosen order", () => {
+    const fleet = [
+      account({ label: "b-first", priority: 0 }),
+      account({ label: "a-second", priority: 1 }),
+    ]
+    const labels = (sort: "provider" | "name") =>
+      groupAccountsByProvider(fleet, NOW, sort)[0]?.accounts.map((a) => a.label)
+    expect(labels("provider")).toEqual(["b-first", "a-second"])
+    expect(labels("name")).toEqual(["a-second", "b-first"])
+  })
+
   test("a group of only disabled accounts reads disabled, not active", () => {
     const [group] = groupAccountsByProvider([account({ label: "off", status: "disabled" })], NOW)
     expect(group?.worst).toBe("disabled")

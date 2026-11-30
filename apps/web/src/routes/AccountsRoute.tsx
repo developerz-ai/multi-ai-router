@@ -1,11 +1,10 @@
 import type { AccountStatus } from "@multi-ai-router/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
-import { Button } from "../components/Button"
-import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
 import { matchesFilter } from "../lib/account-filters"
 import { groupAccountsByProvider, poolNamesFor } from "../lib/account-groups"
+import type { AccountSort } from "../lib/account-sort"
 import { findProvider } from "../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../lib/api/types"
 import { createNow } from "../lib/clock"
@@ -29,7 +28,10 @@ import { AccountEditDialog } from "./accounts/AccountEditDialog"
 import { AccountFormDialog } from "./accounts/AccountFormDialog"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
+import { AccountsHeader } from "./accounts/AccountsHeader"
 import { AccountsNotices } from "./accounts/AccountsNotices"
+import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
+import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
 import { usePoolMembership } from "./accounts/pool-membership"
 import { ReconnectActions } from "./accounts/ReconnectActions"
@@ -43,6 +45,7 @@ export default function AccountsRoute() {
   const groupingNow = createNow(60_000)
   const [status, setStatus] = createSignal<AccountStatus | "">("")
   const [provider, setProvider] = createSignal("")
+  const [sort, setSort] = createSignal<AccountSort>("soonest")
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<AccountView | null>(null)
   const [deferredDeletionLabel, setDeferredDeletionLabel] = createSignal<string | null>(null)
@@ -56,34 +59,26 @@ export default function AccountsRoute() {
   // states, and the chips count every provider, which a `?provider=` read cannot.
   const accounts = useAllAccounts()
   const pools = usePoolMembership()
-  const poolList = pools.list
   const providers = useProviders()
   const providerList = () => loadedData(providers) ?? []
   const accountList = () => loadedData(accounts) ?? []
   const shown = () =>
     accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
-  const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow()))
+  const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow(), sort()))
   const groupOrder = createMemo(() => groups().map((group) => group.provider))
   const groupFor = (provider: string) => groups().find((group) => group.provider === provider)
 
-  const providerFor = (account: AccountView) => findProvider(providerList(), account.provider)
-  const connectFlowFor = (account: AccountView): ProviderConnectFlow | null =>
+  const providerFor = (account: AccountView | null | undefined) =>
+    account === null || account === undefined
+      ? undefined
+      : findProvider(providerList(), account.provider)
+  const connectFlowFor = (account: AccountView | null | undefined): ProviderConnectFlow | null =>
     providerFor(account)?.connectFlow ?? null
 
-  const connectingFlow = createMemo(() => {
-    const account = connecting()
-    return account === null ? null : connectFlowFor(account)
-  })
+  const connectingFlow = createMemo(() => connectFlowFor(connecting()))
+  const reconnectFlow = createMemo(() => connectFlowFor(reconnectQueue()?.[0]))
 
-  const reconnectFlow = createMemo(() => {
-    const first = reconnectQueue()?.[0]
-    return first === undefined ? null : connectFlowFor(first)
-  })
-
-  const editingProvider = createMemo(() => {
-    const account = editing()
-    return account === null ? undefined : providerFor(account)
-  })
+  const editingProvider = createMemo(() => providerFor(editing()))
 
   const usage = useTableUsage("account")
 
@@ -99,17 +94,14 @@ export default function AccountsRoute() {
     create.reset()
     setAdding(false)
   }
-
   const openEdit = (account: AccountView) => {
     update.reset()
     setEditing(account)
   }
-
   const closeEdit = () => {
     update.reset()
     setEditing(null)
   }
-
   const closeDelete = () => {
     remove.reset()
     setPendingDelete(null)
@@ -121,21 +113,26 @@ export default function AccountsRoute() {
     setReconnectQueue(queue)
   }
 
+  // Overview's links: a dead login opens its connect flow; an API key's "reconnect" is a rotation.
+  const link = useAccountDeepLink({
+    accounts: () => loadedData(accounts),
+    providers: () =>
+      loadedData(providers) !== undefined ? "ready" : providers.isError ? "failed" : "pending",
+    onReconnect: (account) =>
+      connectFlowFor(account) === null ? openEdit(account) : setConnecting(account),
+    onEdit: openEdit,
+    onReveal: (account) => {
+      if (status() !== "" && status() !== account.status) setStatus("")
+      if (provider() !== "" && provider() !== account.provider) setProvider("")
+    },
+  })
+
   return (
     <>
-      <PageHeader
-        actions={
-          <>
-            <Button busy={recheckAll.isPending} onClick={() => recheckAll.mutate()} tone="neutral">
-              Re-check all
-            </Button>
-            <Button onClick={() => setAdding(true)} tone="primary">
-              Add account
-            </Button>
-          </>
-        }
-        about="Upstream subscriptions and API keys, grouped by provider. Many accounts of the same provider is the normal case."
-        title="Accounts"
+      <AccountsHeader
+        onAdd={() => setAdding(true)}
+        onRecheckAll={() => recheckAll.mutate()}
+        recheckingAll={recheckAll.isPending}
       />
 
       <SubscriptionBanner
@@ -152,6 +149,7 @@ export default function AccountsRoute() {
         recheckAll={recheckAll}
         test={row.tests}
       />
+      <DeepLinkNotices link={link} onRetryProviders={() => void providers.refetch()} />
       <AccountDeletionNotice
         label={deferredDeletionLabel()}
         onDismiss={() => setDeferredDeletionLabel(null)}
@@ -160,8 +158,11 @@ export default function AccountsRoute() {
       <AccountsFilters
         accounts={accountList()}
         onProvider={setProvider}
+        onSort={setSort}
         onStatus={setStatus}
         provider={provider()}
+        shown={shown().length}
+        sort={sort()}
         status={status()}
       />
 
@@ -192,7 +193,7 @@ export default function AccountsRoute() {
                       <ProviderGroup
                         group={group()}
                         nowMs={now()}
-                        pools={poolNamesFor(poolList(), group().accounts)}
+                        pools={poolNamesFor(pools.list(), group().accounts)}
                         onReconnectAll={startReconnectAll}
                       >
                         <AccountCards

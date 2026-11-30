@@ -1,13 +1,10 @@
-import type { AccountStatus } from "@multi-ai-router/core"
 import { Show } from "solid-js"
 import { Badge } from "../../components/Badge"
-import { StatusDot } from "../../components/StatusDot"
 import type { AccountHero } from "../../lib/account-card"
 import styles from "./AccountCardHero.module.scss"
 
 export interface AccountCardHeroProps {
   readonly hero: AccountHero
-  readonly status: AccountStatus
 }
 
 const TRUST_HINT = {
@@ -16,14 +13,17 @@ const TRUST_HINT = {
 } as const
 
 /**
- * The card's answer to "does it serve right now, and if not, when": the status pill and one big
- * line. The words come from `describeHero`, which is where "an exhausted account never counts
+ * The card's answer to "when does capacity come back": the next event, big — a countdown, or
+ * words when it needs a person. The words come from `describeHero`, which is where "an exhausted account never counts
  * down" is decided and tested; this only chooses the treatment per kind.
  */
 export function AccountCardHero(props: AccountCardHeroProps) {
   return (
-    <div class={styles.hero} data-kind={props.hero.kind}>
-      <StatusDot status={props.status} />
+    <div
+      class={styles.hero}
+      data-kind={props.hero.kind}
+      data-tight={props.hero.tight ? "true" : undefined}
+    >
       <p class={styles.headline} data-countdown={props.hero.countdown ? "true" : undefined}>
         {props.hero.headline}
         <Show when={props.hero.trust}>

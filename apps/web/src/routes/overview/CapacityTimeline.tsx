@@ -1,0 +1,96 @@
+import { type Accessor, For } from "solid-js"
+import type { LaneGroup } from "../../lib/capacity-timeline"
+import { type AxisMode, axisPosition, axisTicks } from "../../lib/time-axis"
+import styles from "./CapacityTimeline.module.scss"
+import { keyedList } from "./keyed"
+import { TimelineLane } from "./TimelineLane"
+import { TimelineLegend } from "./TimelineLegend"
+import { clockTime, dayName } from "./when"
+
+/** How far (as a share of the track) a tick label must sit from "now" to be printed. */
+const NOW_LABEL_CLEARANCE = 0.06
+
+export interface CapacityTimelineProps {
+  readonly groups: readonly LaneGroup[]
+  /** `day` on a phone: every lane on a shared next-24-hours axis. */
+  readonly mode: AxisMode
+  readonly nowMs: number
+}
+
+/**
+ * "When does capacity come back?", one lane per account. Inline HTML positioned by the pure axis,
+ * no chart library. Groups and lanes are keyed by provider and account id: they are rebuilt on every
+ * clock tick, and a lane's DOM (and a focused Re-check or Reconnect link) must stay with its account.
+ *
+ * The now line is static: everything is placed relative to now, so the bars move with the clock
+ * and nothing on the page animates, reduced motion or not.
+ */
+export function CapacityTimeline(props: CapacityTimelineProps) {
+  const groups = keyedList(
+    () => props.groups,
+    (group) => group.provider,
+  )
+  // A tick label right beside "now" would print over it, so those are dropped.
+  const nowAt = () => axisPosition(props.nowMs, props.nowMs, props.mode)
+  const ticks = () =>
+    axisTicks(props.nowMs, props.mode).filter(
+      (tick) => Math.abs(tick.position - nowAt()) >= NOW_LABEL_CLEARANCE,
+    )
+  const tickLabel = (atMs: number) => (props.mode === "day" ? clockTime(atMs) : dayName(atMs))
+
+  return (
+    <section aria-labelledby="timeline-title" class={styles.root}>
+      <h2 class={styles.title} id="timeline-title">
+        Capacity timeline
+      </h2>
+      <div aria-hidden="true" class={styles.axis}>
+        <span />
+        <div class={styles.axisTrack}>
+          <span
+            class={styles.axisNow}
+            style={{ left: `${axisPosition(props.nowMs, props.nowMs, props.mode) * 100}%` }}
+          >
+            now
+          </span>
+          <For each={ticks()}>
+            {(tick) => (
+              <span class={styles.axisTick} style={{ left: `${tick.position * 100}%` }}>
+                {tickLabel(tick.atMs)}
+              </span>
+            )}
+          </For>
+        </div>
+        <span />
+      </div>
+      <For each={groups.ids()}>
+        {(provider) => (
+          <GroupSection group={groups.latest(provider)} mode={props.mode} nowMs={props.nowMs} />
+        )}
+      </For>
+      <TimelineLegend zoomed={props.mode === "zoom"} />
+    </section>
+  )
+}
+
+function GroupSection(props: {
+  readonly group: Accessor<LaneGroup>
+  readonly mode: AxisMode
+  readonly nowMs: number
+}) {
+  const lanes = keyedList(
+    () => props.group().lanes,
+    (lane) => lane.account.id,
+  )
+  return (
+    <section aria-labelledby={`lanes-${props.group().provider}`} class={styles.group}>
+      <h3 class={styles.groupTitle} id={`lanes-${props.group().provider}`}>
+        {props.group().name} · {props.group().routable} of {props.group().lanes.length} routable
+      </h3>
+      <ul class={styles.lanes}>
+        <For each={lanes.ids()}>
+          {(id) => <TimelineLane lane={lanes.latest(id)()} mode={props.mode} nowMs={props.nowMs} />}
+        </For>
+      </ul>
+    </section>
+  )
+}

@@ -10,6 +10,7 @@ import {
 } from "./quota-windows"
 import { formatDuration, resetQualifier } from "./reset-countdown"
 import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+import { liveWindows } from "./window-liveness"
 
 // An account card's headline, decided here rather than in a template. Pure: an account, one
 // provider fact and a clock in, words out — so "an exhausted card never counts down" is a unit
@@ -30,7 +31,12 @@ export interface AccountHero {
    * tag appears exactly where the operator should doubt the number.
    */
   readonly trust: "estimated" | "unknown" | null
+  /** Routable, but a window is at 85%+ — the headline reads amber before anything is spent. */
+  readonly tight: boolean
 }
+
+/** At or past this share of a window, a routable card's next event reads amber. */
+const TIGHT_UTILIZATION = 0.85
 
 export interface HeroInput {
   readonly account: AccountView
@@ -48,6 +54,7 @@ export function describeHero(input: HeroInput, nowMs: number): AccountHero {
       detail: "Out of credit, with no reset to wait for — top up, then Re-check.",
       countdown: false,
       trust: null,
+      tight: false,
     }
   }
   if (account.status === "disabled") {
@@ -57,6 +64,7 @@ export function describeHero(input: HeroInput, nowMs: number): AccountHero {
       detail: "Turned off by the operator. Enable brings it back.",
       countdown: false,
       trust: null,
+      tight: false,
     }
   }
   if (isCredentialRejected(account)) {
@@ -71,14 +79,15 @@ export function describeHero(input: HeroInput, nowMs: number): AccountHero {
   if (account.status === "cooling_down" || hasSpentWindow(windows)) {
     return cooling(account, windows, nowMs)
   }
-  return headroom(windows)
+  // Only readings still describing the present decide the next hour (`liveWindows`).
+  return headroom(liveWindows(windows, nowMs), nowMs)
 }
 
 function reauth(headline: string, detail: string): AccountHero {
-  return { kind: "reauth", headline, detail, countdown: false, trust: null }
+  return { kind: "reauth", headline, detail, countdown: false, trust: null, tight: false }
 }
 
-interface Binding {
+export interface Binding {
   readonly atMs: number | null
   readonly source: ResetSource
 }
@@ -87,7 +96,7 @@ interface Binding {
  * The instant the account is back: the *latest* of everything holding it — the breaker's own
  * reset and every spent window's — because it routes again only once all of them have cleared.
  */
-function bindingReset(account: AccountView, spent: readonly QuotaWindowView[]): Binding {
+export function bindingReset(account: AccountView, spent: readonly QuotaWindowView[]): Binding {
   const holds: Binding[] = spent.map((window) => ({
     atMs: parseInstant(window.resetsAt),
     source: window.resetSource,
@@ -132,6 +141,7 @@ function cooling(
       detail: `No reset reported — will retry with backoff · ${reason}`,
       countdown: false,
       trust: "unknown",
+      tight: false,
     }
   }
   const trust = resetQualifier(binding.source) === "estimated" ? "estimated" : null
@@ -144,6 +154,7 @@ function cooling(
       detail: `was due at ${formatAbsolute(binding.atMs)} · ${reason}`,
       countdown: false,
       trust,
+      tight: false,
     }
   }
   return {
@@ -152,11 +163,16 @@ function cooling(
     detail: `back at ${formatAbsolute(binding.atMs)} · ${reason}`,
     countdown: true,
     trust,
+    tight: false,
   }
 }
 
-/** Routable: the window with the least headroom is the one that decides the next hour. */
-function headroom(windows: readonly QuotaWindowView[]): AccountHero {
+/**
+ * Routable: the window with the least headroom decides the next hour, so its reset is the next
+ * event — a countdown, with the headroom under it. No stated reset keeps the headroom as the
+ * headline: a countdown to an instant nobody reported would be a promise.
+ */
+function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHero {
   const read = windows.filter(
     (window): window is QuotaWindowView & { utilization: number } => window.utilization !== null,
   )
@@ -171,14 +187,30 @@ function headroom(windows: readonly QuotaWindowView[]): AccountHero {
       detail: windows.length > 0 ? "No window reading yet." : "Serving requests now.",
       countdown: false,
       trust: null,
+      tight: false,
+    }
+  }
+  const label = quotaWindowLabel(binding.window)
+  const left = `${formatUtilization(Math.max(0, 1 - binding.utilization))} left`
+  const tight = binding.utilization >= TIGHT_UTILIZATION
+  const resetsAtMs = binding.resetSource === "unknown" ? null : parseInstant(binding.resetsAt)
+  if (resetsAtMs === null || resetsAtMs <= nowMs) {
+    return {
+      kind: "routable",
+      headline: left,
+      detail: `of the ${label} window, the tightest one.`,
+      countdown: false,
+      trust: null,
+      tight,
     }
   }
   return {
     kind: "routable",
-    headline: `${formatUtilization(Math.max(0, 1 - binding.utilization))} left`,
-    detail: `of the ${quotaWindowLabel(binding.window)} window, the tightest one.`,
-    countdown: false,
-    trust: null,
+    headline: formatDuration(resetsAtMs - nowMs),
+    detail: `until ${label} resets at ${formatAbsolute(resetsAtMs)} · ${left}`,
+    countdown: true,
+    trust: binding.resetSource === "estimated" ? "estimated" : null,
+    tight,
   }
 }
 

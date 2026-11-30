@@ -6,14 +6,8 @@ import OverviewRoute from "../../src/routes/OverviewRoute"
 import { usageCoverage } from "../support/usage-coverage"
 
 /**
- * The dashboard mounted whole against a stubbed `fetch`.
- *
- * The one thing this proves is the gap the task closed: Overview used to hardcode `window: "7d"`
- * on `GET /api/admin/usage` (well, `"today"`, but the shape of the bug is the same) with no
- * control anywhere on the screen, so its headline figures and the Usage screen's could disagree
- * with no way to tell why. A component test that only renders the button and checks
- * `aria-pressed` would not catch a wiring bug where the click updates the pressed state but not
- * the query — so this asserts the actual outgoing request changes.
+ * The dashboard mounted whole against a stubbed `fetch`: the fleet runway, its attention rows, the
+ * capacity timeline and the summary cards, each asserted on what reaches the screen.
  */
 
 const originalFetch = globalThis.fetch
@@ -87,62 +81,65 @@ function settle(): Promise<void> {
 }
 
 describe("OverviewRoute", () => {
-  test("has a window control, and switching it re-queries usage for the new window", async () => {
+  test("spend is fixed to seven days: no window picker, one 7d usage read", async () => {
     stubFetch()
     const { dispose, container } = mount()
     try {
       await settle()
 
-      // Defaults to "today" — same window it was pinned to before this fixed the gap.
-      expect(usageRequests.some((url) => url.includes("window=today"))).toBe(true)
-
-      const buttons = Array.from(container.querySelectorAll("button"))
-      const sevenDays = buttons.find((button) => button.textContent === "7 days")
-      expect(sevenDays).toBeDefined()
-
-      sevenDays?.click()
-      await settle()
-
       expect(usageRequests.some((url) => url.includes("window=7d"))).toBe(true)
+      expect(usageRequests.some((url) => !url.includes("window=7d"))).toBe(false)
+      const labels = [...container.querySelectorAll("button")].map((button) => button.textContent)
+      expect(labels).not.toContain("Today")
+      expect(container.textContent).toContain("Spend · 7 days · never summed")
     } finally {
       dispose()
       container.remove()
     }
   })
 
-  test("an active account with a spent window is subtracted from 'routable now'", async () => {
+  test("the status glossary table is gone", async () => {
+    stubFetch()
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      expect(container.querySelector("table")).toBeNull()
+      expect(container.textContent).toContain("Capacity timeline")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("an active account with a spent window is not counted routable", async () => {
     // The scenario the audit named: a Claude sub at utilization 1.0 with the reset 40 minutes out
-    // stays status `active` — green dot — while candidate filtering drops it and every request
-    // 429s. Counting it as routable makes the headline promise capacity the router will refuse.
+    // stays status `active` (green dot) while candidate filtering drops it and every request 429s.
     stubFetch([account(), spentAccount({ id: "acct-2", label: "claude-max-spent" })])
     const { dispose, container } = mount()
     try {
       await settle()
 
-      expect(container.textContent).toContain("1 routable now")
-      // The status table's active row carries the same fact instead of a bare "yes".
-      expect(container.textContent).toContain("1 window-spent now")
+      expect(container.textContent).toContain("1 of 2 routable")
     } finally {
       dispose()
       container.remove()
     }
   })
 
-  test("with no spent window every active account counts, and no nuance is invented", async () => {
+  test("with no spent window every active account counts", async () => {
     stubFetch([account()])
     const { dispose, container } = mount()
     try {
       await settle()
 
-      expect(container.textContent).toContain("1 routable now")
-      expect(container.textContent).not.toContain("window-spent")
+      expect(container.textContent).toContain("1 of 1 routable")
     } finally {
       dispose()
       container.remove()
     }
   })
 
-  test("a failed usage read ends the shimmer: the tile says so rather than loading forever", async () => {
+  test("a failed usage read ends the shimmer: the spend card says so rather than loading forever", async () => {
     stubFetch([account()], ["/usage"])
     const { dispose, container } = mount()
     try {
@@ -163,7 +160,7 @@ describe("OverviewRoute", () => {
     try {
       await settle()
 
-      expect(container.textContent).not.toContain("0 routable now")
+      expect(container.textContent).not.toContain("routable")
     } finally {
       dispose()
       container.remove()
@@ -188,7 +185,7 @@ describe("OverviewRoute", () => {
     }
   })
 
-  test("a refused key reaches the banner: no clock fixes it and the dot only says cooling", async () => {
+  test("a refused key gets a row: no clock fixes it and the dot only says cooling", async () => {
     stubFetch([
       {
         ...(account() as object),
@@ -201,26 +198,53 @@ describe("OverviewRoute", () => {
     try {
       await settle()
 
-      expect(container.textContent).toContain("1 key rejected")
-      expect(container.textContent).toContain("go-sebastian")
+      const rows = container.querySelector("ul[aria-label='Needs a person']")
+      expect(rows?.textContent).toContain("go-sebastian")
+      expect(rows?.textContent).toContain("refused the key")
     } finally {
       dispose()
       container.remove()
     }
   })
 
-  test("an exhausted account's banner names the press that clears it, and no countdown", async () => {
+  test("an exhausted account is a red row with Re-check, and no countdown anywhere on its lane", async () => {
     stubFetch([{ ...(account() as object), status: "exhausted", label: "broke" }])
     const { dispose, container } = mount()
     try {
       await settle()
 
-      expect(container.textContent).toContain("1 account exhausted")
-      expect(container.textContent).toContain("then press Re-check")
-      expect(container.textContent).not.toContain("account(s)")
+      const row = container.querySelector("ul[aria-label='Needs a person'] li")
+      expect(row?.className).toContain("urgent")
+      expect(row?.textContent).toContain("needs top-up")
+      expect(row?.textContent).toContain("Re-check")
+      expect(container.textContent).toContain("Needs top-up · no reset is coming")
+      expect(container.textContent).not.toMatch(/back in|in \d/)
     } finally {
       dispose()
       container.remove()
+    }
+  })
+
+  test("a reauth account is a row with Reconnect; a healthy fleet has no rows", async () => {
+    stubFetch([{ ...(account() as object), status: "needs_reauth", label: "lapsed" }])
+    const first = mount()
+    try {
+      await settle()
+      const row = first.container.querySelector("ul[aria-label='Needs a person'] li")
+      expect(row?.textContent).toContain("Reconnect")
+    } finally {
+      first.dispose()
+      first.container.remove()
+    }
+
+    stubFetch([account()])
+    const second = mount()
+    try {
+      await settle()
+      expect(second.container.querySelector("ul[aria-label='Needs a person']")).toBeNull()
+    } finally {
+      second.dispose()
+      second.container.remove()
     }
   })
 })

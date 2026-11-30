@@ -1,16 +1,21 @@
 @use "../styles/mixins" as *;
 
-.actions {
+// Runway, attention rows, controls, timeline, cards: one column at every width.
+.stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.controls {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
 
-// Same shape as the Usage screen's window picker (`UsageRoute.module.scss`), so the two read as
-// the same control. Overview had no way to change its window before this — pinned to "today" —
-// which is how it and Usage could disagree with no way to reconcile.
-.windows {
+// Same shape as the Usage screen's window picker, so a pressed segment reads the same everywhere.
+.toggle {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
@@ -26,7 +31,7 @@
   @include visually-hidden;
 }
 
-.window {
+.toggleButton {
   @include tappable(1.875rem);
 
   padding-inline: var(--space-3);
@@ -36,29 +41,19 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
 }
 
-.window:hover {
+.toggleButton:hover {
   background: var(--surface-sunken);
   color: var(--text);
 }
 
-.window[aria-pressed="true"] {
+.toggleButton:focus-visible {
+  @include focus-ring;
+}
+
+.toggleButton[aria-pressed="true"] {
   background: var(--accent);
   color: var(--accent-contrast);
   font-weight: var(--weight-medium);
-}
-
-// Auto-fit rather than fixed columns: one tile per row on a phone, several
-// across on a desktop, with no breakpoint of its own to keep in sync.
-.tiles {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-}
-
-.bannerLink {
-  display: inline-block;
-  white-space: nowrap;
 }

@@ -1,16 +1,11 @@
-import { createMemo, createSignal, createUniqueId, For, Index, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
 import { Button } from "../../components/Button"
-import { QuotaWindowRow } from "../../components/QuotaWindowRow"
+import { StatusDot } from "../../components/StatusDot"
 import { describeHero, labelSegments } from "../../lib/account-card"
 import type { TestAccountInput } from "../../lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { providerDisplayName } from "../../lib/provider-display"
 import { TABLE_USAGE_WINDOW_LABEL } from "../../lib/queries/table-usage"
-import {
-  describeQuotaWindowReset,
-  describeQuotaWindowStatic,
-  orderedQuotaWindows,
-} from "../../lib/quota-windows"
 import { describeLoginExpiry, isSubscriptionLogin } from "../../lib/subscription-login"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import styles from "./AccountCard.module.scss"
@@ -21,6 +16,7 @@ import { AccountTestNow } from "./AccountTestNow"
 import { needsLogin } from "./account-cells"
 import { PlanBadge } from "./PlanBadge"
 import { TrafficCell } from "./TrafficCell"
+import { WindowLanes } from "./WindowLanes"
 
 /** The presses a card hands back to the page, which owns every dialog and mutation. */
 export interface AccountCardHandlers {
@@ -83,9 +79,7 @@ export function AccountCard(props: AccountCardProps) {
   const hero = createMemo(() =>
     describeHero({ account: props.account, loginLost: loginLost() }, props.nowMs),
   )
-  const windows = createMemo(() =>
-    orderedQuotaWindows(props.account.availability?.quotaWindows ?? []),
-  )
+  const windows = () => props.account.availability?.quotaWindows ?? []
   // Real money always; attributed spend only where this account has a subscription basis or some
   // was recorded against it. The two figures are printed apart and never added.
   const showNotional = () =>
@@ -101,7 +95,12 @@ export function AccountCard(props: AccountCardProps) {
     >
       <header class={styles.head}>
         <div class={styles.identity}>
-          <h3 class={styles.name} id={nameId}>
+          <span class={styles.status}>
+            <StatusDot status={props.account.status} />
+          </span>
+          {/* Clamped to two lines, so the full name is on hover; the <wbr>s still choose where
+              the first line breaks, and nothing can paint past the clamp into the plan badge. */}
+          <h3 class={styles.name} id={nameId} title={props.account.label}>
             <For each={labelSegments(props.account.label)}>
               {(segment) => (
                 <>
@@ -126,26 +125,30 @@ export function AccountCard(props: AccountCardProps) {
         </span>
       </header>
 
-      <AccountCardHero hero={hero()} status={props.account.status} />
+      <AccountCardHero hero={hero()} />
 
-      <Show when={windows().length > 0}>
-        <ul aria-label={`Quota windows for ${props.account.label}`} class={styles.windows}>
-          <Index each={windows()}>
-            {(window) => {
-              // Built from the window's data alone, so the per-second tick touches only `reset`.
-              const display = createMemo(() => describeQuotaWindowStatic(window()))
-              return (
-                <QuotaWindowRow
-                  owner={props.account.label}
-                  quietReported
-                  reset={describeQuotaWindowReset(props.account.status, window(), props.nowMs)}
-                  window={display()}
-                />
-              )
-            }}
-          </Index>
-        </ul>
-      </Show>
+      <Switch
+        fallback={
+          <WindowLanes
+            nowMs={props.nowMs}
+            owner={props.account.label}
+            status={props.account.status}
+            windows={windows()}
+          />
+        }
+      >
+        <Match when={windows().length === 0}>
+          <p class={styles.flat}>
+            {props.account.billing === "metered"
+              ? "metered · no quota windows"
+              : "no quota windows reported"}
+          </p>
+        </Match>
+        {/* A dead login's last readings are stale; the hero already says what to do. */}
+        <Match when={hero().kind === "reauth"}>
+          <p class={styles.flat}>windows unknown until reconnected</p>
+        </Match>
+      </Switch>
 
       {/* `data-loaded` marks real figures, so the layout gate never measures the placeholder. */}
       <section

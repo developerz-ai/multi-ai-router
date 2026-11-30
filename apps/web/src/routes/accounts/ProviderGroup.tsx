@@ -19,9 +19,9 @@ export interface ProviderGroupProps {
 }
 
 /**
- * One provider's fleet: a header that answers the four questions an operator scans for — how many,
- * how many routable now, the worst status among them, and when the next subscription login dies —
- * over the dense table of its accounts.
+ * One provider's fleet: a header that answers what an operator scans for — how many,
+ * how many routable now and when the next held one is back, the worst status among them, and when
+ * the next subscription login dies — over the grid of its account cards.
  *
  * Collapsible so a healthy provider folds to one line and the one in trouble gets the screen. The
  * toggle is a real button (`aria-expanded`, keyboard-reachable) and the fold has no animation to
@@ -61,7 +61,24 @@ export function ProviderGroup(props: ProviderGroupProps) {
         <div class={styles.summary}>
           <StatusDot status={props.group.worst} />
           <span class={styles.count}>
-            {count()} account{count() === 1 ? "" : "s"} · {props.group.routable} routable
+            {props.group.routable} of {count()} routable
+            <Show when={props.group.nextBack}>
+              {(back) => (
+                <span
+                  data-next-back
+                  title={`The soonest held account is back at ${formatAbsolute(back().atMs)}${
+                    back().estimated ? " (estimated)" : ""
+                  }.`}
+                >
+                  {" "}
+                  {/* The group recomputes each minute; the clock here ticks each second. */}
+                  <Show fallback=" · next back due" when={back().atMs > props.nowMs}>
+                    · next back in {back().estimated ? "~" : ""}
+                    {formatDuration(back().atMs - props.nowMs)}
+                  </Show>
+                </span>
+              )}
+            </Show>
           </span>
           <Show when={props.group.attention > 0}>
             <Badge tone="danger">
