@@ -1,6 +1,7 @@
 // bin/ui-geometry's engine: build the SPA, serve it from an in-process static
 // server, drive it in pinned headless Chromium through the fixture's admin-API
-// mocks, and assert the tables' geometry at three operator-typical widths.
+// mocks, and assert the card grids' geometry at three operator-typical widths
+// plus a 390px phone.
 //
 // Determinism is the whole game (CLAUDE.md's testing bar, and the reason #94
 // could pass CI green): pinned Playwright + pinned browser build, pinned fonts,
@@ -14,13 +15,14 @@ import { fileURLToPath } from "node:url"
 import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
 import { accounts, keys, NOW } from "./fixture"
-import { Checker, measure, pinnedFontsInstalled } from "./geometry"
-import { assertAccounts, assertKeys, reportLine } from "./rules"
+import { Checker, type MeasureArgs, measure, pinnedFontsInstalled } from "./geometry"
+import { assertAccounts, assertKeys, assertOneColumn, reportLine } from "./rules"
 import { startStaticServer } from "./server"
 import { assertStress, type StressExpectation } from "./stress"
 
-/** The three widths the gate holds: compact laptop, common default, roomy desktop. */
-const WIDTHS = [1024, 1280, 1440] as const
+/** The widths the gate holds: a phone, compact laptop, common default, roomy desktop. */
+const PHONE = 390
+const WIDTHS = [PHONE, 1024, 1280, 1440] as const
 const HEIGHT = 900
 
 /** Both stacks exist in `fonts-dejavu-core`; the gate fails if either is missing. */
@@ -31,15 +33,12 @@ const FONT_PIN = `
   }
 `
 
-/** One console surface to hold: which column carries cost, and what proves it rendered. */
+/** One console surface to hold: its cards, its cost block, and what proves it rendered. */
 interface Surface {
   readonly path: string
   readonly name: string
-  readonly costHeaderPrefix: string
-  readonly credentialHeader: string | null
   readonly ready: string
-  readonly blockSelector: string
-  readonly textSelector: string | null
+  readonly measure: MeasureArgs
   readonly assert: typeof assertAccounts | typeof assertKeys
   readonly stress: StressExpectation
 }
@@ -48,27 +47,30 @@ const SURFACES: readonly Surface[] = [
   {
     path: "/accounts",
     name: "accounts",
-    costHeaderPrefix: "Usage ·",
-    credentialHeader: "Credential / login",
-    ready: '[class*="_figures_"]',
-    blockSelector: '[class*="_figures_"]',
-    textSelector: '[class*="_spend_"]',
+    // `data-loaded` appears only once usage resolved: placeholders are never measured.
+    ready: '[data-geometry="account-cost"][data-loaded="true"] [class*="_spend_"]',
+    measure: {
+      cardSelector: '[data-geometry="account-card"]',
+      blockSelector: '[data-geometry="account-cost"]',
+      textSelector: '[class*="_spend_"]',
+    },
     assert: assertAccounts,
-    stress: { rows: accounts.length, figures: [], storedRowNotZero: true },
+    stress: { cards: accounts.length, figures: [], storedCardNotZero: true },
   },
   {
     path: "/keys",
     name: "keys",
-    costHeaderPrefix: "Cost ·",
-    credentialHeader: null,
-    ready: '[class*="_spend_"]',
-    blockSelector: '[class*="_spend_"]',
-    textSelector: null,
+    ready: '[data-geometry="key-cost"][data-loaded="true"]',
+    measure: {
+      cardSelector: '[data-geometry="key-card"]',
+      blockSelector: '[data-geometry="key-cost"]',
+      textSelector: null,
+    },
     assert: assertKeys,
     stress: {
-      rows: keys.length,
+      cards: keys.length,
       figures: [{ label: "big-spender Keys cost", text: "$45,679" }],
-      storedRowNotZero: false,
+      storedCardNotZero: false,
     },
   },
 ]
@@ -123,17 +125,17 @@ async function main(): Promise<number> {
       const page = await context.newPage()
 
       for (const surface of SURFACES) {
-        // A table that never renders is a named failure for this surface and
+        // A card grid that never renders is a named failure for this surface and
         // width, not a thrown timeout that skips the egress report below.
         const rendered = await page
           .goto(`${server.origin}${surface.path}`)
-          .then(() => page.waitForSelector("table", { timeout: 30_000 }))
+          .then(() => page.waitForSelector(surface.measure.cardSelector, { timeout: 30_000 }))
           .then(() => true)
           .catch(() => false)
         if (!rendered) {
           checker.check(
             false,
-            `${surface.name} @${width}: no <table> rendered within 30s — the page errored, the route moved, or an admin call was unmocked`,
+            `${surface.name} @${width}: no card rendered within 30s — the page errored, the route moved, or an admin call was unmocked`,
           )
           continue
         }
@@ -157,13 +159,9 @@ async function main(): Promise<number> {
             `${surface.name} @${width}: ready selector ${surface.ready} never matched in 10s — a cost-block class was renamed or the usage query never resolved`,
           )
         })
-        const meas = await measure(page, {
-          costHeaderPrefix: surface.costHeaderPrefix,
-          credentialHeader: surface.credentialHeader,
-          blockSelector: surface.blockSelector,
-          textSelector: surface.textSelector,
-        })
+        const meas = await measure(page, surface.measure)
         const report = surface.assert(checker, meas)
+        if (width === PHONE) assertOneColumn(checker, meas, `${surface.name} @${width}`)
         assertStress(checker, `${surface.name} @${width}`, meas, surface.stress)
         lines.push(reportLine(surface.name, width, report))
       }

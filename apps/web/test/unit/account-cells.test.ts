@@ -3,6 +3,7 @@ import type { AccountView, PoolView, ProviderDescriptor } from "../../src/lib/ap
 import {
   credentialLabel,
   credentialTone,
+  deleteConsequences,
   disableConsequences,
   statusNextAction,
 } from "../../src/routes/accounts/account-cells"
@@ -126,5 +127,42 @@ describe("disableConsequences", () => {
 
   test("always says how to undo it", () => {
     expect(disableConsequences(account(), []).join(" ")).toContain("Enable")
+  })
+})
+
+describe("deleteConsequences", () => {
+  test("names each pool it leaves and the member count that pool drops to", () => {
+    const lines = deleteConsequences(account({ id: "a", label: "max-1" }), [
+      pool("claude-max", [
+        ["a", "active"],
+        ["b", "active"],
+        ["c", "active"],
+      ]),
+      pool("other", [["b", "active"]]),
+    ])
+    expect(lines.join(" ")).toContain('"max-1" leaves claude-max (drops to 2 of 3 members)')
+    expect(lines.join(" ")).not.toContain("other")
+  })
+
+  test("says so when it is in no pool", () => {
+    expect(deleteConsequences(account(), [])[0]).toContain("is in no pool")
+  })
+})
+
+describe("consequences while pool membership is unknown", () => {
+  test("delete never claims 'in no pool' before the pools have loaded", () => {
+    const lines = deleteConsequences(account(), "loading").join(" ")
+    expect(lines).not.toContain("in no pool")
+    expect(lines).toContain("Reading pool membership")
+  })
+
+  test("a failed pools read says the pools are not named, not that there are none", () => {
+    const lines = deleteConsequences(account(), "failed").join(" ")
+    expect(lines).not.toContain("in no pool")
+    expect(lines).toContain("could not be read")
+  })
+
+  test("disable says the same while loading", () => {
+    expect(disableConsequences(account(), "loading").join(" ")).toContain("Reading pool membership")
   })
 })

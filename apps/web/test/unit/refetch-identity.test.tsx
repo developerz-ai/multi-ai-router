@@ -98,13 +98,29 @@ function expectSameNode(actual: Node | null, expected: Node): void {
   expect(actual === expected ? "same node" : "replaced").toBe("same node")
 }
 
+function cardNode(container: HTMLElement, id: string): HTMLElement {
+  const card = container.querySelector<HTMLElement>(`article[data-card-id="${id}"]`)
+  if (card === null) throw new Error(`card missing: ${id}`)
+  return card
+}
+
+/** Opens a card's test panel, where the model box lives. */
+function openTest(card: HTMLElement): HTMLInputElement {
+  ;[...card.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent === "Test now")
+    ?.click()
+  const input = card.querySelector<HTMLInputElement>('input[placeholder="model name"]')
+  if (input === null) throw new Error("model input missing")
+  return input
+}
+
 function rowNode(container: HTMLElement, id: string): HTMLTableRowElement {
   const row = container.querySelector<HTMLTableRowElement>(`tr[data-row-id="${id}"]`)
   if (row === null) throw new Error(`row missing: ${id}`)
   return row
 }
 
-test("an identical accounts poll keeps a collapsed group, a typed model and every row node", async () => {
+test("an identical accounts poll keeps a collapsed group, a typed model and every card node", async () => {
   let rows = [account("acc-1", "claude-one"), account("acc-2", "claude-two")]
   stubFetch((url) => {
     if (url.includes("/providers")) return { providers: [PROVIDER] }
@@ -122,10 +138,9 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
       toggle.click()
       expect(toggle.getAttribute("aria-expanded")).toBe("false")
 
-      const firstRow = rowNode(container, "acc-1")
-      const secondRow = rowNode(container, "acc-2")
-      const modelInput = firstRow.querySelector<HTMLInputElement>('input[placeholder="model name"]')
-      if (modelInput === null) throw new Error("model input missing")
+      const firstRow = cardNode(container, "acc-1")
+      const secondRow = cardNode(container, "acc-2")
+      const modelInput = openTest(firstRow)
       typeInto(modelInput, "claude-x")
 
       // What `LIVE_POLL_MS` does: the same body again, parsed into fresh objects.
@@ -135,8 +150,8 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
       const toggleAfter = container.querySelector<HTMLButtonElement>("button[aria-expanded]")
       expectSameNode(toggleAfter, toggle)
       expect(toggle.getAttribute("aria-expanded")).toBe("false")
-      expectSameNode(rowNode(container, "acc-1"), firstRow)
-      expectSameNode(rowNode(container, "acc-2"), secondRow)
+      expectSameNode(cardNode(container, "acc-1"), firstRow)
+      expectSameNode(cardNode(container, "acc-2"), secondRow)
       expect(modelInput.isConnected).toBe(true)
       expect(modelInput.value).toBe("claude-x")
 
@@ -145,9 +160,9 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
       await client.refetchQueries({ queryKey: ["accounts"] })
       await settle()
 
-      expectSameNode(rowNode(container, "acc-1"), firstRow)
+      expectSameNode(cardNode(container, "acc-1"), firstRow)
       expect(firstRow.textContent).toContain("claude-one-renamed")
-      expectSameNode(rowNode(container, "acc-2"), secondRow)
+      expectSameNode(cardNode(container, "acc-2"), secondRow)
       expect(modelInput.value).toBe("claude-x")
     },
   )
@@ -268,15 +283,14 @@ test("a failed poll keeps the loaded screen, says so, and recovers in place", as
   await mount(
     () => <AccountsRoute />,
     async (client, container) => {
-      const row = rowNode(container, "acc-1")
-      const input = row.querySelector<HTMLInputElement>('input[placeholder="model name"]')
-      if (input === null) throw new Error("model input missing")
+      const row = cardNode(container, "acc-1")
+      const input = openTest(row)
       typeInto(input, "half-typed")
 
       fail = true
       await client.refetchQueries({ queryKey: ["accounts"] })
       await settle()
-      expectSameNode(rowNode(container, "acc-1"), row)
+      expectSameNode(cardNode(container, "acc-1"), row)
       expect(input.value).toBe("half-typed")
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
         "Accounts could not be loaded",

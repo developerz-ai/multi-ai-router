@@ -81,7 +81,8 @@ for (const cleanup of ["deferred", "removed", "not_applicable"] as const) {
     )
     try {
       await settle()
-      button("Delete").click()
+      document.body.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")?.click()
+      button("Delete…").click()
       await settle()
       button("Delete account").click()
       await settle()

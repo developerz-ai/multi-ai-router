@@ -1,13 +1,16 @@
 import { Show } from "solid-js"
 import { ConfirmDialog } from "../../components/ConfirmDialog"
-import type { AccountView, PoolView } from "../../lib/api/types"
+import type { AccountView } from "../../lib/api/types"
 import { useDisableAccount } from "../../lib/queries/accounts"
-import { disableConsequences } from "./account-cells"
+import { disableConsequences, type PoolMembership } from "./account-cells"
+import { PoolsRetry } from "./PoolsRetry"
 
 export interface AccountDisableDialogProps {
   /** Null while nothing is pending — the dialog is not rendered. */
   readonly account: AccountView | null
-  readonly pools: readonly PoolView[]
+  readonly pools: PoolMembership
+  /** Re-reads the pools after a failed read; the confirm stays locked until they load. */
+  readonly onRetryPools: () => void
   readonly onClose: () => void
 }
 
@@ -33,11 +36,15 @@ export function AccountDisableDialog(props: AccountDisableDialogProps) {
           consequences={disableConsequences(account(), props.pools)}
           error={disable.error}
           onClose={close}
+          // Locked until membership is known: the operator must see which pools lose it first.
+          confirmDisabled={typeof props.pools === "string"}
           onConfirm={() => disable.mutate(account().id, { onSuccess: close })}
           open
           subject={account().label}
           title="Disable this account?"
-        />
+        >
+          <PoolsRetry onRetry={props.onRetryPools} pools={props.pools} />
+        </ConfirmDialog>
       )}
     </Show>
   )

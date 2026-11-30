@@ -12,6 +12,11 @@ export interface AccountModelsProps {
   /** From `GET /providers`: a Claude subscription has no listing endpoint to ask. */
   readonly transport: ProviderTransport | undefined
   readonly onDiscover: (id: string) => void
+  /**
+   * False where the Discover press lives elsewhere — an account card puts it in its overflow menu
+   * — so this renders the model set alone. Defaults to true.
+   */
+  readonly discover?: boolean
 }
 
 /**
@@ -71,24 +76,26 @@ export function AccountModels(props: AccountModelsProps) {
         </Show>
       </div>
 
-      <Show
-        fallback={
-          <span class={styles.note}>
-            {props.transport === "agent-sdk"
-              ? "The Agent SDK owns this subscription's catalog."
-              : "No implementation to ask."}
-          </span>
-        }
-        when={listable()}
-      >
-        <Button
-          busy={props.busy}
-          onClick={() => props.onDiscover(props.accountId)}
-          size="sm"
-          tone="neutral"
+      <Show when={props.discover !== false}>
+        <Show
+          fallback={
+            <span class={styles.note}>
+              {props.transport === "agent-sdk"
+                ? "The Agent SDK owns this subscription's catalog."
+                : "No implementation to ask."}
+            </span>
+          }
+          when={listable()}
         >
-          Discover
-        </Button>
+          <Button
+            busy={props.busy}
+            onClick={() => props.onDiscover(props.accountId)}
+            size="sm"
+            tone="neutral"
+          >
+            Discover
+          </Button>
+        </Show>
       </Show>
     </div>
   )

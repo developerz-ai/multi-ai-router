@@ -115,6 +115,34 @@ describe("ConfirmDialog", () => {
     )
   })
 
+  test("confirmDisabled locks only the confirm: Cancel still closes, the press does nothing", () => {
+    let confirms = 0
+    let closes = 0
+    withMount(
+      {
+        open: true,
+        confirmDisabled: true,
+        title: "Delete account",
+        subject: "prod-claude-1",
+        consequences: ["Pool membership could not be read."],
+        confirmLabel: "Delete",
+        onConfirm: () => confirms++,
+        onClose: () => closes++,
+      },
+      () => {
+        const buttons = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+        const confirm = buttons.find((button) => button.textContent?.trim() === "Delete")
+        const cancel = buttons.find((button) => button.textContent?.trim() === "Cancel")
+        expect(confirm?.disabled).toBe(true)
+        confirm?.click()
+        expect(confirms).toBe(0)
+        expect(cancel?.disabled).toBe(false)
+        cancel?.click()
+        expect(closes).toBe(1)
+      },
+    )
+  })
+
   test("once settled it closes on Escape again", () => {
     let closes = 0
     withMount(

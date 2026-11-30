@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import KeysRoute from "../../src/routes/KeysRoute"
@@ -25,14 +26,18 @@ const originalFetch = globalThis.fetch
 
 /** When set, the keys list answers with these rows instead of the two defaults. */
 let listOverride: unknown[] | null = null
+/** When set, each reveal waits on this before answering — to force out-of-order responses. */
+let revealGate: ((url: string) => Promise<void>) | null = null
 
 afterEach(() => {
   globalThis.fetch = originalFetch
   listOverride = null
+  revealGate = null
 })
 
 interface Mounted {
   readonly client: QueryClient
+  readonly history: ReturnType<typeof createMemoryHistory>
   readonly dispose: () => void
   readonly container: HTMLElement
 }
@@ -56,6 +61,7 @@ function stubFetch(calls: string[]): void {
     const url = typeof input === "string" ? input : input.toString()
     const method = init?.method ?? "GET"
     calls.push(`${method} ${url}`)
+    if (url.endsWith("/reveal") && revealGate !== null) await revealGate(url)
     return new Response(JSON.stringify(responseFor(method, url)), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -65,7 +71,10 @@ function stubFetch(calls: string[]): void {
 
 /** The three responses this screen needs, plus empty lists for everything else. */
 function responseFor(method: string, url: string): unknown {
-  if (url.endsWith("/reveal")) return { ...keyRow(), value: PLAINTEXT }
+  if (url.endsWith("/reveal")) {
+    const row = [keyRow(), attributedRow()].find((key) => url.includes(key.id)) ?? keyRow()
+    return { ...row, value: PLAINTEXT }
+  }
   if (url.endsWith("/keys"))
     return method === "POST"
       ? { ...attributedRow(), value: PLAINTEXT }
@@ -81,20 +90,43 @@ function mount(): Mounted {
   // No retries: a stubbed response that does not parse should fail the test, not
   // be quietly attempted three more times.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const history = createMemoryHistory()
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <KeysRoute />
+        <MemoryRouter history={history}>
+          <Route component={KeysRoute} path="/" />
+          <Route component={() => <p>usage page</p>} path="/usage" />
+        </MemoryRouter>
       </QueryClientProvider>
     ),
     container,
   )
-  return { client, dispose, container }
+  return { client, history, dispose, container }
 }
 
 /** Solid renders synchronously; what is awaited here is the stubbed round trip. */
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+/** A key card, found the way an operator does: by the key name on it. */
+function cardOf(name: string): HTMLElement {
+  const found = Array.from(document.body.querySelectorAll<HTMLElement>("article")).find(
+    (element) => element.querySelector("h3")?.textContent === name,
+  )
+  if (found === undefined) throw new Error(`no card for "${name}"`)
+  return found
+}
+
+/** Opens a card's overflow menu and presses one item in it. */
+function menuItem(card: HTMLElement, label: string): void {
+  card.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click()
+  const item = Array.from(card.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+    (element) => element.textContent?.trim() === label,
+  )
+  if (item === undefined) throw new Error(`no menu item "${label}"`)
+  item.click()
 }
 
 function buttonLabelled(label: string): HTMLButtonElement {
@@ -116,14 +148,14 @@ function fieldLabelled(text: string): HTMLInputElement {
 }
 
 describe("KeysRoute", () => {
-  test("drops a revealed value from the query client when its dialog closes", async () => {
+  test("drops a revealed value from the query client when its snippet dialog closes", async () => {
     const calls: string[] = []
     stubFetch(calls)
     const { client, dispose, container } = mount()
     try {
       await settle()
 
-      buttonLabelled("Reveal").click()
+      buttonLabelled("Copy snippet").click()
       await settle()
 
       expect(calls).toContain(`POST /api/admin/keys/${KEY_ID}/reveal`)
@@ -149,12 +181,12 @@ describe("KeysRoute", () => {
     const { client, dispose, container } = mount()
     try {
       await settle()
-      buttonLabelled("Reveal").click()
+      buttonLabelled("Copy snippet").click()
       await settle()
       buttonLabelled("Done").click()
       await settle()
 
-      buttonLabelled("Reveal").click()
+      buttonLabelled("Copy snippet").click()
       await settle()
 
       expect(document.body.textContent).toContain(PLAINTEXT)
@@ -198,7 +230,7 @@ describe("KeysRoute", () => {
     }
   })
 
-  test("owner and tool chips narrow the table without another fetch", async () => {
+  test("owner and tool chips narrow the cards without another fetch", async () => {
     const calls: string[] = []
     stubFetch(calls)
     const { dispose, container } = mount()
@@ -323,20 +355,14 @@ describe("KeysRoute", () => {
     }
   })
 
-  test("mints a successor from a row: prefilled, unnamed, a POST — never a PATCH", async () => {
+  test("mints a successor from a card: prefilled, unnamed, a POST — never a PATCH", async () => {
     const calls: string[] = []
     stubFetch(calls)
     const { dispose, container } = mount()
     try {
       await settle()
 
-      const successors = Array.from(document.body.querySelectorAll("button")).filter(
-        (button) => button.textContent?.trim() === "Mint successor",
-      )
-      expect(successors.length).toBe(2)
-      const attributed = successors[1]
-      if (!(attributed instanceof HTMLButtonElement)) throw new Error("no successor button")
-      attributed.click()
+      menuItem(cardOf("nightly-runner"), "Mint successor")
       await settle()
 
       const form = document.body.querySelector("form")
@@ -350,6 +376,157 @@ describe("KeysRoute", () => {
 
       expect(calls).toContain("POST /api/admin/keys")
       expect(calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(0)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("the card's own Reveal never parks the value in the query cache", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      const card = cardOf("ci-runner")
+      const reveal = Array.from(card.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Reveal",
+      )
+      reveal?.click()
+      await settle()
+
+      expect(calls).toContain(`POST /api/admin/keys/${KEY_ID}/reveal`)
+      expect(card.textContent).toContain(PLAINTEXT)
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+
+      const hide = Array.from(card.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Hide",
+      )
+      hide?.click()
+      expect(document.body.textContent).not.toContain(PLAINTEXT)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("the revoke confirm names owner, tool and last use", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const lastUsedAt = new Date(Date.now() - 35 * 60_000).toISOString()
+    listOverride = [{ ...attributedRow(), name: "sam-laptop", owner: "Sam", lastUsedAt }]
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      menuItem(cardOf("sam-laptop"), "Revoke…")
+      await settle()
+
+      expect(document.body.textContent).toContain(
+        "sam-laptop (Sam · claude-code, used 35m ago) will get 401",
+      )
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a card Reveal during a pending Copy snippet leaves the snippet flow intact", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      const card = cardOf("ci-runner")
+      const snippet = Array.from(card.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Copy snippet",
+      )
+      const reveal = Array.from(card.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Reveal",
+      )
+      snippet?.click()
+      reveal?.click()
+      await settle()
+
+      expect(calls.filter((call) => call.endsWith("/reveal"))).toHaveLength(2)
+      // The dialog opened, and the snippet button is no longer busy.
+      expect(buttonLabelled("Done")).toBeDefined()
+      expect(snippet?.getAttribute("aria-busy")).toBeNull()
+      buttonLabelled("Done").click()
+      await settle()
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("Copy snippet on A then B: A answering last does not replace B's dialog", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const release = new Map<string, () => void>()
+    revealGate = (url) => new Promise((resolve) => release.set(url, resolve))
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      const snippetOf = (name: string) =>
+        Array.from(cardOf(name).querySelectorAll("button")).find(
+          (button) => button.textContent?.trim() === "Copy snippet",
+        )
+      snippetOf("ci-runner")?.click()
+      snippetOf("nightly-runner")?.click()
+      await settle()
+
+      release.get("/api/admin/keys/55555555-5555-4555-8555-555555555555/reveal")?.()
+      await settle()
+      release.get(`/api/admin/keys/${KEY_ID}/reveal`)?.()
+      await settle()
+
+      expect(document.body.textContent).toContain('Key "nightly-runner"')
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(snippetOf("ci-runner")?.getAttribute("aria-busy")).toBeNull()
+      expect(snippetOf("nightly-runner")?.getAttribute("aria-busy")).toBeNull()
+      buttonLabelled("Done").click()
+      await settle()
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("an open revoke confirm follows a refetch: a first use replaces 'never used'", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    listOverride = [{ ...attributedRow(), name: "sam-laptop", owner: "Sam", lastUsedAt: null }]
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      menuItem(cardOf("sam-laptop"), "Revoke…")
+      await settle()
+      expect(document.body.textContent).toContain("never used")
+
+      const lastUsedAt = new Date(Date.now() - 35 * 60_000).toISOString()
+      listOverride = [{ ...attributedRow(), name: "sam-laptop", owner: "Sam", lastUsedAt }]
+      await client.invalidateQueries()
+      await settle()
+
+      expect(document.body.textContent).toContain("used 35m ago) will get 401")
+      expect(document.body.textContent).not.toContain("never used")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("Open usage lands on the usage page filtered to the key's owner and tool", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const { history, dispose, container } = mount()
+    try {
+      await settle()
+      menuItem(cardOf("nightly-runner"), "Open usage")
+      await settle()
+
+      expect(history.get()).toBe("/usage?owner=ci-team&tool=claude-code")
+      expect(container.textContent).toContain("usage page")
     } finally {
       dispose()
       container.remove()

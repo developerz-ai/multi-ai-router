@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import { clearSession } from "../../src/lib/api/session"
 import AccountsRoute from "../../src/routes/AccountsRoute"
-import { selectOption } from "../support/dom"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {
@@ -56,17 +55,19 @@ test("a failed row action keeps naming its account when the filter hides it", as
   )
   try {
     await settle()
-    const press = [...root.querySelectorAll("button")].find((b) => b.textContent === "Re-check")
+    root.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")?.click()
+    const press = [...root.querySelectorAll("button")].find((b) => b.textContent === "Re-check now")
     press?.click()
     await settle()
     expect(root.textContent).toContain("Re-check failed: or-main")
-    const provider = [...root.querySelectorAll("select")].find((node) =>
-      [...node.options].some((option) => option.value === "zai"),
-    )
-    if (provider === undefined) throw new Error("no provider filter")
-    selectOption(provider, "zai")
+    // A status with nothing in it hides the only card, as a provider filter would.
+    root
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="Filter by status"] button[data-value="disabled"]',
+      )
+      ?.click()
     await settle()
-    expect(root.querySelector('tr[data-row-id="acc-1"]')).toBeNull()
+    expect(root.querySelector('article[data-card-id="acc-1"]')).toBeNull()
     expect(root.textContent).toContain("Re-check failed: or-main")
   } finally {
     dispose()

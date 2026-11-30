@@ -94,6 +94,7 @@ async function editWhile(
   )
   try {
     await settle()
+    container.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")?.click()
     const edit = [...container.querySelectorAll("button")].find((b) => b.textContent === "Edit")
     edit?.click()
     await settle()

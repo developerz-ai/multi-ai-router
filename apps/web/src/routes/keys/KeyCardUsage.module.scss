@@ -1,0 +1,72 @@
+@use "../../styles/mixins" as *;
+
+// Trend left, spend right; the spend drops under the trend when the card is narrow rather than
+// squeezing a five-digit figure out of its box.
+.root {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.caption {
+  @include eyebrow;
+
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+// A definition list, not two spans: "metered" and "notional" label two distinct measures, and the
+// pairing is what stops them being read as one total. Width is the content's, never a fixed box,
+// so the widest figure sizes the block instead of overflowing it.
+.spend {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  margin: 0;
+}
+
+.spendRow {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.label {
+  @include eyebrow;
+
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.metered,
+.notional {
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 2px;
+  color: var(--text);
+}
+
+.metered {
+  background: currentcolor;
+}
+
+.notional {
+  background: var(--hatch);
+  border: 1px solid currentcolor;
+}
+
+.figure {
+  @include tabular-figures;
+
+  margin: 0;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

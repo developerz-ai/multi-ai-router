@@ -1,0 +1,94 @@
+@use "../styles/mixins" as *;
+
+.root {
+  position: relative;
+  display: inline-flex;
+}
+
+.trigger {
+  @include tappable(2rem);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap-target);
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-1);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--surface-sunken);
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.dots {
+  width: 1rem;
+  height: 1rem;
+  fill: currentcolor;
+}
+
+// Elevation 2: it floats over the cards. Opened toward the inline end of the
+// trigger, which sits at a card's right edge, so it never leaves the card column.
+.menu {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-1));
+  inset-inline-end: 0;
+  z-index: 30;
+  display: grid;
+  min-width: 11rem;
+  padding: var(--space-1);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-1);
+  box-shadow: var(--shadow-2);
+}
+
+.item {
+  @include tappable(2rem);
+
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-1);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not([aria-disabled="true"]),
+  &:focus-visible {
+    background: var(--surface-selected);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+  }
+
+  &[data-tone="danger"] {
+    color: var(--danger);
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--text-subtle);
+    cursor: not-allowed;
+  }
+}

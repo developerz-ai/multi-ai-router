@@ -24,6 +24,8 @@ export interface QuotaGaugeProps {
    * provider's percentage and the router's own estimate never look like the same kind of number.
    */
   readonly qualifier?: string | null
+  /** Hatch the fill: a spent window, so "blocking" never rests on the red alone. */
+  readonly hatched?: boolean
 }
 
 const TONE: Readonly<Record<QuotaGaugeTone, string | undefined>> = {
@@ -68,7 +70,10 @@ export function QuotaGauge(props: QuotaGaugeProps) {
         class={cx(styles.track, merged.value === null ? styles.unread : undefined)}
       >
         <Show when={merged.value !== null}>
-          <div class={cx(styles.fill, TONE[merged.tone])} style={{ width: `${percent()}%` }} />
+          <div
+            class={cx(styles.fill, TONE[merged.tone], merged.hatched === true && styles.hatched)}
+            style={{ width: `${percent()}%` }}
+          />
         </Show>
       </div>
 

@@ -1,43 +1,75 @@
-@use "../../styles/breakpoints" as bp;
 @use "../../styles/mixins" as *;
 
-// Filters wrap onto their own rows on a phone and sit side by side once there
-// is room. No fixed columns: a provider id is long and must not be truncated.
 .filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-
-.filter {
   display: grid;
-  gap: var(--space-1);
-  flex: 1 1 12rem;
+  gap: var(--space-2);
   min-width: 0;
 }
 
-.filterLabel {
+// One row per facet. On a phone a row scrolls sideways inside itself — never the
+// page — so a long provider list does not push the cards below the fold.
+// A fieldset, reset: its default `min-inline-size: min-content` would let a
+// long chip row widen the page instead of scrolling inside itself.
+.row {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+// A legend is laid out outside the flex flow unless floated; floated, it sits
+// in the row as its first item.
+.rowLabel {
   @include eyebrow;
 
+  float: left;
+  flex: 0 0 4.5rem;
+  padding: 0;
   color: var(--text-muted);
 }
 
-.select {
-  @include tappable(2.125rem);
+.chip {
+  @include tappable(1.875rem);
 
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 0 var(--space-3);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-1);
+  border-radius: var(--radius-full);
   color: var(--text);
   font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
 
-  @include bp.respond-to("sidebar") {
-    max-width: 16rem;
+  &:hover {
+    border-color: var(--accent);
+  }
+
+  &:focus-visible {
+    @include focus-ring;
+
+    border-radius: var(--radius-full);
+  }
+
+  &[aria-pressed="true"] {
+    background: var(--surface-selected);
+    border-color: var(--accent);
+    font-weight: var(--weight-medium);
   }
 }
 
-.select:hover {
-  border-color: var(--accent);
+.count {
+  @include tabular-figures;
+
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }

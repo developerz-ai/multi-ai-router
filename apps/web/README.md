@@ -153,18 +153,30 @@ The `visibility` transition is asymmetric, which is load-bearing: opening flips 
 because `.focus()` is a no-op on a `visibility: hidden` element, while closing delays the flip until
 the slide-out finishes. Getting this wrong silently breaks the focus trap — it did, once.
 
-### Tables on a phone
+### Cards for accounts, keys and pools
 
-Wide tables scroll **inside their own container**, and the first column is pinned. The page itself
-never scrolls horizontally at 320px; the `minmax(0, 1fr)` grid tracks in `AppLayout.module.scss` are
-what prevent a wide table from widening the whole document.
+Accounts, keys and pools are **cards**, not tables (#557, #559, #562). The earlier decision went the
+other way — one record per screen seemed to destroy the comparison the operator came for — and the
+cards are built so that it does not:
 
-Reflowing each row into a stacked card was considered and rejected. The operator's question is
-comparative — *which* key is spending most, *which* account is throttled — and cards destroy
-row-to-row comparison by putting one record per screen. A CSS row-to-card transform also breaks the
-table semantics screen readers rely on and duplicates every header string into `::before` content.
-Pinning the identity column solves the one real weakness of scrolling, which is losing track of
-which row a number belongs to.
+- **Grouped.** Accounts sit under a header per provider ("5 accounts · 3 routable", the next login
+  expiry, Reconnect all); keys under their state. The group header carries the comparison a column
+  used to: how many, how many serve, which one is worst.
+- **A status hero.** Each card leads with the one answer its state needs, big: a cooling account's
+  countdown and the local time it is back, "Needs top-up" in words (never digits) for an exhausted
+  one, "Login expired" with a dashed outline for a lost login, the tightest window's headroom for a
+  healthy one. That reads faster across twelve cards than a column of mixed resets did.
+- **Aligned rows.** Every card draws its quota windows as the same label / bar / % / reset row
+  (`QuotaWindowRow`), at the same width in a regular grid, so the 5h bars of five subscriptions line
+  up and compare at a glance.
+- **Nothing lost.** What a column held is on the card or one press into its overflow `Menu`; the
+  ARIA menu-button pattern keeps that press keyboard-reachable.
+
+Cards are keyed by id, so a poll updates a card in place and never drops an open menu or a
+half-typed test model. At 390px the grid is one column, the filter chips scroll sideways inside
+their own row, and the page itself never scrolls horizontally; `bin/ui-geometry` holds that, along
+with every cost block staying inside its card and clear of the header pill. Tables remain where a
+list really is tabular: usage breakdowns, recent attempts, audit.
 
 ## Design system
 

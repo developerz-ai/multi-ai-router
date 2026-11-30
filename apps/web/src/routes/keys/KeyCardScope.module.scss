@@ -1,0 +1,13 @@
+.scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+// A pool name longer than the card clips at the card's edge instead of widening it at 390px;
+// the badge's title carries the full name.
+.scope > * {
+  max-width: 100%;
+  overflow: hidden;
+}
