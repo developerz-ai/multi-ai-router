@@ -22,7 +22,7 @@
 <p align="center"><strong>your tools → multi-ai-router → providers</strong></p>
 
 <p align="center">
-  <img alt="Operator console overview: accounts by status, a reconnect banner and an exhausted-account banner" src="docs/assets/screenshots/overview.png" width="900">
+  <img alt="Operator console Overview: fleet runway headline, attention rows for a logged-out and an out-of-credit subscription, and the capacity timeline of six Claude subscriptions" src="docs/assets/screenshots/overview.png" width="900">
 </p>
 
 ## What is this?
@@ -105,14 +105,16 @@ Marked ⏳ where the design is settled but the code is not — see [Status](#-st
 
 ## 🖼️ Screenshots
 
-The console with demo data: ten accounts across five providers, three pools, seven keys, 30 days of traffic. Every name, key and credential in these images is fake.
+The console with demo data: ten accounts across five providers (six of them Claude subscriptions side by side), two pools, six keys, 30 days of traffic. Every name, key and figure in these images is fake; `bin/screenshots` regenerates them.
 
 | | |
 |---|---|
-| **Usage** — requests, attempts and spend (metered and notional kept apart), failures grouped by what fixes them, and a 30-day trend.<br><br><img alt="Usage screen: headline totals, why requests failed, requests per day over 30 days" src="docs/assets/screenshots/usage.png"> | **Accounts** — grouped by provider. Each Claude subscription shows its quota windows with reset time and countdown, when its login expires, and a banner for any that need a reconnect.<br><br><img alt="Accounts screen: Claude subscriptions with per-window quota bars and login expiry" src="docs/assets/screenshots/accounts.png"> |
-| **Quota per window** — every subscription window with its reset time, labelled *reported* or *estimated*. A spent window is flagged.<br><br><img alt="Quota gauges per account and per window" src="docs/assets/screenshots/usage-quota.png"> | **Account rows up close** — one account active, one cooling down on a spent 5-hour window, with a 7-day traffic sparkline and notional cost.<br><br><img alt="Two Claude subscription rows: one active, one cooling down" src="docs/assets/screenshots/account-detail.png"> |
-| **Pools** — policy, routable members, overflow account, and a status dot for each member.<br><br><img alt="Pools screen: quota-aware, priority-failover and round-robin pools" src="docs/assets/screenshots/pools.png"> | **Keys** — named, scoped, rate-limited and revealable at any time, each with its own usage and cost.<br><br><img alt="Keys screen: named router keys with state, scope, usage sparkline and cost" src="docs/assets/screenshots/keys.png"> |
-| **Light theme**<br><br><img alt="Overview in the light theme" src="docs/assets/screenshots/overview-light.png"> | <br><br><img alt="Accounts in the light theme" src="docs/assets/screenshots/accounts-light.png"> |
+| **Overview** — the fleet runway answers "when does capacity come back?": Claude capacity left and the next reset, attention rows for what only a person can fix (a login to reconnect, a balance to top up, a login due soon), and a capacity timeline that lays each subscription's available quota windows on one time axis and marks the ones that need attention.<br><br><img alt="Overview: runway headline, three attention rows, capacity timeline of Claude subscription windows" src="docs/assets/screenshots/overview.png"> | **Accounts** — cards grouped by provider and sorted by when capacity comes back. Each card leads with its state: a countdown and absolute time for a cooling account, "Needs top-up" and no countdown for an exhausted one, a reconnect for an expired login.<br><br><img alt="Accounts: Claude subscription cards sorted by capacity return, an exhausted, a logged-out and a cooling account first" src="docs/assets/screenshots/accounts.png"> |
+| **Usage** — headline tiles with metered and notional spend kept apart, then daily heatmaps for requests, metered spend and errors over 30 days, so a bad day stands out.<br><br><img alt="Usage: requests, spend, error rate and latency tiles above three 30-day calendar heatmaps" src="docs/assets/screenshots/usage.png"> | **When rate limits hit** — provider quota limits by UTC weekday and hour across the window. A recurring dark band is a schedule colliding with a provider's window.<br><br><img alt="Rate-limit heatmap: quota-exhausted attempts by weekday and UTC hour, clustered on weekday afternoons" src="docs/assets/screenshots/usage-rate-limits.png"> |
+| **An account card up close** — cooling down on a spent 5-hour window: back in 47 minutes with the absolute time, each quota window's reset labelled, 7-day traffic and notional cost.<br><br><img alt="Account card: claude-max-3 cooling down, 47m countdown, spent 5h window, 7d window at 66%" src="docs/assets/screenshots/account-card.png"> | **Accounts on a phone** — the same cards in one column at 390px, with the reconnect banner and filters on top.<br><br><img alt="Accounts at 390px: reconnect banner, filters and the first account cards in one column" src="docs/assets/screenshots/accounts-mobile.png" width="260"> |
+| **Pools** — each member's state and headroom at a glance; a quota-aware subscription pool overflowing to an API key, and a priority-failover chain.<br><br><img alt="Pools: claude-subs quota-aware pool and api-failover priority pool with member status" src="docs/assets/screenshots/pools.png"> | **Keys** — named, scoped, rate-limited and revealable at any time, each with its own usage and metered and notional cost.<br><br><img alt="Keys: router key cards with owner, tool, scope, 7-day usage and cost" src="docs/assets/screenshots/keys.png"> |
+| **Light theme** — Overview<br><br><img alt="Overview in the light theme" src="docs/assets/screenshots/overview-light.png"> | **Light theme** — Accounts<br><br><img alt="Accounts in the light theme" src="docs/assets/screenshots/accounts-light.png"> |
+| **Light theme** — Usage<br><br><img alt="Usage heatmaps in the light theme" src="docs/assets/screenshots/usage-light.png"> | |
 
 ---
 

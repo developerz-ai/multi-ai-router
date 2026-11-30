@@ -1,0 +1,17 @@
+#!/bin/sh
+# Refresh the README's console screenshots in docs/assets/screenshots/.
+#
+# Same harness as bin/ui-geometry (real headless Chromium against the real built SPA, pinned
+# Playwright, DejaVu fonts, deviceScaleFactor 1, pinned clock), but answered from a FAKE demo
+# fleet (apps/web/screenshots/demo-*.ts): every name, key and figure in the images is invented.
+# No router process, database or upstream is involved, and any request leaving the static origin
+# is aborted and fails the run.
+#
+#   bin/screenshots          # build, serve, write every PNG, exit 0/1
+set -eu
+
+cd "$(dirname "$0")/.."
+
+bin/lib/require-bun
+
+exec bun apps/web/screenshots/run.ts "$@"
