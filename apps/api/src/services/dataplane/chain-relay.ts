@@ -1,6 +1,11 @@
 import { createResponseObserver, USAGE_SUCCESS, usageUnread } from "../usage"
 import { RouterShutdownError } from "./active-requests"
-import { logIncomplete, logStreamFailure, logUsageUnread } from "./attempt-log"
+import {
+  logIncomplete,
+  logStreamFailure,
+  logUnrecognizedStopReason,
+  logUsageUnread,
+} from "./attempt-log"
 import { reasoningSealFor } from "./chain-body"
 import type { AttemptRelay, SuccessClock } from "./chain-relay-types"
 import { DEFAULT_LOG_REASON_MAX_CHARS } from "./dispatcher-config"
@@ -267,10 +272,11 @@ export function relaySuccess(
     observer,
     ...(relaySignal === undefined ? {} : { signal: relaySignal }),
     onUnrecognizedStopReason: (reason) =>
-      ctx.log?.warn("upstream reported an unrecognized stop reason", {
-        accountId: servable.account.id,
-        provider: servable.account.driver.provider,
-        stopReason: reason,
-      }),
+      logUnrecognizedStopReason(
+        ctx.log,
+        servable.account.id,
+        servable.account.driver.provider,
+        reason,
+      ),
   })
 }

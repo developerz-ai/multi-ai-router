@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { createLogger } from "../../../src/logging/logger"
 import type { AttemptOutcome } from "../../../src/services/dataplane/attempt"
-import { logAttemptFailure, logStreamFailure } from "../../../src/services/dataplane/attempt-log"
+import {
+  logAttemptFailure,
+  logStreamFailure,
+  logUnrecognizedStopReason,
+} from "../../../src/services/dataplane/attempt-log"
 
 const REASON_MAX_CHARS = 40
 const FAKE_KEY = "sk-LIVEFAKEKEY-do-not-leak-1234567890abcdef"
@@ -261,5 +265,31 @@ describe("both log lines scrub the whole message before cutting (#207 round 6)",
         expect(String(lines[0]?.upstreamMessage).length).toBeLessThanOrEqual(maxChars)
       }
     }
+  })
+})
+
+/**
+ * #579: the line logged the translator's unrecognized reason verbatim and uncapped. An upstream
+ * echoing request text into its stop reason put that text in router logs.
+ */
+describe("logUnrecognizedStopReason", () => {
+  test("an arbitrary reason is a marker and its length, never its text", () => {
+    const { log, lines } = captured()
+    logUnrecognizedStopReason(log, "a", "openai-api", "patient_12345")
+    expect(lines[0]).toMatchObject({
+      msg: "upstream reported an unrecognized stop reason",
+      accountId: "a",
+      provider: "openai-api",
+      stopReason: "<unrecognized>",
+      stopReasonLength: 13,
+    })
+    expect(JSON.stringify(lines)).not.toContain("patient")
+  })
+
+  test("a reason the translators define is logged as it is, with no length", () => {
+    const { log, lines } = captured()
+    logUnrecognizedStopReason(log, "a", "openai-api", "end_turn")
+    expect(lines[0]).toMatchObject({ stopReason: "end_turn" })
+    expect(lines[0]).not.toHaveProperty("stopReasonLength")
   })
 })

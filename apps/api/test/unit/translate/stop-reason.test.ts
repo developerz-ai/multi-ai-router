@@ -11,6 +11,12 @@ import {
   toAnthropicStopReason,
   toOpenAiFinishReason,
 } from "../../../src/services/translate"
+import {
+  ANTHROPIC_STOP_REASONS,
+  LOGGABLE_STOP_REASONS,
+  OPENAI_FINISH_REASONS,
+} from "../../../src/services/translate/shared/stop-reason"
+import { loggableReason } from "../../../src/services/usage/response-terminal"
 
 describe("anthropic -> openai-chat", () => {
   test("clean, both ways: end_turn, max_tokens, tool_use", () => {
@@ -88,5 +94,52 @@ describe("membership guards", () => {
   test("isOpenAiFinishReason recognizes exactly the closed set", () => {
     expect(isOpenAiFinishReason("stop")).toBe(true)
     expect(isOpenAiFinishReason("bogus")).toBe(false)
+  })
+})
+
+/**
+ * #579: the "unrecognized stop reason" warn logged the translator's value verbatim and uncapped, so
+ * an upstream echoing request text into its reason put user content in router logs. The rule #575
+ * set for `upstreamReason` applies: only a reason this build defines is logged as it is.
+ */
+describe("a stop reason fit for a log line", () => {
+  test("every reason a translator defines or reports is logged as it is", () => {
+    for (const reason of [
+      ...ANTHROPIC_STOP_REASONS,
+      ...OPENAI_FINISH_REASONS,
+      "function_call",
+      "max_output_tokens",
+      "max_messages",
+      "in_progress",
+      "completed",
+      "incomplete",
+      "failed",
+      "cancelled",
+      "absent",
+    ])
+      expect(loggableReason(reason, LOGGABLE_STOP_REASONS)).toEqual({ reason, length: null })
+  })
+  test("any other string is a marker and its length, never the text", () => {
+    for (const reason of [
+      "patient_12345",
+      "End_Turn",
+      "end_turn ",
+      "toString",
+      "",
+      "a".repeat(500),
+    ])
+      expect(loggableReason(reason, LOGGABLE_STOP_REASONS)).toEqual({
+        reason: "<unrecognized>",
+        length: reason.length,
+      })
+    expect(loggableReason(null, LOGGABLE_STOP_REASONS)).toEqual({ reason: "<null>", length: null })
+    expect(loggableReason(undefined, LOGGABLE_STOP_REASONS)).toEqual({
+      reason: "<absent>",
+      length: null,
+    })
+    expect(loggableReason(7, LOGGABLE_STOP_REASONS)).toEqual({
+      reason: "<non-string>",
+      length: null,
+    })
   })
 })

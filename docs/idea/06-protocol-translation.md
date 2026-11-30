@@ -725,7 +725,12 @@ change, logged and mapped conservatively to `end_turn` / `stop`, never dropped s
 
 Because a translator is a pure function with no logger behind it, the mapping **returns** the
 unrecognized value alongside the conservative one; the caller — which holds the request id — is what
-logs it. One line per provider change, none in steady state.
+logs it. One line per provider change, none in steady state. The line, `upstream reported an
+unrecognized stop reason`, carries `stopReason` verbatim only when it is a value this build defines
+(`LOGGABLE_STOP_REASONS`: every reason in the table above, `max_output_tokens`, `max_messages`, and the
+Responses statuses `chatFinishFromResponses` can report). Any other string is `<unrecognized>` with
+`stopReasonLength`, because an upstream may echo request text into its reason: the same rule as
+`upstreamReason` (`08-observability.md`).
 
 **Absence is a fourth case, and it is not symmetric.** Anthropic's `stop_reason` is legitimately
 null — the Agent-SDK renderer emits exactly that for a turn whose stream ended mid-block, because
