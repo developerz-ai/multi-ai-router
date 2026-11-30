@@ -1,13 +1,15 @@
 import { createMemo, Show } from "solid-js"
 import type { UsageFailureSplit } from "../../lib/api/usage"
 import { formatCount } from "../../lib/format"
-import { rateLimitGrid, rateLimitPeak } from "../../lib/usage-heat-grid"
+import { rateLimitGrid, rateLimitPeak, type WindowBounds } from "../../lib/usage-heat-grid"
 import { UsageHeatmap } from "./UsageHeatmap"
 
 export interface UsageRateLimitHoursProps {
   readonly failures: UsageFailureSplit
   /** Named in the title so the counts are never read against the wrong range. */
   readonly windowLabel: string
+  /** The summary's UTC bounds: hours outside them are drawn as never measured. */
+  readonly bounds: WindowBounds
 }
 
 /**
@@ -22,8 +24,10 @@ export function UsageRateLimitHours(props: UsageRateLimitHoursProps) {
   const byHour = () => props.failures.quotaExhaustedByHour
   const grid = createMemo(() => {
     const hours = byHour()
-    return hours === undefined ? undefined : rateLimitGrid(hours)
+    return hours === undefined ? undefined : rateLimitGrid(hours, props.bounds)
   })
+  const uncovered = () =>
+    grid()?.rows.some((row) => row.cells.some((cell) => cell.level === null)) ?? false
   const total = () => (byHour() ?? []).flat().reduce((sum, count) => sum + count, 0)
   const note = () => {
     const peak = rateLimitPeak(byHour() ?? [])
@@ -55,6 +59,7 @@ export function UsageRateLimitHours(props: UsageRateLimitHoursProps) {
           grid={drawn()}
           hint="Hover or focus an hour for its count · hours are UTC"
           note={note()}
+          outsideKey={uncovered()}
           ramp="errors"
           title={`When rate limits hit · ${props.windowLabel.toLowerCase()} by UTC hour`}
           total={`${formatCount(total())} rate limited`}

@@ -10,7 +10,7 @@ export interface HeatGridProps {
   readonly ramp: "heat" | "errors"
   /** What the readout says before any cell is hovered or focused. */
   readonly hint: string
-  /** Show the "outside window" key: only a calendar has cells outside the window. */
+  /** Show the "outside window" key: for a grid with cells the window never covered. */
   readonly outsideKey?: boolean
 }
 
@@ -33,7 +33,15 @@ const LEVELS = [0, 1, 2, 3, 4] as const
  */
 export function HeatGrid(props: HeatGridProps) {
   const [active, setActive] = createSignal<Position | undefined>()
-  const [readout, setReadout] = createSignal<string | undefined>()
+  // The readout keeps the cell's position, not its words: a refresh that changes the value under
+  // the hovered or focused cell must change the readout with it.
+  const [shown, setShown] = createSignal<Position | undefined>()
+  const readout = () => {
+    const position = shown()
+    return position === undefined
+      ? undefined
+      : props.grid.rows[position.row]?.cells[position.column]?.label
+  }
   let table: HTMLTableElement | undefined
 
   /**
@@ -107,7 +115,7 @@ export function HeatGrid(props: HeatGridProps) {
                         tabStop()?.row === rowIndex && tabStop()?.column === column
                       const show = () => {
                         setActive({ row: rowIndex, column })
-                        setReadout(cell().label)
+                        setShown({ row: rowIndex, column })
                       }
                       return (
                         <td class={styles.slot}>
@@ -121,7 +129,7 @@ export function HeatGrid(props: HeatGridProps) {
                             onClick={show}
                             onFocus={show}
                             onKeyDown={(event) => onKeyDown(event, rowIndex, column)}
-                            onMouseEnter={() => setReadout(cell().label)}
+                            onMouseEnter={() => setShown({ row: rowIndex, column })}
                             tabIndex={isStop() ? 0 : -1}
                             type="button"
                           />

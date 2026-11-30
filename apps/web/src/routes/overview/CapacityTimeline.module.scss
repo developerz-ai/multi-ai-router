@@ -197,18 +197,25 @@
   background: var(--ok);
 }
 
+// Beside its tick, boxed inside the track (TimelineLane's tickLabelStyle sets the width): the box
+// runs from the track's start to just before the tick, and a label wider than that room grows the
+// box rather than overflowing the clipped start.
 .tickLabel {
   position: absolute;
-  inset-inline-end: 4px;
-  top: -0.1rem;
+  top: calc(55% - 0.1rem);
+  left: 0;
+  min-width: max-content;
   color: var(--ok);
   font-size: var(--text-xs);
+  text-align: end;
   white-space: nowrap;
 }
 
-// Near the track's start the label would run off the clipped edge: put it after the tick.
+// Tick in the track's first half: the box runs from just after the tick to the track's end.
 .tickLabelAfter {
-  inset-inline: 4px auto;
+  right: 0;
+  left: auto;
+  text-align: start;
 }
 
 // Out lanes: exhausted fills the future solid; reauth is a dashed outline. Words sit beside both.

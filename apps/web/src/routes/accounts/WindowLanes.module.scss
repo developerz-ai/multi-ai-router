@@ -93,6 +93,11 @@ $columns: 3.75rem minmax(0, 1fr) 3rem;
   background: transparent;
 }
 
+// A reading from before its reset: history awaiting a refresh, so it recedes.
+.row[data-stale="true"] :is(.bar, .used) {
+  opacity: 0.45;
+}
+
 .tick {
   width: 2px;
   margin-inline-start: -1px;

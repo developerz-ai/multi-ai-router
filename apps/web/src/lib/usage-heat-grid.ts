@@ -56,14 +56,26 @@ export function calendarGrid(calendar: Calendar): HeatGrid {
   return { rows, columns }
 }
 
+/** The summary's UTC bounds, `from` inclusive and `to` exclusive. */
+export interface WindowBounds {
+  readonly from: string
+  readonly to: string
+}
+
 /**
  * When rate limits hit: `quota_exhausted` counts by UTC weekday (Monday first) × hour (00:00
- * first), levelled across all 168 cells. Undefined when the shape is not 7 × 24 — a grid drawn
- * from a malformed body would put counts on the wrong hours.
+ * first), levelled across the cells the window covered. A weekday-hour the window never reached
+ * (Monday 09:00 when the window is today, a Friday) is empty and says "not in this window": a 0
+ * there would claim a quiet hour nobody measured. Undefined when the shape is not 7 × 24 — a grid
+ * drawn from a malformed body would put counts on the wrong hours.
  */
-export function rateLimitGrid(byHour: readonly (readonly number[])[]): HeatGrid | undefined {
+export function rateLimitGrid(
+  byHour: readonly (readonly number[])[],
+  bounds: WindowBounds,
+): HeatGrid | undefined {
   if (byHour.length !== 7 || byHour.some((row) => row.length !== 24)) return undefined
-  const level = heatScale(byHour.flat())
+  const covered = coveredHours(bounds)
+  const level = heatScale(byHour.flatMap((row, day) => row.filter((_, hour) => covered(day, hour))))
   const columns = Array.from({ length: 24 }, (_, hour) => ({
     mark: hour % 6 === 0 ? pad(hour) : "",
     name: `${pad(hour)}:00 UTC`,
@@ -71,10 +83,12 @@ export function rateLimitGrid(byHour: readonly (readonly number[])[]): HeatGrid 
   const rows = ISO_WEEKDAYS.map((weekday, day) => ({
     name: weekday,
     printed: PRINTED_WEEKDAYS.has(weekday),
-    cells: (byHour[day] ?? []).map((count, hour) => ({
-      level: level(count),
-      label: `${weekday} ${pad(hour)}:00 UTC · ${formatCount(count)} rate limited`,
-    })),
+    cells: (byHour[day] ?? []).map((count, hour) => {
+      const name = `${weekday} ${pad(hour)}:00 UTC`
+      return covered(day, hour)
+        ? { level: level(count), label: `${name} · ${formatCount(count)} rate limited` }
+        : { level: null, label: `${name} · not in this window` }
+    }),
   }))
   return { rows, columns }
 }
@@ -92,6 +106,29 @@ export function rateLimitPeak(
     })
   })
   return peak
+}
+
+const HOUR_MS = 3_600_000
+const WEEK_HOURS = 7 * 24
+
+/**
+ * Whether the window touched a UTC weekday-hour (ISO weekday index, Monday 0): an hour counts when
+ * any part of it lies in [from, to). A week or more covers all 168; unparseable bounds cover all
+ * too, since the grid cannot tell which hours were missed and must not invent gaps.
+ */
+function coveredHours(bounds: WindowBounds): (day: number, hour: number) => boolean {
+  const fromMs = Date.parse(bounds.from)
+  const toMs = Date.parse(bounds.to)
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return () => true
+  const firstHour = Math.floor(fromMs / HOUR_MS)
+  const hours = Math.ceil(toMs / HOUR_MS) - firstHour
+  if (hours >= WEEK_HOURS) return () => true
+  const seen = new Set<number>()
+  for (let index = 0; index < hours; index++) {
+    const at = new Date((firstHour + index) * HOUR_MS)
+    seen.add(((at.getUTCDay() + 6) % 7) * 24 + at.getUTCHours())
+  }
+  return (day, hour) => seen.has(day * 24 + hour)
 }
 
 function pad(hour: number): string {

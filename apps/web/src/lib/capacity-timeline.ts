@@ -156,16 +156,23 @@ function laneState(
 /**
  * The week window that binds, among live readings only: a spent one first (it is what blocks the
  * lane, and its reset is when the lane frees), then `seven_day`, else the most used per-model one.
+ * Among spent ones the latest reset binds, and a spent one with no known reset binds over any:
+ * no return is forecast for it, so naming a known one would promise the lane back too early.
  */
 function bindingWeek(windows: readonly QuotaWindowView[]): QuotaWindowView | undefined {
   const week = windows.filter((window) => WEEK_KINDS.includes(window.window))
   const spent = week
     .filter((window) => window.spent)
-    .sort((a, b) => (parseInstant(b.resetsAt) ?? 0) - (parseInstant(a.resetsAt) ?? 0))[0]
+    .sort((a, b) => resetOrForever(b) - resetOrForever(a))[0]
   if (spent !== undefined) return spent
   const all = week.find((window) => window.window === "seven_day")
   if (all !== undefined) return all
   return [...week].sort((a, b) => (windowUsed(b) ?? -1) - (windowUsed(a) ?? -1))[0]
+}
+
+function resetOrForever(window: QuotaWindowView): number {
+  if (window.resetSource === "unknown") return Number.POSITIVE_INFINITY
+  return parseInstant(window.resetsAt) ?? Number.POSITIVE_INFINITY
 }
 
 /** A bar only where the window's reset is known: without it there is no span to draw. */

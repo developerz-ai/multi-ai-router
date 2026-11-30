@@ -26,6 +26,8 @@ const SOON = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-di
 // Days out, the hour is enough to place it; the full instant is on hover.
 const LATER = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric" })
 const DAY_MS = 86_400_000
+/** An unspent reading past its known reset: the span it measured has refilled since. */
+const STALE_TEXT = "reading from before its reset · refreshing"
 
 /**
  * One row per quota window, every bar on the same time axis (`time-axis.ts`, the one Overview
@@ -47,14 +49,22 @@ export function WindowLanes(props: WindowLanesProps) {
             const reset = createMemo(() => describeLaneReset(lane(), props))
             const width = () => Math.max(0, lane().end - lane().start)
             return (
-              <li class={styles.row} data-spent={display().spent ? "true" : "false"}>
+              <li
+                class={styles.row}
+                data-spent={display().spent ? "true" : "false"}
+                data-stale={lane().stale ? "true" : "false"}
+              >
                 <span class={styles.label} title={display().title}>
                   {display().label}
                 </span>
                 <span
-                  aria-label={`${display().title}: ${display().utilizationText} used, ${reset().text}${
-                    display().spent ? ", spent" : ""
-                  }`}
+                  aria-label={
+                    lane().stale
+                      ? `${display().title}: ${STALE_TEXT}`
+                      : `${display().title}: ${display().utilizationText} used, ${reset().text}${
+                          display().spent ? ", spent" : ""
+                        }`
+                  }
                   class={styles.lane}
                   role="img"
                   title={[display().utilizationNote, reset().title]
@@ -97,7 +107,10 @@ export function WindowLanes(props: WindowLanesProps) {
                 {/* Spent sits beside the reset, never in its place: the time and the countdown
                     are what tell the operator how long it holds. */}
                 <span class={styles.detail}>
-                  <Show fallback={reset().text} when={reset().at}>
+                  <Show
+                    fallback={lane().stale ? STALE_TEXT : reset().text}
+                    when={!lane().stale && reset().at}
+                  >
                     {(at) => (
                       <>
                         resets{" "}

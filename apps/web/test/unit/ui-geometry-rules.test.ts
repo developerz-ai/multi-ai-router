@@ -225,6 +225,13 @@ describe("assertColumns", () => {
     expect(c.failures.some((f) => f.includes("2 cards in its widest row, expected 3"))).toBe(true)
   })
 
+  test("two cards in one column that share no vertical space are not flagged as overlapping", () => {
+    // The middle card's row reaches both: the outer two share its y-range, not each other's.
+    const c = new Checker()
+    assertColumns(c, page([at(0, 0), at(320, 200), at(0, 400)]), "accounts @1024", 2)
+    expect(c.failures).toEqual([])
+  })
+
   test("a fourth column where three were expected fails", () => {
     const c = new Checker()
     const row = [at(0, 0), at(320, 0), at(640, 0), at(960, 0)]

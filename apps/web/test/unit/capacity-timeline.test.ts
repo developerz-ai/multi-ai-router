@@ -215,3 +215,17 @@ describe("review #585 round 3", () => {
     expect(lane.fresh?.startMs).toBe(NOW + HOUR)
   })
 })
+
+describe("review #585/#586 minors", () => {
+  test("a spent week with an unknown reset binds over a spent week that resets tomorrow", () => {
+    const lane = timelineLane(
+      withWindows({ label: "held" }, [
+        window("seven_day_opus", 1, NOW + DAY, { spent: true }),
+        window("seven_day_sonnet", 1, null, { spent: true }),
+      ]),
+      NOW,
+    )
+    expect(lane.week).toBeNull()
+    expect(lane.state).toBe("7d Sonnet spent · reset unknown")
+  })
+})

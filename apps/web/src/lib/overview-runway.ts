@@ -9,8 +9,9 @@ import { liveWindows } from "./window-liveness"
 // Overview's fleet runway, pure half: how much subscription capacity is left per provider family
 // and when the next window gives some back. Pure: the list and `nowMs` in, figures out.
 //
-// Only subscription accounts have windows to run out of, so metered accounts are left out and
-// named as such. A routable account's capacity left is one minus its *binding* window (the most
+// The runway is subscription capacity only: metered accounts are left out of the share and the
+// next reset, even one carrying a window of its own (its resets still reach the timeline and the
+// next-events list), and are counted so their absence is named. A routable account's capacity left is one minus its *binding* window (the most
 // used one); cooling, exhausted and reauth accounts count as 0% left, because nothing routes to
 // them. An account that has reported no reading at all is neither 0% nor 100%: it is left out of
 // the share and counted, so a family of unread accounts says "unknown", not "100% left".

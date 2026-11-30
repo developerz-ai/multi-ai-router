@@ -36,7 +36,18 @@ describe("RunwayHeadline", () => {
     const out = text(() => <RunwayHeadline nowMs={NOW} runway={fleetRunway(fleet, NOW)} />)
     expect(out).toContain("45% of Claude capacity left · next reset in 1h 44m")
     expect(out).toContain("ChatGPT 46% left, next reset in 51m est.")
-    expect(out).toContain("metered accounts have no windows")
+    expect(out).toContain("1 metered account left out of the runway")
+  })
+
+  test("a metered account with a 5h window is still left out, and never said to have no windows", () => {
+    const withWindow = withWindows({ provider: "openai-api", billing: "metered", label: "api" }, [
+      window("five_hour", 0.9, NOW + HOUR),
+    ])
+    const runway = fleetRunway([...fleet, withWindow], NOW)
+    const out = text(() => <RunwayHeadline nowMs={NOW} runway={runway} />)
+    expect(out).toContain("2 metered accounts left out of the runway")
+    expect(out).not.toContain("no windows")
+    expect(out).toContain("45% of Claude capacity left · next reset in 1h 44m")
   })
 })
 

@@ -36,7 +36,7 @@ export function UsageSpendTile(props: UsageSpendTileProps) {
         </div>
       </dl>
       <span class={styles.note}>
-        Metered is billed money; notional is subscriptions at list price
+        Metered is estimated pay-as-you-go spend; notional is subscription use at list price
       </span>
     </div>
   )

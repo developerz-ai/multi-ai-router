@@ -746,9 +746,12 @@ The console reads the API above and adds no figures of its own.
   names its date and value, and arrow keys walk the grid as one tab stop that survives a refresh.
   The heatmaps need one-day buckets; any other grain (Today, a short custom range, a lifetime
   window wide enough to widen its buckets) draws the requests/attempts/errors line chart in their
-  place and says why, and a daily window with no buckets says there are no days to draw. Then
-  provider rate limits by UTC weekday × hour (a floor when `failures.partial`; a caller's own key
-  limits are not in it), failures grouped by what fixes them, and quota. Custom range, filters and
+  place and says why, and a daily window with no buckets says there are no days to draw. Under
+  `coverage.incomplete` each heatmap is captioned incomplete, its total reads as a floor ("at
+  least …", or "none recorded in the available history"), and a quiet window is never called a
+  zero. Then provider rate limits by UTC weekday × hour (a floor when `failures.partial`; a
+  caller's own key limits are not in it; a weekday-hour the window's UTC bounds never reached is
+  an empty cell labelled "not in this window", never an observed 0), failures grouped by what fixes them, and quota. Custom range, filters and
   weekly reports sit under **More**, which opens on arrival when the URL carries a custom range or a
   filter; the line chart (when the heatmaps are drawn), the breakdowns and the live feed are
   collapsed, and the feed polls only once opened.
