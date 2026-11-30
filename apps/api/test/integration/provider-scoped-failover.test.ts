@@ -166,3 +166,122 @@ test("a 400 that is the request's own fault still stops at the first account", a
   await response.text()
   expect(hosts(upstream.calls)).toEqual(["g1.gemini.test"])
 })
+
+/**
+ * Prod, 2026-11-30 (v2.83.1): 16 `400 gemini:thought-signature` on `gemini-3.8-flash`. A Gemini `503`
+ * had failed one turn over to Groq; Groq's unsigned tool call entered the client's history, and
+ * every later turn was refused at Gemini and failed over again for the conversation's life. The
+ * router now signs a foreign call before Gemini sees it, so Gemini serves the turn itself.
+ */
+describe("a foreign tool call in the history, bound for Gemini", () => {
+  const realSignature = "CiQBjz1rX+real/sig=="
+  const history = JSON.stringify({
+    model: MODEL,
+    messages: [
+      { role: "user", content: "read both" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "g1",
+            type: "function",
+            function: { name: "read", arguments: "{}" },
+            extra_content: { google: { thought_signature: realSignature } },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "g1", content: "a" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "q1", type: "function", function: { name: "read", arguments: "{}" } }],
+      },
+      { role: "tool", tool_call_id: "q1", content: "b" },
+    ],
+  })
+
+  type Sent = { messages: { role: string; tool_calls?: { extra_content?: unknown }[] }[] }
+  const firstCallSignatures = (body: string) =>
+    (JSON.parse(body) as Sent).messages
+      .filter((message) => message.role === "assistant" && message.tool_calls !== undefined)
+      .map(
+        (message) =>
+          (message.tool_calls?.[0]?.extra_content as { google?: { thought_signature?: string } })
+            ?.google?.thought_signature,
+      )
+
+  test("is signed, so Gemini serves on the first attempt with no failure recorded", async () => {
+    let calls: readonly { readonly body: string }[] = []
+    // Google's rule: the first function call of each step must carry a signature.
+    const strictGemini = () => {
+      const sent = calls.at(-1)?.body ?? ""
+      return firstCallSignatures(sent).every((signature) => typeof signature === "string")
+        ? ok()
+        : thoughtSignatureRefusal()
+    }
+    const { app, upstream, usage } = setup([gemini("g1"), openrouter("or")], [strictGemini, ok])
+    calls = upstream.calls
+
+    const response = await app.request("/v1/chat/completions", post(history, bearer()))
+    expect(response.status).toBe(200)
+    await response.text()
+
+    expect(hosts(upstream.calls)).toEqual(["g1.gemini.test"])
+    expect(firstCallSignatures(upstream.calls[0]?.body ?? "")).toEqual([
+      realSignature,
+      "skip_thought_signature_validator",
+    ])
+    expect(usage.rows.map((row) => [row.accountId, row.httpStatus, row.outcome])).toEqual([
+      ["g1", 200, "success"],
+    ])
+    expect(usage.rows[0]?.errorClass ?? null).toBeNull()
+  })
+
+  test("another vendor is sent the client's bytes untouched", async () => {
+    const { app, upstream } = setup([openrouter("or")], [ok])
+
+    const response = await app.request("/v1/chat/completions", post(history, bearer()))
+    expect(response.status).toBe(200)
+    await response.text()
+    expect(firstCallSignatures(upstream.calls[0]?.body ?? "")).toEqual([realSignature, undefined])
+  })
+
+  // The translated-path guard (/v1/messages → Gemini's openai-chat surface).
+  // Review of #574: no translator writes `extra_content`, so an Anthropic client's tool turn reaches
+  // Gemini unsigned on every request; the hook must run on the translated body too.
+  test("an Anthropic tool turn, translated for Gemini, is signed and served on attempt 1", async () => {
+    let calls: readonly { readonly body: string }[] = []
+    const strictGemini = () =>
+      firstCallSignatures(calls.at(-1)?.body ?? "").every((s) => typeof s === "string")
+        ? ok()
+        : thoughtSignatureRefusal()
+    const { app, upstream, usage } = setup([gemini("g1"), openrouter("or")], [strictGemini, ok])
+    calls = upstream.calls
+    const anthropic = JSON.stringify({
+      model: MODEL,
+      max_tokens: 64,
+      tools: [{ name: "read", input_schema: { type: "object", properties: {} } }],
+      messages: [
+        { role: "user", content: "read it" },
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu_1", name: "read", input: {} }],
+        },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "a" }] },
+      ],
+    })
+
+    const response = await app.request("/v1/messages", post(anthropic, bearer()))
+    expect(response.status).toBe(200)
+    await response.text()
+
+    expect(hosts(upstream.calls)).toEqual(["g1.gemini.test"])
+    expect(firstCallSignatures(upstream.calls[0]?.body ?? "")).toEqual([
+      "skip_thought_signature_validator",
+    ])
+    expect(usage.rows.map((row) => [row.accountId, row.httpStatus, row.outcome])).toEqual([
+      ["g1", 200, "success"],
+    ])
+  })
+})

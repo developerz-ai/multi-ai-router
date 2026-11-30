@@ -1,0 +1,5 @@
+#!/bin/sh
+# Offline cost of signing foreign tool calls on Gemini-bound bodies, 100 KB to 4 MB.
+set -eu
+cd "$(dirname "$0")/.."
+exec bun apps/api/bench/gemini-signature.ts "$@"

@@ -88,7 +88,7 @@ Postgres is the house standard and the current decision — earlier drafts said 
 | Move the version everywhere at once (source, manifests, `bun.lock`, image label, CHANGELOG heading + link) | `bin/bump X.Y.Z` · `bin/bump --print-pin` prints the published `tag@sha256:…` for deployment pins |
 | What `release.yml` asks before it builds: the commit is on `main` and its required checks passed | `bin/release-gate <sha>` |
 | Local admin sign-in and sessions | `bin/admin set-password` · `delete-password` · `revoke-sessions` |
-| Usage-summary and binding benches (not the overhead budget) | `bin/bench-usage` · `bin/bench-binding` |
+| Usage-summary, binding and Gemini thought-signature benches (not the overhead budget) | `bin/bench-usage` · `bin/bench-binding` · `bin/bench-gemini-signature` |
 | Capture a client's wire for provider research (offline summaries only) | `bin/claude-trace` · `bin/opencode-trace` |
 | Move a 16 data volume to 18 | `bin/pg-upgrade-16-to-18` |
 
