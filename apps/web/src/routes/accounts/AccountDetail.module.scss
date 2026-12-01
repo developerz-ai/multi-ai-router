@@ -30,10 +30,10 @@ $mobile: 640px;
   max-height: 100dvh;
   overflow: hidden;
   background: var(--surface-overlay);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-2);
   box-shadow: var(--shadow-2);
-  color: var(--text-primary);
+  color: var(--text);
 }
 
 .header {
@@ -42,7 +42,7 @@ $mobile: 640px;
   justify-content: space-between;
   gap: 12px;
   padding: 18px 20px 14px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--hairline);
 
   @media (max-width: $mobile) {
     position: sticky;
@@ -99,7 +99,7 @@ $mobile: 640px;
 .section {
   margin: 0 0 20px;
   padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--hairline);
 
   h3 {
     margin: 0 0 10px;

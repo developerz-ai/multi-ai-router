@@ -246,3 +246,48 @@ export function backgroundAlpha(color: string): number {
   if (m === null) return Number.NaN
   return m[1] === undefined ? 1 : Number.parseFloat(m[1])
 }
+
+/** Read actual primary and muted text contrast in both themes, without changing the pinned theme. */
+export function measureDetailContrast(page: Page) {
+  return page.evaluate(() => {
+    const root = document.documentElement
+    const original = root.getAttribute("data-theme")
+    const luminance = (color: string): number => {
+      const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color)
+      if (rgb === null) return Number.NaN
+      const linear = (i: number) => {
+        const value = Number(rgb[i]) / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * linear(1) + 0.7152 * linear(2) + 0.0722 * linear(3)
+    }
+    try {
+      const sheet = document.querySelector('[data-account-detail] [role="dialog"]')
+      return ["dark", "light"].flatMap((theme) => {
+        root.setAttribute("data-theme", theme)
+        return [
+          "h2",
+          "[data-status-sentence]",
+          '[data-geometry="detail-metered"]',
+          '[data-geometry="detail-notional"]',
+        ].map((selector) => {
+          const text = sheet?.querySelector(selector)
+          const fg = text ? luminance(getComputedStyle(text).color) : Number.NaN
+          let bg = Number.NaN
+          for (let node = text; node != null; node = node.parentElement) {
+            const color = getComputedStyle(node).backgroundColor
+            if (color !== "rgba(0, 0, 0, 0)") {
+              bg = luminance(color)
+              break
+            }
+            if (node === sheet) break
+          }
+          return { theme, selector, ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) }
+        })
+      })
+    } finally {
+      if (original === null) root.removeAttribute("data-theme")
+      else root.setAttribute("data-theme", original)
+    }
+  })
+}

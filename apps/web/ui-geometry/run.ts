@@ -14,9 +14,14 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
-import { assertDetailContrast } from "./detail-contrast"
 import { accounts, keys, NOW } from "./fixture"
-import { Checker, type MeasureArgs, measure, pinnedFontsInstalled } from "./geometry"
+import {
+  Checker,
+  type MeasureArgs,
+  measure,
+  measureDetailContrast,
+  pinnedFontsInstalled,
+} from "./geometry"
 import {
   assertAccountDetail,
   assertAccounts,
@@ -200,7 +205,12 @@ async function main(): Promise<number> {
         }
         if (surface.name === "accounts") {
           assertAccountDetail(checker, meas, width)
-          await assertDetailContrast(page, checker)
+          for (const { theme, selector, ratio } of await measureDetailContrast(page)) {
+            checker.check(
+              ratio >= 4.5,
+              `accounts detail @${width} ${theme}: ${selector} contrast ${ratio.toFixed(2)}, expected at least 4.5:1`,
+            )
+          }
           await page.getByRole("button", { name: "Close account details" }).click()
           const cards = page.locator('[data-geometry="account-card"]')
           await cards.nth(0).focus()
