@@ -28,6 +28,8 @@ export interface AccountCardHandlers {
   readonly onDisable: (account: AccountView) => void
   readonly onEnable: (account: AccountView) => void
   readonly onDelete: (account: AccountView) => void
+  /** Opens the linkable detail pane without leaving the Accounts list. */
+  readonly onOpenDetail: (account: AccountView) => void
 }
 
 export interface AccountCardProps extends AccountCardHandlers {
@@ -92,6 +94,7 @@ export function AccountCard(props: AccountCardProps) {
       data-card-id={props.account.id}
       data-geometry="account-card"
       data-hero={hero().kind}
+      tabindex="0"
     >
       <header class={styles.head}>
         <div class={styles.identity}>
@@ -199,6 +202,19 @@ export function AccountCard(props: AccountCardProps) {
         onOpenTest={openTest}
         testOpen={testing()}
       />
+      {/* Linkable detail entry: separate from the footer's action row so a card stays one tab stop
+          per control and no button is nested inside another. */}
+      <div style="display:flex;justify-content:flex-end;padding:0 var(--space-3) var(--space-2)">
+        <Button
+          aria-label={`Open details for ${props.account.label}`}
+          data-detail-open={props.account.id}
+          onClick={() => props.onOpenDetail(props.account)}
+          size="sm"
+          tone="ghost"
+        >
+          Details
+        </Button>
+      </div>
     </article>
   )
 }
