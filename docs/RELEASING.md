@@ -32,13 +32,17 @@ bin/verify-version v1.0.0   # …and the tag you are about to push names it
 
 `bin/bump` writes no changelog prose, commits nothing and tags nothing.
 It refuses absolute workspace patterns and any `..` component before discovery.
-Concurrent bumps take a lock under `.git/.bump-lock`, or `.bump-lock` in a
-checkout without a `.git` directory, held from the initial version read through
+Concurrent bumps take a lock in the git metadata directory: `.git/.bump-lock`
+in a normal checkout, `.git/worktrees/<name>/.bump-lock` in a linked worktree,
+and only `.bump-lock` in the checkout root when there is no git repo at all. It
+is never an untracked file in the checkout, including in linked worktrees. The
+lock is held from the initial version read through
 writeback: the loser is refused,
 and can never overwrite the winner's changelog entry from a stale version read.
 If TERM or INT arrives during writeback, every file touched by the bump is
 restored to its pre-bump bytes and the new `docs/changelog/X.Y.Z.md` is removed,
-leaving no partial version update. The flock lock file persists to keep its inode
+leaving no partial version update. The trap releases the kernel flock on exit,
+while the flock lock file persists to keep its inode
 stable. On systems without flock, an interrupted process may leave a `lock.d`
 token after SIGKILL; remove it only after confirming no bump is running.
 
