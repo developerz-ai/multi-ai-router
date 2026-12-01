@@ -158,7 +158,7 @@ export class UpstreamTimeoutError extends RouterError {
 }
 
 /**
- * Every account the request could use answered "overloaded" — the provider's shared backend is
+ * The eligible walk ended after an account answered "overloaded" — the provider's shared backend is
  * busy, not any one credential's window. `503` plus a `Retry-After`, never `quota_exhausted`: no
  * account is out of anything, and none was cooled for it.
  */

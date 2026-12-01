@@ -16,7 +16,7 @@ import type { AttemptFailure, FailureKind } from "./failure-kind"
 import type { Candidate } from "./types"
 
 /**
- * Every account was asked and one said `overloaded`: the provider's shared backend is busy, which a
+ * The eligible walk ended and an account said `overloaded`: the provider's shared backend is busy, which a
  * short wait fixes and another account does not. So that account is asked again after
  * `overloadRetryBaseMs`, doubling per retry, `overloadRetries` times — before any byte is on the
  * wire, as every retry here — unless its provider is in `gateRefusedProviders`: the router's own

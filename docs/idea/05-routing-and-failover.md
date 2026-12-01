@@ -691,7 +691,8 @@ duplicate copies cannot crowd out the last one.
 Rules:
 
 - **Attempts are bounded by the pool** — the chain walks to the next candidate, and the next, until
-  one serves or every eligible account has been tried. That is the default and there is no number
+  one serves or the eligible walk ends. A full replica gate skips remaining Claude accounts, while
+  another kind can still be tried. The pool bound is the default and there is no number
   behind it: a fixed cap of three meant a pool of six subscriptions stopped after two failures with
   four healthy accounts unasked, which is the opposite of what a deep pool is for (2026-09-05, the
   Extra-Usage outage). The walk still terminates in at most one attempt per candidate, and the
@@ -1191,7 +1192,7 @@ resolved by the same rule — **the most actionable failure wins, never simply t
 | Rank | Failure | The caller's next step |
 |---|---|---|
 | 1 | A clock fixes it — `429` | Wait the `Retry-After`, then the pool serves. |
-| 2 | A human fixes it — `402` top up, `502` re-authenticate the Account | One named action, by the operator. Reachable only once the chain is over: a `401`/`403` mid-chain is walked past (the account parked, the next candidate tried), so a `502` here means every candidate was tried or the attempt cap ran out. It still outranks a later candidate's relayed `400`, the same way `402` does — a pre-existing property of this table, not a new one. |
+| 2 | A human fixes it — `402` top up, `502` re-authenticate the Account | One named action, by the operator. Reachable only once the chain is over: a `401`/`403` mid-chain is walked past (the account parked, the next candidate tried), so a `502` here means the eligible walk ended. It still outranks a later candidate's relayed `400`, the same way `402` does — a pre-existing property of this table, not a new one. |
 | 2½ | The upstream was reached and hit its deadline — `504` | Retry; transient, but names no instant. A chain whose every attempt timed out answers this, never the empty-pool `503` — that status says nothing was attempted, and a coding agent's retry policy reads the two differently. A *connect* failure contributes nothing: the account was never reached, which is what "nothing" means. |
 | 3 | The upstream answered — relayed verbatim | Whatever the provider said, in the provider's own words. |
 | 4 | *This one Account* could not take *this request* — `400` no faithful conversion into its dialect, `500` a credential this router cannot read | Nothing the caller can use. |
