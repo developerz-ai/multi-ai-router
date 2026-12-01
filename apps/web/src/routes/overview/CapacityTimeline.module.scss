@@ -289,3 +289,9 @@
 .srOnly {
   @include visually-hidden;
 }
+
+// The Accounts page's expandable card, under a lane: the full width of the lane's grid.
+.extra {
+  grid-column: 1 / -1;
+  min-width: 0;
+}

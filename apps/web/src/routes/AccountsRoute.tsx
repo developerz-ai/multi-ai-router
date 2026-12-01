@@ -7,34 +7,26 @@ import { groupAccountsByProvider, poolNamesFor } from "../lib/account-groups"
 import type { AccountSort } from "../lib/account-sort"
 import { findProvider } from "../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../lib/api/types"
+import type { Lane } from "../lib/capacity-timeline"
 import { createNow } from "../lib/clock"
 import { loadedData } from "../lib/loaded"
-import {
-  useAllAccounts,
-  useCreateAccount,
-  useDeleteAccount,
-  useRecheckAllAccounts,
-  useUpdateAccount,
-} from "../lib/queries/accounts"
+import { createMediaQuery, SIDEBAR_QUERY } from "../lib/media"
+import { useAllAccounts, useRecheckAllAccounts, useUpdateAccount } from "../lib/queries/accounts"
 import { useProviders } from "../lib/queries/providers"
 import { useTableUsage } from "../lib/queries/table-usage"
 import styles from "./AccountsRoute.module.scss"
 import { AccountCards } from "./accounts/AccountCards"
-import { AccountConnect } from "./accounts/AccountConnect"
-import { AccountDeleteDialog } from "./accounts/AccountDeleteDialog"
 import { AccountDeletionNotice } from "./accounts/AccountDeletionNotice"
-import { AccountDisableDialog } from "./accounts/AccountDisableDialog"
-import { AccountEditDialog } from "./accounts/AccountEditDialog"
-import { AccountFormDialog } from "./accounts/AccountFormDialog"
+import { AccountsDialogs } from "./accounts/AccountsDialogs"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
 import { AccountsHeader } from "./accounts/AccountsHeader"
+import { AccountsMobileList } from "./accounts/AccountsMobileList"
 import { AccountsNotices } from "./accounts/AccountsNotices"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
 import { usePoolMembership } from "./accounts/pool-membership"
-import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
@@ -52,6 +44,16 @@ export default function AccountsRoute() {
   const [connecting, setConnecting] = createSignal<AccountView | null>(null)
   /** The accounts a "Reconnect all" run walks, or null while none is running. */
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
+  // Phone width is E's compact list (#593); a card opens in place under its lane.
+  const wide = createMediaQuery(SIDEBAR_QUERY)
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const expand = (id: string, open: boolean) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
 
   // Both filters run client-side over the whole fleet: the API's `?status=` misses live-only
   // states, and the chips count every provider, which a `?provider=` read cannot.
@@ -80,18 +82,12 @@ export default function AccountsRoute() {
 
   const usage = useTableUsage("account")
 
-  const create = useCreateAccount()
   const update = useUpdateAccount()
-  const remove = useDeleteAccount()
   const row = useAccountRowActions(
     (id) => accountList().find((account) => account.id === id)?.label,
   )
   const recheckAll = useRecheckAllAccounts()
 
-  const closeForm = () => {
-    create.reset()
-    setAdding(false)
-  }
   const openEdit = (account: AccountView) => {
     update.reset()
     setEditing(account)
@@ -100,10 +96,35 @@ export default function AccountsRoute() {
     update.reset()
     setEditing(null)
   }
-  const closeDelete = () => {
-    remove.reset()
-    setPendingDelete(null)
-  }
+
+  const reconnect = (account: AccountView) =>
+    connectFlowFor(account) === null ? openEdit(account) : setConnecting(account)
+  // An out lane's own button on the phone list: Top up is the re-check, Reconnect the connect flow.
+  const laneAction = (lane: Lane) =>
+    lane.kind === "exhausted" ? row.onRecheck(lane.account.id) : reconnect(lane.account)
+
+  // A component, not a call: a poll hands new account objects, and the grid must update in place
+  // (focus, open menus, typed input) rather than be rebuilt.
+  const Cards = (props: { readonly accounts: readonly AccountView[]; readonly label: string }) => (
+    <AccountCards
+      accounts={props.accounts}
+      label={props.label}
+      nowMs={now()}
+      onConnect={setConnecting}
+      onDelete={setPendingDelete}
+      onDisable={setPendingDisable}
+      onDiscoverModels={row.onDiscoverModels}
+      onEdit={openEdit}
+      onEnable={(account) => update.mutate({ id: account.id, patch: { status: "active" } })}
+      onRecheck={row.onRecheck}
+      onTest={row.onTest}
+      discoveringIds={row.discoveries.pending()}
+      providerFor={providerFor}
+      recheckingIds={row.rechecks.pending()}
+      testingIds={row.tests.pending()}
+      {...usage()}
+    />
+  )
 
   const startReconnectAll = (queue: readonly AccountView[]) => {
     if (queue.length === 0) return
@@ -116,10 +137,11 @@ export default function AccountsRoute() {
     accounts: () => loadedData(accounts),
     providers: () =>
       loadedData(providers) !== undefined ? "ready" : providers.isError ? "failed" : "pending",
-    onReconnect: (account) =>
-      connectFlowFor(account) === null ? openEdit(account) : setConnecting(account),
+    onReconnect: reconnect,
     onEdit: openEdit,
     onReveal: (account) => {
+      // On the phone list the card lives under its lane: open it so the link can focus it.
+      if (!wide()) expand(account.id, true)
       if (status() !== "" && status() !== account.status) setStatus("")
       if (provider() !== "" && provider() !== account.provider) setProvider("")
     },
@@ -149,6 +171,7 @@ export default function AccountsRoute() {
 
       <AccountsFilters
         accounts={accountList()}
+        folded={!wide()}
         onProvider={setProvider}
         onSort={setSort}
         onStatus={setStatus}
@@ -177,115 +200,71 @@ export default function AccountsRoute() {
             }
             when={groups().length > 0}
           >
-            <div class={styles.groups}>
-              <For each={groupOrder()}>
-                {(provider) => (
-                  <Show when={groupFor(provider)}>
-                    {(group) => (
-                      <ProviderGroup
-                        group={group()}
-                        nowMs={now()}
-                        pools={poolNamesFor(pools.list(), group().accounts)}
-                        onReconnectAll={startReconnectAll}
-                      >
-                        <AccountCards
-                          accounts={group().accounts}
-                          label={`${group().name} accounts`}
+            <Show
+              fallback={
+                <AccountsMobileList
+                  card={(account) => (
+                    <Cards accounts={[account()]} label={`${account().label} details`} />
+                  )}
+                  expanded={expanded()}
+                  fleet={accountList()}
+                  nowMs={now()}
+                  onAction={laneAction}
+                  onToggle={(account) => expand(account.id, !expanded().has(account.id))}
+                  shown={shown()}
+                  sort={sort()}
+                />
+              }
+              when={wide()}
+            >
+              <div class={styles.groups}>
+                <For each={groupOrder()}>
+                  {(provider) => (
+                    <Show when={groupFor(provider)}>
+                      {(group) => (
+                        <ProviderGroup
+                          group={group()}
                           nowMs={now()}
-                          onConnect={setConnecting}
-                          onDelete={setPendingDelete}
-                          onDisable={setPendingDisable}
-                          onDiscoverModels={row.onDiscoverModels}
-                          onEdit={openEdit}
-                          onEnable={(account) =>
-                            update.mutate({ id: account.id, patch: { status: "active" } })
-                          }
-                          onRecheck={row.onRecheck}
-                          onTest={row.onTest}
-                          discoveringIds={row.discoveries.pending()}
-                          providerFor={providerFor}
-                          recheckingIds={row.rechecks.pending()}
-                          testingIds={row.tests.pending()}
-                          {...usage()}
-                        />
-                      </ProviderGroup>
-                    )}
-                  </Show>
-                )}
-              </For>
-            </div>
+                          pools={poolNamesFor(pools.list(), group().accounts)}
+                          onReconnectAll={startReconnectAll}
+                        >
+                          <Cards accounts={group().accounts} label={`${group().name} accounts`} />
+                        </ProviderGroup>
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </div>
+            </Show>
           </Show>
         )}
       </QueryBoundary>
 
-      <AccountFormDialog
-        busy={create.isPending}
-        error={create.error}
-        onClose={closeForm}
-        onSubmit={(input) =>
-          create.mutate(input, {
-            onSuccess: (account) => {
-              closeForm()
-              if (connectFlowFor(account) !== null) setConnecting(account)
-            },
-          })
-        }
-        open={adding()}
-        providers={providerList()}
-      />
-
-      <AccountEditDialog
-        account={editing()}
-        busy={update.isPending}
-        error={update.error}
-        onClose={closeEdit}
-        onSubmit={(patch) => {
-          const target = editing()
-          if (target === null) return
-          update.mutate({ id: target.id, patch }, { onSuccess: closeEdit })
-        }}
-        open={editing() !== null}
-        provider={editingProvider()}
-      />
-
-      <AccountConnect
-        account={connecting()}
-        connectFlow={connectingFlow()}
-        nowMs={now()}
-        onClose={() => setConnecting(null)}
-      />
-
-      <ReconnectSequence
+      <AccountsDialogs
         accounts={accountList()}
-        connectFlow={reconnectFlow()}
+        adding={adding()}
+        connecting={connecting()}
+        connectingFlow={connectingFlow()}
+        editing={editing()}
+        editingProvider={editingProvider()}
         nowMs={now()}
-        onClose={() => setReconnectQueue(null)}
-        open={reconnectQueue() !== null}
-        queue={reconnectQueue() ?? []}
-      />
-
-      <AccountDisableDialog
-        account={pendingDisable()}
-        onClose={() => setPendingDisable(null)}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-      />
-
-      <AccountDeleteDialog
-        account={pendingDelete()}
-        busy={remove.isPending}
-        error={remove.error}
-        onClose={closeDelete}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-        onConfirm={(account) =>
-          remove.mutate(account.id, {
-            onSuccess: (result) => {
-              setDeferredDeletionLabel(result.cleanup === "deferred" ? account.label : null)
-              closeDelete()
-            },
-          })
-        }
+        onCloseAdd={() => setAdding(false)}
+        onCloseConnect={() => setConnecting(null)}
+        onCloseDelete={() => setPendingDelete(null)}
+        onCloseDisable={() => setPendingDisable(null)}
+        onCloseEdit={closeEdit}
+        onCloseReconnect={() => setReconnectQueue(null)}
+        onCreated={(account) => {
+          if (connectFlowFor(account) !== null) setConnecting(account)
+        }}
+        onDeleted={setDeferredDeletionLabel}
+        pendingDelete={pendingDelete()}
+        pendingDisable={pendingDisable()}
+        pools={pools}
+        providers={providerList()}
+        reconnectFlow={reconnectFlow()}
+        reconnectQueue={reconnectQueue()}
+        update={update}
       />
     </>
   )

@@ -1,0 +1,35 @@
+@use "../../styles/mixins" as *;
+
+.root {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.details {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-block-start: var(--space-1);
+}
+
+.toggle {
+  justify-self: start;
+}
+
+// The collapsed metered row: what is hidden, and the one press that shows it.
+.metered {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.srOnly {
+  @include visually-hidden;
+}

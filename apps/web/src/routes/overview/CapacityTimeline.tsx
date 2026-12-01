@@ -1,5 +1,5 @@
-import { type Accessor, For } from "solid-js"
-import type { LaneGroup } from "../../lib/capacity-timeline"
+import { type Accessor, For, type JSX, untrack } from "solid-js"
+import type { Lane, LaneGroup } from "../../lib/capacity-timeline"
 import { type AxisMode, axisPosition, axisTicks } from "../../lib/time-axis"
 import styles from "./CapacityTimeline.module.scss"
 import { keyedList } from "./keyed"
@@ -15,6 +15,13 @@ export interface CapacityTimelineProps {
   /** `day` on a phone: every lane on a shared next-24-hours axis. */
   readonly mode: AxisMode
   readonly nowMs: number
+  /** Out lanes run their action in place instead of linking (see `TimelineLane`). */
+  readonly onAction?: (lane: Lane) => void
+  /**
+   * Extra content under a lane: the Accounts page's expandable card. Handed the lane as an accessor
+   * and built once per account, so a clock tick or a poll updates it in place, never rebuilds it.
+   */
+  readonly laneExtra?: (lane: Accessor<Lane>) => JSX.Element
 }
 
 /**
@@ -64,7 +71,13 @@ export function CapacityTimeline(props: CapacityTimelineProps) {
       </div>
       <For each={groups.ids()}>
         {(provider) => (
-          <GroupSection group={groups.latest(provider)} mode={props.mode} nowMs={props.nowMs} />
+          <GroupSection
+            group={groups.latest(provider)}
+            laneExtra={props.laneExtra}
+            mode={props.mode}
+            nowMs={props.nowMs}
+            onAction={props.onAction}
+          />
         )}
       </For>
       <TimelineLegend zoomed={props.mode === "zoom"} />
@@ -76,6 +89,8 @@ function GroupSection(props: {
   readonly group: Accessor<LaneGroup>
   readonly mode: AxisMode
   readonly nowMs: number
+  readonly onAction?: (lane: Lane) => void
+  readonly laneExtra?: (lane: Accessor<Lane>) => JSX.Element
 }) {
   const lanes = keyedList(
     () => props.group().lanes,
@@ -88,7 +103,20 @@ function GroupSection(props: {
       </h3>
       <ul class={styles.lanes}>
         <For each={lanes.ids()}>
-          {(id) => <TimelineLane lane={lanes.latest(id)()} mode={props.mode} nowMs={props.nowMs} />}
+          {(id) => {
+            const lane = lanes.latest(id)
+            const extra = untrack(() => props.laneExtra?.(lane))
+            return (
+              <TimelineLane
+                lane={lane()}
+                mode={props.mode}
+                nowMs={props.nowMs}
+                onAction={props.onAction}
+              >
+                {extra}
+              </TimelineLane>
+            )
+          }}
         </For>
       </ul>
     </section>
