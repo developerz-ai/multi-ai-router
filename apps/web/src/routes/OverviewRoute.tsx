@@ -61,7 +61,7 @@ export default function OverviewRoute() {
   return (
     <>
       <PageHeader
-        subtitle="When fleet capacity comes back, and what needs a person."
+        help="When fleet capacity comes back, and what needs a person."
         title="Overview"
       />
 
@@ -90,7 +90,14 @@ export default function OverviewRoute() {
           {(fleet) => (
             <div class={styles.stack}>
               <RunwayHeadline nowMs={now()} runway={fleetRunway(fleet(), now())} />
-              <AttentionRows rows={attentionRows(fleet(), now())} />
+              <AttentionRows
+                rows={attentionRows({
+                  accounts: fleet(),
+                  pools: loadedData(pools) ?? [],
+                  keys: loadedData(keys) ?? [],
+                  nowMs: now(),
+                })}
+              />
               <div class={styles.controls}>
                 <Show when={wide()}>
                   <fieldset class={styles.toggle}>

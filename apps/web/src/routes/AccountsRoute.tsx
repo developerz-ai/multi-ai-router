@@ -31,13 +31,13 @@ import { AccountsFilters } from "./accounts/AccountsFilters"
 import { AccountsHeader } from "./accounts/AccountsHeader"
 import { AccountsNotices } from "./accounts/AccountsNotices"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
-import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
 import { usePoolMembership } from "./accounts/pool-membership"
 import { ReconnectActions } from "./accounts/ReconnectActions"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
 import { SubscriptionBanner } from "./accounts/SubscriptionBanner"
+import { useAccountCommands } from "./accounts/use-account-commands"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
 export default function AccountsRoute() {
@@ -54,7 +54,6 @@ export default function AccountsRoute() {
   const [connecting, setConnecting] = createSignal<AccountView | null>(null)
   /** The accounts a "Reconnect all" run walks, or null while none is running. */
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
-
   // Both filters run client-side over the whole fleet: the API's `?status=` misses live-only
   // states, and the chips count every provider, which a `?provider=` read cannot.
   const accounts = useAllAccounts()
@@ -114,17 +113,18 @@ export default function AccountsRoute() {
   }
 
   // Overview's links: a dead login opens its connect flow; an API key's "reconnect" is a rotation.
-  const link = useAccountDeepLink({
+  const link = useAccountCommands({
     accounts: () => loadedData(accounts),
-    providers: () =>
-      loadedData(providers) !== undefined ? "ready" : providers.isError ? "failed" : "pending",
+    clearProvider: () => setProvider(""),
+    clearStatus: () => setStatus(""),
+    onDelete: setPendingDelete,
+    onEdit: openEdit,
     onReconnect: (account) =>
       connectFlowFor(account) === null ? openEdit(account) : setConnecting(account),
-    onEdit: openEdit,
-    onReveal: (account) => {
-      if (status() !== "" && status() !== account.status) setStatus("")
-      if (provider() !== "" && provider() !== account.provider) setProvider("")
-    },
+    provider,
+    providers: () =>
+      loadedData(providers) !== undefined ? "ready" : providers.isError ? "failed" : "pending",
+    status,
   })
 
   return (

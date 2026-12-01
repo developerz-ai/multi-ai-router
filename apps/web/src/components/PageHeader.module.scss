@@ -10,6 +10,14 @@
   border-block-end: 1px solid var(--border);
 }
 
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+}
+
 .title {
   font-size: var(--text-xl);
   line-height: var(--line-tight);
@@ -24,13 +32,4 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
-}
-
-.subtitle {
-  max-width: 72ch;
-  margin-block-start: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--line-body);
-  text-wrap: pretty;
 }

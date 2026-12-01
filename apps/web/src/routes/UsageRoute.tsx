@@ -63,7 +63,7 @@ export default function UsageRoute() {
             <UsageWindowPicker onSelect={url.setRange} range={url.range()} />
           </>
         }
-        subtitle="Who burned what — and, in the live feed below, which request failed and why."
+        help="Who burned what, and in the live feed below, which request failed and why."
         title="Usage"
       />
 

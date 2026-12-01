@@ -15,10 +15,6 @@
 .quiet {
   background: var(--surface);
   border-color: var(--hairline);
-
-  .name {
-    color: var(--text-muted);
-  }
 }
 
 .head {
@@ -38,9 +34,15 @@
   @include tabular-figures;
 
   margin: 0;
+  color: var(--text);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
+}
+
+// Revoked names are quiet without dimming the card: --text-muted keeps AA on --surface.
+.quiet .name {
+  color: var(--text-muted);
 }
 
 .attribution {

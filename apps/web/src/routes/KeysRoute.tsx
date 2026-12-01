@@ -32,28 +32,21 @@ import { KeyDangerDialogs } from "./keys/KeyDangerDialogs"
 import { KeyFormDialog } from "./keys/KeyFormDialog"
 import { KeyValueDialog } from "./keys/KeyValueDialog"
 import { type KeyFormValues, toCreateKeyInput, toUpdateKeyInput } from "./keys/key-form-values"
+import { readKeyCommand, runKeyCommand } from "./keys/palette-commands"
 import { type ShownKey, useKeyReveal } from "./keys/use-key-reveal"
 
 /**
- * Router keys: what clients present to reach the router.
- *
- * The load-bearing behaviour on this screen is that a key's **value is viewable
- * and copyable at any time**. Reveal is a `POST` (audited, CSRF-guarded) that
- * decrypts and returns the value; there is no shown-once flow anywhere here and
- * no warning that implies one.
- *
- * The value a mint or a reveal returns lives exactly as long as the dialog
- * showing it: closing that dialog drops it from the signal feeding the dialog
- * *and* from the mutation result TanStack parks in its cache. Leaving it there
- * would keep a live credential in memory for the rest of the tab's life for no
- * benefit, since re-reading it is one audited click.
- *
- * A card's own Reveal and Copy never park the value in the cache at all (`use-key-reveal.ts`).
- *
- * Usage rides along as its own query rather than being folded into the keys
- * list: the two have different shapes of staleness — a key row changes when an
- * operator edits it, a usage figure changes every batch flush — and joining them
- * server-side would put an aggregate on the path of every scope edit.
+ * Help copy moved from the old subtitle paragraph into the header's help tip.
+ * It answers what a router key is without repeating the heading.
+ */
+const keyHelp =
+  "Keys are named and retrievable, so view and copy a value at any time. Scope narrows a key to pools or individual accounts; the router only picks from that intersection."
+
+/**
+ * Router keys: what clients present to reach the router. Reveal is an audited POST and values stay
+ * only as long as their dialog; see `keys/palette-commands.ts` for the command path and the
+ * `use-key-reveal` module for card actions. Usage is a separate query from the key list because
+ * the two have different staleness; joining them would tax every scope edit.
  */
 export default function KeysRoute() {
   const now = createNow(30_000)
@@ -111,6 +104,21 @@ export default function KeysRoute() {
     const tool = toolFilter()
     if (tool !== null && !distinctTools(rows).includes(tool)) setToolFilter(null)
   })
+
+  const pendingCommand = readKeyCommand(window.location.search)
+
+  createEffect(() =>
+    runKeyCommand({
+      claimCopy,
+      command: pendingCommand,
+      fetchValue,
+      onCreate: () => openForm(null),
+      onRevoke: setPendingRevokeId,
+      onShow: (key, value) => setShown({ name: key.name, value, minted: false, scope: key.scope }),
+      rows: keys.data,
+      settings: loadedData(settings),
+    }),
+  )
 
   const openForm = (key: ApiKeyView | null) => {
     create.reset()
@@ -184,11 +192,7 @@ export default function KeysRoute() {
 
   return (
     <>
-      <PageHeader
-        actions={mintButton()}
-        subtitle="Router keys are named and retrievable — view and copy a value at any time, no 'shown once' flow."
-        title="Keys"
-      />
+      <PageHeader actions={mintButton()} help={keyHelp} title="Keys" />
 
       <Show when={reveal.error ?? cardError()}>
         {(error) => (

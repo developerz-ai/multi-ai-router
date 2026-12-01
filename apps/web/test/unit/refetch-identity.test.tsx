@@ -104,6 +104,15 @@ function cardNode(container: HTMLElement, id: string): HTMLElement {
   return card
 }
 
+/** The provider group's fold control, as distinct from the header's help tip. */
+function groupToggle(container: HTMLElement): HTMLButtonElement {
+  const toggle = container.querySelector<HTMLButtonElement>(
+    "section[aria-labelledby] > header > button[aria-expanded][aria-controls]",
+  )
+  if (toggle === null) throw new Error("group toggle missing")
+  return toggle
+}
+
 /** Opens a card's test panel, where the model box lives. */
 function openTest(card: HTMLElement): HTMLInputElement {
   ;[...card.querySelectorAll<HTMLButtonElement>("button")]
@@ -133,8 +142,9 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
   await mount(
     () => <AccountsRoute />,
     async (client, container) => {
-      const toggle = container.querySelector<HTMLButtonElement>("button[aria-expanded]")
-      if (toggle === null) throw new Error("group toggle missing")
+      // The page has other aria-expanded controls now (the header's help tip); the group toggle
+      // is the one that controls the cards' panel.
+      const toggle = groupToggle(container)
       toggle.click()
       expect(toggle.getAttribute("aria-expanded")).toBe("false")
 
@@ -147,7 +157,7 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
       await client.refetchQueries({ queryKey: ["accounts"] })
       await settle()
 
-      const toggleAfter = container.querySelector<HTMLButtonElement>("button[aria-expanded]")
+      const toggleAfter = groupToggle(container)
       expectSameNode(toggleAfter, toggle)
       expect(toggle.getAttribute("aria-expanded")).toBe("false")
       expectSameNode(cardNode(container, "acc-1"), firstRow)

@@ -54,6 +54,27 @@
   }
 }
 
+// Derived reach, read after the sentence: semantic tokens only, and compact at every width.
+.meta {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+
+  @include bp.respond-to("sidebar") {
+    grid-column: 2 / -1;
+  }
+}
+
+.metaItem {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .action {
   display: inline-flex;
   grid-column: 1 / -1;

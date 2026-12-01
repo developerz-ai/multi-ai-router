@@ -193,6 +193,25 @@ for (const name of ["dark", "light"] as const) {
     expect(edges).toEqual([])
   })
 
+  test(`${name}: the help popover keeps its muted explanation and edge readable`, () => {
+    // The page-header HelpTip floats over the page and over cards; its body uses text-muted on
+    // surface-overlay and its edge uses border-strong, the same composition as an overflow menu.
+    const popover = readFileSync(
+      join(import.meta.dir, "../../src/components/HelpTip.module.scss"),
+      "utf8",
+    )
+    expect(popover).toContain("background: var(--surface-overlay)")
+    expect(popover).toContain("color: var(--text-muted)")
+    expect(popover).toContain("border: 1px solid var(--border-strong)")
+    check("text-muted on surface-overlay", ratio(hex("text-muted"), hex("surface-overlay")), 4.5)
+    check(
+      "border-strong on surface-overlay",
+      ratio(hex("border-strong"), hex("surface-overlay")),
+      3,
+    )
+    expect(failures).toEqual([])
+  })
+
   test(`${name}: the soft accent is the accent`, () => {
     expect(soft.color).toEqual(hex("accent"))
   })

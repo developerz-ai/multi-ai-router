@@ -1,6 +1,7 @@
 import { A, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 import { Button } from "../components/Button"
+import { CommandPalette } from "../components/CommandPalette"
 import { Icon } from "../components/Icon"
 import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
 import { ThemeToggle } from "../components/ThemeToggle"
@@ -11,7 +12,11 @@ import { loadedData } from "../lib/loaded"
 import { takeReturn } from "../lib/login-return"
 import { createMediaQuery, SIDEBAR_QUERY } from "../lib/media"
 import { attentionCount, countFor, countLabel } from "../lib/nav-counts"
-import { useAllAccounts } from "../lib/queries/accounts"
+import { attentionRows } from "../lib/overview-attention"
+import { globalShortcut, PALETTE_PAGES } from "../lib/palette"
+import { useAllAccounts, useRecheckAllAccounts } from "../lib/queries/accounts"
+import { usePools } from "../lib/queries/pools"
+import { useKeys } from "../lib/queries/router-keys"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
 import { CONSOLE_ROUTES, loginPathFor } from "../lib/routes"
@@ -48,7 +53,47 @@ export default function AppLayout(props: RouteSectionProps) {
   // Overview's urgent count. The same query key the overview uses, so it is a
   // cache read once that screen has loaded, and moves with the same poll.
   const accounts = useAllAccounts()
+  const pools = usePools()
+  const keys = useKeys()
   const attention = createMemo(() => attentionCount(loadedData(accounts)))
+  const nowMs = createMemo(() => Date.now())
+  const [paletteOpen, setPaletteOpen] = createSignal(false)
+
+  // The palette is optional chrome: derive its attention rows only while it is open.
+  // Computing them eagerly would make every screen depend on the keys and pools queries,
+  // which a route that only needs accounts does not stub.
+  const attentionList = createMemo(() =>
+    paletteOpen()
+      ? attentionRows({
+          accounts: loadedData(accounts) ?? [],
+          pools: loadedData(pools) ?? [],
+          keys: loadedData(keys) ?? [],
+          nowMs: nowMs(),
+        })
+      : [],
+  )
+  const recheckAll = useRecheckAllAccounts()
+  let paletteTriggerRef: HTMLButtonElement | undefined
+
+  // Global shortcuts. Text-entry targets own their keystrokes; the palette is
+  // the only thing Cmd/Ctrl+K opens, and Shift+R reuses the exact Re-check all
+  // mutation the Overview and Accounts screens call.
+  createEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      switch (globalShortcut(event, event.target)) {
+        case "open":
+          event.preventDefault()
+          setPaletteOpen(true)
+          break
+        case "recheckAll":
+          event.preventDefault()
+          if (!recheckAll.isPending) recheckAll.mutate()
+          break
+      }
+    }
+    window.addEventListener("keydown", onShortcut)
+    onCleanup(() => window.removeEventListener("keydown", onShortcut))
+  })
 
   /**
    * **The single place a lost session becomes a redirect.** Any 401, from any
@@ -102,6 +147,11 @@ export default function AppLayout(props: RouteSectionProps) {
   })
   createScrollLock(modal)
 
+  const closePalette = () => {
+    setPaletteOpen(false)
+    paletteTriggerRef?.focus()
+  }
+
   return (
     <div class={styles.shell}>
       <a class={styles.skipLink} href="#main">
@@ -140,6 +190,18 @@ export default function AppLayout(props: RouteSectionProps) {
           <span class={styles.brandName}>multi-ai-router</span>
           <span class={styles.brandNote}>Admin console</span>
         </div>
+
+        <button
+          aria-keyshortcuts="Meta+K Control+K"
+          class={styles.searchTrigger}
+          onClick={() => setPaletteOpen(true)}
+          ref={paletteTriggerRef}
+          type="button"
+        >
+          <Icon name="search" />
+          <span class={styles.searchLabel}>Search commands</span>
+          <kbd class={styles.searchKey}>⌘K</kbd>
+        </button>
 
         <ul class={styles.navList}>
           <For each={CONSOLE_ROUTES}>
@@ -196,6 +258,34 @@ export default function AppLayout(props: RouteSectionProps) {
           </Show>
         </div>
       </nav>
+
+      <CommandPalette
+        accounts={loadedData(accounts) ?? []}
+        attention={attentionList()}
+        keys={loadedData(keys) ?? []}
+        pages={PALETTE_PAGES}
+        pools={loadedData(pools) ?? []}
+        onClose={closePalette}
+        onConfirmDestructive={(command) => {
+          // Destructive commands are deep links into the route's own confirmation.
+          // The palette closes itself; navigating is all the shell owes them.
+          if (command.href !== undefined) navigate(command.href)
+        }}
+        onNavigate={(href) => {
+          setPaletteOpen(false)
+          navigate(href)
+        }}
+        onOpenNewTab={(href) => {
+          window.open(href, "_blank", "noopener,noreferrer")
+          setPaletteOpen(false)
+        }}
+        onRecheckAll={() => {
+          setPaletteOpen(false)
+          if (!recheckAll.isPending) recheckAll.mutate()
+        }}
+        open={paletteOpen()}
+        restoreFocusTo={() => paletteTriggerRef}
+      />
 
       <main class={styles.main} id="main" tabindex="-1">
         {/* Inside `<main>`, so a screen that fails to load leaves the nav usable. */}

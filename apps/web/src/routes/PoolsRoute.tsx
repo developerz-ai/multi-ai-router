@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { ConfirmDialog } from "../components/ConfirmDialog"
 import { EmptyState } from "../components/EmptyState"
@@ -64,6 +64,31 @@ export default function PoolsRoute() {
     setEditingId(null)
   }
 
+  // The palette links to ?pool=ID instead of reaching into component state.
+  // Read it from window.location at mount, like the Accounts deep links: these
+  // routes render standalone in unit tests, without a Router. Consume with a
+  // history replace so Back or a refresh never reopens the editor.
+  const poolLink = new URLSearchParams(window.location.search).get("pool")
+  createEffect(() => {
+    if (poolLink === null) return
+    const list = pools.data
+    if (list === undefined) return
+    consumePoolParam()
+    if (list.find((row) => row.id === poolLink) !== undefined) openForm(poolLink)
+  })
+
+  function consumePoolParam(): void {
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has("pool")) return
+    params.delete("pool")
+    const search = params.toString()
+    window.history.replaceState(
+      window.history.state,
+      "",
+      window.location.pathname + (search === "" ? "" : `?${search}`) + window.location.hash,
+    )
+  }
+
   const closeDelete = () => {
     remove.reset()
     setDeletingId(null)
@@ -100,7 +125,7 @@ export default function PoolsRoute() {
     <>
       <PageHeader
         actions={newPool}
-        subtitle="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
+        help="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
         title="Pools"
       />
 

@@ -36,6 +36,19 @@ export function AttentionRows(props: AttentionRowsProps) {
                 <StatusDot compact status={entry().account.status} />
                 <span class={styles.name}>{entry().account.label}</span>
                 <span class={styles.text}>{entry().text}</span>
+                <span class={styles.meta}>
+                  <Show when={entry().pools.length > 0}>
+                    <span class={styles.metaItem}>in {entry().pools.join(", ")}</span>
+                  </Show>
+                  <span class={styles.metaItem}>
+                    {entry().routable.inPools} of {entry().routable.total} routable
+                  </span>
+                  <Show when={entry().keyReach > 0}>
+                    <span class={styles.metaItem}>
+                      {entry().keyReach} key{entry().keyReach === 1 ? "" : "s"} can reach it
+                    </span>
+                  </Show>
+                </span>
                 <A class={styles.action} href={entry().action.href}>
                   {entry().action.label}
                   <span class={styles.srOnly}> {entry().account.label}</span>

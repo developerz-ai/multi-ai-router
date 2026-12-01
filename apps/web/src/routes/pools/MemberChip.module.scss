@@ -67,11 +67,6 @@
     background: var(--danger);
     border-color: var(--danger);
     color: var(--on-solid);
-
-    .line,
-    .marker {
-      color: var(--on-solid);
-    }
   }
 
   &[data-state="disabled"] {
@@ -130,6 +125,13 @@
   color: var(--text-muted);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+
+// The solid danger fill colors every descendant. Keep this after .marker and .line so the
+// inherited --on-solid wins without nesting a lower-specificity rule under .main.
+.main[data-state="exhausted"] .line,
+.main[data-state="exhausted"] .marker {
+  color: var(--on-solid);
 }
 
 // Elevation 2: it floats over the neighbouring chips.
