@@ -168,8 +168,10 @@ export class UpstreamOverloadedError extends RetryableRouterError {
 }
 
 /**
- * The request waited the bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`) at its account gate.
- * `429` plus a `Retry-After`. The gate refusal itself cools nothing. Behaviour is pinned by
+ * The request's one bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`) ran out with its account gate
+ * full. The budget is shared across both Claude gate halves and charged on every exit of either
+ * one, so the refusal can name the half still queued on. `429` plus a `Retry-After`. The gate
+ * refusal itself cools nothing. Behaviour is pinned by
  * `apps/api/test/integration/claude-account-full.test.ts`.
  *
  * The router's own answer while eligible accounts are in scope, by design and by an owner-authorized

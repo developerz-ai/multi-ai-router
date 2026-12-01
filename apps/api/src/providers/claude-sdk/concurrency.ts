@@ -16,11 +16,13 @@ import { createWaiterQueue } from "./waiter-queue"
  * HTTP turn takes a slot of the same gate without one, so this is a memory bound, not a
  * connection pool: exceeding it does not slow the router down, it exhausts the container
  * (docs/idea/11-anthropic-agent-sdk.md#1-why-the-sdk-path). Excess callers **queue**, but only up
- * to `CLAUDE_SDK_QUEUE_WAIT_MS` per request; an account-gate expiry then tries the next account
- * and a global-gate expiry skips the remaining Claude accounts (`gate-wait.ts`): a request
- * that waited 400 ms is a served request, while one that waits out its whole attempt deadline is a
- * client-side timeout nobody can read. A caller that passes no budget (the probes, the credential
- * keepalive) keeps the unbounded queue.
+ * to `CLAUDE_SDK_QUEUE_WAIT_MS` per request; the one budget (`gate-wait.ts`) is drawn on by every
+ * acquire and charged on every exit of either gate half (`leave()` below), so an expiry can name the
+ * half still queued on. An account-gate expiry then tries the next account and a global-gate expiry
+ * skips the remaining Claude accounts (`services/routing/failover-progress.ts`, `failure-kind.ts`):
+ * a request that waited 400 ms is a served request, while one that waits out its whole attempt
+ * deadline is a client-side timeout nobody can read. A caller that passes no budget (the probes, the
+ * credential keepalive) keeps the unbounded queue.
  *
  * **Two gates, and the order between them is the design.** A caller takes its Account's slot first
  * and the global slot second. Reversed, an Account bursting past its own limit would sit on global

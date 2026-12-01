@@ -248,10 +248,10 @@ The router walks the eligible accounts, up to `ROUTING_MAX_ATTEMPTS` of them whe
 failure (for example a `429`, a `5xx`, a timeout, a refused credential) fails over to the next
 account: a terminal error, such as an upstream `4xx` that is not flagged as account- or
 vendor-specific (a bad request is bad at every account), ends the walk at the account that returned
-it, and the client gets the chain's highest-ranked held answer (see the status table below). Further limits end a walk of retryable
+it, and the client gets the error that ended the walk (see the status table below). Further limits end a walk of retryable
 failures early: the request wall, and with a `ROUTING_MAX_ATTEMPTS` of 1 a failed first attempt leaves
 its eligible siblings untried. A Claude subscription request queues for a slot at the shared Claude concurrency gate (fast-mode and Agent-SDK turns alike) for
-up to `CLAUDE_SDK_QUEUE_WAIT_MS` (60 s by default) in total. The two answers a full gate gives are `429 account_at_capacity` (the request waited the budget at its account gate) and `503 no_healthy_account` with signal `router-at-capacity` (the replica's ceiling refused); see the table below, and `claude-account-full.test.ts` for behaviour. When the replica's own ceiling refused a candidate, the remaining Claude accounts are not asked (an account of another kind still is). What follows is what the code does today
+up to `CLAUDE_SDK_QUEUE_WAIT_MS` (60 s by default) in total. The two answers a full gate gives are `429 account_at_capacity` (an account's in-flight limit held) and `503 no_healthy_account` with signal `router-at-capacity` (the replica's ceiling refused); see the table below, and `claude-account-full.test.ts` for behaviour. One budget covers both gate halves and is charged on every exit of either one, so the refusal can name the half still queued on rather than the one the request had reached. When the replica's own ceiling refused a candidate, the remaining Claude accounts are not asked (an account of another kind still is). What follows is what the code does today
 (`packages/core/src/errors.ts`, `packages/core/src/wall.ts`, `apps/api/src/errors/`,
 `apps/api/src/services/dataplane/`).
 
@@ -269,7 +269,7 @@ up to `CLAUDE_SDK_QUEUE_WAIT_MS` (60 s by default) in total. The two answers a f
 | `413` | `request_too_large` | `request` | Body over `MAX_REQUEST_BODY_BYTES` (32 MiB default) | No. Send less |
 | `415` | `unsupported_content_encoding` | `request` | The body is compressed with an encoding the router does not decode | No. Send it uncompressed |
 | `429` | `quota_exhausted` | `clock` | Every account that could serve has a spent window. **Always** has `Retry-After`: the earliest reset, or a 30 s floor when the reset is unknown | Yes, after `Retry-After` |
-| `429` | `account_at_capacity` | `clock` | The request waited the bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`) at its account gate. The gate refusal itself cools nothing and puts no account out of anything. `Retry-After` is 30 s by default (`ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`): a full gate names no instant. Wait the `Retry-After` header (`error.router.retry_after_s`) the response carries, not a fixed 30 s. `signal` is `account-at-capacity` | Yes, after `Retry-After` |
+| `429` | `account_at_capacity` | `clock` | The request's one bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`) ran out with its account gate full; the budget is charged across both gate halves on every exit, so this can be the half still queued on. The gate refusal itself cools nothing and puts no account out of anything. `Retry-After` is 30 s by default (`ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`): a full gate names no instant. Wait the `Retry-After` header (`error.router.retry_after_s`) the response carries, not a fixed 30 s. `signal` is `account-at-capacity` | Yes, after `Retry-After` |
 | `429` | `key_rate_limited` | `clock` | **Your key** exceeded its own rate limit. No account is out of anything | Yes, after `Retry-After`. Slow down. Switching to another key on the same router only moves the load |
 | `500` | `credential_decrypt_failed` | `human` | A stored credential cannot be read | No. Ask the operator |
 | `500` | none | `internal` | Unexpected router failure. The detail is logged, not returned | Once, with backoff |
@@ -370,7 +370,7 @@ On every data-plane answer, success or failure, stream or not, before the first 
 - **Set your SDK's own retries to `0` or `1`** (`maxRetries` in the OpenAI, Anthropic and Vercel AI
   SDKs). One request to the router already tries the eligible accounts on a retryable
   failure (a terminal error ends the walk at the account that returned it), up to `ROUTING_MAX_ATTEMPTS`
-  accounts when your operator set that cap. Three SDK retries
+  accounts when your operator set that cap; a full replica-wide Claude gate stops the walk over Claude accounts early, though an account of another kind is still tried. Three SDK retries
   multiplied by several keys on the same router send the same failing request 4×K times, all to a
   pool that already said no.
 - **Never retry automatically on `401`, `402`, `403`, `413`, `415`**, or a `502`/`503` whose
