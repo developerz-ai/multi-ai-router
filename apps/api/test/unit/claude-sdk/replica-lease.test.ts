@@ -327,33 +327,14 @@ test("authority ends at the deadline even when nothing asks", async () => {
 }, 20_000)
 
 test("a renewal moves the deadline the signal ends at", async () => {
-  const manager = createReplicaLeaseManager(
-    {
-      acquire: async (accountId, owner) => ({
-        accountId,
-        owner,
-        generation: 1n,
-        expiresAt: new Date(),
-        storageIdentity: null,
-        state: "attaching",
-      }),
-      heartbeat: async () => true,
-      ready: async () => true,
-      drain: async () => true,
-      release: async () => true,
-    },
-    { identity: "volume", attach: async () => {} },
-    // The renewal is asserted over a 500 ms wait. Give the deadline enough room that timer slack
-    // on a loaded shard cannot expire the lease inside the wait, which would prove nothing.
-    { ttlMs: 5_000, heartbeatMs: 40, safetyMarginMs: 20, batchSize: 1 },
-  )
-  const handle = await manager.ensure("a")
-  manager.start()
-  try {
-    await Bun.sleep(500)
-    expect(handle?.signal.aborted).toBe(false)
-  } finally {
-    await manager.stop(async () => {})
-  }
+  const f = fixture(200)
+  const handle = await f.manager.ensure("a")
+  f.clock(400)
+  await f.manager.renew()
+  f.clock(801)
+  expect(handle?.valid()).toBe(true)
+  expect(handle?.signal.aborted).toBe(false)
+  f.clock(1200)
+  expect(handle?.valid()).toBe(false)
   expect(handle?.signal.aborted).toBe(true)
 })

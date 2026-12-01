@@ -260,6 +260,28 @@ describe("errorClass from a driver hook, through relay-terminal", () => {
 })
 
 describe("codex terminal-frame diagnostics surface through usage without changing accounting", () => {
+  test.each([false, true])(
+    "a throwing payload hook marks evidence unavailable without malformed JSON, over cap %s",
+    (overCap) => {
+      const observer = createResponseObserver({
+        dialect: "openai-responses",
+        operation: "messages",
+        contentType: "text/event-stream",
+        maximumObservationBytes: 1024,
+        onPayload: () => {
+          throw new Error("hook failure")
+        },
+      })
+      observer.observe(
+        encoder.encode(
+          frame({ type: "response.completed", padding: "x".repeat(overCap ? 4096 : 1) }),
+        ),
+      )
+      const facts = observer.finish()
+      expect(facts.evidenceUnavailable).toBe(true)
+      expect(facts.diagnostics?.malformed).not.toBe(true)
+    },
+  )
   test("a malformed terminal frame sets diagnostics.malformed and scannedFrameLength while usage stays unchanged", () => {
     const observer = hooklessObserver()
     const malformed = 'data: {"type":"response.completed","usage":{"\n\n'
@@ -303,13 +325,14 @@ describe("codex terminal-frame diagnostics surface through usage without changin
           type: "response.incomplete",
           response: {
             status: "incomplete",
-            incomplete_details: { reason: "max_output_tokens" },
+            incomplete_details: { reason: "max_messages" },
           },
         }),
       ),
     )
     const facts = observer.finish()
-    expect(facts.incompleteReason).toBe("max_output_tokens")
+    expect(facts.incompleteReason).toBe("unknown")
+    expect(facts.upstreamIncompleteReason).toEqual({ reason: "max_messages", length: null })
     expect(facts.counts).toEqual({
       tokensIn: 0,
       tokensOut: 0,

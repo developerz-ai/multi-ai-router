@@ -3,12 +3,14 @@ import { isRouterError } from "@multi-ai-router/core"
 import {
   type ApiKeyRepository,
   type ApiKeyRow,
+  accountRecoveries,
   createAccountRepository,
   createCatalogSnapshotRepository,
   createDatabase,
   defaultMigrationsFolder,
   runMigrations,
 } from "@multi-ai-router/db"
+import { eq } from "drizzle-orm"
 import { createRecoveryComponents, recoveryProbeSender } from "../../src/composition/recovery"
 import { readRecoveryEnv } from "../../src/config/recovery"
 import { createLogger } from "../../src/logging/logger"
@@ -111,6 +113,7 @@ async function routerProbeFixture(
 ) {
   await migrate()
   const handle = createDatabase({ url: databaseUrl, maxConnections: 4 })
+  let clockOffset = 0
   const accounts = createAccountRepository(handle.db)
   const cipher = createCredentialCipher({ key: new Uint8Array(32).fill(7) })
   const account = await accounts.create({
@@ -147,7 +150,7 @@ async function routerProbeFixture(
       ...(options.cooldownMs === undefined ? {} : { RECOVERY_COOLDOWN_MS: options.cooldownMs }),
     }).recovery,
     logger,
-    now: () => new Date(),
+    now: () => new Date(Date.now() + clockOffset),
     probeModels: { zai: "glm-4.6", "anthropic-oauth": "claude-haiku-4-5-20251001" },
   })
   await catalog.refresh()
@@ -231,6 +234,16 @@ async function routerProbeFixture(
     )?.recovery
   return {
     account,
+    expire: async () => {
+      clockOffset += OUTCOME_BOUND_MS + 100
+      await handle.db
+        .update(accountRecoveries)
+        .set({
+          issuedAt: new Date(Date.now() - OUTCOME_BOUND_MS - 100),
+          nextAllowedAt: new Date(0),
+        })
+        .where(eq(accountRecoveries.accountId, account.id))
+    },
     components,
     health,
     recheck,
@@ -353,13 +366,9 @@ async function openPermit(f: Awaited<ReturnType<typeof routerProbeFixture>>) {
   expect((await f.recovery())?.state).toBe("issued")
 }
 
-/**
- * Wait past the outcome bound and the re-check cooldown (the generation's `nextAllowedAt`), then let
- * the coordinator settle. Both are judged on Postgres's clock, and the expiry sweep runs at most
- * once per coordinator interval (250 ms), so the wait clears all three with room.
- */
+/** Expire the fixture's durable permit and advance the coordinator's sweep clock. */
 async function pastBounds(f: Awaited<ReturnType<typeof routerProbeFixture>>) {
-  await sleep(OUTCOME_BOUND_MS + 100)
+  await f.expire()
   await f.components.coordinator.tick()
 }
 

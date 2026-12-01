@@ -355,11 +355,12 @@ dialect, and a fourth row and column of pairs to write ([10-roadmap.md](10-roadm
 
 ### Gemini `thought_signature` preservation across failover
 
-When a Gemini-issued tool call carries a `thought_signature`, the router forwards it through every
-translation hop toward an openai-chat target unchanged — both `anthropic → openai-chat` and
-`openai-responses → openai-chat` emit it on the `OpenAiChatToolCall` they build. Because a Gemini
-egress account itself speaks openai-chat, a signature issued by one Gemini account survives round
-trips through openai-chat translation and resume without being dropped or re-derived.
+When a tool call carries a Gemini-issued `thought_signature`, the `anthropic → openai-chat` and
+`openai-responses → openai-chat` request conversions emit it unchanged under
+`tool_calls[].extra_content.google.thought_signature`. Other translation directions do not promise
+signature preservation. Both conversions accept the nested Gemini field and the flat
+`thought_signature` spelling; the nested value takes precedence when both are strings. Malformed
+optional signature metadata is ignored, not rejected.
 
 Other providers' tool calls are unchanged: no `thought_signature` is added where none was issued,
 and a client that never saw one never receives one.

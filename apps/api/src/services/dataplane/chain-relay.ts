@@ -1,3 +1,4 @@
+import { TranslationStreamError } from "../translate/shared/stream-error"
 import { createResponseObserver, USAGE_SUCCESS, usageUnread } from "../usage"
 import { RouterShutdownError } from "./active-requests"
 import {
@@ -99,7 +100,8 @@ export function relaySuccess(
     settled = true
     at.onSettled?.()
     if (error !== undefined) terminal.error(error, modelOutput, capSignal(error))
-    const facts = eof ? observation.finish() : observation.snapshot()
+    const facts =
+      eof || error instanceof TranslationStreamError ? observation.finish() : observation.snapshot()
     const verdict = terminal.finish(facts)
     ctx.request?.signal.removeEventListener("abort", requestAborted)
     const counts = facts.counts
@@ -153,6 +155,7 @@ export function relaySuccess(
           facts.incompleteReason,
           descriptor.eventTypes?.(),
           facts.upstreamIncompleteReason,
+          facts.diagnostics,
         )
       if (verdict.failure !== null) {
         logStreamFailure(
@@ -165,7 +168,17 @@ export function relaySuccess(
           descriptor.eventTypes?.(),
           facts.diagnostics,
         )
-      }
+      } else if (error instanceof TranslationStreamError && facts.diagnostics?.malformed === true)
+        logStreamFailure(
+          ctx.log,
+          servable.account.id,
+          verdict.errorClass,
+          undefined,
+          ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
+          error,
+          descriptor.eventTypes?.(),
+          facts.diagnostics,
+        )
     } finally {
       try {
         at.releaseProbe?.()

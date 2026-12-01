@@ -23,6 +23,7 @@ async function translated(
   frame: unknown,
   health = createHealthStore({ jitter: () => 0 }),
   observationMaxBytes?: number,
+  raw?: string,
 ) {
   const rows: UsageRecord[] = []
   const lines: Record<string, unknown>[] = []
@@ -73,7 +74,7 @@ async function translated(
     },
     fetch: async () =>
       new Response(
-        chunks(": open\n\n", `event: response.failed\ndata: ${JSON.stringify(frame)}\n\n`),
+        chunks(": open\n\n", raw ?? `event: response.failed\ndata: ${JSON.stringify(frame)}\n\n`),
         {
           headers: { "content-type": "text/event-stream" },
         },
@@ -172,11 +173,7 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
     expect(health.stateOf("a").breaker.consecutiveFailures).toBe(1)
   })
 
-  test("a malformed terminal frame reports malformation and scanned length, not its content", async () => {
-    // A frame whose JSON is cut mid-string is still scanned by the salvage path. The framed
-    // fixture wraps it in `data:`; a raw string here would be JSON-escaped and never parsed.
-    // Small enough for the translation parser, past a deliberately lowered observation cap so
-    // the salvage scanner measures the cut frame. Padding is never echoed into the warn line.
+  test("a valid oversized terminal frame reports its scanned length without malformation", async () => {
     const padding = "x".repeat(5_000)
     const bad = failed({ code: "invalid_prompt", message: "reject" }, { instructions: padding })
     const { row, lines, health } = await translated(bad, undefined, 1024)
@@ -184,7 +181,7 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
     expect(warns).toHaveLength(1)
     const warn = warns[0]
     if (warn === undefined) throw new Error("no warn line")
-    expect(warn.malformed).toBe(true)
+    expect(warn.malformed).toBeUndefined()
     expect(typeof warn.scannedFrameLength).toBe("number")
     expect(warn.scannedFrameLength).toBeGreaterThan(0)
     expect(JSON.stringify(warn)).not.toContain(padding)
@@ -201,6 +198,23 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
       failed({ code: "invalid_prompt", message: `${prefix} ${FAKE_KEY}` }),
     )
     expect(JSON.stringify(lines)).not.toContain("sk-LIVE")
+  })
+
+  test.each(["response.failed", "response.completed"])("truncated %s", async (event) => {
+    const raw = `event: ${event}\ndata: {"type":"${event}","response":{"instructions":"${"x".repeat(5000)}\n\n`
+    const result = await translated(null, undefined, 1024, raw)
+    expect(result.row).toMatchObject({
+      responseStatus: 502,
+      outcome: "router_error",
+      errorClass: "translation_protocol_error",
+      tokensIn: null,
+      tokensOut: null,
+    })
+    expect(warnOf(result.lines)).toHaveLength(1)
+    expect(warnOf(result.lines)[0]).toMatchObject({
+      malformed: true,
+      scannedFrameLength: expect.any(Number),
+    })
   })
 })
 

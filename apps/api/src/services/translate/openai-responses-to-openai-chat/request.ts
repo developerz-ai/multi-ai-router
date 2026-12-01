@@ -28,6 +28,7 @@ import {
   userParts,
 } from "../shared/responses-chat-content"
 import { responsesToolsAsChat } from "../shared/responses-tools"
+import { geminiExtraContent } from "../shared/thought-signature"
 
 /**
  * `POST /v1/responses` body → a Chat Completions body. Pure: no clock, no store, no network, no
@@ -180,8 +181,7 @@ function appendItem(
       function: { name: item.name, arguments: item.arguments ?? "" },
       // A Gemini-issued `thought_signature` survives the openai-chat intermediate representation so
       // it reaches a Gemini target; anything else is `undefined` and stays absent on the wire.
-      thought_signature:
-        typeof item.thought_signature === "string" ? item.thought_signature : undefined,
+      extra_content: geminiExtraContent(item.thought_signature, item.extra_content),
     }
     const previous = messages.at(-1)
     if (previous?.role === "assistant") {

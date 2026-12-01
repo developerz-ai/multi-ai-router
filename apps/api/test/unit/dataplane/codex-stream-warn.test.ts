@@ -112,6 +112,20 @@ async function codexFixture(health = createHealthStore({ jitter: () => 0 })) {
 }
 
 describe("codex in-stream refusal flows through the data plane", () => {
+  test("an unknown incomplete reason is logged verbatim alongside its normalized value", async () => {
+    const f = await codexFixture()
+    f.source.enqueue(
+      encoder.encode(
+        'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_messages"}}}\n\n',
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    expect(f.lines.find((line) => line.msg === "upstream response incomplete")).toMatchObject({
+      reason: "unknown",
+      upstreamReason: "max_messages",
+    })
+  })
   test("a response.failed with invalid_prompt leaves the account active and logs a redacted warn line", async () => {
     const f = await codexFixture()
     // The upstream message carries a fake key. The new warn line will quote it; the redactor
@@ -160,10 +174,9 @@ describe("codex in-stream refusal flows through the data plane", () => {
     }
   })
 
-  test("a malformed terminal frame warns malformation + length without frame content", async () => {
+  test("a structurally scannable over-cap frame warns length without frame content", async () => {
     const f = await codexFixture()
-    // The malformed JSON is padded past the observation cap so the bounded salvage scanner
-    // measures it; a short malformed frame is skipped before it can be measured.
+    // The bounded scanner extracts evidence but does not validate skipped JSON fields.
     f.source.enqueue(
       encoder.encode(
         'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"' +
@@ -181,7 +194,7 @@ describe("codex in-stream refusal flows through the data plane", () => {
     expect(warns).toHaveLength(1)
     const warn = warns[0]
     if (warn === undefined) throw new Error("no warn line")
-    expect(warn.malformed).toBe(true)
+    expect(warn.malformed).toBeUndefined()
     expect(typeof warn.scannedFrameLength).toBe("number")
     expect(warn.scannedFrameLength).toBeGreaterThan(0)
     expect(JSON.stringify(warn)).not.toContain("y".repeat(65_536))

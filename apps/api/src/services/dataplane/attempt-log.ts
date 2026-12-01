@@ -92,12 +92,17 @@ export function logIncomplete(
   reason: string | null,
   eventTypes?: Readonly<Record<string, number>>,
   upstream?: UpstreamReason | null,
+  diagnostics?: { readonly malformed: boolean; readonly scannedFrameLength: number | null } | null,
 ): void {
   const fields = {
     accountId,
     reason: reason ?? "no-terminal-event",
     ...(upstream === undefined || upstream === null ? {} : { upstreamReason: upstream.reason }),
     ...(upstream?.length == null ? {} : { upstreamReasonLength: upstream.length }),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   }
   // A limit the upstream named is ordinary; a stream that just stopped is a fault.

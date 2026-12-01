@@ -173,7 +173,7 @@ export interface OpenAiChatToolCall {
    * so a Gemini egress account can replay the call without re-deriving it. The translators carry only
    * a value already issued; absent for providers that never issued one, and the Gemini egress driver
    * remains responsible for signing unsigned foreign calls. */
-  readonly thought_signature?: string | undefined
+  readonly extra_content?: { readonly google: { readonly thought_signature: string } } | undefined
 }
 
 export type OpenAiChatRole = "system" | "user" | "assistant" | "tool"

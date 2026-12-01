@@ -21,12 +21,6 @@ const SOURCE = new Glob("{apps,packages}/*/src/**/*.{ts,tsx}")
 const OVER_LIMIT: Readonly<Record<string, number>> = {
   // Usage slice (A07): one salvage state machine per dialect; split per dialect is the follow-up.
   "apps/api/src/services/usage/response-salvage.ts": 400,
-  // Usage slice (A07): frame observation and terminal-frame diagnostics share one bounded frame
-  // state machine; split diagnostics emission from frame scanning is the follow-up.
-  "apps/api/src/services/usage/response-framing.ts": 357,
-  // Translation slice: thought_signature preservation adds a field to the tool-use conversion;
-  // split block conversion from message assembly is the follow-up.
-  "apps/api/src/services/translate/anthropic-to-openai-chat/request.ts": 306,
 }
 
 function lineCount(text: string): number {

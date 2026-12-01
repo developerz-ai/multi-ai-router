@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { cacheControlSchema } from "./cache-control-schema"
+import { geminiExtraContentSchema } from "./thought-signature"
 
 /**
  * The Anthropic Messages request, in the two shapes translation needs.
@@ -89,7 +90,8 @@ const toolUseBlock = z.object({
    * it — `shared/openai-chat.ts`). A signature this build did not issue is data, never something
    * we mint, so an absent member simply stays absent and nothing is substituted.
    */
-  thought_signature: z.string().optional(),
+  thought_signature: z.string().optional().catch(undefined),
+  extra_content: geminiExtraContentSchema,
 })
 
 /**
