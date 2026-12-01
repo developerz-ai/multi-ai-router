@@ -748,7 +748,9 @@ Incomplete-response diagnostics log the raw provider reason only for the explici
 codes `max_output_tokens`, `content_filter`, and `max_messages`. Unknown strings are logged as
 `<unrecognized>` with their length, not their contents: providers can echo request text even in a
 code-shaped value. Identifying a new code requires independent provider evidence before adding it to
-the allowlist; the warning alone deliberately cannot disclose it.
+the allowlist; the warning alone deliberately cannot disclose it. For issue #571's incomplete-reason
+diagnostic, this marker and length satisfy the criterion for an unknown reason instead of logging the
+raw value; recognized codes remain verbatim.
 
 Because a translator is a pure function with no logger behind it, the mapping **returns** the
 unrecognized value alongside the conservative one; the caller — which holds the request id — is what
