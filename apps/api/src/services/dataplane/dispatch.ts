@@ -89,6 +89,9 @@ export async function dispatch(
       : {}),
     ...(streamDeadlines === undefined ? {} : { stream: streamDeadlines }),
     ...(runtime.silentHold === undefined ? {} : { silentHold: runtime.silentHold }),
+    ...(runtime.onProxyUnanswered === undefined
+      ? {}
+      : { onProxyUnanswered: runtime.onProxyUnanswered }),
   })
   if (outcome.kind !== "failure") return outcome
   // Read here, while the attempt still holds its own count: the chain gives it back
