@@ -151,6 +151,55 @@ export function assertAccounts(c: Checker, meas: PageMeas): PageReport {
   return report
 }
 
+/**
+ * A direct `?account=` link opens the pane at every width. The sheet stays on-screen, its close
+ * control is painted, and spend never paints over the plan badge. Below 1280px it is a full-screen
+ * sheet; above it is a side pane over the mounted list.
+ */
+export function assertAccountDetail(c: Checker, meas: PageMeas, width: number): void {
+  const d = meas.detail
+  c.check(d != null, `accounts detail @${width}: no detail sheet was open`)
+  if (d == null) return
+  c.check(d.sheet !== null, `accounts detail @${width}: the dialog has no box`)
+  c.check(
+    d.close !== null && d.close.width > 0 && d.close.height > 0,
+    `accounts detail @${width}: the close control is not painted`,
+  )
+  if (d.sheet === null) return
+  const viewport = { x: 0, y: 0, width: meas.viewportWidth, height: meas.viewportHeight }
+  c.check(
+    d.close !== null && contained(d.close, d.sheet) && contained(d.close, viewport),
+    `accounts detail @${width}: close control is outside sheet or viewport`,
+  )
+  const onScreen =
+    d.sheet.x >= -EPS &&
+    d.sheet.y >= -EPS &&
+    d.sheet.x + d.sheet.width <= meas.viewportWidth + EPS &&
+    d.sheet.width <= meas.viewportWidth + EPS
+  c.check(onScreen, `accounts detail @${width}: the sheet extends past the viewport`)
+  if (width < 1280) {
+    c.check(
+      Math.abs(d.sheet.width - meas.viewportWidth) <= EPS &&
+        Math.abs(d.sheet.height - meas.viewportHeight) <= EPS &&
+        Math.abs(d.sheet.x) <= EPS &&
+        Math.abs(d.sheet.y) <= EPS,
+      `accounts detail @${width}: expected a full-screen sheet, got ${d.sheet.width}px in ${meas.viewportWidth}px`,
+    )
+  }
+  c.check(d.badge !== null, `accounts detail @${width}: plan badge missing`)
+  for (const spend of [d.spend, d.notional]) {
+    c.check(spend !== null, `accounts detail @${width}: spend missing`)
+    if (spend === null) continue
+    c.check(contained(spend, d.sheet), `accounts detail @${width}: spend paints outside the sheet`)
+    if (d.badge !== null) {
+      c.check(
+        !intersects(spend, d.badge),
+        `accounts detail @${width}: spend paints over the plan badge`,
+      )
+    }
+  }
+}
+
 /** Keys: the spend list inside its card, clear of the state pill. */
 export function assertKeys(c: Checker, meas: PageMeas): PageReport {
   // The stress figure is the notional/metered *figure* itself, not just its row:
