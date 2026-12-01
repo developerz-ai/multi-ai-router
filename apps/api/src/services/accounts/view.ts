@@ -44,6 +44,8 @@ export interface AccountView {
    * the alias map, which is what `GET /v1/models` publishes (`services/routing/model.ts`).
    */
   readonly supportedModels: SupportedModelList | null
+  /** Whether the hourly catalog sweep adds newly listed ids to a non-empty `supportedModels`. */
+  readonly autoAddModels: boolean
   /**
    * Operator-set token ceilings per quota window. Null where none were configured.
    *
@@ -127,6 +129,7 @@ export function toAccountView(row: AccountRow): AccountView {
     dialect: row.dialect ?? null,
     modelAliases: row.modelAliases,
     supportedModels: row.supportedModels,
+    autoAddModels: row.autoAddModels,
     windowTokenLimits: row.windowTokenLimits ?? null,
     providerPreferences: row.providerPreferences ?? null,
     egressProxy: row.egressProxy?.address ?? null,

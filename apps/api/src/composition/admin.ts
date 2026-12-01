@@ -165,7 +165,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   })
 
   // Discovery, the add/remove and replace operations and the account `PATCH`: one list writer.
-  const modelPlane = createAccountModelPlane(deps, audit)
+  const { writer: supportedModels, ...modelServices } = createAccountModelPlane(deps, audit)
   const accountsService = createAccountsService({
     revokeDeletedAccount: async (account) => {
       connect.revoke(account.id)
@@ -177,7 +177,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
     keys,
     pools: deps.pools,
     cipher,
-    supportedModels: modelPlane.writer,
+    supportedModels,
     configDirs,
     audit,
     now,
@@ -223,6 +223,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
 
   return {
     refresher,
+    supportedModels,
     services: {
       auth: createAdminAuth(deps, audit),
       // Two decorators in the order they must run: `withCatalogRefresh` makes a write land on the
@@ -292,8 +293,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
       testNow,
       // Same instance the re-check button uses — one probe, one `needs_reauth` transition.
       ...(cli.authProbe === undefined ? {} : { authProbe: cli.authProbe }),
-      discoverModels: modelPlane.discoverModels,
-      models: modelPlane.models,
+      ...modelServices,
       connect,
     },
   }

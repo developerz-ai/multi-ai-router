@@ -3,6 +3,8 @@
  * nothing outside this directory reaches into a file inside it.
  */
 
+export type { AutoAddInput, ModelAutoAdder } from "./auto-add-models"
+export { createModelAutoAdder, planAutoAdd } from "./auto-add-models"
 export type { AccountAvailability, AvailabilityDeps, QuotaWindowView } from "./availability"
 export { withAvailability } from "./availability"
 export type {
@@ -127,7 +129,7 @@ export type {
   SupportedModelsEdit,
   SupportedModelsRefusal,
 } from "./supported-models"
-export { planSupportedModelsEdit } from "./supported-models"
+export { extensionOf, planSupportedModelsEdit } from "./supported-models"
 export type {
   SupportedModelsSource,
   SupportedModelsWrite,

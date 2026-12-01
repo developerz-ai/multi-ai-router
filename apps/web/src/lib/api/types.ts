@@ -43,6 +43,8 @@ export interface AccountView {
    * any model name" — never "serves nothing". `GET /v1/models` publishes it through the alias map.
    */
   readonly supportedModels: readonly string[] | null
+  /** The hourly sweep adds newly listed ids to a non-empty list. Absent: an older API. */
+  readonly autoAddModels?: boolean
   /**
    * Operator-set token ceilings per quota window, or null where none were configured. The figure
    * the measured quota bar is a fraction of — the operator's own estimate, labelled *configured*

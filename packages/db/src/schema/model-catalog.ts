@@ -6,9 +6,9 @@ import { accounts } from "./accounts"
  * What each Account's upstream says it serves, and how big those models are.
  *
  * **This table does not decide routing, and that is the whole point.** `accounts.supported_models`
- * gates which Accounts a request may land on, and it is deliberately operator-owned: a catalog that
- * refreshed itself on a timer would change routing without anyone asking, so an upstream retiring a
- * model would quietly drop an Account out of selection mid-deployment. That decision stands. This
+ * gates which Accounts a request may land on, and no timer ever *replaces* it: a catalog that did
+ * would quietly drop an Account out of selection the moment an upstream retired a model. The hourly
+ * sweep only adds newly listed ids to a non-empty list (`auto_add_models`). This
  * table is the *other* half — a description, refreshed hourly, that nothing in selection reads. It
  * answers "what can this router reach, and how much fits" for a client, a console, and the public
  * catalog listing, without any of them being able to move traffic.

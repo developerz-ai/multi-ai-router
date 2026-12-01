@@ -143,11 +143,11 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
           supportedModels: body.supportedModels ?? null,
           windowTokenLimits: body.windowTokenLimits ?? null,
           providerPreferences: body.providerPreferences ?? null,
+          autoAddModels: body.autoAddModels ?? true,
           ...(body.weight === undefined ? {} : { weight: body.weight }),
           ...(body.priority === undefined ? {} : { priority: body.priority }),
-          // Always written, never left to the column default: the default is right for a metered
-          // provider and wrong for a subscription-only one, and which of those this is comes from
-          // the driver rather than from the shape of the request.
+          // Always written: the column default suits a metered provider and not a subscription-only
+          // one, and which this is comes from the driver rather than the shape of the request.
           billing: resolveBilling(checked.value, body.billing),
         })
         .catch(async (error: unknown) => {
@@ -229,6 +229,7 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
           ...(body.providerPreferences === undefined
             ? {}
             : { providerPreferences: body.providerPreferences }),
+          ...(body.autoAddModels === undefined ? {} : { autoAddModels: body.autoAddModels }),
           ...(body.weight === undefined ? {} : { weight: body.weight }),
           ...(body.priority === undefined ? {} : { priority: body.priority }),
           ...(body.billing === undefined ? {} : { billing: body.billing }),

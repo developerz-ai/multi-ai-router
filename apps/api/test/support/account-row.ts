@@ -21,6 +21,7 @@ export function accountRow(overrides: Partial<AccountRow> = {}): AccountRow {
     modelAliases: null,
     supportedModels: null,
     supportedModelsRemoved: null,
+    autoAddModels: true,
     windowTokenLimits: null,
     providerPreferences: null,
     egressProxy: null,
