@@ -10,6 +10,7 @@ import {
 } from "./quota-windows"
 import { formatDuration, resetQualifier } from "./reset-countdown"
 import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+import { TOP_UP_HINT } from "./top-up"
 import { liveWindows } from "./window-liveness"
 
 // An account card's headline, decided here rather than in a template. Pure: an account, one
@@ -51,7 +52,7 @@ export function describeHero(input: HeroInput, nowMs: number): AccountHero {
     return {
       kind: "topup",
       headline: "Needs top-up",
-      detail: "Out of credit, with no reset to wait for — top up, then Re-check.",
+      detail: `Out of credit, with no reset to wait for. ${TOP_UP_HINT}`,
       countdown: false,
       trust: null,
       tight: false,

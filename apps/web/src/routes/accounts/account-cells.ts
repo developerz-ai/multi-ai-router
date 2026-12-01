@@ -65,7 +65,7 @@ export function statusNextAction(
   provider: ProviderDescriptor | undefined,
 ): string | null {
   if (isCredentialRejected(account)) return "key rejected — rotate it in Edit"
-  if (account.status === "exhausted") return "top up, then Re-check"
+  if (account.status === "exhausted") return "top up at the provider, then press Top up"
   if (account.status !== "needs_reauth" || provider === undefined) return null
   return needsLogin(account, provider) ? "press Reconnect" : "rotate the key in Edit"
 }

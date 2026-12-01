@@ -60,7 +60,9 @@ function pool(name: string, members: readonly [string, AccountView["status"]][])
 
 describe("statusNextAction", () => {
   test("exhausted names the top-up and the press that clears it", () => {
-    expect(statusNextAction(account({ status: "exhausted" }), KEY)).toBe("top up, then Re-check")
+    expect(statusNextAction(account({ status: "exhausted" }), KEY)).toBe(
+      "top up at the provider, then press Top up",
+    )
   })
 
   test("needs_reauth on a login provider points at Reconnect", () => {

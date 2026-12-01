@@ -38,7 +38,7 @@ const lane = (root: HTMLElement, label: string) =>
   [...root.querySelectorAll("li")].find((item) => item.textContent?.includes(label))
 
 describe("CapacityTimeline", () => {
-  test("an exhausted lane draws no reset tick and no countdown, and offers Re-check", () => {
+  test("an exhausted lane draws no reset tick and no countdown, and offers Top up", () => {
     const broke = withWindows({ label: "broke", status: "exhausted" }, [
       window("five_hour", 1, NOW + HOUR, { spent: true }),
       window("seven_day", 1, NOW + DAY),
@@ -49,7 +49,7 @@ describe("CapacityTimeline", () => {
       expect(item?.querySelector("[class*='countdown']")).toBeNull()
       expect(item?.querySelector("[class*='bar']")).toBeNull()
       expect(item?.textContent).toContain("Needs top-up · no reset is coming")
-      expect(item?.querySelector("a")?.textContent).toBe("Re-check broke")
+      expect(item?.querySelector("a")?.textContent).toBe("Top up broke: re-check after paying")
     })
   })
 

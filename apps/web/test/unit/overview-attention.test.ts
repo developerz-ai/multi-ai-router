@@ -20,11 +20,15 @@ describe("attentionRows", () => {
     expect(rows[0]?.action).toEqual({ label: "Reconnect", href: "/accounts?reconnect=a" })
   })
 
-  test("an exhausted account is one row with Re-check, says needs top-up, and carries no time", () => {
+  test("an exhausted account is one row with Top up, says needs top-up, and carries no time", () => {
     const rows = attentionRows([fleetAccount({ id: "x", status: "exhausted" })], NOW)
     expect(rows).toHaveLength(1)
     expect(rows[0]?.urgent).toBe(true)
-    expect(rows[0]?.action).toEqual({ label: "Re-check", href: "/accounts?recheck=x" })
+    expect(rows[0]?.action).toEqual({
+      label: "Top up",
+      href: "/accounts?recheck=x",
+      detail: "re-check after paying",
+    })
     expect(rows[0]?.text).toContain("needs top-up")
     expect(rows[0]?.text).not.toMatch(/\d/)
   })

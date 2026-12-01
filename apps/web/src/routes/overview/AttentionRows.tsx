@@ -38,7 +38,11 @@ export function AttentionRows(props: AttentionRowsProps) {
                 <span class={styles.text}>{entry().text}</span>
                 <A class={styles.action} href={entry().action.href}>
                   {entry().action.label}
-                  <span class={styles.srOnly}> {entry().account.label}</span>
+                  <span class={styles.srOnly}>
+                    {" "}
+                    {entry().account.label}
+                    {entry().action.detail === undefined ? "" : `: ${entry().action.detail}`}
+                  </span>
                 </A>
               </li>
             )

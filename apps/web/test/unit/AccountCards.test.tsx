@@ -166,7 +166,7 @@ describe("AccountCards", () => {
       (container) => {
         const text = container.textContent ?? ""
         expect(text).toContain("Needs top-up")
-        expect(text).toContain("top up, then Re-check")
+        expect(text).toContain("Top up at the provider, then this re-check brings it back.")
         expect(container.querySelector("[data-countdown]")).toBeNull()
         expect(container.querySelectorAll("[class*='absolute']").length).toBe(0)
         // No "in 2h", no "2h 9m", no "back at": nothing that reads as "wait and it comes back".
