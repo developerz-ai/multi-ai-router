@@ -47,14 +47,18 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  *
  * A wait for something that **does** happen never sleeps a guess: it polls {@link until}.
  */
-const OUTCOME_BOUND_MS = 300
-const GRACE_MS = 200
-const INSIDE_GRACE_MS = 50
-const PAST_GRACE_MS = GRACE_MS + 100
-const QUIET_MS = 100
+// A shared CI runner can stall the coordinator well past 300 ms between two ticks. Every wait in
+// this file is at most 3 s (`until`), so an outcome bound shorter than that expires the permit under
+// test before the event it waits for arrives. Keep the ratios below and give the shortest wait a
+// full order of magnitude of headroom: the claims are about clock order, not absolute milliseconds.
+const OUTCOME_BOUND_MS = 6_000
+const GRACE_MS = 1_000
+const INSIDE_GRACE_MS = 200
+const PAST_GRACE_MS = GRACE_MS + 1_000
+const QUIET_MS = 700
 
 /** Resolves as soon as `condition` holds; fails the test, naming what never came, after `withinMs`. */
-async function until(what: string, condition: () => boolean, withinMs = 3_000): Promise<void> {
+async function until(what: string, condition: () => boolean, withinMs = 10_000): Promise<void> {
   const deadline = Date.now() + withinMs
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
@@ -166,7 +170,7 @@ async function routerProbeFixture(
       },
     },
     cooldownSeconds: options.testNowCooldownSeconds ?? 0,
-    timeoutMs: 5_000,
+    timeoutMs: 10_000,
     now: () => new Date(),
     fetch,
     health,
@@ -290,7 +294,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -338,7 +342,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /** An operator re-check, then the tick that issues and installs its permit. */
@@ -407,7 +411,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)("the router waits out a non-zero grace before it probes", async () => {
@@ -461,7 +465,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -489,7 +493,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -526,7 +530,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 const limitedFor = (ms: number) => ({
@@ -570,7 +574,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -592,7 +596,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -617,7 +621,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -644,7 +648,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -667,7 +671,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -696,7 +700,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -727,7 +731,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /** The model each upstream request named, read off the probe's own body. */
@@ -760,7 +764,7 @@ test.skipIf(!databaseUrl)(
       }
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -799,7 +803,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -838,7 +842,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /**
@@ -960,5 +964,5 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )

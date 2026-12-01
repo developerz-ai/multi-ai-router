@@ -10,17 +10,26 @@ export function readResponseTerminal(
   dialect: Dialect,
   body: unknown,
   event: string | undefined,
+  diagnostics?: Pick<
+    NonNullable<ResponseObservationFacts["diagnostics"]>,
+    "malformed" | "scannedFrameLength"
+  >,
 ): Pick<
   ResponseObservationFacts,
-  "terminal" | "failure" | "incompleteReason" | "upstreamIncompleteReason"
+  "terminal" | "failure" | "incompleteReason" | "upstreamIncompleteReason" | "diagnostics"
 > {
   const payload = responseObject(body)
   const type = payload?.type ?? event
+  const diagnosticsMemo: NonNullable<ResponseObservationFacts["diagnostics"]> = {
+    malformed: diagnostics?.malformed ?? false,
+    scannedFrameLength: diagnostics?.scannedFrameLength ?? null,
+  }
   const empty = {
     terminal: "none",
     failure: null,
     incompleteReason: null,
     upstreamIncompleteReason: null,
+    diagnostics: diagnosticsMemo,
   } as const
   if (!payload) return empty
   const topError = responseObject(payload.error)
@@ -33,8 +42,11 @@ export function readResponseTerminal(
       ...empty,
       terminal: "explicit_error",
       failure: protocolFailure("protocol:explicit-error"),
+      incompleteReason: null,
+      diagnostics: diagnosticsMemo,
     }
-  if (dialect === "anthropic" && type === "message_stop") return { ...empty, terminal: "completed" }
+  if (dialect === "anthropic" && type === "message_stop")
+    return { ...empty, terminal: "completed", diagnostics: diagnosticsMemo }
   if (dialect === "openai-responses") {
     const response = responseObject(payload.response) ?? payload
     const status = response.status
@@ -43,6 +55,8 @@ export function readResponseTerminal(
         ...empty,
         terminal: "explicit_error",
         failure: protocolFailure("protocol:response-failed"),
+        incompleteReason: null,
+        diagnostics: diagnosticsMemo,
       }
     if (type === "response.incomplete" || status === "incomplete") {
       const reason = responseObject(response.incomplete_details)?.reason
@@ -52,10 +66,11 @@ export function readResponseTerminal(
         incompleteReason:
           reason === "max_output_tokens" || reason === "content_filter" ? reason : "unknown",
         upstreamIncompleteReason: loggableReason(reason),
+        diagnostics: diagnosticsMemo,
       }
     }
     if (type === "response.completed" || status === "completed")
-      return { ...empty, terminal: "completed" }
+      return { ...empty, terminal: "completed", diagnostics: diagnosticsMemo }
   }
   return empty
 }

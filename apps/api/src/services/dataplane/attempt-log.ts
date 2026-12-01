@@ -59,11 +59,20 @@ export function logStreamFailure(
   cause?: unknown,
   /** Event types the stream carried, by count — names only (`stream-cap.ts`, 12.8). */
   eventTypes?: Readonly<Record<string, number>>,
+  /** Bounded terminal-frame diagnostics: malformation and scanned length, never frame content. */
+  diagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null,
 ): void {
   log?.warn("upstream stream failure", {
     accountId,
     errorClass,
     ...(eventTypes === undefined ? {} : { eventTypes }),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
     upstreamMessage: scrubbedQuote(message, reasonMaxChars),
     ...(cause instanceof Error
       ? { transportError: scrubbedQuote(transportCause(cause), reasonMaxChars) }
@@ -131,6 +140,11 @@ export function logUsageUnread(
   lostTo?: string | null,
   /** Why the salvage scanner could not read that frame, and its length: never its bytes. */
   salvage?: SalvageDetail | null,
+  /** Bounded terminal-frame diagnostics, never frame text. */
+  diagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null,
 ): void {
   log?.warn("upstream usage unread", {
     accountId,
@@ -140,6 +154,10 @@ export function logUsageUnread(
     ...(salvage === undefined || salvage === null
       ? {}
       : { salvageLoss: salvage.loss, frameBytes: salvage.frameBytes }),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   })
 }

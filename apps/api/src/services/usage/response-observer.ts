@@ -1,5 +1,6 @@
 import { responseFrameSkip } from "./response-frame-skip"
 import { createResponseFraming } from "./response-framing"
+import type { ObservationDiagnostics } from "./response-framing-loss"
 import type {
   ResponseObservationFacts,
   ResponseObservationSpec,
@@ -22,6 +23,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let terminal: ResponseObservationFacts["terminal"] = "none"
   let failure: ResponseObservationFacts["failure"] = null
   let incompleteReason: ResponseObservationFacts["incompleteReason"] = null
+  let diagnostics: ObservationDiagnostics | null = null
   let upstreamIncompleteReason: ResponseObservationFacts["upstreamIncompleteReason"] = null
   /** The first driver-supplied classification, kept separately so `relay-terminal` can read its signal. */
   let provider: ResponseObservationFacts["provider"] = null
@@ -47,6 +49,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       terminal,
       failure: failure === null ? null : Object.freeze({ ...failure }),
       incompleteReason,
+      diagnostics,
       upstreamIncompleteReason,
       provider: provider === null ? null : Object.freeze({ ...provider }),
     })
@@ -64,19 +67,26 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
     contentType: spec.contentType,
     maximumBytes: spec.maximumObservationBytes,
     skip: responseFrameSkip(spec),
-    unavailable: (reason, event, salvage) => {
-      changed()
+    unavailable(reason, event, salvage) {
       evidenceUnavailable = true
       // The detail belongs to the first loss, as the reason does.
       if (unavailableReason === null) unavailableSalvage = salvage ?? null
       unavailableReason ??= reason
       spec.descriptor?.lost?.(event)
+      changed()
+    },
+    unavailableDiagnostics(_reason, diag) {
+      diagnostics = diag
+      changed()
     },
     done: () => {
       changed()
       if (spec.dialect === "openai-chat" && terminal === "none") terminal = "completed"
     },
-    payload(body, event) {
+    payload(body, event, diag) {
+      // A lost frame arrives with an empty body and only its diagnostic. Never return before the
+      // snapshot cache is invalidated, or the diagnostic stays invisible to the relay's settle.
+      if (diag !== undefined) diagnostics = diag
       changed()
       spec.onPayload?.(body, event)
       if (spec.operation !== "count-tokens") {
@@ -87,12 +97,18 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         usageInvalid ||= reading.invalid
         reportedCost = readReportedCost(body, event) ?? reportedCost
       }
-      const observed = readResponseTerminal(spec.dialect, body, event)
+      const observed = readResponseTerminal(spec.dialect, body, event, diag)
       const providerClassification = spec.descriptor?.inspectPayload?.(body, event) ?? null
-      if (terminal === "explicit_error") return
+      if (terminal === "explicit_error") {
+        // A driver-classified refusal is an error frame; keep its diagnostic and leave the
+        // classification to the driver's existing hook. Never add message text to the log line.
+        if (diag !== undefined) diagnostics = diag
+        return
+      }
       if (providerClassification !== null || observed.failure !== null) {
         const detected = providerClassification ?? observed.failure
         terminal = "explicit_error"
+        if (diag !== undefined) diagnostics = diag
         // Persist only fixed bounded classification vocabulary, never provider messages.
         failure =
           detected === null
@@ -117,7 +133,9 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         terminal = "explicit_incomplete"
         incompleteReason = observed.incompleteReason
         upstreamIncompleteReason = observed.upstreamIncompleteReason
-      } else if (observed.terminal === "completed" && terminal === "none") terminal = "completed"
+      } else if (observed.terminal === "completed" && terminal === "none") {
+        terminal = "completed"
+      }
     },
   })
   return {

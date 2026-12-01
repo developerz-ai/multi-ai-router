@@ -19,7 +19,11 @@ const ACCESS_TOKEN = `eyJhbGciOiJub25lIn0.${Buffer.from(
   JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "a" } }),
 ).toString("base64url")}.sig`
 
-async function translated(frame: unknown, health = createHealthStore({ jitter: () => 0 })) {
+async function translated(
+  frame: unknown,
+  health = createHealthStore({ jitter: () => 0 }),
+  observationMaxBytes?: number,
+) {
   const rows: UsageRecord[] = []
   const lines: Record<string, unknown>[] = []
   const log = createLogger({
@@ -61,10 +65,13 @@ async function translated(frame: unknown, health = createHealthStore({ jitter: (
         rows.push(row)
       },
     },
-    options: { log: { reasonMaxChars: REASON_MAX_CHARS } },
+    options: {
+      log: { reasonMaxChars: REASON_MAX_CHARS },
+      ...(observationMaxBytes === undefined
+        ? {}
+        : { responseObservationMaxBytes: observationMaxBytes }),
+    },
     fetch: async () =>
-      // The keepalive comment commits the response (`success-wall.ts`): these cases pin the
-      // in-stream path. A refusal before any committing byte is a pre-commit wall instead.
       new Response(
         chunks(": open\n\n", `event: response.failed\ndata: ${JSON.stringify(frame)}\n\n`),
         {
@@ -163,6 +170,27 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
     expect(row?.errorClass).toBe("codex:stream-error:other")
     expect(row?.outcome).not.toBe("success")
     expect(health.stateOf("a").breaker.consecutiveFailures).toBe(1)
+  })
+
+  test("a malformed terminal frame reports malformation and scanned length, not its content", async () => {
+    // A frame whose JSON is cut mid-string is still scanned by the salvage path. The framed
+    // fixture wraps it in `data:`; a raw string here would be JSON-escaped and never parsed.
+    // Small enough for the translation parser, past a deliberately lowered observation cap so
+    // the salvage scanner measures the cut frame. Padding is never echoed into the warn line.
+    const padding = "x".repeat(5_000)
+    const bad = failed({ code: "invalid_prompt", message: "reject" }, { instructions: padding })
+    const { row, lines, health } = await translated(bad, undefined, 1024)
+    const warns = warnOf(lines)
+    expect(warns).toHaveLength(1)
+    const warn = warns[0]
+    if (warn === undefined) throw new Error("no warn line")
+    expect(warn.malformed).toBe(true)
+    expect(typeof warn.scannedFrameLength).toBe("number")
+    expect(warn.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(warn)).not.toContain(padding)
+    expect(JSON.stringify(lines)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(row)).not.toContain(padding)
+    expect(health.stateOf("a").breaker.consecutiveFailures).toBe(0)
   })
 
   test("a credential cut by the length bound is redacted first, so no fragment survives", async () => {

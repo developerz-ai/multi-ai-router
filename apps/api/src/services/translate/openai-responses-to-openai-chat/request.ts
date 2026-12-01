@@ -178,6 +178,10 @@ function appendItem(
       id: item.call_id,
       type: "function",
       function: { name: item.name, arguments: item.arguments ?? "" },
+      // A Gemini-issued `thought_signature` survives the openai-chat intermediate representation so
+      // it reaches a Gemini target; anything else is `undefined` and stays absent on the wire.
+      thought_signature:
+        typeof item.thought_signature === "string" ? item.thought_signature : undefined,
     }
     const previous = messages.at(-1)
     if (previous?.role === "assistant") {

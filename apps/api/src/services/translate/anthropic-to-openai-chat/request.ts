@@ -48,7 +48,9 @@ import { argumentsFromInput, toolsToOpenAiChat } from "../shared/tools"
  *
  * `cache_control` is carried onto the part its block became — and at the top level — only when
  * `options.cacheControl` says the target reads it (`shared/cache-control.ts`); otherwise it is
- * dropped silently with the rest.
+ * dropped silently with the rest. A `tool_use` block's `thought_signature`, when present, is carried
+ * onto the emitted call verbatim so a Gemini-issued signature can survive a failover hop; calls from
+ * providers that never issued one stay unsigned.
  *
  * Dropped silently, as documented: `top_k`, `cache_control`, `thinking` / `redacted_thinking`
  * blocks (including the router-signed ones `shared/router-thinking.ts` describes), `metadata`, the
@@ -193,6 +195,10 @@ function appendMessage(
           id: block.id,
           type: "function",
           function: { name: block.name, arguments: argumentsFromInput(block.input) },
+          // A Gemini-issued `thought_signature` survives the openai-chat intermediate
+          // representation so it reaches a Gemini target; anything else is `undefined` and stays
+          // absent on the wire.
+          thought_signature: block.thought_signature,
         })
         break
       case "tool_result": {

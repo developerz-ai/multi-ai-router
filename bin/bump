@@ -12,7 +12,9 @@
 # the changelog: the release's file under docs/changelog/ plus its CHANGELOG.md index line and
 # footer link. This writes all of them and then runs `bin/verify-version` — the same check
 # release.yml runs — so "bumped" and "consistent" are one command. It does not write the
-# changelog's prose, commit, or tag: those stay deliberate.
+# changelog's prose, commit, or tag: those stay deliberate. A second run for the same version
+# leaves the tree byte for byte alone: rewriting an identical changelog can still change its
+# trailing newline count.
 #
 # Changelog: docs/changelog/unreleased.md becomes docs/changelog/X.Y.Z.md under the heading
 # `# X.Y.Z — YYYY-MM-DD`, unreleased.md is reset to its bare `# Unreleased` title, CHANGELOG.md (the
@@ -234,6 +236,21 @@ VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" ||
 
 cd "$repo"
 # Byte-identical files are not touched, so an unchanged read-only file never fails a release.
+# Nothing to write means nothing to touch, including file timestamps and newline counts.
+need_write=0
+for file in $written; do
+  # A missing target, or a backup that did not materialise, is a real write: only a fully staged
+  # tree that matches byte for byte may take the no-op path.
+  if [ ! -f "$file" ] || [ ! -f "$stage/$file" ] || ! cmp -s "$stage/$file" "$file"; then
+    need_write=1
+    break
+  fi
+done
+if [ "$need_write" = 0 ]; then
+  ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, ${lockfile:+bun.lock, }Dockerfile, $release_file, $changelog"
+  ok "bin/verify-version v$next agrees. Nothing changed: $next is already released."
+  exit 0
+fi
 done_files=""
 restore() {
   for file in $done_files; do

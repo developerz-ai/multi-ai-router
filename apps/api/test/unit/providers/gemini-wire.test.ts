@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { httpDriver } from "../../../src/providers"
 import { geminiModelListing } from "../../../src/providers/drivers/gemini-models"
 import { dailyAllowanceReset } from "../../../src/providers/drivers/gemini-quota"
+import { anthropicToOpenAiChatRequest } from "../../../src/services/translate/anthropic-to-openai-chat/request"
+import { openAiResponsesToOpenAiChatRequest } from "../../../src/services/translate/openai-responses-to-openai-chat/request"
 import {
   geminiBadKeyBody,
   geminiBillingBody,
@@ -143,6 +145,96 @@ describe("a refusal of Google's wire moves to another vendor", () => {
       const result = classify(400, refusal(message))
       expect(result.kind).toBe("invalid-request")
       expect(result.providerScoped).toBeUndefined()
+    }
+  })
+})
+
+describe("thought_signature preservation toward openai-chat targets", () => {
+  test("anthropic→openai-chat carries a Gemini-issued thought_signature through", () => {
+    const out = anthropicToOpenAiChatRequest({
+      model: "claude-opus-4-6",
+      max_tokens: 100,
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "thinking..." },
+            {
+              type: "tool_use",
+              id: "call_1",
+              name: "get_weather",
+              input: { city: "Berlin" },
+              thought_signature: "ts_abc123",
+            },
+          ],
+        },
+      ],
+    })
+    const message = out.messages[0]
+    if (message?.role !== "assistant") throw new Error("expected assistant turn")
+    const calls = message?.tool_calls
+    expect(calls).toHaveLength(1)
+    expect(calls?.[0]?.thought_signature).toBe("ts_abc123")
+    expect(JSON.stringify(out)).toContain("ts_abc123")
+  })
+
+  test("openai-responses→openai-chat carries a Gemini-issued thought_signature through", () => {
+    const out = openAiResponsesToOpenAiChatRequest({
+      model: "gpt-6.1-sol",
+      input: [
+        {
+          type: "function_call",
+          call_id: "call_1",
+          name: "get_weather",
+          arguments: JSON.stringify({ city: "Berlin" }),
+          thought_signature: "ts_def456",
+        },
+      ],
+    })
+    const message = out.messages[0]
+    if (message?.role !== "assistant") throw new Error("expected assistant turn")
+    const calls = message?.tool_calls
+    expect(calls).toHaveLength(1)
+    expect(calls?.[0]?.thought_signature).toBe("ts_def456")
+    expect(JSON.stringify(out)).toContain("ts_def456")
+  })
+
+  test("tool calls without a signature stay unsigned on both hops", () => {
+    const anthropic = anthropicToOpenAiChatRequest({
+      model: "claude-opus-4-6",
+      max_tokens: 100,
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "call_1",
+              name: "get_weather",
+              input: { city: "Berlin" },
+            },
+          ],
+        },
+      ],
+    })
+    const responses = openAiResponsesToOpenAiChatRequest({
+      model: "gpt-6.1-sol",
+      input: [
+        {
+          type: "function_call",
+          call_id: "call_1",
+          name: "get_weather",
+          arguments: JSON.stringify({ city: "Berlin" }),
+        },
+      ],
+    })
+    for (const out of [anthropic, responses]) {
+      const message = out.messages[0]
+      if (message?.role !== "assistant") throw new Error("expected assistant turn")
+      expect(message.tool_calls).toHaveLength(1)
+      expect(message.tool_calls?.[0]?.thought_signature).toBeUndefined()
+      // Absent stays absent on the wire: no `undefined` member, no null, no minted value.
+      expect(JSON.stringify(out)).not.toContain("thought_signature")
     }
   })
 })

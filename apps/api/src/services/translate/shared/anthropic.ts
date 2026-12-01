@@ -83,6 +83,13 @@ const toolUseBlock = z.object({
   id: z.string(),
   name: z.string(),
   input: z.record(z.string(), z.unknown()),
+  /**
+   * Gemini's own signature on this call, read only so it can be carried toward a Gemini egress
+   * account instead of being stripped here (the openai-chat intermediate representation keeps
+   * it — `shared/openai-chat.ts`). A signature this build did not issue is data, never something
+   * we mint, so an absent member simply stays absent and nothing is substituted.
+   */
+  thought_signature: z.string().optional(),
 })
 
 /**

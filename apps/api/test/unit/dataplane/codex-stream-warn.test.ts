@@ -160,6 +160,62 @@ describe("codex in-stream refusal flows through the data plane", () => {
     }
   })
 
+  test("a malformed terminal frame warns malformation + length without frame content", async () => {
+    const f = await codexFixture()
+    // The malformed JSON is padded past the observation cap so the bounded salvage scanner
+    // measures it; a short malformed frame is skipped before it can be measured.
+    f.source.enqueue(
+      encoder.encode(
+        'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"' +
+          "x".repeat(5000) +
+          '"},"instructions":"' +
+          "y".repeat(65_536) +
+          '",}}\n\n',
+      ),
+    )
+    await f.reader.read()
+    f.requestAbort.abort()
+    await f.reader.read().catch(() => {})
+    await Promise.resolve()
+    const warns = f.lines.filter((l) => l.msg === "upstream stream failure")
+    expect(warns).toHaveLength(1)
+    const warn = warns[0]
+    if (warn === undefined) throw new Error("no warn line")
+    expect(warn.malformed).toBe(true)
+    expect(typeof warn.scannedFrameLength).toBe("number")
+    expect(warn.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(warn)).not.toContain("y".repeat(65_536))
+    expect(JSON.stringify(warn)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(warn)).not.toContain("reject:")
+    expect(JSON.stringify(f.rows)).not.toContain("y".repeat(65_536))
+  })
+
+  test("an over-cap terminal frame warns frame length without frame content", async () => {
+    const f = await codexFixture()
+    // Valid JSON past the observation cap still yields classification from the salvage path,
+    // and the frame length is reported without any of its content.
+    const overCap =
+      'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"reject"},"instructions":"' +
+      "x".repeat(65_536) +
+      '"}}\n\n'
+    f.source.enqueue(encoder.encode(overCap))
+    await f.reader.read()
+    f.requestAbort.abort()
+    await f.reader.read().catch(() => {})
+    await Promise.resolve()
+    const warns = f.lines.filter((l) => l.msg === "upstream stream failure")
+    expect(warns).toHaveLength(1)
+    const warn = warns[0]
+    if (warn === undefined) throw new Error("no warn line")
+    expect(typeof warn.scannedFrameLength).toBe("number")
+    expect(warn.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(warn)).not.toContain("x".repeat(65_536))
+    expect(JSON.stringify(warn)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(f.rows)).not.toContain("x".repeat(65_536))
+    expect(JSON.stringify(f.rows)).not.toContain(FAKE_KEY)
+    expect(f.rows[0]).toMatchObject({ errorClass: "codex:stream-error:invalid_prompt" })
+  })
+
   test("an unknown code classifies server-error with the closed `other` signal and does not leak the message", async () => {
     const f = await codexFixture()
     f.source.enqueue(

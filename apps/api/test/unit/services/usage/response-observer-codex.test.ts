@@ -10,6 +10,15 @@ function frame(payload: Record<string, unknown>): string {
   return `data: ${JSON.stringify(payload)}\n\n`
 }
 
+function hooklessObserver() {
+  return createResponseObserver({
+    dialect: "openai-responses",
+    operation: "messages",
+    contentType: "text/event-stream",
+    maximumObservationBytes: 1024,
+  })
+}
+
 function codexObserver() {
   return createResponseObserver({
     dialect: "openai-responses",
@@ -17,15 +26,6 @@ function codexObserver() {
     contentType: "text/event-stream",
     maximumObservationBytes: 1024,
     descriptor: openAiOAuthDriver.responseObservation,
-  })
-}
-
-function hooklessObserver() {
-  return createResponseObserver({
-    dialect: "openai-responses",
-    operation: "messages",
-    contentType: "text/event-stream",
-    maximumObservationBytes: 1024,
   })
 }
 
@@ -257,4 +257,80 @@ describe("errorClass from a driver hook, through relay-terminal", () => {
       expect(terminal.finish(observer.finish()).errorClass).toBe("upstream_protocol_error")
     },
   )
+})
+
+describe("codex terminal-frame diagnostics surface through usage without changing accounting", () => {
+  test("a malformed terminal frame sets diagnostics.malformed and scannedFrameLength while usage stays unchanged", () => {
+    const observer = hooklessObserver()
+    const malformed = 'data: {"type":"response.completed","usage":{"\n\n'
+    observer.observe(encoder.encode(malformed))
+    const facts = observer.finish()
+    expect(facts.diagnostics).toMatchObject({ malformed: true })
+    expect(typeof facts.diagnostics?.scannedFrameLength).toBe("number")
+    expect(facts.diagnostics?.scannedFrameLength).toBeGreaterThan(0)
+    expect(facts.counts).toEqual({
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+    expect(facts.reportedCost).toBeNull()
+  })
+
+  test("an over-cap terminal frame sets diagnostics with frame length while usage stays unchanged", () => {
+    const observer = hooklessObserver()
+    const padding = "x".repeat(4000)
+    const overCap = `data: {"type":"response.completed","usage":{"input_tokens":${padding}}}\n\n`
+    observer.observe(encoder.encode(overCap))
+    const facts = observer.finish()
+    expect(facts.diagnostics?.scannedFrameLength).toBeGreaterThan(0)
+    expect(facts.counts).toEqual({
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+    expect(facts.reportedCost).toBeNull()
+    const dumped = JSON.stringify(facts)
+    expect(dumped).not.toContain(padding)
+  })
+
+  test("an explicitly incomplete terminal frame carries incompleteReason while usage stays unchanged", () => {
+    const observer = codexObserver()
+    observer.observe(
+      encoder.encode(
+        frame({
+          type: "response.incomplete",
+          response: {
+            status: "incomplete",
+            incomplete_details: { reason: "max_output_tokens" },
+          },
+        }),
+      ),
+    )
+    const facts = observer.finish()
+    expect(facts.incompleteReason).toBe("max_output_tokens")
+    expect(facts.counts).toEqual({
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+    expect(facts.reportedCost).toBeNull()
+  })
+
+  test("diagnostics never include frame content, credentials, or request content", () => {
+    const observer = hooklessObserver()
+    const secret = "sk-LIVEKEY-123"
+    const requestId = "req_999"
+    // A malformed frame carrying a key and a request id; neither reaches the diagnostic.
+    const withCreds = `data: {"type":"response.completed","usage":{"key":"${secret}","id":"${requestId}"}\n\n`
+    observer.observe(encoder.encode(withCreds))
+    const facts = observer.finish()
+    const dumped = JSON.stringify(facts)
+    expect(dumped).not.toContain(secret)
+    expect(dumped).not.toContain(requestId)
+    expect(facts.diagnostics?.malformed).toBe(true)
+    expect(typeof facts.diagnostics?.scannedFrameLength).toBe("number")
+  })
 })

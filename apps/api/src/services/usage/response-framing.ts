@@ -1,5 +1,6 @@
+import type { ObservationDiagnostics, ObservationLossSink } from "./response-framing-loss"
 import { createResponseSalvage } from "./response-salvage"
-import { type MeasuredSalvage, measuredSalvage, type SalvageDetail } from "./response-salvage-loss"
+import { type MeasuredSalvage, measuredSalvage } from "./response-salvage-loss"
 
 const LF = 10
 const CR = 13
@@ -22,22 +23,26 @@ export type ObservationLoss = "decode" | "json" | "salvage" | "trailing" | "cont
  * slices that make it up and decoded once when it completes, and a JSON body is held as chunk
  * copies and concatenated once at `finish` (docs/idea/08-observability.md, "Observation cost").
  */
-export function createResponseFraming(input: {
-  readonly contentType: string | null
-  readonly maximumBytes: number
-  readonly payload: (body: unknown, event: string | undefined) => void
-  readonly done: () => void
-  /** Evidence was lost, to what, in which SSE event (`event:` name), and why salvage failed. */
-  readonly unavailable: (reason: ObservationLoss, event?: string, salvage?: SalvageDetail) => void
-  /**
-   * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
-   * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.
-   */
-  readonly skip?: {
-    readonly event?: (name: string) => boolean
-    readonly data?: (text: string) => boolean
-  }
-}) {
+export function createResponseFraming(
+  input: {
+    readonly contentType: string | null
+    readonly maximumBytes: number
+    readonly payload: (
+      body: unknown,
+      event: string | undefined,
+      diagnostics?: ObservationDiagnostics,
+    ) => void
+    readonly done: () => void
+    /**
+     * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
+     * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.
+     */
+    readonly skip?: {
+      readonly event?: (name: string) => boolean
+      readonly data?: (text: string) => boolean
+    }
+  } & ObservationLossSink,
+) {
   const media = input.contentType?.split(";", 1)[0]?.trim().toLowerCase()
   const sse = media === "text/event-stream"
   const json = media === "application/json" || media?.endsWith("+json") === true
@@ -66,11 +71,20 @@ export function createResponseFraming(input: {
       return
     }
     if (sse && input.skip?.data?.(text) === true) return
+    let body: unknown
     try {
-      input.payload(JSON.parse(text), name)
+      body = JSON.parse(text)
     } catch {
+      // A malformed frame still has a bounded length worth reporting. No frame text leaves here.
+      const diagnostics: ObservationDiagnostics = {
+        malformed: true,
+        scannedFrameLength: encoder.encode(text).length || null,
+      }
       input.unavailable(loss, name)
+      input.unavailableDiagnostics?.(loss, diagnostics, name)
+      return
     }
+    input.payload(body, name, undefined)
   }
   const reset = () => {
     data = []
@@ -88,11 +102,33 @@ export function createResponseFraming(input: {
     return line
   }
   /** `trailing` at end of stream: a frame with no blank line that does not close was cut. */
-  const settleSalvage = (scanner: MeasuredSalvage, loss: ObservationLoss = "salvage") => {
+  const settleSalvage = (
+    scanner: MeasuredSalvage,
+    loss: ObservationLoss = "salvage",
+    eventName?: string,
+  ) => {
+    /** The byte count comes from the measured wrapper, so even a failed scan keeps its length. */
     const body = scanner.finish()
-    if (body !== null) input.payload(body, event)
-    else if (scanner.loss === null) input.unavailable(loss, event)
-    else input.unavailable(loss, event, { loss: scanner.loss, frameBytes: scanner.scannedBytes })
+    const diagnostics: ObservationDiagnostics = {
+      // A frame larger than the observation budget was not read in full, even when the scanner
+      // rebuilt enough of it to classify. Only these two bounded facts leave this module.
+      malformed:
+        scanner.loss !== null || body === null || scanner.scannedBytes > input.maximumBytes,
+      scannedFrameLength: scanner.scannedBytes > 0 ? scanner.scannedBytes : null,
+    }
+    if (body === null) {
+      // The classification is deliberately withheld from the observer: the salvage dropped
+      // evidence. The diagnostic still reaches it, so the warn line can report the frame length.
+      input.payload(undefined, eventName ?? event, diagnostics)
+      if (scanner.loss === null) input.unavailable(loss, eventName ?? event)
+      else
+        input.unavailable(loss, eventName ?? event, {
+          loss: scanner.loss,
+          frameBytes: scanner.scannedBytes,
+        })
+      return
+    }
+    input.payload(body, eventName ?? event, diagnostics)
   }
   /** SSE field handling while salvaging: only `data:` values reach the scanner, joined by LF. */
   const salvageRange = (

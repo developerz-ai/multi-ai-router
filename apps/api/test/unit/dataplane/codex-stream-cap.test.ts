@@ -15,6 +15,7 @@ const encoder = new TextEncoder()
 const ACCESS_TOKEN = `eyJhbGciOiJub25lIn0.${Buffer.from(
   JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "a" } }),
 ).toString("base64url")}.sig`
+const FAKE_KEY = "sk-LIVEFAKEKEY-do-not-leak-1234567890abcdef"
 
 async function codexStream(options: { capMinMs?: number } = {}) {
   let source: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -150,6 +151,36 @@ describe("a Codex stream the upstream ends without completing", () => {
     const s = await codexStream({ capMinMs: 30_000 })
     await s.reset(60_000)
     expect(s.rows[0]?.errorClass).toBe("codex:stream-cap")
+  })
+
+  test("an over-cap terminal frame reports frame length, not its content, and usage is unchanged", async () => {
+    const s = await codexStream()
+    // Past the observation cap the bounded scanner takes over. A trailing comma makes the
+    // frame malformed, while the salvaged slots still yield the allowlisted code. The long
+    // echoed field is padding only: it must never appear on the log line or the usage row.
+    const padding = "x".repeat(70_000)
+    const overCap =
+      'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"reject"},"instructions":"' +
+      padding +
+      '"}}\n\n'
+    await s.send(overCap)
+    await s.reset(900_000)
+    expect(s.rows).toHaveLength(1)
+    expect(s.rows[0]).toMatchObject({
+      outcome: "client_error",
+      errorClass: "codex:stream-error:invalid_prompt",
+      streamed: true,
+      httpStatus: 200,
+    })
+    const line = s.lines.find((entry) => entry.msg === "upstream stream failure")
+    expect(line).toBeDefined()
+    if (line === undefined) throw new Error("no warn line")
+    expect(typeof line.scannedFrameLength).toBe("number")
+    expect(line.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(line)).not.toContain(padding)
+    expect(JSON.stringify(s.rows)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(s.rows)).not.toContain(padding)
+    expect(s.rows[0]?.outcome).toBe("client_error")
   })
 })
 

@@ -144,6 +144,7 @@ export function relaySuccess(
           descriptor.eventTypes?.(),
           facts.unavailableReason,
           facts.unavailableSalvage,
+          facts.diagnostics,
         )
       if (verdict.errorClass === UPSTREAM_INCOMPLETE)
         logIncomplete(
@@ -162,6 +163,7 @@ export function relaySuccess(
           ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
           error,
           descriptor.eventTypes?.(),
+          facts.diagnostics,
         )
       }
     } finally {

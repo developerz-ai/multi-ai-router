@@ -86,6 +86,8 @@ const csrfGuard = adminAuth(
 )
 
 describe.skipIf(!historyUrl)("weekly usage reports over HTTP and Postgres", () => {
+  // Seeding 16 usage rows through the shared history database can take longer than bun's 5 s
+  // default when the whole shard is running. This is a fixture, not a behaviour claim.
   test("seed the numeric overflow fixture", async () => {
     await fixture.setUnpricedSince("2026-09-01")
     let minute = 0
@@ -166,7 +168,7 @@ describe.skipIf(!historyUrl)("weekly usage reports over HTTP and Postgres", () =
         guard: csrfGuard,
       }),
     )
-  })
+  }, 30_000)
 
   const get = (path: string) => app.request(`${ADMIN_USAGE_BASE_PATH}${path}`)
   const post = (path: string, csrf = true) =>
