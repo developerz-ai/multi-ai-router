@@ -1,6 +1,16 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -95,6 +105,18 @@ async function fixture(unreleased = `# Unreleased\n${UNRELEASED_BODY}`): Promise
 interface Ran {
   readonly output: string
   readonly exitCode: number
+}
+
+/** A command in the fixture tree; no git command ever runs against this repository. */
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  )
+  const child = Bun.spawn(["git", "-C", cwd, ...args], { env, stdout: "pipe", stderr: "pipe" })
+  const stdout = await new Response(child.stdout).text()
+  const stderr = await new Response(child.stderr).text()
+  if ((await child.exited) !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`)
+  return stdout.trim()
 }
 
 async function bump(root: string, version: string): Promise<Ran> {
@@ -204,8 +226,39 @@ describe("bin/bump", () => {
     expect(await snapshot(root)).toEqual(before)
   })
 
+  test("puts the lock in the git dir of a linked worktree, not in its checkout", async () => {
+    const root = await fixture()
+    await git(root, "init", "-q")
+    await git(root, "config", "user.email", "bump-test@example.invalid")
+    await git(root, "config", "user.name", "bump test")
+    await git(root, "add", ".")
+    await git(root, "commit", "-qm", "fixture")
+    const worktree = join(root, "..", `${root.split("/").at(-1)}-linked`)
+    dirs.push(worktree)
+    await git(root, "worktree", "add", "-q", "-b", "bump-linked", worktree)
+    // Untracked paths in the worktree are exactly what the old checkout-local lock left behind.
+    const before = await git(worktree, "status", "--porcelain")
+    expect(before).toBe("")
+
+    const ran = await bump(worktree, "2.38.0")
+
+    expect(ran.exitCode).toBe(0)
+    expect(ran.output).toContain("2.38.0")
+    const status = await git(worktree, "status", "--porcelain")
+    expect(status).not.toContain(".bump-lock")
+    expect(await read(worktree, "packages/core/src/version.ts")).toContain('"2.38.0"')
+    const gitDir = await git(worktree, "rev-parse", "--absolute-git-dir")
+    expect(gitDir).toContain(`${join(root, ".git", "worktrees")}/`)
+    expect((await stat(join(gitDir, ".bump-lock"))).isDirectory()).toBe(true)
+    expect(existsSync(join(worktree, ".bump-lock"))).toBe(false)
+  })
+
   test("two concurrent bumps are refused without clobbering the real winner", async () => {
     const root = await fixture()
+    await git(root, "init", "-q")
+    const foreign = await mkdtemp(join(tmpdir(), "bump-foreign-git-"))
+    dirs.push(foreign)
+    await git(foreign, "init", "-q")
     const control = await mkdtemp(join(tmpdir(), "bump-control-"))
     dirs.push(control)
     const script = await read(root, "bin/bump")
@@ -222,7 +275,12 @@ describe("bin/bump", () => {
       cwd: root,
       stdout: "ignore",
       stderr: "ignore",
-      env: { ...process.env, CONTROL: control },
+      env: {
+        ...process.env,
+        CONTROL: control,
+        GIT_DIR: join(foreign, ".git"),
+        GIT_WORK_TREE: root,
+      },
     })
     try {
       await until(() => existsSync(join(control, "ready")), "winner before writeback")
