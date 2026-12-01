@@ -21,6 +21,7 @@ export function memoryEgress(accounts: AccountRow[]) {
     AccountRepository,
     | "assignEgressProxy"
     | "listDueEgressChecks"
+    | "listEgressChecksFor"
     | "listHeldEgressProxies"
     | "listWithEgressProxy"
     | "swapEgressProxy"
@@ -30,6 +31,10 @@ export function memoryEgress(accounts: AccountRow[]) {
         .filter((row) => row.status !== "disabled")
         .sort((a, b) => (touched.get(a.id) ?? 0) - (touched.get(b.id) ?? 0))
         .slice(0, limit),
+    listEgressChecksFor: async (ids) =>
+      (await methods.listWithEgressProxy()).filter(
+        (row) => ids.includes(row.id) && row.status !== "disabled",
+      ),
     listHeldEgressProxies: async (exceptId) =>
       accounts.flatMap(({ id, egressProxy: held }) =>
         id === exceptId || held == null

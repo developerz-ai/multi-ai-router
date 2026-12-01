@@ -179,6 +179,12 @@ export interface DispatcherDeps {
   readonly onRequest?: RequestObserver
   /** Awaited session lookup, including cache resolution, connection queue and indexed miss. */
   readonly onBindingWait?: (milliseconds: number) => void
+  /**
+   * A request through an Account's egress proxy got no answer: the proxy failed, or the attempt's
+   * deadline passed before response headers. Brings that Account's proxy check forward
+   * (`accounts/egress/nudge.ts`). Synchronous, in memory, never throws; absent, nothing is nudged.
+   */
+  readonly onProxyUnanswered?: (accountId: string) => void
   readonly options?: DispatchOptions
 }
 

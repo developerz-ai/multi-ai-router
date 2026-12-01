@@ -57,6 +57,7 @@ export interface EgressServiceDeps {
     | "assignEgressProxy"
     | "listWithEgressProxy"
     | "listDueEgressChecks"
+    | "listEgressChecksFor"
     | "listHeldEgressProxies"
     | "swapEgressProxy"
   >
@@ -73,6 +74,7 @@ export interface EgressServiceDeps {
     readonly batchSize: number
     readonly failureThreshold: number
     readonly swapCooldownMs: number
+    readonly nudgeMinGapMs: number
   }
 }
 

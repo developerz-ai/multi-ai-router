@@ -4,6 +4,7 @@ import { readFastCredential } from "../providers/claude-fast/credential"
 import { createFastCredentialCache } from "../providers/claude-fast/credential-cache"
 import { createFastInvoker } from "../providers/claude-fast/invoker"
 import { UpstreamAdmissionRefused } from "../providers/upstream-admission"
+import { createEgressCheckNudge } from "../services/accounts/egress/nudge"
 import type { createCredentialCipherFromEnv } from "../services/crypto/fromEnv"
 import { createReasoningSealer } from "../services/crypto/reasoning-seal"
 import {
@@ -219,6 +220,12 @@ export function createRequestServices(
   })
 
   const activeRequests = createActiveRequestRegistry(env.relayLifetimes)
+  // Fed by the data plane, drained by `egress_proxy_check`; the scheduler attaches itself once built.
+  const egressCheckNudge = createEgressCheckNudge({
+    delayMs: env.egressProxy.nudgeDelayMs,
+    minGapMs: env.egressProxy.nudgeMinGapSeconds * 1_000,
+    logger,
+  })
   const dispatcher = createDispatcher({
     accountEligible: cli.replicaLease.eligible,
     modelMetadata: modelCatalogStore,
@@ -242,6 +249,7 @@ export function createRequestServices(
     logger,
     onRequest: (sample) => metrics.observeRequest(sample),
     onBindingWait: (milliseconds) => metrics.observeBindingWait(milliseconds),
+    onProxyUnanswered: (accountId) => egressCheckNudge.nudge(accountId),
     // One tested mapping from parsed env to dispatcher behavior — see `dispatch-options.ts`.
     options: dispatchOptionsFromEnv(env),
   })
@@ -258,6 +266,7 @@ export function createRequestServices(
     refreshSubscriptionModels,
     activeRequests,
     dispatcher,
+    egressCheckNudge,
     closeBackgroundAdmission: () => {
       backgroundAdmissionOpen = false
     },

@@ -42,8 +42,13 @@ export function createRuntimeScheduler(
   const { health, catalog, recoveryComponents } = warm
   const { configDirs, transcripts, credentialFreshness, credentialReader } = cli
   const { adminSessions, metrics } = telemetry
-  const { usageGaugeProbe, backgroundStartGuard, cooldownRecheckGuard, catalogRefreshDeps } =
-    request
+  const {
+    usageGaugeProbe,
+    backgroundStartGuard,
+    cooldownRecheckGuard,
+    catalogRefreshDeps,
+    egressCheckNudge,
+  } = request
   // Built AFTER the admin plane, not before: the keepalive sweep spends the admin plane's own
   // "Test now" rather than a second probe of its own, so a scheduled probe and an operator's button
   // press share one cooldown, one subprocess gate, and one audit kind. Nothing between the two
@@ -143,7 +148,8 @@ export function createRuntimeScheduler(
       read: (account) => readPlanQuota({ ...catalogRefreshDeps, health, now }, account),
     },
     egressProxyCheck: {
-      sweep: (ctx) => admin.egressProxies.sweep(ctx),
+      // Accounts a request found unanswered through their proxy are checked first (`nudge.ts`).
+      sweep: (ctx) => admin.egressProxies.sweep({ ...ctx, nudged: egressCheckNudge.take() }),
       intervalMs: env.egressProxy.checkIntervalMinutes * 60_000,
     },
     poolReap: { pools: repositories.pools, reaper: admin.poolReaper },
@@ -165,6 +171,12 @@ export function createRuntimeScheduler(
     logger,
     now,
     onTick: (result) => metrics.observeTask(result),
+  })
+
+  // The early run is the task's own tick: same advisory lock, same run record, never two at once.
+  egressCheckNudge.attach(async () => {
+    const result = await scheduler.runNow("egress_proxy_check")
+    return result.status === "success" || result.status === "partial"
   })
 
   return { scheduler }
