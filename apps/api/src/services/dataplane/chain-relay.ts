@@ -164,9 +164,10 @@ export function relaySuccess(
           verdict.errorClass,
           facts.provider?.message,
           ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
-          error,
+          error instanceof TranslationStreamError ? undefined : error,
           descriptor.eventTypes?.(),
           facts.diagnostics,
+          facts.unavailableSalvage,
         )
       } else if (error instanceof TranslationStreamError && facts.diagnostics?.malformed === true)
         logStreamFailure(
@@ -175,9 +176,10 @@ export function relaySuccess(
           verdict.errorClass,
           undefined,
           ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
-          error,
+          undefined,
           descriptor.eventTypes?.(),
           facts.diagnostics,
+          facts.unavailableSalvage,
         )
     } finally {
       try {

@@ -17,6 +17,6 @@ export function geminiExtraContent(
 ): { google: { thought_signature: string } } | undefined {
   const parsed = geminiExtraContentSchema.parse(nested)
   const signature =
-    parsed?.google?.thought_signature ?? (typeof flat === "string" ? flat : undefined)
+    parsed?.google?.thought_signature || (typeof flat === "string" ? flat || undefined : undefined)
   return signature === undefined ? undefined : { google: { thought_signature: signature } }
 }

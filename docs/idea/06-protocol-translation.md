@@ -359,8 +359,8 @@ When a tool call carries a Gemini-issued `thought_signature`, the `anthropic →
 `openai-responses → openai-chat` request conversions emit it unchanged under
 `tool_calls[].extra_content.google.thought_signature`. Other translation directions do not promise
 signature preservation. Both conversions accept the nested Gemini field and the flat
-`thought_signature` spelling; the nested value takes precedence when both are strings. Malformed
-optional signature metadata is ignored, not rejected.
+`thought_signature` spelling; a nonempty nested value takes precedence, otherwise a nonempty flat
+value is used. Empty or malformed optional signature metadata is ignored, not rejected.
 
 Other providers' tool calls are unchanged: no `thought_signature` is added where none was issued,
 and a client that never saw one never receives one.

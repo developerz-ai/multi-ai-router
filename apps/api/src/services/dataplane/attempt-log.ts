@@ -64,6 +64,7 @@ export function logStreamFailure(
     readonly malformed: boolean
     readonly scannedFrameLength: number | null
   } | null,
+  salvage?: SalvageDetail | null,
 ): void {
   log?.warn("upstream stream failure", {
     accountId,
@@ -73,6 +74,7 @@ export function logStreamFailure(
     ...(diagnostics?.scannedFrameLength == null
       ? {}
       : { scannedFrameLength: diagnostics.scannedFrameLength }),
+    ...(salvage == null ? {} : { salvageLoss: salvage.loss }),
     upstreamMessage: scrubbedQuote(message, reasonMaxChars),
     ...(cause instanceof Error
       ? { transportError: scrubbedQuote(transportCause(cause), reasonMaxChars) }

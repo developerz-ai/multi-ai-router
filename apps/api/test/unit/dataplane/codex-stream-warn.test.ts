@@ -126,6 +126,26 @@ describe("codex in-stream refusal flows through the data plane", () => {
       upstreamReason: "max_messages",
     })
   })
+  test("an unrecognized incomplete reason is never logged as request text", async () => {
+    const f = await codexFixture()
+    const reason = "private request sentinel"
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({
+          type: "response.incomplete",
+          response: { status: "incomplete", incomplete_details: { reason } },
+        })}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    expect(f.lines.find((line) => line.msg === "upstream response incomplete")).toMatchObject({
+      reason: "unknown",
+      upstreamReason: "<unrecognized>",
+      upstreamReasonLength: reason.length,
+    })
+    expect(JSON.stringify(f.lines)).not.toContain(reason)
+  })
   test("a response.failed with invalid_prompt leaves the account active and logs a redacted warn line", async () => {
     const f = await codexFixture()
     // The upstream message carries a fake key. The new warn line will quote it; the redactor

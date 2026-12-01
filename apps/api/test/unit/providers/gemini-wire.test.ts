@@ -203,6 +203,7 @@ describe("thought_signature preservation toward openai-chat targets", () => {
     (dialect) => {
       for (const [extra_content, expected] of [
         [{ google: { thought_signature: "nested" } }, "nested"],
+        [{ google: { thought_signature: "" } }, "flat"],
         [{ google: { thought_signature: null } }, "flat"],
         [null, "flat"],
       ] as const) {

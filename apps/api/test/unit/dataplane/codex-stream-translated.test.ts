@@ -201,7 +201,8 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
   })
 
   test.each(["response.failed", "response.completed"])("truncated %s", async (event) => {
-    const raw = `event: ${event}\ndata: {"type":"${event}","response":{"instructions":"${"x".repeat(5000)}\n\n`
+    const sentinel = "private prompt sentinel"
+    const raw = `event: ${event}\ndata: {"type":"${event}","response":{"instructions":"${sentinel}${"x".repeat(5000)}\n\n`
     const result = await translated(null, undefined, 1024, raw)
     expect(result.row).toMatchObject({
       responseStatus: 502,
@@ -214,7 +215,9 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
     expect(warnOf(result.lines)[0]).toMatchObject({
       malformed: true,
       scannedFrameLength: expect.any(Number),
+      salvageLoss: "in-string",
     })
+    expect(JSON.stringify(result.lines)).not.toContain(sentinel)
   })
 })
 
