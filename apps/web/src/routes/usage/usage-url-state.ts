@@ -23,7 +23,8 @@ import { USAGE_FILTER_NAMES, type UsageFilters } from "../../lib/api/usage-param
  * ever read as a filter: the server answers `400` to an unknown key.
  */
 
-export const DEFAULT_USAGE_WINDOW: UsageWindow = "7d"
+// Thirty days is what fills the daily heatmaps (E opens Usage there); a link with `window` still wins.
+export const DEFAULT_USAGE_WINDOW: UsageWindow = "30d"
 
 /** What `useSearchParams` hands back: a repeated key arrives as a list, a single one as a string. */
 export type RawUsageParams = Readonly<Record<string, string | readonly string[] | undefined>>

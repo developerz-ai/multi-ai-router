@@ -17,6 +17,7 @@ export type IconName =
   | "themeSystem"
   | "themeDark"
   | "themeLight"
+  | "brand"
 
 const PATHS: Readonly<Record<IconName, string>> = {
   // Four panes — a dashboard.
@@ -37,6 +38,8 @@ const PATHS: Readonly<Record<IconName, string>> = {
   themeSystem: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
   // A crescent — dark.
   themeDark: "M13.25 9.5A5.5 5.5 0 0 1 6.5 2.75a5.5 5.5 0 1 0 6.75 6.75Z",
+  // A pulse — the router's mark: traffic in, one beat, traffic out.
+  brand: "M1.5 8h3l1.75-4 3.5 8 1.75-4h3",
   // A sun — light.
   themeLight:
     "M8 10.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9",

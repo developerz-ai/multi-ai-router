@@ -79,6 +79,17 @@ describe("CapacityTimeline", () => {
     })
   })
 
+  test("the 5h bar carries its use beside it: a share, or spent", () => {
+    const busy = withWindows({ label: "busy" }, [
+      window("five_hour", 1, NOW + HOUR, { spent: true }),
+    ])
+    const easy = withWindows({ label: "easy" }, [window("five_hour", 0.71, NOW + 2 * HOUR)])
+    mount([busy, easy], (root) => {
+      expect(lane(root, "busy")?.querySelector("[data-bar-label]")?.textContent).toBe("5h spent")
+      expect(lane(root, "easy")?.querySelector("[data-bar-label]")?.textContent).toBe("5h 71%")
+    })
+  })
+
   test("a cooling lane shows a countdown and the absolute time under it", () => {
     const cooling = withWindows({ label: "cool", status: "cooling_down" }, [], NOW + 2 * HOUR)
     mount([cooling], (root) => {

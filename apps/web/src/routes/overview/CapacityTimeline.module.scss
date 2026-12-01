@@ -211,6 +211,25 @@
   white-space: nowrap;
 }
 
+// The 5h bar's use, beside its end on the top row; the reset label owns the bottom row.
+.barLabel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: max-content;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.barLabelAfter {
+  right: 0;
+  left: auto;
+  text-align: start;
+}
+
 // Tick in the track's first half: the box runs from just after the tick to the track's end.
 .tickLabelAfter {
   right: 0;

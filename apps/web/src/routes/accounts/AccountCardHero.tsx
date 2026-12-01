@@ -8,7 +8,7 @@ export interface AccountCardHeroProps {
 }
 
 const TRUST_HINT = {
-  estimated: "Derived from observed behaviour — not stated by the provider.",
+  estimated: "Estimated: derived from observed behaviour, not stated by the provider.",
   unknown: "No reset instant is known. The router retries with backoff.",
 } as const
 
@@ -25,16 +25,21 @@ export function AccountCardHero(props: AccountCardHeroProps) {
       data-tight={props.hero.tight ? "true" : undefined}
     >
       <p class={styles.headline} data-countdown={props.hero.countdown ? "true" : undefined}>
+        {/* An estimate reads "~2h 9m", quietly; the hover and a screen reader say why. */}
+        <Show when={props.hero.trust === "estimated"}>
+          <span aria-hidden="true" title={TRUST_HINT.estimated}>
+            ~
+          </span>
+        </Show>
         {props.hero.headline}
-        <Show when={props.hero.trust}>
-          {(trust) => (
-            <>
-              {" "}
-              <Badge title={TRUST_HINT[trust()]} tone="warn">
-                {trust()}
-              </Badge>
-            </>
-          )}
+        <Show when={props.hero.trust === "unknown"}>
+          {" "}
+          <Badge title={TRUST_HINT.unknown} tone="warn">
+            unknown
+          </Badge>
+        </Show>
+        <Show when={props.hero.trust === "estimated"}>
+          <span class={styles.srOnly}> (estimated)</span>
         </Show>
       </p>
       <p class={styles.detail}>{props.hero.detail}</p>

@@ -55,3 +55,7 @@
 .hero[data-kind="disabled"] .headline {
   color: var(--text-muted);
 }
+
+.srOnly {
+  @include visually-hidden;
+}

@@ -756,7 +756,7 @@ The console reads the API above and adds no figures of its own.
   filter; the line chart (when the heatmaps are drawn), the breakdowns and the live feed are
   collapsed, and the feed polls only once opened.
 
-- **State is the URL.** `window` (omitted for the default, 7 days) or a custom `from` and `to`, plus
+- **State is the URL.** `window` (omitted for the default, 30 days: the window that fills the daily heatmaps) or a custom `from` and `to`, plus
   `owner`, `tool` and `model`, each repeated once per value (`?owner=alice&owner=bob`, never
   comma-joined). They are the API's own parameter names, so a link into the page reads like the
   request it causes, and a reload or a deep link restores the view. A window or range the server

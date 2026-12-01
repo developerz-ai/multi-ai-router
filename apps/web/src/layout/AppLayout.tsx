@@ -120,7 +120,12 @@ export default function AppLayout(props: RouteSectionProps) {
         >
           <Icon name={drawerOpen() ? "close" : "menu"} />
         </button>
-        <span class={styles.topbarBrand}>multi-ai-router</span>
+        <span class={styles.topbarBrand}>
+          <span class={styles.brandMark}>
+            <Icon name="brand" />
+          </span>
+          multi-ai-router
+        </span>
       </header>
 
       <Show when={modal()}>
@@ -137,7 +142,12 @@ export default function AppLayout(props: RouteSectionProps) {
         ref={navRef}
       >
         <div class={styles.brand}>
-          <span class={styles.brandName}>multi-ai-router</span>
+          <span class={styles.brandName}>
+            <span class={styles.brandMark}>
+              <Icon name="brand" />
+            </span>
+            multi-ai-router
+          </span>
           <span class={styles.brandNote}>Admin console</span>
         </div>
 

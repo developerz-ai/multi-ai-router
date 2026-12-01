@@ -4,16 +4,16 @@ import { parseUsageUrl, usageUrlParams } from "../../src/routes/usage/usage-url-
 /** The Usage page's URL contract: #229's links into this page rely on these exact names. */
 
 describe("parseUsageUrl", () => {
-  test("no params is the 7 day window with no filters", () => {
+  test("no params is the 30 day window with no filters, which fills the heatmaps", () => {
     expect(parseUsageUrl({})).toEqual({
-      range: "7d",
+      range: "30d",
       filters: { owner: [], tool: [], model: [] },
     })
   })
 
   test("a named window and repeated filters are read, a single value is a one-item list", () => {
-    const parsed = parseUsageUrl({ window: "30d", owner: ["alice", "bob"], tool: "cli" })
-    expect(parsed.range).toBe("30d")
+    const parsed = parseUsageUrl({ window: "7d", owner: ["alice", "bob"], tool: "cli" })
+    expect(parsed.range).toBe("7d")
     expect(parsed.filters).toEqual({ owner: ["alice", "bob"], tool: ["cli"], model: [] })
   })
 
@@ -27,20 +27,20 @@ describe("parseUsageUrl", () => {
     expect(parseUsageUrl({ window: "today", from, to }).range).toEqual({ from, to })
   })
 
-  test("a window or range the server would refuse falls back to 7d", () => {
-    expect(parseUsageUrl({ window: "century" }).range).toBe("7d")
-    expect(parseUsageUrl({ from: "nope", to: "also-nope" }).range).toBe("7d")
+  test("a window or range the server would refuse falls back to 30d", () => {
+    expect(parseUsageUrl({ window: "century" }).range).toBe("30d")
+    expect(parseUsageUrl({ from: "nope", to: "also-nope" }).range).toBe("30d")
     expect(
       parseUsageUrl({ from: "2026-10-08T00:00:00.000Z", to: "2026-10-01T00:00:00.000Z" }).range,
-    ).toBe("7d")
-    expect(parseUsageUrl({ from: "2026-10-01T00:00:00.000Z" }).range).toBe("7d")
+    ).toBe("30d")
+    expect(parseUsageUrl({ from: "2026-10-01T00:00:00.000Z" }).range).toBe("30d")
   })
 
-  test("non-ISO from/to shapes that Date.parse accepts fall back to 7d", () => {
+  test("non-ISO from/to shapes that Date.parse accepts fall back to 30d", () => {
     // The API validates from/to with z.iso.datetime(); a hand-edited link in any other shape
     // (slashes, swapped fields) must get the same 7-day fallback as any refused window, not a 400.
-    expect(parseUsageUrl({ from: "2026/10/01", to: "2026/10/08" }).range).toBe("7d")
-    expect(parseUsageUrl({ from: "10/01/2026", to: "10/08/2026" }).range).toBe("7d")
+    expect(parseUsageUrl({ from: "2026/10/01", to: "2026/10/08" }).range).toBe("30d")
+    expect(parseUsageUrl({ from: "10/01/2026", to: "10/08/2026" }).range).toBe("30d")
   })
 
   test("unrelated params are never turned into filters", () => {
@@ -56,7 +56,7 @@ describe("usageUrlParams", () => {
   const none = { owner: [], tool: [], model: [] }
 
   test("the default window and no filters clear every param", () => {
-    expect(usageUrlParams("7d", none)).toEqual({
+    expect(usageUrlParams("30d", none)).toEqual({
       window: undefined,
       from: undefined,
       to: undefined,
@@ -67,7 +67,7 @@ describe("usageUrlParams", () => {
   })
 
   test("a named window clears from and to, a custom range clears window", () => {
-    expect(usageUrlParams("30d", none).window).toBe("30d")
+    expect(usageUrlParams("7d", none).window).toBe("7d")
     const from = "2026-10-01T00:00:00.000Z"
     const to = "2026-10-08T00:00:00.000Z"
     const custom = usageUrlParams({ from, to }, none)
