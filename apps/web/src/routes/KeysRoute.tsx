@@ -217,6 +217,7 @@ export default function KeysRoute() {
               when={rows().length > 0}
             >
               <FilteredKeys
+                accounts={loadedData(accounts)}
                 claimCopy={claimCopy}
                 fetchValue={fetchValue}
                 nowMs={now()}
@@ -242,6 +243,7 @@ export default function KeysRoute() {
 
       <KeyFormDialog
         accounts={loadedData(accounts) ?? []}
+        accountsLoaded={loadedData(accounts) !== undefined}
         apiKey={editing()}
         busy={create.isPending || update.isPending}
         error={editing() === null ? create.error : update.error}
@@ -249,6 +251,7 @@ export default function KeysRoute() {
         onSubmit={submit}
         open={formOpen()}
         pools={loadedData(pools) ?? []}
+        poolsLoaded={loadedData(pools) !== undefined}
         successorOf={successorOf()}
       />
 
