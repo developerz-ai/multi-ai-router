@@ -36,6 +36,7 @@ export interface KeyFormDialogProps {
   readonly successorOf?: ApiKeyView | null
   readonly pools: readonly PoolView[]
   readonly accounts: readonly AccountView[]
+  readonly targetsLoaded?: boolean
   readonly busy: boolean
   readonly error: unknown
   readonly onSubmit: (values: KeyFormValues) => void
@@ -117,7 +118,10 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
           : ({ kind: "accounts", poolIds: [], accountIds: chosen } as const)
     return scopeReachCounts(preview, props.pools, props.accounts)
   })
-  const noRoutable = () => pendingReach().total > 0 && pendingReach().routable === 0
+  const noRoutable = () =>
+    props.targetsLoaded !== false &&
+    (scope() === "all" || targets().length > 0) &&
+    pendingReach().routable === 0
 
   const toggle = (id: string) => {
     setTargets((current) =>

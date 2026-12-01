@@ -57,7 +57,11 @@ export function scopeReachCounts(
   let routable = 0
   for (const account of accounts) {
     if (!ids.has(account.id)) continue
-    if (!isRoutableNow(account.status, account.availability?.quotaWindows)) continue
+    if (
+      !account.hasCredential ||
+      !isRoutableNow(account.status, account.availability?.quotaWindows)
+    )
+      continue
     routable += 1
   }
   return { total: ids.size, routable }

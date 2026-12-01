@@ -84,6 +84,7 @@ function responseFor(method: string, url: string): unknown {
     return method === "POST"
       ? { ...attributedRow(), value: PLAINTEXT }
       : (listOverride ?? [keyRow(), attributedRow()])
+  if (url.endsWith("/accounts")) return [{ id: "account-1", status: "active", hasCredential: true }]
   if (url.includes("/settings")) return { publicUrl: "https://router.example.com" }
   if (url.includes("/usage")) return usageSummary()
   return []

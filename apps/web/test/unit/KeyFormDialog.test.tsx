@@ -21,15 +21,12 @@ import { fire, selectOption, typeInto } from "../support/dom"
  * Mounted through the real `Modal`/`Portal` stack; `dispose` always runs,
  * because portal content lives under a `document.body` this process shares.
  */
-async function withMount(
-  props: Parameters<typeof KeyFormDialog>[0],
-  run: () => void | Promise<void>,
-): Promise<void> {
+function withMount(props: Parameters<typeof KeyFormDialog>[0], run: () => void): void {
   const container = document.createElement("div")
   document.body.appendChild(container)
   const dispose = render(() => <KeyFormDialog {...props} />, container)
   try {
-    await run()
+    run()
   } finally {
     dispose()
     container.remove()
@@ -184,14 +181,27 @@ describe("KeyFormDialog editing", () => {
   })
 
   test("pool tiles are labelled buttons with pressed state and member status", () => {
-    withMount(base({ apiKey: key(), pools: [POOL, OTHER_POOL] }), () => {
-      const before = targetTile("team")
-      expect(before.tagName).toBe("BUTTON")
-      expect(before.getAttribute("aria-pressed")).toBe("true")
-      expect(before.textContent).toContain("1 member")
-      expect(before.textContent).toContain("claude-sub")
-      expect(targetTile("eu").getAttribute("aria-pressed")).toBe("false")
-    })
+    withMount(
+      base({
+        apiKey: key(),
+        pools: [
+          {
+            ...POOL,
+            members: POOL.members.map((member) => ({ ...member, status: "exhausted" as const })),
+          },
+          OTHER_POOL,
+        ],
+      }),
+      () => {
+        const before = targetTile("team")
+        expect(before.tagName).toBe("BUTTON")
+        expect(before.getAttribute("aria-pressed")).toBe("true")
+        expect(before.textContent).toContain("1 member")
+        expect(before.textContent).toContain("claude-sub")
+        expect(before.textContent).toContain("Exhausted")
+        expect(targetTile("eu").getAttribute("aria-pressed")).toBe("false")
+      },
+    )
   })
 
   test("selecting a pool tile changes only that pool's ids in onSubmit", () => {
@@ -236,16 +246,18 @@ describe("KeyFormDialog editing", () => {
   })
 
   test("tiles are focusable buttons that respond to keyboard activation", () => {
-    let submitted: KeyFormValues | undefined
-    withMount(base({ apiKey: key(), onSubmit: (values) => (submitted = values) }), () => {
+    withMount(base({ apiKey: key() }), () => {
       const tile = targetTile("eu")
       expect(tile.tagName).toBe("BUTTON")
       tile.focus()
       expect(document.activeElement).toBe(tile)
-      fire(tile, "keydown")
-      tile.click()
-      submitForm()
-      expect(submitted?.scope).toEqual({ kind: "pools", poolIds: [POOL.id, OTHER_POOL.id] })
+      targetTile("team").focus()
+      targetTile("team").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      )
+      expect(document.activeElement).toBe(tile)
+      expect(targetTile("team").getAttribute("aria-pressed")).toBe("true")
+      expect(tile.getAttribute("aria-pressed")).toBe("false")
     })
   })
 
@@ -268,6 +280,24 @@ describe("KeyFormDialog editing", () => {
         expect(document.body.textContent).toContain("No account in this selection can serve")
         submitForm()
         expect(submitted).toBeUndefined()
+      },
+    )
+  })
+
+  test("blocks a selected empty pool", () => {
+    let submitted = false
+    withMount(
+      base({
+        apiKey: key(),
+        pools: [{ ...POOL, members: [] }],
+        onSubmit: () => {
+          submitted = true
+        },
+      }),
+      () => {
+        expect(document.body.textContent).toContain("No account in this selection can serve")
+        submitForm()
+        expect(submitted).toBe(false)
       },
     )
   })

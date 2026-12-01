@@ -42,13 +42,28 @@ export function KeyCardList(props: KeyCardListProps) {
       ? undefined
       : new Map(props.pools.map((pool) => [pool.id, pool.name])),
   )
-  // One pass per key id per poll. Cards may refetch independently, and an open menu or revealed
-  // value must not move while a count is recomputed for a different card.
-  const reach = createMemo(() => {
+  // Cache by scope for the lifetime of each fleet snapshot, across key polls.
+  const countForScope = createMemo(() => {
     const accounts = props.accounts
     const pools = props.pools
     if (accounts === undefined || pools === undefined) return undefined
-    return new Map(props.keys.map((key) => [key.id, scopeReachCounts(key.scope, pools, accounts)]))
+    const cache = new Map<string, ReturnType<typeof scopeReachCounts>>()
+    return (scope: ApiKeyView["scope"]) => {
+      const ids =
+        scope.kind === "pools" ? scope.poolIds : scope.kind === "accounts" ? scope.accountIds : []
+      const key = JSON.stringify([scope.kind, [...new Set(ids)].sort()])
+      let count = cache.get(key)
+      if (count === undefined) {
+        count = scopeReachCounts(scope, pools, accounts)
+        cache.set(key, count)
+      }
+      return count
+    }
+  })
+  const reach = createMemo(() => {
+    const count = countForScope()
+    if (count === undefined) return undefined
+    return new Map(props.keys.map((key) => [key.id, count(key.scope)]))
   })
   const ids = (state: KeyState) => groups()[state].map((key) => key.id)
 

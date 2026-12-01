@@ -128,6 +128,10 @@ describe("assertKeys", () => {
   const keyCard = (over: Partial<CardMeas> = {}) =>
     card({ costText: null, badges: [badge("rgb(18, 22, 31)", { text: "active" })], ...over })
 
+  test("a missing figure fails even when its cost block exists", () => {
+    expect(failsWith(page([keyCard()]), "cost-text", assertKeys)).toBe(true)
+  })
+
   test("a five-digit spend list spilling past its card fails", () => {
     const spilled: Box = { x: 110, y: 200, width: 400, height: 30 }
     expect(

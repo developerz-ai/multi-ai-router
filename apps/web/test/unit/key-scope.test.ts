@@ -142,7 +142,7 @@ describe("key scope reach", () => {
       scopeReachCounts(
         { kind: "pools", poolIds: ["p-claude", "p-claude-copy"], accountIds: [] },
         overlap,
-        accounts,
+        [...accounts, account("outside", "zai")],
       ),
     ).toEqual({ total: 2, routable: 2 })
 
@@ -155,8 +155,17 @@ describe("key scope reach", () => {
       scopeReachCounts(
         { kind: "accounts", poolIds: [], accountIds: ["sub", "sub", "unknown", "zai"] },
         [],
-        [first, withStatus(second, "cooling_down")],
+        [first, withStatus(second, "cooling_down"), account("outside", "zai")],
       ),
     ).toEqual({ total: 3, routable: 1 })
+  })
+  test("credentialless accounts remain reachable but cannot route", () => {
+    expect(
+      scopeReachCounts(
+        { kind: "all", poolIds: [], accountIds: [] },
+        [],
+        [{ ...account("missing", "zai"), hasCredential: false }],
+      ),
+    ).toEqual({ total: 1, routable: 0 })
   })
 })

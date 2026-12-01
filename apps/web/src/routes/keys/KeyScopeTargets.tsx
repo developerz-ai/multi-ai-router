@@ -28,6 +28,22 @@ export function KeyScopeTargets(props: KeyScopeTargetsProps) {
               aria-pressed={props.selected.includes(option.id)}
               class={styles.tile}
               onClick={() => props.onToggle(option.id)}
+              onKeyDown={(event) => {
+                const direction =
+                  event.key === "ArrowRight" || event.key === "ArrowDown"
+                    ? 1
+                    : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                      ? -1
+                      : 0
+                if (direction === 0) return
+                event.preventDefault()
+                const index = props.options.findIndex((item) => item.id === option.id)
+                const next = (index + direction + props.options.length) % props.options.length
+                const buttons = event.currentTarget
+                  .closest("ul")
+                  ?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")
+                buttons?.[next]?.focus()
+              }}
               type="button"
             >
               <span class={styles.tileLabel}>
@@ -45,7 +61,11 @@ export function KeyScopeTargets(props: KeyScopeTargetsProps) {
                       {pool().members.length === 1 ? "" : "s"}
                     </span>
                     <For each={pool().members}>
-                      {(member) => <span class={styles.chip}>{member.label}</span>}
+                      {(member) => (
+                        <span class={styles.chip}>
+                          {member.label} <StatusDot status={member.status} />
+                        </span>
+                      )}
                     </For>
                     <Show when={pool().members.length === 0}>
                       <span class={styles.emptyMembers}>No members yet</span>

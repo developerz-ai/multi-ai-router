@@ -50,8 +50,8 @@
 }
 
 // Each target is a real button: a labelled, focusable control with a pressed state,
-// not a checkbox whose label is the only hit target. Arrow-free Tab/Space and Enter
-// both work, and focus-visible draws a ring independent of the selected indicator.
+// not a checkbox whose label is the only hit target. Arrow keys move focus;
+// Space and Enter toggle without disturbing other selections.
 .tile {
   @include tappable(2.5rem);
 

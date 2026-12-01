@@ -157,7 +157,7 @@ export function assertKeys(c: Checker, meas: PageMeas): PageReport {
   // a five-digit spend may fit in a grid whose other labels shrink. Measure that
   // dd span too, while keeping the whole block containment and pill-clearance
   // rules that already guard the rest of the cost block.
-  const report = assertCards(c, meas, "keys", false)
+  const report = assertCards(c, meas, "keys", true)
   meas.cards.forEach((card, i) => {
     if (card.costText === null) return
     c.check(

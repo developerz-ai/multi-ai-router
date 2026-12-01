@@ -243,6 +243,7 @@ export default function KeysRoute() {
 
       <KeyFormDialog
         accounts={loadedData(accounts) ?? []}
+        targetsLoaded={loadedData(accounts) !== undefined && loadedData(pools) !== undefined}
         apiKey={editing()}
         busy={create.isPending || update.isPending}
         error={editing() === null ? create.error : update.error}

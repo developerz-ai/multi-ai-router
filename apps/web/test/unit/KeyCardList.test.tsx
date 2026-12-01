@@ -109,6 +109,60 @@ function button(scope: HTMLElement, label: string): HTMLButtonElement {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("KeyCardList", () => {
+  test("reuses scope counts across key polls and invalidates them for a new fleet", () => {
+    let reads = 0
+    const account = (hasCredential: boolean) =>
+      ({
+        id: "a",
+        status: "active",
+        get hasCredential() {
+          reads += 1
+          return hasCredential
+        },
+      }) as AccountView
+    const [accounts, setAccounts] = createSignal<readonly AccountView[]>([account(true)])
+    const [keys, setKeys] = createSignal([key({ id: "a" }), key({ id: "b", name: "second" })])
+    const pools: readonly PoolView[] = []
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const gate = createLatestGate()
+    const dispose = render(
+      () => (
+        <KeyCardList
+          accounts={accounts()}
+          claimCopy={gate.claim}
+          fetchValue={async () => null}
+          keys={keys()}
+          nowMs={NOW}
+          onCopySnippet={() => {}}
+          onDelete={() => {}}
+          onEdit={() => {}}
+          onMintSuccessor={() => {}}
+          onOpenUsage={() => {}}
+          onRevoke={() => {}}
+          pools={pools}
+          snippetKeyId={null}
+          usage={new Map()}
+          usageBucket="day"
+          usageLoading={false}
+        />
+      ),
+      container,
+    )
+    try {
+      expect(reads).toBe(1)
+      expect(container.textContent).toContain("1 routable")
+      setKeys(keys().map((item) => ({ ...item, updatedAt: "2026-07-25T12:00:00.000Z" })))
+      expect(reads).toBe(1)
+      setAccounts([account(false)])
+      expect(reads).toBe(2)
+      expect(container.textContent).toContain("No account routable")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
   test("groups keys Active / Expired / Revoked, and an expired key is not shown as active", () =>
     withMount(
       [
