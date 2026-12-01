@@ -179,6 +179,29 @@ describe("account detail pane", () => {
     }
   })
 
+  test("cooling without quota windows still shows its account reset", () => {
+    const { container, dispose } = mount(
+      account({
+        status: "cooling_down",
+        availability: {
+          configuredStatus: "cooling_down",
+          lastCheckedAt: null,
+          resetsAt: "2026-07-26T02:00:00.000Z",
+          resetSource: "provider-reported",
+          consecutiveFailures: 0,
+          inFlight: 0,
+          quotaWindows: [],
+        },
+      }),
+    )
+    try {
+      expect(container.querySelector("[data-countdown]")?.textContent).toContain("back at")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
   test("reauth leads with reconnect for a subscription and re-check stays available", () => {
     let connected = false
     const { container, dispose } = mount(

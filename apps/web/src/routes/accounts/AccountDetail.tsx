@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { Badge } from "../../components/Badge"
 import { Button } from "../../components/Button"
 import { bindingReset, describeHero } from "../../lib/account-card"
@@ -50,8 +50,9 @@ export function AccountDetail(props: AccountDetailProps) {
   let closeButton: HTMLButtonElement | undefined
   let panel: HTMLDivElement | undefined
 
+  const accountId = createMemo(() => props.account.id)
   createEffect(() => {
-    if (props.account.id) closeButton?.focus({ preventScroll: true })
+    if (accountId()) closeButton?.focus({ preventScroll: true })
   })
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -112,7 +113,9 @@ export function AccountDetail(props: AccountDetailProps) {
           <div class={styles.heading}>
             <h2 class={styles.title}>{account().label}</h2>
             <div class={styles.badges}>
-              <PlanBadge account={account()} provider={props.provider} />
+              <span data-geometry="detail-plan-badge">
+                <PlanBadge account={account()} provider={props.provider} />
+              </span>
               <Badge tone={hero().kind === "topup" ? "danger" : "neutral"}>{hero().headline}</Badge>
             </div>
           </div>
@@ -169,14 +172,12 @@ export function AccountDetail(props: AccountDetailProps) {
                 windows={account().availability?.quotaWindows ?? []}
                 nowMs={props.nowMs}
               />
-              {/* Cooling shows both halves together. Exhausted's hero never counts down, so it
-                  never reaches this line. */}
-              <Show when={hero().countdown && reset().atMs !== null}>
-                <p class={styles.countdown} data-countdown>
-                  {hero().headline} · back at {formatAbsolute(reset().atMs ?? 0)}
-                  <Show when={reset().source !== "provider-reported"}> ({reset().source})</Show>
-                </p>
-              </Show>
+            </Show>
+            <Show when={hero().countdown && reset().atMs !== null}>
+              <p class={styles.countdown} data-countdown>
+                {hero().headline} · back at {formatAbsolute(reset().atMs ?? 0)}
+                <Show when={reset().source !== "provider-reported"}> ({reset().source})</Show>
+              </p>
             </Show>
           </section>
 
@@ -189,11 +190,14 @@ export function AccountDetail(props: AccountDetailProps) {
                   {formatCount(props.usage.requests)} / {props.usageBucket}
                 </dd>
                 <dt>Metered spend</dt>
-                <dd title="Real money, from a priced model.">
+                <dd data-geometry="detail-metered" title="Real money, from a priced model.">
                   {formatCost(props.usage.costMetered)}
                 </dd>
                 <dt>Notional spend</dt>
-                <dd title="Attributed spend on a subscription. Not billed; never added to metered.">
+                <dd
+                  data-geometry="detail-notional"
+                  title="Attributed spend on a subscription. Not billed; never added to metered."
+                >
                   {formatCost(props.usage.costNotional)}
                 </dd>
                 <dt>Errors</dt>

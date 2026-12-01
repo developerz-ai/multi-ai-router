@@ -13,7 +13,7 @@ export function detailIdFromSearch(search: string): string | null {
   return id === null || id === "" ? null : id
 }
 
-/** The same list URL with the pane opened, keeping every unrelated param byte for byte. */
+/** The same list URL with the pane opened, preserving unrelated decoded parameter values. */
 export function withDetail(search: string, id: string): string {
   const params = new URLSearchParams(search)
   params.set(ACCOUNT_PARAM, id)

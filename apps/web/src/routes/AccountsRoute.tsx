@@ -12,28 +12,20 @@ import { loadedData } from "../lib/loaded"
 import {
   useAllAccounts,
   useCreateAccount,
-  useDeleteAccount,
   useRecheckAllAccounts,
   useUpdateAccount,
 } from "../lib/queries/accounts"
 import { useProviders } from "../lib/queries/providers"
 import { useTableUsage } from "../lib/queries/table-usage"
-import { describeLoginExpiry, isSubscriptionLogin } from "../lib/subscription-login"
-import { NO_USAGE, type UsageRowSummary, usageFor } from "../lib/usage-index"
 import styles from "./AccountsRoute.module.scss"
 import { AccountCards } from "./accounts/AccountCards"
 import { AccountConnect } from "./accounts/AccountConnect"
-import { AccountDeleteDialog } from "./accounts/AccountDeleteDialog"
-import { AccountDeletionNotice } from "./accounts/AccountDeletionNotice"
-import { AccountDetail } from "./accounts/AccountDetail"
-import { AccountDisableDialog } from "./accounts/AccountDisableDialog"
 import { AccountEditDialog } from "./accounts/AccountEditDialog"
 import { AccountFormDialog } from "./accounts/AccountFormDialog"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
 import { AccountsHeader } from "./accounts/AccountsHeader"
 import { AccountsNotices } from "./accounts/AccountsNotices"
-import { needsLogin } from "./accounts/account-cells"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
@@ -41,8 +33,10 @@ import { usePoolMembership } from "./accounts/pool-membership"
 import { ReconnectActions } from "./accounts/ReconnectActions"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
+import { SelectedAccountDetail } from "./accounts/SelectedAccountDetail"
 import { SubscriptionBanner } from "./accounts/SubscriptionBanner"
 import { useAccountDetail } from "./accounts/useAccountDetail"
+import { useAccountRemoval } from "./accounts/useAccountRemoval"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
 export default function AccountsRoute() {
@@ -53,32 +47,20 @@ export default function AccountsRoute() {
   const [sort, setSort] = createSignal<AccountSort>("soonest")
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<AccountView | null>(null)
-  const [deferredDeletionLabel, setDeferredDeletionLabel] = createSignal<string | null>(null)
-  const [pendingDelete, setPendingDelete] = createSignal<AccountView | null>(null)
-  const [pendingDisable, setPendingDisable] = createSignal<AccountView | null>(null)
   const [connecting, setConnecting] = createSignal<AccountView | null>(null)
-  /** The accounts a "Reconnect all" run walks, or null while none is running. */
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
 
-  // Both filters run client-side over the whole fleet: the API's `?status=` misses live-only
-  // states, and the chips count every provider, which a `?provider=` read cannot.
   const accounts = useAllAccounts()
   const pools = usePoolMembership()
+  const removal = useAccountRemoval(pools.membership, pools.retry)
   const providers = useProviders()
   const providerList = () => loadedData(providers) ?? []
   const accountList = () => loadedData(accounts) ?? []
 
-  // `?account=<id>` is pane view state, distinct from the one-shot action links that
-  // `useAccountDeepLink` consumes. The list stays mounted while the pane is open.
-  const detail = useAccountDetail(() => accountList())
+  const detail = useAccountDetail(() => loadedData(accounts))
   onCleanup(() => detail.dispose())
   const { detailId, openDetail, closeDetail } = detail
 
-  const selected = createMemo(() =>
-    detailId() === null ? undefined : accountList().find((account) => account.id === detailId()),
-  )
-  const detailUsage = (): UsageRowSummary =>
-    detailId() === null ? NO_USAGE : usageFor(usage().usage, detailId() ?? "")
   const shown = () =>
     accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
   const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow(), sort()))
@@ -101,7 +83,6 @@ export default function AccountsRoute() {
 
   const create = useCreateAccount()
   const update = useUpdateAccount()
-  const remove = useDeleteAccount()
   const row = useAccountRowActions(
     (id) => accountList().find((account) => account.id === id)?.label,
   )
@@ -118,10 +99,6 @@ export default function AccountsRoute() {
   const closeEdit = () => {
     update.reset()
     setEditing(null)
-  }
-  const closeDelete = () => {
-    remove.reset()
-    setPendingDelete(null)
   }
 
   const startReconnectAll = (queue: readonly AccountView[]) => {
@@ -167,10 +144,10 @@ export default function AccountsRoute() {
         test={row.tests}
       />
       <DeepLinkNotices link={link} onRetryProviders={() => void providers.refetch()} />
-      <AccountDeletionNotice
-        label={deferredDeletionLabel()}
-        onDismiss={() => setDeferredDeletionLabel(null)}
-      />
+      <Show when={detail.missingId()}>
+        {(id) => <p role="status">Account {id()} not found.</p>}
+      </Show>
+      <removal.Notice />
 
       <AccountsFilters
         accounts={accountList()}
@@ -219,8 +196,8 @@ export default function AccountsRoute() {
                           label={`${group().name} accounts`}
                           nowMs={now()}
                           onConnect={setConnecting}
-                          onDelete={setPendingDelete}
-                          onDisable={setPendingDisable}
+                          onDelete={removal.setPendingDelete}
+                          onDisable={removal.setPendingDisable}
                           onOpenDetail={(account) => {
                             const opener =
                               document.activeElement instanceof HTMLElement
@@ -251,35 +228,25 @@ export default function AccountsRoute() {
         )}
       </QueryBoundary>
 
-      <Show when={selected()}>
-        {(account) => (
-          <AccountDetail
-            account={account()}
-            discoveringIds={row.discoveries.pending()}
-            loginLost={
-              needsLogin(account(), providerFor(account())) ||
-              (isSubscriptionLogin(account()) &&
-                account().status !== "disabled" &&
-                describeLoginExpiry(account(), now()).kind === "expired")
-            }
-            nowMs={now()}
-            onClose={closeDetail}
-            onConnect={(target) => {
-              closeDetail()
-              setConnecting(target)
-            }}
-            onDiscoverModels={row.onDiscoverModels}
-            onRecheck={row.onRecheck}
-            onTest={row.onTest}
-            provider={providerFor(account())}
-            recheckingIds={row.rechecks.pending()}
-            testingIds={row.tests.pending()}
-            usage={detailUsage()}
-            usageBucket={usage().usageBucket}
-            usageLoading={usage().usageLoading}
-          />
-        )}
-      </Show>
+      <SelectedAccountDetail
+        account={detail.selected()}
+        discoveringIds={row.discoveries.pending()}
+        nowMs={now()}
+        onClose={closeDetail}
+        onConnect={(target) => {
+          closeDetail()
+          setConnecting(target)
+        }}
+        onDiscoverModels={row.onDiscoverModels}
+        onRecheck={row.onRecheck}
+        onTest={row.onTest}
+        provider={providerFor(detail.selected())}
+        recheckingIds={row.rechecks.pending()}
+        testingIds={row.tests.pending()}
+        usage={usage().usage}
+        usageBucket={usage().usageBucket}
+        usageLoading={usage().usageLoading}
+      />
 
       <AccountFormDialog
         busy={create.isPending}
@@ -327,29 +294,7 @@ export default function AccountsRoute() {
         queue={reconnectQueue() ?? []}
       />
 
-      <AccountDisableDialog
-        account={pendingDisable()}
-        onClose={() => setPendingDisable(null)}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-      />
-
-      <AccountDeleteDialog
-        account={pendingDelete()}
-        busy={remove.isPending}
-        error={remove.error}
-        onClose={closeDelete}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-        onConfirm={(account) =>
-          remove.mutate(account.id, {
-            onSuccess: (result) => {
-              setDeferredDeletionLabel(result.cleanup === "deferred" ? account.label : null)
-              closeDelete()
-            },
-          })
-        }
-      />
+      <removal.Dialogs />
     </>
   )
 }

@@ -566,16 +566,16 @@ describe("AccountCards", () => {
 
   test("the selected card is marked and survives a prop-only refresh", () => {
     const [selectedId, setSelectedId] = createSignal<string | null>("acc-2")
+    const [accounts, setAccounts] = createSignal([
+      account({ id: "acc-1" }),
+      account({ id: "acc-2" }),
+    ])
     const container = document.createElement("div")
     document.body.appendChild(container)
     const dispose = render(
       () => (
         <QueryClientProvider client={new QueryClient()}>
-          <AccountCards
-            {...DEFAULTS}
-            accounts={[account({ id: "acc-1" }), account({ id: "acc-2" })]}
-            selectedId={selectedId()}
-          />
+          <AccountCards {...DEFAULTS} accounts={accounts()} selectedId={selectedId()} />
         </QueryClientProvider>
       ),
       container,
@@ -587,9 +587,10 @@ describe("AccountCards", () => {
         )
       expect(selected()).toEqual(["acc-2"])
       const card = container.querySelector("article[data-card-id='acc-2']")
-      setSelectedId("acc-2")
+      setAccounts([account({ id: "acc-1" }), account({ id: "acc-2", label: "updated" })])
       expect(selected()).toEqual(["acc-2"])
       expect(container.querySelector("article[data-card-id='acc-2']") === card).toBe(true)
+      expect(card?.querySelector("h3")?.textContent).toBe("updated")
       setSelectedId(null)
       expect(selected()).toEqual([])
     } finally {

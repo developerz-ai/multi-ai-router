@@ -50,6 +50,7 @@ const page = (cards: CardMeas[], over: Partial<PageMeas> = {}): PageMeas => ({
   cards,
   scrollWidth: 1024,
   viewportWidth: 1024,
+  viewportHeight: 900,
   ...over,
 })
 
@@ -165,7 +166,10 @@ describe("assertAccountDetail", () => {
     const c = new Checker()
     assertAccountDetail(
       c,
-      page([card()], { detail: { sheet, close, spend, badge }, viewportWidth: 390 }),
+      page([card()], {
+        detail: { sheet, close, spend, notional: spend, badge },
+        viewportWidth: 390,
+      }),
       390,
     )
     expect(c.failures).toEqual([])
@@ -181,7 +185,9 @@ describe("assertAccountDetail", () => {
     const c = new Checker()
     assertAccountDetail(
       c,
-      page([card()], { detail: { sheet: { ...sheet, width: 350 }, close, spend, badge } }),
+      page([card()], {
+        detail: { sheet: { ...sheet, width: 350 }, close, spend, notional: spend, badge },
+      }),
       390,
     )
     expect(c.failures.join("\n")).toContain("full-screen sheet")
@@ -189,7 +195,11 @@ describe("assertAccountDetail", () => {
 
   test("a missing close control fails", () => {
     const c = new Checker()
-    assertAccountDetail(c, page([card()], { detail: { sheet, close: null, spend, badge } }), 390)
+    assertAccountDetail(
+      c,
+      page([card()], { detail: { sheet, close: null, spend, notional: spend, badge } }),
+      390,
+    )
     expect(c.failures.join("\n")).toContain("close control is not painted")
   })
 
@@ -198,11 +208,24 @@ describe("assertAccountDetail", () => {
     assertAccountDetail(
       c,
       page([card()], {
-        detail: { sheet, close, spend: { ...spend, y: 62 }, badge },
+        detail: { sheet, close, spend: { ...spend, y: 62 }, notional: spend, badge },
       }),
       390,
     )
     expect(c.failures.join("\n")).toContain("spend paints over the plan badge")
+  })
+  test("short sheets, missing figures and escaped notional fail", () => {
+    for (const detail of [
+      { sheet: { ...sheet, height: 500 }, close, spend, notional: spend, badge },
+      { sheet, close, spend, notional: null, badge },
+      { sheet, close, spend, notional: { ...spend, x: 400 }, badge },
+      { sheet, close, spend, notional: spend, badge: null },
+      { sheet, close: { ...close, y: 950 }, spend, notional: spend, badge },
+    ]) {
+      const c = new Checker()
+      assertAccountDetail(c, page([card()], { detail, viewportWidth: 390 }), 390)
+      expect(c.failures.length).toBeGreaterThan(0)
+    }
   })
 })
 

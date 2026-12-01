@@ -58,6 +58,7 @@ export interface DetailMeas {
   readonly sheet: Box | null
   readonly close: Box | null
   readonly spend: Box | null
+  readonly notional: Box | null
   readonly badge: Box | null
 }
 
@@ -67,6 +68,7 @@ export interface PageMeas {
   /** The page's scroll width against its viewport: wider means a horizontal page scroll. */
   readonly scrollWidth: number
   readonly viewportWidth: number
+  readonly viewportHeight: number
 }
 
 export interface MeasureArgs {
@@ -112,19 +114,17 @@ function measureCards(args: MeasureArgs): PageMeas {
               ? null
               : box(sheetEl.querySelector('[aria-label="Close account details"]') as Element),
           spend:
-            [...sheetEl.querySelectorAll('[class*="_facts_"] dd')].find((el) =>
-              (el.textContent ?? "").includes("$"),
-            ) === undefined
+            sheetEl.querySelector('[data-geometry="detail-metered"]') === null
               ? null
-              : ink(
-                  [...sheetEl.querySelectorAll('[class*="_facts_"] dd')].find((el) =>
-                    (el.textContent ?? "").includes("$"),
-                  ) as Element,
-                ),
+              : ink(sheetEl.querySelector('[data-geometry="detail-metered"]') as Element),
+          notional:
+            sheetEl.querySelector('[data-geometry="detail-notional"]') === null
+              ? null
+              : ink(sheetEl.querySelector('[data-geometry="detail-notional"]') as Element),
           badge:
-            sheetEl.querySelector('header [class*="_badge_"]') === null
+            sheetEl.querySelector('[data-geometry="detail-plan-badge"]') === null
               ? null
-              : box(sheetEl.querySelector('header [class*="_badge_"]') as Element),
+              : box(sheetEl.querySelector('[data-geometry="detail-plan-badge"]') as Element),
         }
 
   return {
@@ -145,6 +145,7 @@ function measureCards(args: MeasureArgs): PageMeas {
     }),
     scrollWidth: document.documentElement.scrollWidth,
     viewportWidth: document.documentElement.clientWidth,
+    viewportHeight: document.documentElement.clientHeight,
   }
 }
 

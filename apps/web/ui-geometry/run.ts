@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
+import { assertDetailContrast } from "./detail-contrast"
 import { accounts, keys, NOW } from "./fixture"
 import { Checker, type MeasureArgs, measure, pinnedFontsInstalled } from "./geometry"
 import {
@@ -138,6 +139,23 @@ async function main(): Promise<number> {
       await context.clock.setFixedTime(NOW)
       const mock = await installAdminMock(context, server.origin)
       const page = await context.newPage()
+      page.on("console", (message) => {
+        if (message.type() === "error")
+          checker.check(false, `@${width}px console: ${message.text()}`)
+      })
+      page.on("pageerror", (error) =>
+        checker.check(false, `@${width}px page error: ${error.message}`),
+      )
+      page.on("requestfailed", (request) =>
+        checker.check(
+          false,
+          `@${width}px request failed: ${request.url()} ${request.failure()?.errorText}`,
+        ),
+      )
+      page.on("response", (response) => {
+        if (response.status() >= 400)
+          checker.check(false, `@${width}px HTTP ${response.status()}: ${response.url()}`)
+      })
 
       for (const surface of SURFACES) {
         // A card grid that never renders is a named failure for this surface and
@@ -182,6 +200,34 @@ async function main(): Promise<number> {
         }
         if (surface.name === "accounts") {
           assertAccountDetail(checker, meas, width)
+          await assertDetailContrast(page, checker)
+          await page.getByRole("button", { name: "Close account details" }).click()
+          const cards = page.locator('[data-geometry="account-card"]')
+          await cards.nth(0).focus()
+          await page.keyboard.press("j")
+          checker.check(
+            await cards.nth(1).evaluate((el) => document.activeElement === el),
+            `accounts @${width}: J did not focus the next card`,
+          )
+          await page.keyboard.press("k")
+          checker.check(
+            await cards.nth(0).evaluate((el) => document.activeElement === el),
+            `accounts @${width}: K did not focus the previous card`,
+          )
+          await page.keyboard.press("Enter")
+          checker.check(
+            (await page.locator("[data-account-detail]").count()) === 1,
+            `accounts @${width}: Enter did not open details`,
+          )
+          await page.keyboard.press("Escape")
+          checker.check(
+            (await page.locator("[data-account-detail]").count()) === 0,
+            `accounts @${width}: Escape did not close details`,
+          )
+          checker.check(
+            await cards.nth(0).evaluate((el) => document.activeElement === el),
+            `accounts @${width}: Escape did not restore card focus`,
+          )
         }
         assertStress(checker, `${surface.name} @${width}`, meas, surface.stress)
         lines.push(reportLine(surface.name, width, report))
