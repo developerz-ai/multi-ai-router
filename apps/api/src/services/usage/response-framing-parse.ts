@@ -32,8 +32,8 @@ export function createFrameParser(
         malformed: true,
         scannedFrameLength: encoder.encode(text).length || null,
       }
-      input.unavailable(loss, name)
       input.unavailableDiagnostics?.(loss, diagnostics, name)
+      input.unavailable(loss, name)
       return
     }
     try {

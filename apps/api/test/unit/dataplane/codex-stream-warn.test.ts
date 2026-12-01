@@ -112,6 +112,42 @@ async function codexFixture(health = createHealthStore({ jitter: () => 0 })) {
 }
 
 describe("codex in-stream refusal flows through the data plane", () => {
+  test("usage warning pairs the first lost frame with its length", async () => {
+    const f = await codexFixture()
+    const lost = `{"type":"response.completed","padding":"${"x".repeat(65_536)}`
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${lost}\n\ndata: {bad}\n\ndata: {"type":"response.completed","response":{}}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    const warn = f.lines.find((line) => line.msg === "upstream usage unread")
+    expect(warn).toMatchObject({
+      malformed: true,
+      scannedFrameLength: encoder.encode(lost).length,
+      frameBytes: encoder.encode(lost).length,
+    })
+    expect(typeof warn?.salvageLoss).toBe("string")
+  })
+
+  test("failure warning excludes the preceding creation frame diagnostics", async () => {
+    const f = await codexFixture()
+    const created = JSON.stringify({ type: "response.created", padding: "x".repeat(65_536) })
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${created}\n\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt"}}}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    const warn = f.lines.find((line) => line.msg === "upstream stream failure")
+    expect(warn).toMatchObject({ errorClass: "codex:stream-error:invalid_prompt" })
+    expect(warn?.scannedFrameLength).toBeUndefined()
+    expect(warn?.salvageLoss).toBeUndefined()
+    expect(warn?.malformed).toBeUndefined()
+  })
+
   test("an unknown incomplete reason is logged verbatim alongside its normalized value", async () => {
     const f = await codexFixture()
     f.source.enqueue(

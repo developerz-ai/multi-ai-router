@@ -20,6 +20,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let evidenceUnavailable = false
   let unavailableReason: ResponseObservationFacts["unavailableReason"] = null
   let unavailableSalvage: ResponseObservationFacts["unavailableSalvage"] = null
+  let unavailableDiagnostics: ObservationDiagnostics | null = null
   let terminal: ResponseObservationFacts["terminal"] = "none"
   let failure: ResponseObservationFacts["failure"] = null
   let incompleteReason: ResponseObservationFacts["incompleteReason"] = null
@@ -46,6 +47,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       evidenceUnavailable,
       unavailableReason,
       unavailableSalvage,
+      unavailableDiagnostics,
       terminal,
       failure: failure === null ? null : Object.freeze({ ...failure }),
       incompleteReason,
@@ -76,7 +78,10 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       changed()
     },
     unavailableDiagnostics(_reason, diag) {
-      diagnostics = diag
+      if (unavailableReason === null) {
+        unavailableDiagnostics = diag
+        if (terminal === "none") diagnostics = diag
+      }
       changed()
     },
     done: () => {
@@ -84,9 +89,6 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       if (spec.dialect === "openai-chat" && terminal === "none") terminal = "completed"
     },
     payload(body, event, diag) {
-      // A lost frame arrives with an empty body and only its diagnostic. Never return before the
-      // snapshot cache is invalidated, or the diagnostic stays invisible to the relay's settle.
-      if (diag !== undefined) diagnostics = diag
       changed()
       spec.onPayload?.(body, event)
       if (spec.operation !== "count-tokens") {
@@ -102,13 +104,12 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       if (terminal === "explicit_error") {
         // A driver-classified refusal is an error frame; keep its diagnostic and leave the
         // classification to the driver's existing hook. Never add message text to the log line.
-        if (diag !== undefined) diagnostics = diag
         return
       }
       if (providerClassification !== null || observed.failure !== null) {
         const detected = providerClassification ?? observed.failure
         terminal = "explicit_error"
-        if (diag !== undefined) diagnostics = diag
+        diagnostics = diag ?? null
         // Persist only fixed bounded classification vocabulary, never provider messages.
         failure =
           detected === null
@@ -131,10 +132,12 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         upstreamIncompleteReason = null
       } else if (observed.terminal === "explicit_incomplete") {
         terminal = "explicit_incomplete"
+        diagnostics = diag ?? null
         incompleteReason = observed.incompleteReason
         upstreamIncompleteReason = observed.upstreamIncompleteReason
       } else if (observed.terminal === "completed" && terminal === "none") {
         terminal = "completed"
+        diagnostics = diag ?? null
       }
     },
   })

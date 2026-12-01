@@ -55,6 +55,11 @@ export interface ResponseObservationFacts {
    * `data` length, when the first loss was an over-cap frame. Optional, as above.
    */
   readonly unavailableSalvage?: SalvageDetail | null
+  /** Diagnostics for the same first lost frame as `unavailableReason`. */
+  readonly unavailableDiagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null
   readonly terminal: "none" | "completed" | "explicit_error" | "explicit_incomplete"
   readonly failure: FailureClassification | null
   readonly incompleteReason: "max_output_tokens" | "content_filter" | "unknown" | null

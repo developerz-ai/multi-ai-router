@@ -146,7 +146,7 @@ export function relaySuccess(
           descriptor.eventTypes?.(),
           facts.unavailableReason,
           facts.unavailableSalvage,
-          facts.diagnostics,
+          facts.unavailableDiagnostics,
         )
       if (verdict.errorClass === UPSTREAM_INCOMPLETE)
         logIncomplete(
@@ -166,10 +166,10 @@ export function relaySuccess(
           ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
           error instanceof TranslationStreamError ? undefined : error,
           descriptor.eventTypes?.(),
-          facts.diagnostics,
-          facts.unavailableSalvage,
+          facts.terminal === "explicit_error" ? facts.diagnostics : facts.unavailableDiagnostics,
+          facts.terminal === "explicit_error" ? null : facts.unavailableSalvage,
         )
-      } else if (error instanceof TranslationStreamError && facts.diagnostics?.malformed === true)
+      } else if (error instanceof TranslationStreamError && facts.unavailableDiagnostics?.malformed)
         logStreamFailure(
           ctx.log,
           servable.account.id,
@@ -178,7 +178,7 @@ export function relaySuccess(
           ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
           undefined,
           descriptor.eventTypes?.(),
-          facts.diagnostics,
+          facts.unavailableDiagnostics,
           facts.unavailableSalvage,
         )
     } finally {

@@ -260,6 +260,27 @@ describe("errorClass from a driver hook, through relay-terminal", () => {
 })
 
 describe("codex terminal-frame diagnostics surface through usage without changing accounting", () => {
+  test("first lost frame keeps its own diagnostics after another malformed frame", () => {
+    const observer = hooklessObserver()
+    const truncated = `{"type":"response.completed","padding":"${"x".repeat(4096)}`
+    observer.observe(encoder.encode(`data: ${truncated}\n\ndata: {bad}\n\n`))
+    const facts = observer.finish()
+    expect(facts.unavailableSalvage).not.toBeNull()
+    expect(facts.unavailableDiagnostics?.scannedFrameLength).toBe(encoder.encode(truncated).length)
+  })
+
+  test("in-cap failure does not inherit a preceding over-cap creation diagnostic", () => {
+    const observer = codexObserver()
+    observer.observe(encoder.encode(frame({ type: "response.created", padding: "x".repeat(4096) })))
+    observer.observe(
+      encoder.encode(
+        frame({ type: "response.failed", response: { error: { code: "invalid_prompt" } } }),
+      ),
+    )
+    const facts = observer.finish()
+    expect(facts.terminal).toBe("explicit_error")
+    expect(facts.diagnostics).toBeNull()
+  })
   test.each([false, true])(
     "a throwing payload hook marks evidence unavailable without malformed JSON, over cap %s",
     (overCap) => {
