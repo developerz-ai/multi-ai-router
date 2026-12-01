@@ -217,3 +217,44 @@ describe("AccountEditDialog moving an endpoint", () => {
     })
   })
 })
+
+describe("AccountEditDialog auto-add toggle", () => {
+  const toggle = (): HTMLInputElement => {
+    const box = document.body.querySelector("input[type=checkbox]")
+    if (!(box instanceof HTMLInputElement)) throw new Error("no auto-add checkbox")
+    return box
+  }
+
+  test("is absent for a Claude subscription, and the field is never sent", () => {
+    let patch: UpdateAccountInput | undefined
+    const sub = account({ provider: "anthropic-oauth", billing: "subscription" })
+    withMount(base({ provider: SUBSCRIPTION, account: sub, onSubmit: (p) => (patch = p) }), () => {
+      expect(document.body.textContent).not.toContain("Add new models the provider lists")
+      submitForm()
+      expect("autoAddModels" in (patch ?? {})).toBe(false)
+    })
+  })
+
+  test("defaults on for an account from an older API, and is stated on save", () => {
+    let patch: UpdateAccountInput | undefined
+    withMount(base({ onSubmit: (next) => (patch = next) }), () => {
+      expect(document.body.textContent).toContain("Add new models the provider lists")
+      expect(toggle().checked).toBe(true)
+      submitForm()
+      expect(patch?.autoAddModels).toBe(true)
+    })
+  })
+
+  test("seeds from the stored flag, and unticking it sends false", () => {
+    let patch: UpdateAccountInput | undefined
+    const stored = account({ autoAddModels: true })
+    withMount(base({ account: stored, onSubmit: (next) => (patch = next) }), () => {
+      toggle().click()
+      submitForm()
+      expect(patch?.autoAddModels).toBe(false)
+    })
+    withMount(base({ account: account({ autoAddModels: false }) }), () => {
+      expect(toggle().checked).toBe(false)
+    })
+  })
+})

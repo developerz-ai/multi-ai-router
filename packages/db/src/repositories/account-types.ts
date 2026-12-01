@@ -193,6 +193,8 @@ export interface CreateAccountInput {
   readonly supportedModels?: SupportedModelList | null
   readonly windowTokenLimits?: WindowTokenLimits | null
   readonly providerPreferences?: ProviderPreferences | null
+  /** Absent takes the column default (`true`): the hourly sweep extends a non-empty list. */
+  readonly autoAddModels?: boolean
   readonly weight?: number
   readonly priority?: number
   /**
@@ -224,6 +226,7 @@ export interface UpdateAccountInput {
   readonly windowTokenLimits?: WindowTokenLimits | null
   readonly providerPreferences?: ProviderPreferences | null
   readonly egressProxy?: StoredEgressProxy | null
+  readonly autoAddModels?: boolean
   readonly weight?: number
   readonly priority?: number
   readonly billing?: AccountBilling

@@ -5,9 +5,12 @@ import type { ContextTable } from "@multi-ai-router/core"
  *
  * One file rather than two of four rows each. Both vendors ship a short, slow-moving catalog and
  * both answer their `/models` endpoint with an id and nothing else, which is the only property that
- * puts a vendor in a shipped table at all. Google and Mistral are deliberately **absent**: their
- * listings state `inputTokenLimit`/`outputTokenLimit` and `max_context_length` respectively, so the
- * parser reads a live number for them and a shipped row would only be a staler copy of it.
+ * puts a vendor in a shipped table at all. Mistral is deliberately **absent**: its listing states
+ * `max_context_length`, so the parser reads a live number and a shipped row would only be a staler
+ * copy of it. Google is absent for a different reason: the OpenAI-compatible listing the `gemini`
+ * driver reads states no size (`providers/drivers/gemini-models.ts`; the native `inputTokenLimit` is
+ * on a surface this router does not ask), and no Gemini row has an in-repo source to ship from — so
+ * its windows are `null`, not invented.
  *
  * Provenance: each vendor's published model reference, cross-checked against a live aggregator
  * listing on the date `CONTEXT_TABLE_AS_OF` names.

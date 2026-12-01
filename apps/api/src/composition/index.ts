@@ -59,7 +59,11 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   // Assembled next door, in `composition/admin.ts`: this file owns the process, that one owns the
   // console's API surface. The two things it needs from here are the warm state a console write
   // must invalidate, and the price book a price edit must refresh.
-  const { services: admin, refresher } = createAdminPlane({
+  const {
+    services: admin,
+    refresher,
+    supportedModels,
+  } = createAdminPlane({
     backgroundStartGuard,
     ownership: { manager: ownership, config: ownershipConfig },
     replicaLease: cli.replicaLease,
@@ -136,6 +140,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     telemetry,
     request,
     admin,
+    supportedModels,
     now,
   )
   const { lifecycle } = assembleRuntimeLifecycle(

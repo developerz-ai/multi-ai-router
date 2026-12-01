@@ -421,6 +421,13 @@
       "when": 1795495608383,
       "tag": "0059_account_egress_health",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796090291122,
+      "tag": "0060_account_auto_add_models",
+      "breakpoints": true
     }
   ]
 }

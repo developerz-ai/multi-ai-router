@@ -90,8 +90,8 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
   // The scheduler's run log records bounded maintenance outcomes.
   const scheduledTasks = createScheduledTaskRepository(database)
   // What each account's upstream says it serves, and how big. A *description* — the hourly sweep
-  // writes it and nothing in selection reads it, which is what lets it refresh on a timer at all
-  // while `accounts.supported_models` deliberately does not.
+  // writes it and nothing in selection reads it, which is what lets it be replaced on a timer;
+  // `accounts.supported_models` is only ever added to by that timer, never replaced.
   const modelCatalog = createModelCatalogRepository(database)
 
   return {

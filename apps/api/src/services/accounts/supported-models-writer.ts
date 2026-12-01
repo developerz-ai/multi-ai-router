@@ -13,8 +13,8 @@ import {
 } from "./supported-models"
 
 /**
- * The one door every `supportedModels` change goes through: "Discover models", the add/remove
- * operation, the full replace and the account `PATCH` all call {@link SupportedModelsWriter.write}.
+ * The one door every `supportedModels` change goes through: "Discover models", the hourly
+ * catalog sweep's auto-add, the add/remove operation, the full replace and the account `PATCH` all call {@link SupportedModelsWriter.write}.
  * The rule is `planSupportedModelsEdit` (`./supported-models.ts`); this module runs it under the
  * row lock, then makes the change land on the request path, audits it and logs it.
  *
@@ -23,8 +23,12 @@ import {
  * changes nothing writes no row, no audit event and no log line.
  */
 
-/** What asked for the change — recorded on the audit row so "why did this id go" has an answer. */
+/**
+ * What asked for the change — recorded on the audit row so "why did this id go" has an answer.
+ * `catalog-sweep` is the hourly auto-add (`./auto-add-models.ts`): it adds, never removes.
+ */
 export type SupportedModelsSource =
+  | "catalog-sweep"
   | "discover"
   | "operator-edit"
   | "operator-replace"

@@ -23,12 +23,12 @@ import type { ListedModel, ProviderModelListing } from "../model-listing"
 // names a released CLI: `rust-v0.171.0`, the newest stable tag of openai/codex on 2026-11-20 (the
 // first release defaulting to `gpt-6.2-sol`). The value feeds this query parameter only: the
 // router sends no Codex `version` or user-agent header. A stale value lists fewer models, never an
-// error. "Discover models" writes the listing into `supportedModels` (the hourly sweep writes only
-// `model_catalog`, which routing never reads), so a model the listing omitted at the last discover
-// is refused `model_not_found` before any request leaves. Measured 2026-11-19: the account
+// error. "Discover models", and the hourly sweep on an Account with `autoAddModels` and a non-empty
+// list, add the listing to `supportedModels`, so a model the listing omits is refused
+// `model_not_found` before any request leaves. Measured 2026-11-19: the account
 // discovered at `0.160.0` held exactly the four gpt-6 slugs of that CLI's bundled models.json, so
-// `gpt-6.1-terra` and `gpt-6.2-*` were unreachable. When a model ships: bump this pin, release,
-// then re-run "Discover models" on each ChatGPT account that declares `supportedModels`;
+// `gpt-6.1-terra` and `gpt-6.2-*` were unreachable. When a model ships: bump this pin and release;
+// the next hourly sweep adds it to accounts with `autoAddModels` on, "Discover models" to the rest;
 // `docs/idea/03-providers.md` names the check.
 export const CODEX_CLIENT_VERSION = "0.171.0"
 

@@ -88,6 +88,7 @@ export function createMemoryStore(): MemoryStore {
           modelAliases: input.modelAliases ?? null,
           supportedModels: input.supportedModels ?? null,
           supportedModelsRemoved: null,
+          autoAddModels: input.autoAddModels ?? true,
           weight: input.weight ?? 100,
           priority: input.priority ?? 0,
           createdAt: EPOCH,

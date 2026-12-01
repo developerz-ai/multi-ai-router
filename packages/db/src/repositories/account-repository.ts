@@ -94,6 +94,7 @@ export function createAccountRepository(
           supportedModels: input.supportedModels ?? null,
           windowTokenLimits: input.windowTokenLimits ?? null,
           providerPreferences: input.providerPreferences ?? null,
+          ...(input.autoAddModels === undefined ? {} : { autoAddModels: input.autoAddModels }),
           ...(input.weight === undefined ? {} : { weight: input.weight }),
           ...(input.priority === undefined ? {} : { priority: input.priority }),
           ...(input.billing === undefined ? {} : { billing: input.billing }),
@@ -158,6 +159,7 @@ export function createAccountRepository(
             ? {}
             : { providerPreferences: patch.providerPreferences }),
           ...(patch.egressProxy === undefined ? {} : { egressProxy: patch.egressProxy }),
+          ...(patch.autoAddModels === undefined ? {} : { autoAddModels: patch.autoAddModels }),
           ...(patch.weight === undefined ? {} : { weight: patch.weight }),
           ...(patch.priority === undefined ? {} : { priority: patch.priority }),
           ...(patch.billing === undefined ? {} : { billing: patch.billing }),

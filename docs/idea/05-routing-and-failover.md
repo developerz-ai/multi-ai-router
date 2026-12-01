@@ -325,9 +325,15 @@ native. The deferral is recorded as an `aliased-deferred` policy note.
 The declared set (`supportedModels`) is stated **upstream-side**, which is why the check runs after
 the rename. `GET /v1/models` publishes the requested-side inverse of exactly this check, derived
 from the same function rather than restated — see
-[06-protocol-translation.md](06-protocol-translation.md#model-names). Nothing populates the set on a
-timer: an operator types it, or presses **Discover models**, and a catalog that refreshed itself
-would move traffic off an account the moment a provider retired one name.
+[06-protocol-translation.md](06-protocol-translation.md#model-names). An operator types the set, or
+presses **Discover models**; and since 2026-11-30 (owner decision) the hourly `model_catalog_refresh`
+sweep **extends** it with ids the provider newly lists, so a new model is routable without a button.
+That timer is **add-only**: a catalog that *replaced* the set would move traffic off an account the
+moment a provider retired one name, so the sweep never removes an id, never re-adds one an operator
+removed (while `supported_models_removed` remembers it), and never writes onto an **empty** set —
+empty is passthrough (or the provider's model family), and a first list would narrow it. Claude
+subscriptions, `manual`-listing providers (OpenRouter) and any Account whose `auto_add_models` toggle
+is off ("Add new models the provider lists", default on) are skipped.
 
 ### The model name `free`
 
@@ -1412,7 +1418,7 @@ failover, and sends the smallest real completion the account's dialect can make.
 | What it does | One `GET` at the provider's own model listing, on this account's own dialect and credential, through the same attempt path — then **merges** the ids into `supportedModels` so selection and `GET /v1/models` both see them. It adds every listed id the account lacks and keeps every id it already has. |
 | Never removes | An id on the list the catalogue does not carry — a pinned variant, a hand-added id — is kept and answered as `notInCatalogue`, beside `added`. Removing one is a separate, deliberate `PATCH /:id/models {"remove": [...]}` (the console's "Remove these from the account"). Prod 2026-11-15: a discovery that replaced the list dropped a hand-added id, and ~320 tasks over 19 h were refused `model-unsupported`. |
 | Cost | None. A listing bills no tokens and spends no quota window, which is why it carries neither a cooldown nor a confirmation — the opposite of Test now on both counts. |
-| Not a poll | Nothing schedules it. A catalog that refreshed itself would change routing without an operator asking, and an upstream retiring one name would quietly take an account out of selection mid-deployment. |
+| Its scheduled twin | The button itself is never scheduled, but the hourly catalog sweep runs the same add-only merge for every Account it lists, with three extra refusals: an empty `supportedModels` is never written (it would narrow a passthrough), an id in `supported_models_removed` is never re-added, and an Account whose `auto_add_models` is off is skipped. Nothing on a timer **removes** an id: an upstream retiring one name must never quietly take an account out of selection mid-deployment. |
 | Empty answer | Written as *nothing*, never as `[]`. An upstream that listed no models has told the router nothing; declaring "serves no model" would turn a config gap into a `503` per request. |
 | Refused for | Claude subscriptions — the Agent SDK owns that catalog and there is no listing endpoint to ask — and any provider with no implementation. Refused by name, before a socket is opened. |
 | Where the write goes | Through the one `supportedModels` writer (below), so it holds the row lock, audits the ids that moved and refreshes the warm routing catalog exactly like an operator's edit would. A second audit row, `account.models_discovered`, records that the question was asked at all. |
@@ -1426,6 +1432,7 @@ transaction). The field-wise account `update` cannot write the column at all. It
 | Writer | Shape | Removes an id when |
 |---|---|---|
 | "Discover models" | add | never |
+| `model_catalog_refresh` sweep (`catalog-sweep`) | add, only to a non-empty list, never an id in the removal memory, only when `auto_add_models` is on | never |
 | `PATCH /api/admin/accounts/:id/models` `{ add?, remove? }` | add / remove single ids | the caller named it in `remove` |
 | `PUT /api/admin/accounts/:id/models` `{ models, removing }` | full replace | the caller named it in `removing`; an id the replacement drops that `removing` does not name refuses the write `409 supported_models_removal_unacknowledged`, naming it |
 | `PATCH /api/admin/accounts/:id` `{ supportedModels, supportedModelsRemoving? }` | full replace | same rule as `PUT`; refused before any other field in the body is written |
@@ -1436,7 +1443,7 @@ before another edit cannot drop the id that edit added, and two operators adding
 land — the add/remove operation never round-trips the list, and the lock serializes the two writes.
 
 **Every change is audited** as `account.supported_models_changed` with `added`, `removed`, the
-`source` (`discover`, `operator-edit`, `operator-replace`, `account-update`) and the caller as the
+`source` (`discover`, `catalog-sweep`, `operator-edit`, `operator-replace`, `account-update`) and the caller as the
 row's actor, plus one `account supported models changed` info line. An edit that changes nothing
 writes no row.
 

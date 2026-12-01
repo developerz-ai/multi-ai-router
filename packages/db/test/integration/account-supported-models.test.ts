@@ -127,3 +127,39 @@ describe.skipIf(!runnable)("editSupportedModels against a live database", () => 
     expect(decided).toBe(false)
   })
 })
+
+describe.skipIf(!runnable)("accounts.auto_add_models against a live database", () => {
+  test("0060 adds it as a non-null boolean defaulting to true", async () => {
+    const columns = await (handle as DatabaseHandle).sql<
+      { is_nullable: string; column_default: string | null; data_type: string }[]
+    >`
+      select is_nullable, column_default, data_type from information_schema.columns
+      where table_schema = 'public' and table_name = 'accounts' and column_name = 'auto_add_models'
+    `
+    expect([...columns]).toEqual([
+      { is_nullable: "NO", column_default: "true", data_type: "boolean" },
+    ])
+  })
+
+  test("a new account opts in, and an update turns it off and back on", async () => {
+    const row = await seed(["a/one"])
+    expect(row.autoAddModels).toBe(true)
+
+    const off = await repository.update(row.id, { autoAddModels: false }, NOW)
+    expect(off?.autoAddModels).toBe(false)
+    expect((await repository.findById(row.id))?.autoAddModels).toBe(false)
+
+    const on = await repository.update(row.id, { autoAddModels: true }, NOW)
+    expect(on?.autoAddModels).toBe(true)
+  })
+
+  test("create stores an explicit opt-out", async () => {
+    const row = await repository.create({
+      label: `test-auto-add-off-${crypto.randomUUID()}`,
+      provider: "openrouter",
+      autoAddModels: false,
+    })
+    accountIds.push(row.id)
+    expect((await repository.findById(row.id))?.autoAddModels).toBe(false)
+  })
+})
