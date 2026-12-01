@@ -1,5 +1,7 @@
+import type { ObservationDiagnostics, ObservationLossSink } from "./response-framing-loss"
+import { createFrameParser, createSalvageSettler } from "./response-framing-parse"
 import { createResponseSalvage } from "./response-salvage"
-import { type MeasuredSalvage, measuredSalvage, type SalvageDetail } from "./response-salvage-loss"
+import { type MeasuredSalvage, measuredSalvage } from "./response-salvage-loss"
 
 const LF = 10
 const CR = 13
@@ -22,22 +24,26 @@ export type ObservationLoss = "decode" | "json" | "salvage" | "trailing" | "cont
  * slices that make it up and decoded once when it completes, and a JSON body is held as chunk
  * copies and concatenated once at `finish` (docs/idea/08-observability.md, "Observation cost").
  */
-export function createResponseFraming(input: {
-  readonly contentType: string | null
-  readonly maximumBytes: number
-  readonly payload: (body: unknown, event: string | undefined) => void
-  readonly done: () => void
-  /** Evidence was lost, to what, in which SSE event (`event:` name), and why salvage failed. */
-  readonly unavailable: (reason: ObservationLoss, event?: string, salvage?: SalvageDetail) => void
-  /**
-   * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
-   * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.
-   */
-  readonly skip?: {
-    readonly event?: (name: string) => boolean
-    readonly data?: (text: string) => boolean
-  }
-}) {
+export function createResponseFraming(
+  input: {
+    readonly contentType: string | null
+    readonly maximumBytes: number
+    readonly payload: (
+      body: unknown,
+      event: string | undefined,
+      diagnostics?: ObservationDiagnostics,
+    ) => void
+    readonly done: () => void
+    /**
+     * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
+     * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.
+     */
+    readonly skip?: {
+      readonly event?: (name: string) => boolean
+      readonly data?: (text: string) => boolean
+    }
+  } & ObservationLossSink,
+) {
   const media = input.contentType?.split(";", 1)[0]?.trim().toLowerCase()
   const sse = media === "text/event-stream"
   const json = media === "application/json" || media?.endsWith("+json") === true
@@ -59,19 +65,8 @@ export function createResponseFraming(input: {
   let salvageField: "pending" | "data" | "skip" = "pending"
   let salvageDataSeen = false
   let salvageSpace = false
-  const parse = (text: string, name?: string, loss: ObservationLoss = "json") => {
-    if (text === "[DONE]") {
-      if (sse) input.done()
-      else input.unavailable(loss)
-      return
-    }
-    if (sse && input.skip?.data?.(text) === true) return
-    try {
-      input.payload(JSON.parse(text), name)
-    } catch {
-      input.unavailable(loss, name)
-    }
-  }
+  const parse = createFrameParser(input, sse)
+  const settleSalvage = createSalvageSettler(input, () => event)
   const reset = () => {
     data = []
     event = undefined
@@ -86,13 +81,6 @@ export function createResponseFraming(input: {
     parts = []
     partBytes = 0
     return line
-  }
-  /** `trailing` at end of stream: a frame with no blank line that does not close was cut. */
-  const settleSalvage = (scanner: MeasuredSalvage, loss: ObservationLoss = "salvage") => {
-    const body = scanner.finish()
-    if (body !== null) input.payload(body, event)
-    else if (scanner.loss === null) input.unavailable(loss, event)
-    else input.unavailable(loss, event, { loss: scanner.loss, frameBytes: scanner.scannedBytes })
   }
   /** SSE field handling while salvaging: only `data:` values reach the scanner, joined by LF. */
   const salvageRange = (

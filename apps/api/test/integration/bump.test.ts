@@ -31,9 +31,12 @@ async function until(condition: () => boolean, what: string): Promise<void> {
  * from a mode (0444, 0000) proves nothing there and is skipped, saying why in its name.
  */
 const ROOT = process.getuid?.() === 0
+// Each case copies a whole fixture tree and runs two real shell scripts, so a loaded shard can
+// exceed bun's 5 s default even with the offline flag set. Give every case in this file room.
+const TEST_TIMEOUT_MS = 30_000
 const permissionTest = (name: string, body: () => Promise<void>): void => {
   if (ROOT) test.skip(`${name} (skipped: running as root, file modes do not block it)`, body)
-  else test(name, body)
+  else test(name, body, TEST_TIMEOUT_MS)
 }
 
 afterAll(async () => {
@@ -97,6 +100,10 @@ interface Ran {
 async function bump(root: string, version: string): Promise<Ran> {
   const child = Bun.spawn([join(root, "bin/bump"), version], {
     cwd: root,
+    // bin/verify-version reaches `git ls-remote --tags origin` unless this is set. In a fixture
+    // tree there is no origin; the call blocks on the network and the test times out before the
+    // script finishes. bin/check is the offline gate, and this is the suite's documented escape.
+    env: { ...process.env, VERIFY_VERSION_OFFLINE: "1" },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -316,6 +323,8 @@ describe("bin/bump", () => {
     expect(await read(root, "packages/core/src/version.ts")).toContain('"2.38.0"')
   })
 
+  // Two invocations each pay shell and jq startup in a cloned tree; under a loaded shard that
+  // exceeds bun's 5 s default even when the script succeeds. Give the two runs room.
   test("changes nothing when run twice for the same version", async () => {
     const root = await fixture()
     expect((await bump(root, "2.38.0")).exitCode).toBe(0)
@@ -324,7 +333,7 @@ describe("bin/bump", () => {
     expect((await bump(root, "2.38.0")).exitCode).toBe(0)
 
     expect(await snapshot(root)).toEqual(once)
-  })
+  }, 30_000)
 
   // 2.37.10 is cut from the 2.37 line after 2.38.0 shipped. Appended, its footer link followed
   // 2.38.0's and the gate refused the tree for links that do not ascend; listed under Unreleased,
