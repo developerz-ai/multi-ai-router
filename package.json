@@ -32,6 +32,7 @@
   "overrides": {
     "@esbuild-kit/core-utils>esbuild": "0.25.12",
     "body-parser": "2.4.0",
+    "cross-spawn": "7.1.0",
     "fast-uri": "3.1.9",
     "glob": "14.0.6",
     "happy-dom": "21.0.4",
