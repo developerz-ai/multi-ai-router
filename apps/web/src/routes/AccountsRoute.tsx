@@ -1,5 +1,5 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
 import { matchesFilter } from "../lib/account-filters"
@@ -18,11 +18,14 @@ import {
 } from "../lib/queries/accounts"
 import { useProviders } from "../lib/queries/providers"
 import { useTableUsage } from "../lib/queries/table-usage"
+import { describeLoginExpiry, isSubscriptionLogin } from "../lib/subscription-login"
+import { NO_USAGE, type UsageRowSummary, usageFor } from "../lib/usage-index"
 import styles from "./AccountsRoute.module.scss"
 import { AccountCards } from "./accounts/AccountCards"
 import { AccountConnect } from "./accounts/AccountConnect"
 import { AccountDeleteDialog } from "./accounts/AccountDeleteDialog"
 import { AccountDeletionNotice } from "./accounts/AccountDeletionNotice"
+import { AccountDetail } from "./accounts/AccountDetail"
 import { AccountDisableDialog } from "./accounts/AccountDisableDialog"
 import { AccountEditDialog } from "./accounts/AccountEditDialog"
 import { AccountFormDialog } from "./accounts/AccountFormDialog"
@@ -30,6 +33,7 @@ import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
 import { AccountsHeader } from "./accounts/AccountsHeader"
 import { AccountsNotices } from "./accounts/AccountsNotices"
+import { needsLogin } from "./accounts/account-cells"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
@@ -38,6 +42,7 @@ import { ReconnectActions } from "./accounts/ReconnectActions"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
 import { SubscriptionBanner } from "./accounts/SubscriptionBanner"
+import { useAccountDetail } from "./accounts/useAccountDetail"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
 export default function AccountsRoute() {
@@ -62,6 +67,18 @@ export default function AccountsRoute() {
   const providers = useProviders()
   const providerList = () => loadedData(providers) ?? []
   const accountList = () => loadedData(accounts) ?? []
+
+  // `?account=<id>` is pane view state, distinct from the one-shot action links that
+  // `useAccountDeepLink` consumes. The list stays mounted while the pane is open.
+  const detail = useAccountDetail(() => accountList())
+  onCleanup(() => detail.dispose())
+  const { detailId, openDetail, closeDetail } = detail
+
+  const selected = createMemo(() =>
+    detailId() === null ? undefined : accountList().find((account) => account.id === detailId()),
+  )
+  const detailUsage = (): UsageRowSummary =>
+    detailId() === null ? NO_USAGE : usageFor(usage().usage, detailId() ?? "")
   const shown = () =>
     accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
   const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow(), sort()))
@@ -198,11 +215,19 @@ export default function AccountsRoute() {
                       >
                         <AccountCards
                           accounts={group().accounts}
+                          selectedId={detailId()}
                           label={`${group().name} accounts`}
                           nowMs={now()}
                           onConnect={setConnecting}
                           onDelete={setPendingDelete}
                           onDisable={setPendingDisable}
+                          onOpenDetail={(account) => {
+                            const opener =
+                              document.activeElement instanceof HTMLElement
+                                ? document.activeElement
+                                : null
+                            openDetail(account, opener)
+                          }}
                           onDiscoverModels={row.onDiscoverModels}
                           onEdit={openEdit}
                           onEnable={(account) =>
@@ -225,6 +250,36 @@ export default function AccountsRoute() {
           </Show>
         )}
       </QueryBoundary>
+
+      <Show when={selected()}>
+        {(account) => (
+          <AccountDetail
+            account={account()}
+            discoveringIds={row.discoveries.pending()}
+            loginLost={
+              needsLogin(account(), providerFor(account())) ||
+              (isSubscriptionLogin(account()) &&
+                account().status !== "disabled" &&
+                describeLoginExpiry(account(), now()).kind === "expired")
+            }
+            nowMs={now()}
+            onClose={closeDetail}
+            onConnect={(target) => {
+              closeDetail()
+              setConnecting(target)
+            }}
+            onDiscoverModels={row.onDiscoverModels}
+            onRecheck={row.onRecheck}
+            onTest={row.onTest}
+            provider={providerFor(account())}
+            recheckingIds={row.rechecks.pending()}
+            testingIds={row.tests.pending()}
+            usage={detailUsage()}
+            usageBucket={usage().usageBucket}
+            usageLoading={usage().usageLoading}
+          />
+        )}
+      </Show>
 
       <AccountFormDialog
         busy={create.isPending}

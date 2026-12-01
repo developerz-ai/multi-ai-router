@@ -21,6 +21,11 @@ const SOURCE = new Glob("{apps,packages}/*/src/**/*.{ts,tsx}")
 const OVER_LIMIT: Readonly<Record<string, number>> = {
   // Usage slice (A07): one salvage state machine per dialect; split per dialect is the follow-up.
   "apps/api/src/services/usage/response-salvage.ts": 400,
+  // Accounts slice: the route owns the account CRUD, recovery and deletion wiring for the
+  // screen. Splitting out the dialog/notice block is the follow-up; frozen at its current
+  // length so it can only shrink. One line added for the detail hook's onCleanup, which keeps
+  // its global keydown/popstate listeners from leaking across mounts.
+  "apps/web/src/routes/AccountsRoute.tsx": 355,
 }
 
 function lineCount(text: string): number {

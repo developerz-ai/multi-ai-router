@@ -16,7 +16,14 @@ import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
 import { accounts, keys, NOW } from "./fixture"
 import { Checker, type MeasureArgs, measure, pinnedFontsInstalled } from "./geometry"
-import { assertAccounts, assertColumns, assertKeys, assertOneColumn, reportLine } from "./rules"
+import {
+  assertAccountDetail,
+  assertAccounts,
+  assertColumns,
+  assertKeys,
+  assertOneColumn,
+  reportLine,
+} from "./rules"
 import { startStaticServer } from "./server"
 import { assertStress, type StressExpectation } from "./stress"
 
@@ -53,7 +60,7 @@ interface Surface {
 
 const SURFACES: readonly Surface[] = [
   {
-    path: "/accounts",
+    path: "/accounts?account=acc-subscription",
     name: "accounts",
     // `data-loaded` appears only once usage resolved: placeholders are never measured.
     ready: '[data-geometry="account-cost"][data-loaded="true"] [class*="_spend_"]',
@@ -172,6 +179,9 @@ async function main(): Promise<number> {
         if (width === PHONE) assertOneColumn(checker, meas, `${surface.name} @${width}`)
         else if (surface.name === "accounts") {
           assertColumns(checker, meas, `${surface.name} @${width}`, ACCOUNT_COLUMNS[width])
+        }
+        if (surface.name === "accounts") {
+          assertAccountDetail(checker, meas, width)
         }
         assertStress(checker, `${surface.name} @${width}`, meas, surface.stress)
         lines.push(reportLine(surface.name, width, report))

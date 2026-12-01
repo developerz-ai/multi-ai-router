@@ -9,7 +9,13 @@ import {
   intersects,
   type PageMeas,
 } from "../../ui-geometry/geometry"
-import { assertAccounts, assertColumns, assertKeys, assertOneColumn } from "../../ui-geometry/rules"
+import {
+  assertAccountDetail,
+  assertAccounts,
+  assertColumns,
+  assertKeys,
+  assertOneColumn,
+} from "../../ui-geometry/rules"
 
 // The geometry gate's rules, tested the way the repo tests everything: failure
 // case first, each one the prod fingerprint it exists to catch — the #62
@@ -146,6 +152,57 @@ describe("assertKeys", () => {
     const c = new Checker()
     assertKeys(c, page([keyCard()]))
     expect(c.failures).toEqual([])
+  })
+})
+
+describe("assertAccountDetail", () => {
+  const sheet: Box = { x: 0, y: 0, width: 390, height: 900 }
+  const close: Box = { x: 320, y: 16, width: 56, height: 36 }
+  const spend: Box = { x: 20, y: 400, width: 120, height: 18 }
+  const badge: Box = { x: 20, y: 60, width: 80, height: 24 }
+
+  test("a full-screen sheet with a close control holds at 390px", () => {
+    const c = new Checker()
+    assertAccountDetail(
+      c,
+      page([card()], { detail: { sheet, close, spend, badge }, viewportWidth: 390 }),
+      390,
+    )
+    expect(c.failures).toEqual([])
+  })
+
+  test("a sheet that never opened fails by name", () => {
+    const c = new Checker()
+    assertAccountDetail(c, page([card()]), 1280)
+    expect(c.failures.join("\n")).toContain("no detail sheet was open")
+  })
+
+  test("a phone sheet that is not full-screen fails", () => {
+    const c = new Checker()
+    assertAccountDetail(
+      c,
+      page([card()], { detail: { sheet: { ...sheet, width: 350 }, close, spend, badge } }),
+      390,
+    )
+    expect(c.failures.join("\n")).toContain("full-screen sheet")
+  })
+
+  test("a missing close control fails", () => {
+    const c = new Checker()
+    assertAccountDetail(c, page([card()], { detail: { sheet, close: null, spend, badge } }), 390)
+    expect(c.failures.join("\n")).toContain("close control is not painted")
+  })
+
+  test("spend through the plan badge fails", () => {
+    const c = new Checker()
+    assertAccountDetail(
+      c,
+      page([card()], {
+        detail: { sheet, close, spend: { ...spend, y: 62 }, badge },
+      }),
+      390,
+    )
+    expect(c.failures.join("\n")).toContain("spend paints over the plan badge")
   })
 })
 

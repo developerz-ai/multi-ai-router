@@ -151,6 +151,47 @@ export function assertAccounts(c: Checker, meas: PageMeas): PageReport {
   return report
 }
 
+/**
+ * A direct `?account=` link opens the pane at every width. The sheet stays on-screen, its close
+ * control is painted, and spend never paints over the plan badge. Below 1280px it is a full-screen
+ * sheet; above it is a side pane over the mounted list.
+ */
+export function assertAccountDetail(c: Checker, meas: PageMeas, width: number): void {
+  const d = meas.detail
+  c.check(d != null, `accounts detail @${width}: no detail sheet was open`)
+  if (d == null) return
+  c.check(d.sheet !== null, `accounts detail @${width}: the dialog has no box`)
+  c.check(
+    d.close !== null && d.close.width > 0 && d.close.height > 0,
+    `accounts detail @${width}: the close control is not painted`,
+  )
+  if (d.sheet === null) return
+  const onScreen =
+    d.sheet.x >= -EPS &&
+    d.sheet.y >= -EPS &&
+    d.sheet.x + d.sheet.width <= meas.viewportWidth + EPS &&
+    d.sheet.width <= meas.viewportWidth + EPS
+  c.check(onScreen, `accounts detail @${width}: the sheet extends past the viewport`)
+  if (width < 1280) {
+    c.check(
+      Math.abs(d.sheet.width - meas.viewportWidth) <= EPS,
+      `accounts detail @${width}: expected a full-screen sheet, got ${d.sheet.width}px in ${meas.viewportWidth}px`,
+    )
+  }
+  if (d.spend !== null) {
+    c.check(
+      contained(d.spend, d.sheet),
+      `accounts detail @${width}: spend paints outside the sheet`,
+    )
+    if (d.badge !== null) {
+      c.check(
+        !intersects(d.spend, d.badge),
+        `accounts detail @${width}: spend paints over the plan badge`,
+      )
+    }
+  }
+}
+
 /** Keys: the spend list inside its card, clear of the state pill. */
 export function assertKeys(c: Checker, meas: PageMeas): PageReport {
   return assertCards(c, meas, "keys", false)

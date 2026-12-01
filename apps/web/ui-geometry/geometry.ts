@@ -53,8 +53,17 @@ export interface CardMeas {
   readonly badges: readonly BadgeMeas[]
 }
 
+/** The account detail sheet, measured once it is open. */
+export interface DetailMeas {
+  readonly sheet: Box | null
+  readonly close: Box | null
+  readonly spend: Box | null
+  readonly badge: Box | null
+}
+
 export interface PageMeas {
   readonly cards: readonly CardMeas[]
+  readonly detail?: DetailMeas | null
   /** The page's scroll width against its viewport: wider means a horizontal page scroll. */
   readonly scrollWidth: number
   readonly viewportWidth: number
@@ -92,7 +101,34 @@ function measureCards(args: MeasureArgs): PageMeas {
     opacity: getComputedStyle(el).opacity,
   })
 
+  const sheetEl = document.querySelector('[data-account-detail] [role="dialog"]')
+  const detail: DetailMeas | null =
+    sheetEl === null
+      ? null
+      : {
+          sheet: box(sheetEl),
+          close:
+            sheetEl.querySelector('[aria-label="Close account details"]') === null
+              ? null
+              : box(sheetEl.querySelector('[aria-label="Close account details"]') as Element),
+          spend:
+            [...sheetEl.querySelectorAll('[class*="_facts_"] dd')].find((el) =>
+              (el.textContent ?? "").includes("$"),
+            ) === undefined
+              ? null
+              : ink(
+                  [...sheetEl.querySelectorAll('[class*="_facts_"] dd')].find((el) =>
+                    (el.textContent ?? "").includes("$"),
+                  ) as Element,
+                ),
+          badge:
+            sheetEl.querySelector('header [class*="_badge_"]') === null
+              ? null
+              : box(sheetEl.querySelector('header [class*="_badge_"]') as Element),
+        }
+
   return {
+    detail,
     cards: [...document.querySelectorAll(args.cardSelector)].map((card) => {
       const name = card.querySelector("h3")
       const block = card.querySelector(args.blockSelector)
