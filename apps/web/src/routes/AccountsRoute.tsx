@@ -34,10 +34,8 @@ import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
 import { usePoolMembership } from "./accounts/pool-membership"
-import { ReconnectActions } from "./accounts/ReconnectActions"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
-import { SubscriptionBanner } from "./accounts/SubscriptionBanner"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
 export default function AccountsRoute() {
@@ -133,12 +131,6 @@ export default function AccountsRoute() {
         onAdd={() => setAdding(true)}
         onRecheckAll={() => recheckAll.mutate()}
         recheckingAll={recheckAll.isPending}
-      />
-
-      <SubscriptionBanner
-        accounts={accountList()}
-        action={(health) => <ReconnectActions health={health()} onReconnect={startReconnectAll} />}
-        nowMs={now()}
       />
 
       <AccountsNotices

@@ -8,7 +8,7 @@ import {
 } from "./account-status"
 import type { AccountView, PoolView } from "./api/types"
 import { providerDisplayName } from "./provider-display"
-import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+import { describeLoginExpiry, isLoginExpiringSoon, isSubscriptionLogin } from "./subscription-login"
 
 // The accounts page, grouped. Pure: accounts and a clock in, ordered sections out.
 //
@@ -30,6 +30,8 @@ export interface ProviderGroup {
   readonly nextLoginExpiryMs: number | null
   /** Subscription accounts whose login is gone — the queue "Reconnect all" walks. */
   readonly reconnectable: readonly AccountView[]
+  /** Logins still working but inside the warn window — the queue "Reconnect expiring" walks. */
+  readonly expiring: readonly AccountView[]
   /**
    * When the soonest held account (cooling, or a spent window) is back, and whether that instant
    * is an estimate. Null where none
@@ -92,6 +94,7 @@ function describeGroup(
 ): ProviderGroup {
   let nextLoginExpiryMs: number | null = null
   const reconnectable: AccountView[] = []
+  const expiring: AccountView[] = []
   let attention = 0
 
   for (const account of members) {
@@ -103,6 +106,7 @@ function describeGroup(
       // Counted once: a `needs_reauth` subscription is already in `attention`.
       if (!needsOperator(account.status)) attention += 1
     } else if (login.expiresAtMs !== null) {
+      if (isLoginExpiringSoon(account, nowMs)) expiring.push(account)
       nextLoginExpiryMs =
         nextLoginExpiryMs === null
           ? login.expiresAtMs
@@ -121,6 +125,7 @@ function describeGroup(
     worst: worstStatus(members),
     nextLoginExpiryMs,
     reconnectable,
+    expiring,
     nextBack: soonestBack(members, nowMs),
   }
 }

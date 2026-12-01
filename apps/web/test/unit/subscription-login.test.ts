@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test"
 import type { AccountView } from "../../src/lib/api/types"
 import {
   describeLoginExpiry,
+  isLoginExpiringSoon,
   LOGIN_DANGER_MS,
   LOGIN_WARN_MS,
   listNames,
   subscriptionBadge,
-  subscriptionBannerTitle,
   summarizeSubscriptions,
 } from "../../src/lib/subscription-login"
 
@@ -138,14 +138,17 @@ describe("login lifetime from the API", () => {
     )
   })
 
-  test("the banner title carries the server's warn window", () => {
-    const soon = new Date(NOW + 2 * 24 * HOUR).toISOString()
-    const health = summarizeSubscriptions(
-      [sub({ credential: { ...credential(soon), renewalWarnDays: 5 } })],
-      NOW,
-    )
-    expect(health.warnDays).toBe(5)
-    expect(subscriptionBannerTitle(health)).toBe("1 Claude subscription expires within 5 days")
+  test("expiring soon follows the server's own verdict on its warn window", () => {
+    const inDays = (days: number) => new Date(NOW + days * 24 * HOUR).toISOString()
+    const login = (days: number, soon: boolean) =>
+      sub({
+        credential: { ...credential(inDays(days)), renewalWarnDays: 5, renewalRequiredSoon: soon },
+      })
+    // A 5-day server window: four days out is soon, six is not, whatever the console's 7-day default.
+    expect(isLoginExpiringSoon(login(4, true), NOW)).toBe(true)
+    expect(isLoginExpiringSoon(login(6, false), NOW)).toBe(false)
+    expect(isLoginExpiringSoon({ ...login(4, true), status: "disabled" }, NOW)).toBe(false)
+    expect(summarizeSubscriptions([login(4, true)], NOW).warnDays).toBe(5)
   })
 })
 
@@ -196,16 +199,6 @@ describe("summarizeSubscriptions", () => {
     )
     expect(health.needsReconnect.map((a) => a.id)).toEqual(["dead"])
     expect(health.expiringSoon.map((a) => a.id)).toEqual(["soon"])
-    expect(subscriptionBannerTitle(health)).toBe(
-      "1 Claude subscription needs a reconnect · 1 more expires within 7 days",
-    )
-  })
-
-  test("nothing to raise → no title", () => {
-    expect(subscriptionBannerTitle({ needsReconnect: [], expiringSoon: [] })).toBeNull()
-    expect(subscriptionBannerTitle({ needsReconnect: [], expiringSoon: [sub({}), sub({})] })).toBe(
-      "2 Claude subscriptions expire within 7 days",
-    )
   })
 })
 

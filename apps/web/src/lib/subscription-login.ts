@@ -138,12 +138,22 @@ export interface SubscriptionHealth {
   readonly needsReconnect: readonly AccountView[]
   /** Still valid, but inside the warn threshold. Disjoint from `needsReconnect`. */
   readonly expiringSoon: readonly AccountView[]
-  /** The server's configured warn window, for the banner's sentence. Absent → seven. */
+  /** The server's configured warn window. Absent → seven. */
   readonly warnDays?: number
 }
 
 /**
- * The two lists the dashboard banner is about. Disabled accounts are left out of both: an operator
+ * A subscription login that still works but is inside the server's warn window: the account that
+ * should be reconnected before it dies. Disabled accounts are never asked.
+ */
+export function isLoginExpiringSoon(account: AccountView, nowMs: number): boolean {
+  if (!isSubscriptionLogin(account) || account.status === "disabled") return false
+  const login = describeLoginExpiry(account, nowMs)
+  return login.kind === "valid" && login.tone !== "neutral"
+}
+
+/**
+ * The two lists: logins that are gone, and logins about to go. Disabled accounts are left out of both: an operator
  * who switched a subscription off is not asked to log it back in.
  */
 export function summarizeSubscriptions(
@@ -158,14 +168,14 @@ export function summarizeSubscriptions(
     warnDays ??= credentialOf(account)?.renewalWarnDays
     const login = describeLoginExpiry(account, nowMs)
     if (login.kind === "expired") needsReconnect.push(account)
-    else if (login.kind === "valid" && login.tone !== "neutral") expiringSoon.push(account)
+    else if (isLoginExpiringSoon(account, nowMs)) expiringSoon.push(account)
   }
   return warnDays === undefined
     ? { needsReconnect, expiringSoon }
     : { needsReconnect, expiringSoon, warnDays }
 }
 
-/** How many labels a banner spells out before "and N more". Three reads; eleven is a wall. */
+/** How many labels a sentence spells out before "and N more". Three reads; eleven is a wall. */
 export const NAMED_LIMIT = 3
 
 /** `"a, b, c and 3 more"` — never a wall of eleven labels in a sentence. */
@@ -173,24 +183,4 @@ export function listNames(labels: readonly string[], limit = NAMED_LIMIT): strin
   if (labels.length <= limit) return labels.join(", ")
   const rest = labels.length - limit
   return `${labels.slice(0, limit).join(", ")} and ${rest} more`
-}
-
-/** The banner's one-line title, or null when there is nothing to raise. */
-export function subscriptionBannerTitle(health: SubscriptionHealth): string | null {
-  const parts: string[] = []
-  const dead = health.needsReconnect.length
-  const soon = health.expiringSoon.length
-  const days = health.warnDays ?? DEFAULT_WARN_DAYS
-  const horizon = `within ${days} day${days === 1 ? "" : "s"}`
-  if (dead > 0)
-    parts.push(
-      `${dead} Claude subscription${dead === 1 ? "" : "s"} need${dead === 1 ? "s" : ""} a reconnect`,
-    )
-  if (soon > 0)
-    parts.push(
-      dead > 0
-        ? `${soon} more expire${soon === 1 ? "s" : ""} ${horizon}`
-        : `${soon} Claude subscription${soon === 1 ? "" : "s"} expire${soon === 1 ? "s" : ""} ${horizon}`,
-    )
-  return parts.length === 0 ? null : parts.join(" · ")
 }

@@ -1,6 +1,6 @@
 import { isCredentialRejected } from "./account-status"
 import type { AccountView } from "./api/types"
-import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+import { describeLoginExpiry, isLoginExpiringSoon, isSubscriptionLogin } from "./subscription-login"
 import { TOP_UP_DETAIL, TOP_UP_LABEL } from "./top-up"
 
 // Overview's attention rows, pure half: one row per account only a person can bring back.
@@ -72,9 +72,8 @@ function attentionKind(account: AccountView, nowMs: number): AttentionKind | nul
   if (account.status === "exhausted") return "exhausted"
   if (isCredentialRejected(account)) return "rejected"
   if (account.status === "disabled" || !isSubscriptionLogin(account)) return null
-  const login = describeLoginExpiry(account, nowMs)
-  if (login.kind === "expired") return "expiring"
-  return login.kind === "valid" && login.tone !== "neutral" ? "expiring" : null
+  if (describeLoginExpiry(account, nowMs).kind === "expired") return "expiring"
+  return isLoginExpiringSoon(account, nowMs) ? "expiring" : null
 }
 
 function row(kind: AttentionKind, account: AccountView, nowMs: number): AttentionRow {

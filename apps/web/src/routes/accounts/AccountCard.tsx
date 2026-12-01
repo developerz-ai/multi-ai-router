@@ -6,7 +6,11 @@ import type { TestAccountInput } from "../../lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { providerDisplayName } from "../../lib/provider-display"
 import { TABLE_USAGE_WINDOW_LABEL } from "../../lib/queries/table-usage"
-import { describeLoginExpiry, isSubscriptionLogin } from "../../lib/subscription-login"
+import {
+  describeLoginExpiry,
+  isLoginExpiringSoon,
+  isSubscriptionLogin,
+} from "../../lib/subscription-login"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import styles from "./AccountCard.module.scss"
 import { AccountCardFacts } from "./AccountCardFacts"
@@ -195,6 +199,7 @@ export function AccountCard(props: AccountCardProps) {
 
       <AccountCardFooter
         {...props}
+        loginExpiring={isLoginExpiringSoon(props.account, props.nowMs)}
         loginLost={loginLost()}
         onOpenTest={openTest}
         testOpen={testing()}

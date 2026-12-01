@@ -21,6 +21,17 @@ describe("primaryAction", () => {
     expect(overflowActions(sub("exhausted"), CLI, "recheck").map((a) => a.id)).toContain("connect")
   })
 
+  test("a working login inside its warn window leads with Reconnect, so the banner's path survives", () => {
+    const working = {
+      ...sub("active"),
+      hasCredential: true,
+      credential: { present: true },
+    } as unknown as AccountView
+    expect(primaryAction(working, CLI, false, true)).toEqual({ id: "connect", label: "Reconnect" })
+    // Without the warning, a healthy subscription is Test now.
+    expect(primaryAction(working, CLI, false, false).id).toBe("test")
+  })
+
   test("a disabled account with a lost login leads with Enable", () => {
     expect(primaryAction(sub("disabled"), CLI, true).id).toBe("enable")
     expect(overflowActions(sub("disabled"), CLI, "enable").map((a) => a.id)).toContain("connect")
