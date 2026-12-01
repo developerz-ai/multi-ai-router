@@ -20,24 +20,123 @@
 # order (ascending), so a maintenance release cut after a newer one lands in its place. The whole
 # result is checked by bin/verify-version in a scratch copy before anything in the tree is written;
 # a refusal leaves the tree byte for byte as it was. Running it twice for the same version changes
-# nothing.
+# nothing. Concurrent bumps serialize on a lock held from the version read through writeback; work
+# space patterns are checked for containment before staging; a signal during writeback restores the
+# tree. An escaping pattern or a signal leaves no worktree or lock artifact.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
 # docker and network) and prints the one line a pin PR needs.
 set -eu
 
-cd "$(dirname "$0")/.."
+TOPLEVEL=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$TOPLEVEL"
 
 die() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
 ok() { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
+
+# One bump at a time per checkout: the version is read under the lock, held through writeback,
+# so a second run cannot decide from the pre-bump version and overwrite the first run's changelog.
+# The lock lives inside .git (or TMPDIR for a disposable checkout with no .git), never as a
+# tracked or untracked worktree file; it is removed on every exit path. Different trees never
+# contend because each checkout has its own directory.
+# A loser refuses immediately, so two bumps cannot both decide the version from a stale read.
+lock_dir=""
+unlock() {
+  [ -n "$lock_dir" ] || return 0
+  flock -u 9 2>/dev/null || true
+  exec 9>&- 2>/dev/null || true
+  [ ! -d "$lock_dir/lock.d" ] || rm -rf "$lock_dir/lock.d"
+  rm -f "$lock_dir/lock"
+  rmdir "$lock_dir" 2>/dev/null || true
+  lock_dir=""
+}
+lock_bump() {
+  # Key on TOPLEVEL: a fixture may copy bin/bump to another path, and copies writing this checkout
+  # must serialize on the checkout, not on where the script lives.
+  checkout=$TOPLEVEL
+  # A path-safe key, not a hash command with a platform-specific name (shasum/md5sum differ).
+  lock_key=$(printf '%s\n' "$checkout" | tr -c 'A-Za-z0-9' '_' | cut -c1-96)
+  if [ -d "$TOPLEVEL/.git" ]; then
+    lock_parent="$TOPLEVEL/.git"
+  else
+    lock_parent="${TMPDIR:-/tmp}"
+  fi
+  lock_dir="$lock_parent/bump-lock-$lock_key"
+  # A stale lock file from a killed process is safe to take over: the kernel-held fd lock (or the
+  # mkdir token on macOS), not the file, is what serializes live runs. Both file and directory go
+  # on release, so a refused or interrupted bump leaves no artifact.
+  mkdir -p "$lock_dir" || die "could not create the bump lock under ${TMPDIR:-/tmp}"
+  exec 9>"$lock_dir/lock" || die "could not open the bump lock for $checkout"
+  # A loser that dies before acquiring must not leave the shared lock file behind.
+  trap 'unlock' EXIT
+  # Non-blocking: a loser is refused at once, leaving the winner's changelog intact, rather than
+  # waiting for a run that may hold the lock past a release window. The fd lock is released by the
+  # kernel even after SIGKILL; atomic mkdir is the portable fallback for macOS, where flock is absent.
+  if command -v flock >/dev/null 2>&1; then
+    flock -n -x 9 || die "could not acquire the bump lock for $checkout — another bump is running"
+  else
+    # The mkdir token is how non-flock systems serialize; the fd is closed so the token is the only
+    # state that outlives this process, and unlock removes it on every exit path.
+    exec 9>&-
+    if ! mkdir "$lock_dir/lock.d" 2>/dev/null; then
+      owner=$(cat "$lock_dir/lock.d/owner" 2>/dev/null || true)
+      if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
+        die "could not acquire the bump lock for $checkout — another bump is running"
+      fi
+      rm -rf "$lock_dir/lock.d"
+      mkdir "$lock_dir/lock.d" 2>/dev/null ||
+        die "could not acquire the bump lock for $checkout — another bump is running"
+    fi
+    printf '%s\n' "$$" >"$lock_dir/lock.d/owner"
+  fi
+}
 
 source_file="packages/core/src/version.ts"
 image="ghcr.io/developerz-ai/multi-ai-router"
 link_base="https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
 
-current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
-[ -n "$current" ] || die "no VERSION constant found in $source_file"
+# A workspace pattern must be inside the checkout before it is expanded. Validate every pattern
+# here, before discovery, staging or any write: an absolute path or one that normalizes to a
+# leading `..` would make bin/bump stage and rewrite a package.json outside the release tree.
+# --print-pin only reads the tree; it needs no lock, jq or workspace discovery at all.
+if [ "${1:-}" = "--print-pin" ]; then
+  current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
+  [ -n "$current" ] || die "no VERSION constant found in $source_file"
+fi
+
+if [ "${1:-}" != "--print-pin" ]; then
+  command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
+  for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
+    case "$pattern" in
+      /*|..|../*) die "workspace pattern escapes the checkout: $pattern" ;;
+    esac
+    normalized=$(printf '%s\n' "$pattern" | awk '{
+      depth = 0; up = 0
+      count = split($0, part, "/")
+      for (i = 1; i <= count; i++) {
+        if (part[i] == "" || part[i] == ".") continue
+        if (part[i] == "..") {
+          if (depth > 0) depth--; else up++
+        } else stack[++depth] = part[i]
+      }
+      result = ""
+      for (i = 1; i <= up; i++) result = result (i > 1 ? "/" : "") ".."
+      for (i = 1; i <= depth; i++)
+        result = result (up > 0 || i > 1 ? "/" : "") stack[i]
+      print result
+    }')
+    case "$normalized" in
+      ..|../*) die "workspace pattern escapes the checkout: $pattern" ;;
+    esac
+    # Space separated: patterns are globs and must be expanded per-item below, never as one word.
+    validated_workspaces="${validated_workspaces:+$validated_workspaces }$pattern"
+  done
+  lock_bump
+  # Read after the lock: a loser sees the winner's version, not the one it started with.
+  current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
+  [ -n "$current" ] || die "no VERSION constant found in $source_file"
+fi
 
 if [ "${1:-}" = "--print-pin" ]; then
   version="${2:-$current}"
@@ -60,7 +159,6 @@ printf '%s\n' "$next" | grep -Eq \
   '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$' ||
   die "not a semver this project can tag: $next"
 
-command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
 
 # Nothing is written here until the whole proposed tree has passed bin/verify-version: every file
 # this changes, every file the gate reads, and the gate itself are copied into a scratch tree, the
@@ -95,7 +193,8 @@ fi
 [ -f Dockerfile ] || die "Dockerfile is missing — its image version label moves with the rest"
 
 manifests="package.json"
-for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
+# Validated above, before discovery, staging and mktemp; the expansion is intentionally unquoted.
+for pattern in ${validated_workspaces}; do
   for member in ${pattern%\*}*/; do
     [ -f "${member}package.json" ] && manifests="$manifests ${member}package.json"
   done
@@ -122,9 +221,18 @@ refuse_symlinks() {
 for file in $entries_dir $written; do
   refuse_symlinks "$file"
 done
+# Discovery produced paths, not just the fixed set: a workspace member reached through a link
+# would carry a write outside the checkout, so check every one before staging.
+for file in $manifests; do
+  refuse_symlinks "$file"
+done
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/bump.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+# Own the scratch tree from the moment it exists: even a failed backup or a signal while copying
+# must leave no artifact behind. `writing` is set only during writeback, where contents are restored.
+writing=""
+trap 'exit 1' INT TERM
+trap '[ "$writing" != 1 ] || restore; rm -rf "$stage"; unlock' EXIT
 
 # Every file this may overwrite is backed up first, before anything else: a backup that cannot be
 # taken stops the bump with the tree untouched, and a write that fails later restores from these.
@@ -235,6 +343,7 @@ VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" ||
 cd "$repo"
 # Byte-identical files are not touched, so an unchanged read-only file never fails a release.
 done_files=""
+writing=1
 restore() {
   for file in $done_files; do
     # Best effort, and every file is tried: one that cannot be put back must not stop the rest.
@@ -253,6 +362,7 @@ for file in $written; do
     die "could not write $file — the files already written were put back (any that could not be are named above)"
   }
 done
-
+writing=""
+unlock
 ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, ${lockfile:+bun.lock, }Dockerfile, $release_file, $changelog"
 ok "bin/verify-version v$next agrees. Next: review the entries in $release_file, bin/check, PR, then tag v$next on the merged commit."

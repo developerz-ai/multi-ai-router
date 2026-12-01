@@ -31,6 +31,15 @@ bin/verify-version v1.0.0   # …and the tag you are about to push names it
 ```
 
 `bin/bump` writes no changelog prose, commits nothing and tags nothing.
+It refuses a workspace pattern that resolves outside the checkout (an absolute
+path or a leading `..`) before it discovers or stages anything, so a refused
+bump leaves the tree byte-identical. Concurrent bumps take a lock kept under
+`.git/` (never a tracked or untracked file in the worktree), held from the
+initial version read through writeback: the loser either waits or is refused,
+and can never overwrite the winner's changelog entry from a stale version read.
+If TERM or INT arrives during writeback, every file touched by the bump is
+restored to its pre-bump bytes and the new `docs/changelog/X.Y.Z.md` is removed,
+leaving neither a partial version update nor a lock artifact.
 
 `bin/check` catches a mismatch too (a drift test in `packages/core` walks the
 workspace globs), and `release.yml` runs `bin/verify-version` against the tag
