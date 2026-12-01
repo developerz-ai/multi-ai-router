@@ -154,6 +154,39 @@ function fieldLabelled(text: string): HTMLInputElement {
 }
 
 describe("KeysRoute", () => {
+  test("does not mint with no accounts while pools are still loading", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const fetchStub = globalThis.fetch
+    let releasePools = () => {}
+    const poolsPending = new Promise<void>((resolve) => {
+      releasePools = resolve
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString()
+      if (url.endsWith("/pools")) await poolsPending
+      if (url.endsWith("/accounts"))
+        return new Response("[]", { headers: { "content-type": "application/json" } })
+      return fetchStub(input, init)
+    }) as typeof fetch
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      buttonLabelled("Mint key").click()
+      typeInto(fieldLabelled("Name"), "empty-fleet")
+      const form = document.body.querySelector("form")
+      if (form === null) throw new Error("mint form not rendered")
+      fire(form, "submit")
+      await settle()
+      expect(document.body.textContent).toContain("No account in this selection can serve")
+      expect(calls).not.toContain("POST /api/admin/keys")
+    } finally {
+      releasePools()
+      dispose()
+      container.remove()
+    }
+  })
+
   test("drops a revealed value from the query client when its snippet dialog closes", async () => {
     const calls: string[] = []
     stubFetch(calls)

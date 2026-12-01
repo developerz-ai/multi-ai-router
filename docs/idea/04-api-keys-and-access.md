@@ -396,6 +396,8 @@ accounts but none is routable, both the card and the mint/edit form say so. The 
 are labeled, keyboard-selectable controls showing member status and account chips; their preview
 warns before a save but submits the same `KeyScopeInput` as before and never changes a live key's
 value or scope on the operator's behalf.
+Saving requires loaded account data, and pool-scoped saves also require loaded pool data. Other
+scopes do not wait for pools. If the required data is unavailable, the form blocks the save.
 
 An out-of-scope Account is not "deprioritized" — as far as that key is concerned it does not
 exist, including in `GET /v1/models`, which lists only the models reachable within the presenting

@@ -243,7 +243,7 @@ export default function KeysRoute() {
 
       <KeyFormDialog
         accounts={loadedData(accounts) ?? []}
-        targetsLoaded={loadedData(accounts) !== undefined && loadedData(pools) !== undefined}
+        accountsLoaded={loadedData(accounts) !== undefined}
         apiKey={editing()}
         busy={create.isPending || update.isPending}
         error={editing() === null ? create.error : update.error}
@@ -251,6 +251,7 @@ export default function KeysRoute() {
         onSubmit={submit}
         open={formOpen()}
         pools={loadedData(pools) ?? []}
+        poolsLoaded={loadedData(pools) !== undefined}
         successorOf={successorOf()}
       />
 

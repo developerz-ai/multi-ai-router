@@ -36,7 +36,8 @@ export interface KeyFormDialogProps {
   readonly successorOf?: ApiKeyView | null
   readonly pools: readonly PoolView[]
   readonly accounts: readonly AccountView[]
-  readonly targetsLoaded?: boolean
+  readonly accountsLoaded?: boolean
+  readonly poolsLoaded?: boolean
   readonly busy: boolean
   readonly error: unknown
   readonly onSubmit: (values: KeyFormValues) => void
@@ -118,10 +119,10 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
           : ({ kind: "accounts", poolIds: [], accountIds: chosen } as const)
     return scopeReachCounts(preview, props.pools, props.accounts)
   })
+  const targetsReady = () =>
+    props.accountsLoaded !== false && (scope() !== "pools" || props.poolsLoaded !== false)
   const noRoutable = () =>
-    props.targetsLoaded !== false &&
-    (scope() === "all" || targets().length > 0) &&
-    pendingReach().routable === 0
+    targetsReady() && (scope() === "all" || targets().length > 0) && pendingReach().routable === 0
 
   const toggle = (id: string) => {
     setTargets((current) =>
@@ -146,6 +147,9 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
 
   /** Named, not silent: a submit that does nothing reads as a broken button. */
   const blocker = () => {
+    if (!targetsReady()) {
+      return "Account and scope data must load before saving this key."
+    }
     if (noRoutable()) {
       return "No account in this selection can serve a request right now. Choose a pool or account that can."
     }

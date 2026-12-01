@@ -164,6 +164,36 @@ function submitForm(): void {
 }
 
 describe("KeyFormDialog editing", () => {
+  test("requires only the data needed by the selected scope before saving", () => {
+    for (const kind of ["all", "accounts", "pools"] as const) {
+      for (const accountsLoaded of [false, true]) {
+        for (const poolsLoaded of [false, true]) {
+          let submitted = false
+          withMount(
+            base({
+              accountsLoaded,
+              poolsLoaded,
+              onSubmit: () => {
+                submitted = true
+              },
+            }),
+            () => {
+              typeInto(fieldByLabel("Name"), "test-key")
+              if (kind !== "all") {
+                selectOption(scopeSelect(), kind)
+                targetTile(kind === "pools" ? "team" : "claude-sub").click()
+              }
+              submitForm()
+              const ready = accountsLoaded && (kind !== "pools" || poolsLoaded)
+              expect(submitted).toBe(ready)
+              if (!ready) expect(document.body.textContent).toContain("must load before saving")
+            },
+          )
+        }
+      }
+    }
+  })
+
   test("opens on the key's own name, scope, targets, ceiling and expiry", () => {
     withMount(
       base({ apiKey: key({ expiresAt: "2026-12-01T09:30:00.000Z" }), pools: [POOL, OTHER_POOL] }),
