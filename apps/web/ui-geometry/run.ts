@@ -72,7 +72,9 @@ const SURFACES: readonly Surface[] = [
     measure: {
       cardSelector: '[data-geometry="key-card"]',
       blockSelector: '[data-geometry="key-cost"]',
-      textSelector: null,
+      // The spend figure itself, not its row: assertKeys measures the widest
+      // figure against its card and header pill (KeyCardUsage's `_figure_`).
+      textSelector: "[class*='_figure_']",
     },
     assert: assertKeys,
     stress: {

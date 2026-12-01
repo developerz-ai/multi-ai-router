@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import type { ApiKeyView } from "../../src/lib/api/types"
+import type { AccountView, ApiKeyView, PoolView } from "../../src/lib/api/types"
 import { createLatestGate } from "../../src/lib/key-latest"
 import { KeyCardList, type KeyCardListProps } from "../../src/routes/keys/KeyCardList"
 
@@ -29,6 +29,7 @@ function withMount(
   const dispose = render(
     () => (
       <KeyCardList
+        accounts={undefined}
         claimCopy={copyGate.claim}
         fetchValue={async () => null}
         keys={keys}
@@ -254,6 +255,60 @@ describe("KeyCardList", () => {
     )
   })
 
+  test("shows deduplicated total and routable reach beside the scope badges", async () => {
+    const account = (id: string, status: AccountView["status"]): AccountView => ({
+      id,
+      label: id,
+      provider: "zai",
+      status,
+      hasCredential: true,
+      configDir: null,
+      baseUrl: null,
+      dialect: null,
+      modelAliases: null,
+      supportedModels: null,
+      windowTokenLimits: null,
+      weight: 100,
+      priority: 0,
+      billing: "metered",
+      tokenExpiresAt: null,
+      lastUsedAt: null,
+      createdAt: "2026-07-24T12:00:00.000Z",
+      updatedAt: "2026-07-24T12:00:00.000Z",
+    })
+    const pool: PoolView = {
+      id: "p1",
+      name: "team",
+      policy: "sticky",
+      overflowAccountId: null,
+      members: [
+        { accountId: "a", label: "a", provider: "zai", status: "active", weight: 100, priority: 0 },
+        { accountId: "b", label: "b", provider: "zai", status: "active", weight: 100, priority: 0 },
+      ],
+      createdAt: "2026-07-24T12:00:00.000Z",
+      updatedAt: "2026-07-24T12:00:00.000Z",
+    }
+    await withMount(
+      [key({ scope: { kind: "pools", poolIds: ["p1"], accountIds: [] } })],
+      { pools: [pool], accounts: [account("a", "active"), account("b", "exhausted")] },
+      (container) => {
+        const reach = container.querySelector('[data-geometry="key-scope-reach"]')
+        expect(reach?.textContent).toContain("pool-scoped")
+        expect(reach?.textContent).toContain("2 total")
+        expect(reach?.textContent).toContain("1 routable")
+      },
+    )
+    await withMount(
+      [key({ scope: { kind: "all", poolIds: [], accountIds: [] } })],
+      { pools: [], accounts: [account("a", "exhausted")] },
+      (container) => {
+        expect(container.querySelector('[data-geometry="key-scope-reach"]')?.textContent).toContain(
+          "No account routable",
+        )
+      },
+    )
+  })
+
   test("expiry within 30 days renders amber with its countdown; 30 days and a ms does not", async () => {
     const soonAt = new Date(NOW + 30 * DAY_MS).toISOString()
     await withMount([key({ expiresAt: soonAt })], {}, (container) => {
@@ -309,6 +364,7 @@ describe("KeyCardList", () => {
     const dispose = render(
       () => (
         <KeyCardList
+          accounts={[]}
           claimCopy={createLatestGate().claim}
           fetchValue={async () => "mar_live_abcd_SECRET"}
           keys={keys()}

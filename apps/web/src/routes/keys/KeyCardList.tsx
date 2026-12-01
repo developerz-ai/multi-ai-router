@@ -1,5 +1,6 @@
 import { type Accessor, createMemo, For, Show } from "solid-js"
-import type { ApiKeyView, PoolView } from "../../lib/api/types"
+import type { AccountView, ApiKeyView, PoolView } from "../../lib/api/types"
+import { scopeReachCounts } from "../../lib/key-scope"
 import { groupKeysByState, KEY_STATES, type KeyState } from "../../lib/key-state"
 import { type UsageRowSummary, usageFor } from "../../lib/usage-index"
 import { KeyCard, type KeyCardActions } from "./KeyCard"
@@ -9,6 +10,8 @@ export interface KeyCardListProps extends KeyCardActions {
   readonly keys: readonly ApiKeyView[]
   readonly nowMs: number
   readonly pools: readonly PoolView[] | undefined
+  /** Fleet used only to describe reach, never to reroute. Undefined until loaded. */
+  readonly accounts: readonly AccountView[] | undefined
   /** Per-key usage for the selected window, indexed by key id. */
   readonly usage: ReadonlyMap<string, UsageRowSummary>
   readonly usageBucket: "hour" | "day"
@@ -39,6 +42,14 @@ export function KeyCardList(props: KeyCardListProps) {
       ? undefined
       : new Map(props.pools.map((pool) => [pool.id, pool.name])),
   )
+  // One pass per key id per poll. Cards may refetch independently, and an open menu or revealed
+  // value must not move while a count is recomputed for a different card.
+  const reach = createMemo(() => {
+    const accounts = props.accounts
+    const pools = props.pools
+    if (accounts === undefined || pools === undefined) return undefined
+    return new Map(props.keys.map((key) => [key.id, scopeReachCounts(key.scope, pools, accounts)]))
+  })
   const ids = (state: KeyState) => groups()[state].map((key) => key.id)
 
   return (
@@ -67,6 +78,7 @@ export function KeyCardList(props: KeyCardListProps) {
                         onOpenUsage={props.onOpenUsage}
                         onRevoke={props.onRevoke}
                         poolNames={poolNames()}
+                        reach={reach()?.get(id)}
                         snippetBusy={props.snippetKeyId === id}
                         usage={usageFor(props.usage, id)}
                         usageBucket={props.usageBucket}

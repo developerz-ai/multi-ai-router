@@ -1,5 +1,5 @@
 import type { KeyScope } from "@multi-ai-router/core"
-import { createEffect, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
@@ -7,13 +7,16 @@ import { errorMessage } from "../../lib/api/errors"
 import type { KeyScopeInput } from "../../lib/api/router-keys"
 import type { AccountView, ApiKeyView, KeyOwnerKind, PoolView } from "../../lib/api/types"
 import { fromDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
+import { scopeReachCounts } from "../../lib/key-scope"
 import { KeyAttributionFields } from "./KeyAttributionFields"
 import styles from "./KeyFormDialog.module.scss"
+import { KeyFormCeiling } from "./KeyFormFields"
+import { KeyScopeTargets } from "./KeyScopeTargets"
 import { type KeyFormValues, labelOrNull, parseRateLimit } from "./key-form-values"
 
 // Re-exported because the dialog's other caller — the onboarding panel — mints
 // through the same contract. `key-form-values.ts` is the home, not this file.
-export { type KeyFormValues, toCreateKeyInput } from "./key-form-values"
+export { type KeyFormValues, toCreateKeyInput, toUpdateKeyInput } from "./key-form-values"
 
 const SCOPES: readonly (readonly [KeyScope, string])[] = [
   ["all", "all — every active account, skipping pools"],
@@ -48,6 +51,8 @@ export interface KeyFormDialogProps {
  *
  * Scope is enforced upstream as an **intersection** — candidates are always pool
  * members ∩ key scope. Naming a pool here does not widen anything; it narrows.
+ * The reach preview reads that same set to warn before a save, never to alter the
+ * submitted shape.
  *
  * **Editing never changes the value.** There is no field for one and no rotate
  * endpoint behind this form: keys are stored encrypted rather than hashed, so a
@@ -96,6 +101,23 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
 
   const editing = () => props.apiKey !== null
   const options = () => (scope() === "pools" ? props.pools : props.accounts)
+  /**
+   * Preview of the pending selection, not a routing decision. `scopeReachCounts` uses the same
+   * pure set the router intersects; because no account can be added by this form, the count only
+   * ever stays equal or narrows when a pool is selected. No account routable is a warning, never a
+   * widening of the scope the operator chose.
+   */
+  const pendingReach = createMemo(() => {
+    const chosen = targets()
+    const preview =
+      scope() === "all"
+        ? ({ kind: "all", poolIds: [], accountIds: [] } as const)
+        : scope() === "pools"
+          ? ({ kind: "pools", poolIds: chosen, accountIds: [] } as const)
+          : ({ kind: "accounts", poolIds: [], accountIds: chosen } as const)
+    return scopeReachCounts(preview, props.pools, props.accounts)
+  })
+  const noRoutable = () => pendingReach().total > 0 && pendingReach().routable === 0
 
   const toggle = (id: string) => {
     setTargets((current) =>
@@ -120,6 +142,9 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
 
   /** Named, not silent: a submit that does nothing reads as a broken button. */
   const blocker = () => {
+    if (noRoutable()) {
+      return "No account in this selection can serve a request right now. Choose a pool or account that can."
+    }
     if (buildScope() === undefined) {
       return `Choose at least one ${scope() === "pools" ? "pool" : "account"}, or set the scope to "all".`
     }
@@ -133,7 +158,7 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
     event.preventDefault()
     const resolved = buildScope()
     const limit = rateLimit()
-    if (resolved === undefined || limit === undefined) return
+    if (blocker() !== null || resolved === undefined || limit === undefined) return
 
     props.onSubmit({
       name: name().trim(),
@@ -207,47 +232,17 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
               }
               when={options().length > 0}
             >
-              <ul class={styles.list}>
-                <For each={options()}>
-                  {(option) => (
-                    <li>
-                      <label class={styles.target}>
-                        <input
-                          checked={targets().includes(option.id)}
-                          class={styles.checkbox}
-                          onChange={() => toggle(option.id)}
-                          type="checkbox"
-                        />
-                        <span>{"name" in option ? option.name : option.label}</span>
-                      </label>
-                    </li>
-                  )}
-                </For>
-              </ul>
+              <KeyScopeTargets onToggle={toggle} options={options()} selected={targets()} />
             </Show>
           </fieldset>
         </Show>
 
-        <div class={styles.pair}>
-          <TextField
-            hint="Optional ceiling for this key."
-            inputmode="numeric"
-            label="Requests"
-            min="1"
-            onInput={(event) => setRequests(event.currentTarget.value)}
-            type="number"
-            value={requests()}
-          />
-          <TextField
-            hint="Window in seconds. Both halves or neither — empty both to remove the ceiling; one alone is refused."
-            inputmode="numeric"
-            label="Per (seconds)"
-            min="1"
-            onInput={(event) => setWindowSeconds(event.currentTarget.value)}
-            type="number"
-            value={windowSeconds()}
-          />
-        </div>
+        <KeyFormCeiling
+          onRequestsChange={setRequests}
+          onWindowSecondsChange={setWindowSeconds}
+          requests={requests()}
+          windowSeconds={windowSeconds()}
+        />
 
         <TextField
           hint="Optional, in this browser's timezone. Empty means it never expires. A key set to expire in the past serves exactly no requests, and the router says so."
@@ -256,6 +251,13 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
           type="datetime-local"
           value={expiresAt()}
         />
+
+        <Show when={noRoutable()}>
+          <p class={styles.warning} role="status">
+            No account in this selection can serve a request right now. Saving will not widen the
+            scope; check the accounts' status or quota.
+          </p>
+        </Show>
 
         <Show when={blocker()}>
           {(message) => (

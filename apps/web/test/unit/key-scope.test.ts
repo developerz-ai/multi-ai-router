@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { AccountView, PoolView } from "../../src/lib/api/types"
-import { reachableAccountIds, scopeReaches } from "../../src/lib/key-scope"
+import { reachableAccountIds, scopeReachCounts, scopeReaches } from "../../src/lib/key-scope"
 
 function account(id: string, provider: AccountView["provider"]): AccountView {
   return {
@@ -26,6 +26,34 @@ function account(id: string, provider: AccountView["provider"]): AccountView {
 }
 
 const accounts = [account("sub", "anthropic-oauth"), account("zai", "zai")]
+const withStatus = (a: AccountView, status: AccountView["status"]): AccountView => ({
+  ...a,
+  status,
+})
+const spent = (a: AccountView): AccountView => ({
+  ...a,
+  availability: {
+    configuredStatus: "active",
+    resetsAt: null,
+    resetSource: "unknown",
+    lastCheckedAt: new Date(0).toISOString(),
+    consecutiveFailures: 0,
+    inFlight: 0,
+    quotaWindows: [
+      {
+        window: "five_hour",
+        spent: true,
+        utilization: 1,
+        utilizationSource: "provider-reported",
+        resetsAt: null,
+        resetSource: "unknown",
+        lastCheckedAt: new Date(0).toISOString(),
+        tokensUsed: null,
+        tokenLimit: null,
+      },
+    ],
+  },
+})
 const pools: PoolView[] = [
   {
     id: "p-claude",
@@ -94,5 +122,41 @@ describe("key scope reach", () => {
     expect(
       scopeReaches({ kind: "accounts", poolIds: [], accountIds: ["sub"] }, pools, accounts, isSub),
     ).toBe(true)
+  })
+
+  test("reach counts deduplicate overlapping members and count only routable-now accounts", () => {
+    const [basePool] = pools
+    if (!basePool) throw new Error("broken fixture")
+    const [baseMember] = basePool.members
+    const [first, second] = accounts
+    if (!baseMember || !first || !second) throw new Error("broken fixture")
+    const overlap: PoolView[] = [
+      ...pools,
+      {
+        ...basePool,
+        id: "p-claude-copy",
+        members: [...basePool.members, { ...baseMember, accountId: "zai" }],
+      },
+    ]
+    expect(
+      scopeReachCounts(
+        { kind: "pools", poolIds: ["p-claude", "p-claude-copy"], accountIds: [] },
+        overlap,
+        accounts,
+      ),
+    ).toEqual({ total: 2, routable: 2 })
+
+    const mixed = [spent(first), withStatus(second, "cooling_down")]
+    expect(scopeReachCounts({ kind: "all", poolIds: [], accountIds: [] }, [], mixed)).toEqual({
+      total: 2,
+      routable: 0,
+    })
+    expect(
+      scopeReachCounts(
+        { kind: "accounts", poolIds: [], accountIds: ["sub", "sub", "unknown", "zai"] },
+        [],
+        [first, withStatus(second, "cooling_down")],
+      ),
+    ).toEqual({ total: 3, routable: 1 })
   })
 })

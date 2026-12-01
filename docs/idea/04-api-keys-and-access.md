@@ -378,6 +378,25 @@ or disabling one takes effect on the very next request, with no key change and n
 | **Empty set fails loudly** | A request whose scope resolves to zero candidates fails with a clear error naming the actual reason — "key `ci-agent-3` is scoped to 1 account, which is out of credits" — never a fallback to a broader set. Status code follows the cause; see [05-routing-and-failover.md](05-routing-and-failover.md). |
 | **Scope precedes policy** | Filtering runs before the policy, so a policy never sees an out-of-scope account to prefer in the first place. |
 
+### What the console shows
+
+The operator console lists keys as three groups, **Active**, **Expired** and **Revoked**. Each card
+shows its value masked by default: **Reveal** is an audited read behind the admin session, **Copy**
+works without revealing it on screen, and a refused clipboard says so instead of silently losing the
+copy. A revoked or expired key keeps its usage, attribution and last-use facts on the card. An
+expiry inside 30 days turns amber. No card ever shows a shown-once value: keys stay retrievable.
+
+A key card names the scope kind (`all accounts`, `pool-scoped`, `explicit accounts`) beside the
+existing pool and account badges, with two **deduplicated** counts: `total` distinct accounts in
+scope and `routable` of those that could serve the next request now. Both come from the same pure
+set the router filters and intersects, so an account listed in two overlapping pools, or twice in
+an explicit list, counts once. A spent quota, `cooling_down`, `exhausted` or missing credential
+drops only the routable count; it never narrows the persisted scope. When a scope resolves to
+accounts but none is routable, both the card and the mint/edit form say so. The form's pool tiles
+are labeled, keyboard-selectable controls showing member status and account chips; their preview
+warns before a save but submits the same `KeyScopeInput` as before and never changes a live key's
+value or scope on the operator's behalf.
+
 An out-of-scope Account is not "deprioritized" — as far as that key is concerned it does not
 exist, including in `GET /v1/models`, which lists only the models reachable within the presenting
 key's scope. What each in-scope Account contributes to that listing is its `supportedModels` seen

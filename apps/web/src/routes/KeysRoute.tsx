@@ -217,6 +217,7 @@ export default function KeysRoute() {
               when={rows().length > 0}
             >
               <FilteredKeys
+                accounts={loadedData(accounts)}
                 claimCopy={claimCopy}
                 fetchValue={fetchValue}
                 nowMs={now()}
