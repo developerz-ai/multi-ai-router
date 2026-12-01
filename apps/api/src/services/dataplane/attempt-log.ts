@@ -47,7 +47,7 @@ export function logAttemptFailure(
  * The one line an operator reads when a relayed stream ends in an upstream error (an in-stream
  * Codex refusal, a MiniMax in-body failure, a protocol error). `errorClass` is the closed signal
  * the usage row carries; `upstreamMessage` is the driver hook's reading of the upstream's words,
- * which never reaches a usage row.
+ * which never reaches a usage row. Diagnostic-bearing lines omit provider text entirely.
  */
 export function logStreamFailure(
   log: Logger | undefined,
@@ -75,7 +75,7 @@ export function logStreamFailure(
       ? {}
       : { scannedFrameLength: diagnostics.scannedFrameLength }),
     ...(salvage == null ? {} : { salvageLoss: salvage.loss }),
-    upstreamMessage: scrubbedQuote(message, reasonMaxChars),
+    ...(diagnostics == null ? { upstreamMessage: scrubbedQuote(message, reasonMaxChars) } : {}),
     ...(cause instanceof Error
       ? { transportError: scrubbedQuote(transportCause(cause), reasonMaxChars) }
       : {}),

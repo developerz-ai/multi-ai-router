@@ -80,8 +80,8 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
     unavailableDiagnostics(_reason, diag) {
       if (unavailableReason === null) {
         unavailableDiagnostics = diag
-        if (terminal === "none") diagnostics = diag
       }
+      if (terminal === "none") diagnostics = diag
       changed()
     },
     done: () => {

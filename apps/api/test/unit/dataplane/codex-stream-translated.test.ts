@@ -156,7 +156,9 @@ describe("in-stream Codex refusal on a translated, non-streamed /v1/messages", (
         health,
       )
       expect(row?.errorClass).toBe("codex:stream-error:invalid_prompt")
-      expect(warnOf(lines)[0]?.upstreamMessage).toBe("reject")
+      expect(warnOf(lines)[0]?.scannedFrameLength).toBeGreaterThan(70_000)
+      expect(warnOf(lines)[0]?.upstreamMessage).toBeUndefined()
+      expect(JSON.stringify(lines)).not.toContain("reject")
     }
     expect(health.stateOf("a").breaker).toMatchObject({ status: "active", consecutiveFailures: 0 })
   })

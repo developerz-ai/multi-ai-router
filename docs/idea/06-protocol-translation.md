@@ -744,6 +744,12 @@ change, logged and mapped conservatively to `end_turn` / `stop`, never dropped s
 | `pause_turn`, `refusal` | `stop` | `status: "completed"` | lossy → OpenAI |
 | — | `function_call` | — | OpenAI's superseded single-function form; still emitted by some compatible upstreams, so it is read as `tool_use` rather than falling to `end_turn` and reporting a tool call as text |
 
+Incomplete-response diagnostics log the raw provider reason only for the explicitly allowlisted
+codes `max_output_tokens`, `content_filter`, and `max_messages`. Unknown strings are logged as
+`<unrecognized>` with their length, not their contents: providers can echo request text even in a
+code-shaped value. Identifying a new code requires independent provider evidence before adding it to
+the allowlist; the warning alone deliberately cannot disclose it.
+
 Because a translator is a pure function with no logger behind it, the mapping **returns** the
 unrecognized value alongside the conservative one; the caller — which holds the request id — is what
 logs it. One line per provider change, none in steady state. The line, `upstream reported an

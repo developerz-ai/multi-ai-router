@@ -260,6 +260,21 @@ describe("errorClass from a driver hook, through relay-terminal", () => {
 })
 
 describe("codex terminal-frame diagnostics surface through usage without changing accounting", () => {
+  test("a later lost terminal keeps its diagnostics separate from an earlier decode loss", () => {
+    const observer = hooklessObserver()
+    observer.observe(new Uint8Array([100, 97, 116, 97, 58, 32, 255, 10, 10]))
+    const truncated = `{"type":"response.completed","padding":"${"x".repeat(4096)}`
+    observer.observe(encoder.encode(`event: response.completed\ndata: ${truncated}\n\n`))
+    const facts = observer.finish()
+    expect(facts.unavailableReason).toBe("decode")
+    expect(facts.unavailableDiagnostics).toBeNull()
+    expect(facts.unavailableSalvage).toBeNull()
+    expect(facts.diagnostics).toEqual({
+      malformed: true,
+      scannedFrameLength: encoder.encode(truncated).length,
+    })
+  })
+
   test("first lost frame keeps its own diagnostics after another malformed frame", () => {
     const observer = hooklessObserver()
     const truncated = `{"type":"response.completed","padding":"${"x".repeat(4096)}`
