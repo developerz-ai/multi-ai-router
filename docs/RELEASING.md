@@ -33,9 +33,10 @@ bin/verify-version v1.0.0   # …and the tag you are about to push names it
 `bin/bump` writes no changelog prose, commits nothing and tags nothing.
 It refuses absolute workspace patterns and any `..` component before discovery.
 Concurrent bumps take a lock in the git metadata directory: `.git/.bump-lock`
-in a normal checkout, `.git/worktrees/<name>/.bump-lock` in a linked worktree,
-and only `.bump-lock` in the checkout root when there is no git repo at all. It
-is never an untracked file in the checkout, including in linked worktrees. The
+in a normal checkout, `<main>/.git/worktrees/<name>/.bump-lock` in a linked worktree,
+relative to the main checkout. A missing or symlinked `.git`, or metadata Git cannot
+resolve for this checkout, falls back to `.bump-lock` in the checkout root, where it
+can appear untracked. The
 lock is held from the initial version read through
 writeback: the loser is refused,
 and can never overwrite the winner's changelog entry from a stale version read.
