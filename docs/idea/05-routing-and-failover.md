@@ -863,8 +863,8 @@ cannot drift between their drivers; generic words such as "limit" or "capacity" 
 ### `account-full` and `router-full`: the router's own gate is full
 
 At the shared Claude concurrency gate (`providers/claude-sdk/concurrency.ts`) a Claude subscription request takes its account's permit and then the replica's global one. It queues for them for at most `CLAUDE_SDK_QUEUE_WAIT_MS`
-(default 60 000) **in total, per request**: one budget, drawn on by every later acquire of the same
-request (the next candidate, the fast transport's fallback to the SDK, a busy-session retry). With
+(default 60 000) **in total, per request**: one budget, charged for elapsed time on exit from either
+queue, including on later attempts (the next candidate, the fast transport's fallback to the SDK, a busy-session retry). With
 nothing left, an acquire takes a slot that is free at once or fails at once. Only the two request
 paths pass a budget; the Test now probe (and through it the idle probe, the credential keepalive and
 `cooldown_recheck`) and the idle query (model list, usage gauge) keep the unbounded queue.

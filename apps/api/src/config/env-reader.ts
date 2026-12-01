@@ -181,8 +181,8 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
     claudeSdkMaxConcurrency: raw.CLAUDE_SDK_MAX_CONCURRENCY ?? 10,
     claudeSdkMaxConcurrencyPerAccount: raw.CLAUDE_SDK_MAX_CONCURRENCY_PER_ACCOUNT ?? 4,
     // A Claude request waits at the shared Claude concurrency gate for at most this long in total.
-    // One budget is charged on every exit of either gate half: an account-gate expiry tries the next
-    // account, while a global-gate expiry skips the remaining Claude accounts. 60 s clears an
+    // One budget is charged for elapsed time on exit from either gate queue: an account-gate expiry
+    // tries the next account, while a global-gate expiry skips the remaining Claude accounts. 60 s clears an
     // ordinary burst (the p90 Claude call is 38 s) and stays under the 300 s idle cut every client
     // applies to a silent call; a value that defeats that is refused at boot (`claude-queue-wait.ts`).
     claudeSdkQueueWaitMs: readClaudeQueueWaitMs(raw, ctx),
