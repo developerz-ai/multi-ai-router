@@ -18,6 +18,11 @@ export {
   setEgressProxyBody,
   testEgressProxyBody,
 } from "./assignment"
+export {
+  createEgressCheckNudge,
+  type EarlyCheck,
+  type EgressCheckNudge,
+} from "./nudge"
 export type { EgressSweepInput, EgressSweepResult } from "./repair"
 export {
   createEgressService,
@@ -85,6 +90,7 @@ export function createEgressProxyService(deps: EgressFromEnvDeps): EgressProxySe
       batchSize: env.egressProxy.checkBatchSize,
       failureThreshold: env.egressProxy.failureThreshold,
       swapCooldownMs: env.egressProxy.swapCooldownMinutes * 60_000,
+      nudgeMinGapMs: env.egressProxy.nudgeMinGapSeconds * 1_000,
     },
   })
 }

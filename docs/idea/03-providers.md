@@ -1156,6 +1156,15 @@ inside its cooldown counts down to the next one.
   and gives up its turn. With no unused healthy proxy, or an incomplete vendor list, the Account
   stays put and its state says so. It repairs a dead proxy; it does not rotate addresses to multiply a per-IP
   allowance.
+  A request attempt through the proxy that got **no answer** — the proxy connection failed or
+  answered `407`, or the attempt's own deadline expired before response headers — brings that
+  Account's check forward: an in-memory nudge (no I/O on the request path) runs `egress_proxy_check`
+  early through the scheduler, under the task's advisory lock, with the nudged Accounts first. A
+  burst coalesces into one run after `EGRESS_PROXY_NUDGE_DELAY_MS` (5000), and an early run never
+  checks an Account again within `EGRESS_PROXY_NUDGE_MIN_GAP_SECONDS` (60). It changes only when the
+  check runs: the probe still decides, and the threshold, cooldown and candidate rules are unchanged.
+  Any status an upstream answered (`429`, `5xx`, anything), a client that cancelled, and a stream that
+  stalls after its headers never nudge.
 - **The probe.** `CONNECT` to the Account's upstream, read the status line, close: no TLS to the
   upstream, no HTTP request, no credential of the Account's. `407` is a proxy failure; any other
   answer means the proxy is alive: `refused` is shown and ends the run of failures, so the threshold

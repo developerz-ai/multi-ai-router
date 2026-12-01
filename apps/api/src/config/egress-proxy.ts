@@ -18,6 +18,8 @@ export const EGRESS_PROXY_ENV_FIELDS = {
   EGRESS_PROXY_CHECK_BATCH_SIZE: atLeastOne.optional(),
   EGRESS_PROXY_FAILURE_THRESHOLD: atLeastOne.optional(),
   EGRESS_PROXY_SWAP_COOLDOWN_MINUTES: atLeastOne.optional(),
+  EGRESS_PROXY_NUDGE_DELAY_MS: atLeastOne.optional(),
+  EGRESS_PROXY_NUDGE_MIN_GAP_SECONDS: atLeastOne.optional(),
   EGRESS_PROXY_VENDOR_MAX_PAGES: atLeastOne
     .refine((value) => value <= 100, "must be at most 100")
     .optional(),
@@ -40,6 +42,8 @@ interface RawEgressProxyEnv {
   readonly EGRESS_PROXY_CHECK_BATCH_SIZE?: number | undefined
   readonly EGRESS_PROXY_FAILURE_THRESHOLD?: number | undefined
   readonly EGRESS_PROXY_SWAP_COOLDOWN_MINUTES?: number | undefined
+  readonly EGRESS_PROXY_NUDGE_DELAY_MS?: number | undefined
+  readonly EGRESS_PROXY_NUDGE_MIN_GAP_SECONDS?: number | undefined
   readonly EGRESS_PROXY_VENDOR_MAX_PAGES?: number | undefined
   readonly EGRESS_PROXY_VENDOR_MAX_BYTES?: number | undefined
 }
@@ -82,6 +86,13 @@ export interface EgressProxyEnv {
   readonly failureThreshold: number
   /** The least time between two swaps of one account. */
   readonly swapCooldownMinutes: number
+  /**
+   * How long a no-answer attempt through a proxy waits before it brings `egress_proxy_check`
+   * forward, so a burst of failing requests coalesces into one early run.
+   */
+  readonly nudgeDelayMs: number
+  /** The least time between two checks of one account that an early run may make. */
+  readonly nudgeMinGapSeconds: number
   /** Pages of a vendor's list read before the listing is called incomplete. */
   readonly vendorMaxPages: number
   /** Largest vendor page accepted. */
@@ -115,6 +126,8 @@ export function readEgressProxyEnv(raw: RawEgressProxyEnv): {
       checkBatchSize: raw.EGRESS_PROXY_CHECK_BATCH_SIZE ?? 50,
       failureThreshold: raw.EGRESS_PROXY_FAILURE_THRESHOLD ?? 3,
       swapCooldownMinutes: raw.EGRESS_PROXY_SWAP_COOLDOWN_MINUTES ?? 360,
+      nudgeDelayMs: raw.EGRESS_PROXY_NUDGE_DELAY_MS ?? 5_000,
+      nudgeMinGapSeconds: raw.EGRESS_PROXY_NUDGE_MIN_GAP_SECONDS ?? 60,
       vendorMaxPages: raw.EGRESS_PROXY_VENDOR_MAX_PAGES ?? 10,
       vendorMaxBytes: raw.EGRESS_PROXY_VENDOR_MAX_BYTES ?? 1_048_576,
     },

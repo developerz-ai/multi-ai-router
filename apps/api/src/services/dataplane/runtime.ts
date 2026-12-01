@@ -43,6 +43,8 @@ export interface RuntimeInput {
   readonly health: HealthStore
   readonly cipher: Pick<CredentialCipher, "decrypt">
   readonly call: FetchLike
+  /** `DispatcherDeps.onProxyUnanswered`, carried to every HTTP attempt. */
+  readonly onProxyUnanswered?: (accountId: string) => void
   /**
    * The Claude subscription transport, when one is wired. The SDK path's counterpart to `call`, and
    * optional for the same reason `call` is injected: the data plane must be dispatchable without a
