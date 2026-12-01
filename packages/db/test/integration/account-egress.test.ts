@@ -495,6 +495,25 @@ describe.skipIf(ownDatabaseUrl === "")("account egress persistence", () => {
     expect((await accounts.listDueEgressChecks({ limit: 1 })).length).toBe(1)
   })
 
+  test("an early check reads exactly the named accounts that are proxied and not disabled", async () => {
+    const accounts = createAccountRepository(fixture.db())
+    const make = async (n: number, status: "active" | "disabled" = "active", proxied = true) => {
+      const account = await accounts.create({ label: `egress-named-${n}`, provider: "zai", status })
+      if (proxied) await accounts.update(account.id, { egressProxy: proxy(n) }, at(1))
+      return account.id
+    }
+    const named = await make(70)
+    const other = await make(71)
+    const disabled = await make(72, "disabled")
+    const direct = await make(73, "active", false)
+
+    expect(await accounts.listEgressChecksFor([])).toEqual([])
+    const rows = await accounts.listEgressChecksFor([named, disabled, direct])
+    expect(rows.map((row) => row.id)).toEqual([named])
+    expect(rows[0]?.egressProxy).toMatchObject({ sealed: "sealed-70" })
+    expect(rows.map((row) => row.id)).not.toContain(other)
+  })
+
   test("held proxy identities list every other account, and an assign inherits the stored mode", async () => {
     const accounts = createAccountRepository(fixture.db())
     const holder = await accounts.create({

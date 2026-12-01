@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, ne, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountEgressHealth } from "../schema/account-egress-health"
 import { type AccountRow, accounts, type StoredEgressProxy } from "../schema/accounts"
@@ -59,6 +59,12 @@ export interface AccountEgressMethods {
    * cannot run still takes its turn at the back instead of heading every batch.
    */
   listDueEgressChecks(input: { readonly limit: number }): Promise<EgressAccountRow[]>
+  /**
+   * The named accounts a sweep was asked to check early, under the same filter as
+   * `listDueEgressChecks` (proxied, not disabled) and in no particular order. Ids that are gone,
+   * disabled or unproxied are simply absent.
+   */
+  listEgressChecksFor(ids: readonly string[]): Promise<EgressAccountRow[]>
   /** The proxy identities every other account holds, disabled ones included. Advisory only. */
   listHeldEgressProxies(exceptId: string): Promise<HeldEgressProxy[]>
   /**
@@ -121,6 +127,21 @@ export function createAccountEgressMethods(db: DatabaseExecutor): AccountEgressM
           asc(accounts.id),
         )
         .limit(limit)
+      return rows.flatMap(present)
+    },
+
+    listEgressChecksFor: async (ids) => {
+      if (ids.length === 0) return []
+      const rows = await db
+        .select(egressColumns)
+        .from(accounts)
+        .where(
+          and(
+            inArray(accounts.id, [...ids]),
+            isNotNull(accounts.egressProxy),
+            ne(accounts.status, "disabled"),
+          ),
+        )
       return rows.flatMap(present)
     },
 

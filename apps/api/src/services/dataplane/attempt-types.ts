@@ -62,6 +62,12 @@ export interface AttemptInput {
   /** For a surface that requires one (`ProviderDriver.sessionHeader`). Absent: a one-off id, as a
    * model listing or an account test is no conversation and that surface refuses none at all. */
   readonly conversationId?: string
+  /**
+   * A request through an Account's egress proxy got no answer: the proxy failed, or the attempt's
+   * deadline passed before response headers. Brings that Account's proxy check forward
+   * (`accounts/egress/nudge.ts`). Synchronous, in memory, never throws; absent, nothing is nudged.
+   */
+  readonly onProxyUnanswered?: (accountId: string) => void
 }
 
 /** What the upstream said, when it said something the client should see. */

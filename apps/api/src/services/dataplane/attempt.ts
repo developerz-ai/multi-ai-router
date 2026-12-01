@@ -14,7 +14,7 @@ import {
 import type { AttemptInput, UpstreamError } from "./attempt-types"
 import { accountCredential } from "./egress/credential"
 import { privateHeaderValues, upstreamHeaders } from "./egress/headers"
-import { egressProxyUrl, throughProxy } from "./egress/proxy"
+import { EgressProxyError, egressProxyUrl, throughProxy } from "./egress/proxy"
 import {
   classifiableBody,
   DEFAULT_UPSTREAM_ERROR_MAX_BYTES,
@@ -129,6 +129,8 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutcome> {
   } catch (error) {
     deadline?.release()
     if (error instanceof UpstreamAdmissionRefused) return { kind: "admission-refused" }
+    if (proxy !== undefined && proxyUnanswered(input, request, error))
+      input.onProxyUnanswered?.(plan.account.id)
     return unanswered(input, error)
   }
 
@@ -253,6 +255,15 @@ async function decideAnswer(
       contentType: response.headers.get("content-type"),
     },
   }
+}
+
+/**
+ * No headers came back through the proxy, and not because the client left: the proxy failed (or
+ * answered `407` itself), or the attempt's own deadline expired first. Never an upstream status.
+ */
+function proxyUnanswered(input: AttemptInput, request: Request, error: unknown): boolean {
+  if (input.signal?.aborted === true) return false
+  return error instanceof EgressProxyError || request.signal.aborted
 }
 
 /** The upstream never gave a verdict: the client left, or the transport broke or timed out. */

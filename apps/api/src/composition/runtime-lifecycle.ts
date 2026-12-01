@@ -144,7 +144,13 @@ export function assembleRuntimeLifecycle(
           name: "recovery-coordinator",
           run: () => drain(() => recoveryComponents.coordinator.stop()),
         },
-        { name: "scheduler", run: () => drain(() => scheduler.stop()) },
+        {
+          name: "scheduler",
+          run: () => {
+            request.egressCheckNudge.stop()
+            return drain(() => scheduler.stop())
+          },
+        },
         { name: "credential-refresher", run: () => drain(() => refresher.stop()) },
       ],
       [
