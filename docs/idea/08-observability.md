@@ -739,7 +739,8 @@ The console reads the API above and adds no figures of its own.
   requests (not called failover: it also counts first attempts not yet settled), spend as
   estimated metered and notional side by side (never summed), error rate, and latency p95 with
   p50, TTFB p95 and router overhead p95 (no budget beside it: the budget is a p99 and the summary
-  serves a p95) — then the quieter measures (tokens, unpriced attempts). Below them, UTC daily
+  serves a p95) — then, folded under **More figures**, the quieter measures (tokens, unpriced
+  attempts). Below them, UTC daily
   heatmaps of requests, metered spend (levelled on metered; notional named beside it on every cell,
   never added) and errors: weeks as columns, Monday to Sunday as rows, levels by quartile of the
   window's non-zero days, a quiet day step 0 and a day outside the window an empty cell. Every cell
@@ -751,10 +752,12 @@ The console reads the API above and adds no figures of its own.
   least …", or "none recorded in the available history"), and a quiet window is never called a
   zero. Then provider rate limits by UTC weekday × hour (a floor when `failures.partial`; a
   caller's own key limits are not in it; a weekday-hour the window's UTC bounds never reached is
-  an empty cell labelled "not in this window", never an observed 0), failures grouped by what fixes them, and quota. Custom range, filters and
-  weekly reports sit under **More**, which opens on arrival when the URL carries a custom range or a
-  filter; the line chart (when the heatmaps are drawn), the breakdowns and the live feed are
-  collapsed, and the feed polls only once opened.
+  an empty cell labelled "not in this window", never an observed 0), and failures grouped by what
+  fixes them. Custom range, filters and weekly reports sit under **More**, which opens on arrival
+  when the URL carries a custom range or a filter; quota by account, the line chart (when the
+  heatmaps are drawn), the breakdowns and the live feed are collapsed, and the feed polls only once
+  opened. How the figures are counted (chart grain, retained detail, capped breakdowns) is folded
+  too; the legacy-history and incomplete-history warnings are not.
 
 - **State is the URL.** `window` (omitted for the default, 7 days) or a custom `from` and `to`, plus
   `owner`, `tool` and `model`, each repeated once per value (`?owner=alice&owner=bob`, never
@@ -772,9 +775,10 @@ The console reads the API above and adds no figures of its own.
   distinguishable rows; a key that names no kind reads `unknown`. **Tool rows** show the tool slug.
   The `unassigned`, `deleted` and `none` buckets render under their own labels, and a key that
   survives only as a tombstone carries a `retired` marker.
-- **Unpriced attempts** is a tile in the row under the four headline tiles, beside the token
-  counts: the count, or a dash when the window predates measurement. It is never 0, and it is not
-  part of either spend figure.
+- **Unpriced attempts** is a tile under **More figures**, beside the token counts: the count, or a
+  dash when the window predates measurement. It is never 0, and it is not part of either spend
+  figure. Above 0 the Spend tile also says "N unpriced attempts — in neither figure", so the reason
+  a spend figure may be short is never folded away.
 - **Metered and notional spend** stay separate on every tile, row and leaderboard; no figure on the
   page adds them.
 - **Weekly reports** lists the stored weeks with their delivery status (`pending`, `not_configured`,
