@@ -142,18 +142,21 @@ async function read(root: string, path: string): Promise<string> {
 }
 
 /**
- * Every file under the tree, by path, so a rerun can be compared byte for byte. `except` leaves
- * out the one file a test made unreadable.
+ * Worktree directories and file contents, excluding git metadata. Non-git fixtures use a
+ * persistent checkout lock, which is excluded. `except` leaves out one unreadable file.
  */
 async function snapshot(root: string, except?: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {}
+  const gitDir = join(root, ".git")
+  const checkoutLock = join(root, ".bump-lock")
+  const hasGit = existsSync(gitDir)
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    if (
-      entry.isFile() &&
-      !path.includes("/.bump-lock/") &&
-      path !== (except && join(root, except))
-    ) {
+    if (path === gitDir || path.startsWith(`${gitDir}/`)) continue
+    if (!hasGit && (path === checkoutLock || path.startsWith(`${checkoutLock}/`))) continue
+    if (entry.isDirectory()) {
+      files[`${path}/`] = "directory"
+    } else if (entry.isFile() && path !== (except && join(root, except))) {
       files[path] = await Bun.file(path).text()
     }
   }
@@ -161,6 +164,16 @@ async function snapshot(root: string, except?: string): Promise<Record<string, s
 }
 
 describe("bin/bump", () => {
+  test("snapshot detects empty worktree directories but ignores git metadata", async () => {
+    const root = await fixture()
+    await mkdir(join(root, ".git"))
+    const before = await snapshot(root)
+    await write(root, ".git/metadata", "changed")
+    expect(await snapshot(root)).toEqual(before)
+    await mkdir(join(root, ".bump-lock"))
+    expect(await snapshot(root)).not.toEqual(before)
+  })
+
   test("refuses a symlinked checkout lock without touching its target", async () => {
     const root = await fixture()
     const outside = await mkdtemp(join(tmpdir(), "bump-lock-target-"))
@@ -303,6 +316,9 @@ describe("bin/bump", () => {
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     test(`${signal} during writeback restores the tree and releases the lock`, async () => {
       const root = await fixture()
+      await git(root, "init", "-q")
+      await git(root, "config", "user.email", "bump-test@example.invalid")
+      await git(root, "config", "user.name", "bump test")
       const control = await mkdtemp(join(tmpdir(), "bump-signal-"))
       dirs.push(control)
       const script = await read(root, "bin/bump")
@@ -314,6 +330,13 @@ describe("bin/bump", () => {
           'if [ "$file" = "$changelog" ]; then touch "$CONTROL/ready"; while :; do sleep 0.05; done; fi\n  done_files="$done_files $file"',
         ),
       )
+      // A clean status before the signal means any path reported afterwards is an artifact the
+      // interrupted bump left in the worktree, not something this test set up. Commit the injected
+      // script so the fixture's bin/bump is the one the second, unmodified bump runs from after
+      // writeback below, and so no injected edit is mistaken for an artifact.
+      await git(root, "add", ".")
+      await git(root, "commit", "-qm", "fixture")
+      expect(await git(root, "status", "--porcelain")).toBe("")
       const before = await snapshot(root)
       const child = Bun.spawn([join(root, "bin/bump"), "2.38.0"], {
         cwd: root,
@@ -330,8 +353,20 @@ describe("bin/bump", () => {
         expect(await read(root, "docs/changelog/unreleased.md")).toBe("# Unreleased\n")
         child.kill(signal)
         expect(await child.exited).not.toBe(0)
+        // The snapshot catches empty directories that git status cannot report. The lock lives
+        // in .git here, so the next bump must also acquire it and succeed.
         expect(await snapshot(root)).toEqual(before)
+        expect(await git(root, "status", "--porcelain")).toBe("")
         expect(existsSync(join(root, "docs/changelog/2.38.0.md"))).toBe(false)
+        // Undo the injected hang, then bump again in the same fixture. A lock left held by the
+        // signalled process (or a lock.d token it failed to remove) would refuse this bump.
+        await write(root, "bin/bump", script)
+        const retry = await bump(root, "2.38.0")
+        expect(retry.exitCode).toBe(0)
+        expect(retry.output).not.toContain("another bump is running")
+        expect(retry.output).toContain("2.38.0")
+        expect(await read(root, "packages/core/src/version.ts")).toContain('"2.38.0"')
+        expect(await read(root, "docs/changelog/2.38.0.md")).toContain(UNRELEASED_BODY)
       } finally {
         child.kill()
         await child.exited
