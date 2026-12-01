@@ -6,7 +6,8 @@
  * Deliberately **not** `services/catalog/`, which is the warm *routing* catalog: the accounts,
  * pools and keys selection reads on every request. The two words mean different things and the
  * directories keep them apart. Everything here is on the describing side of that line —
- * `accounts.supported_models` decides where a request may land and stays operator-owned, while this
+ * `accounts.supported_models` decides where a request may land (the sweep only adds to it, through
+ * `services/accounts/auto-add-models.ts`), while this
  * reads an upstream's listing (or a subscription's Agent SDK handshake), fills what it did not say
  * from a shipped table, and stores the result for a console and a public listing to render. Nothing
  * in selection imports this.

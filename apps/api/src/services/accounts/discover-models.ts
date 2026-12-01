@@ -23,9 +23,12 @@ import type { SupportedModelsWriter } from "./supported-models-writer"
  * `runAttempt`: same header rules, same credential handling, same failure classification, so a 401
  * here reports what a 401 on a live request would have.
  *
- * **It is not a poll, and there is no timer.** A catalog that refreshed itself would change routing
- * without an operator ever asking — an upstream retiring a model would silently take an account out
- * of selection mid-deployment. Discovery happens when a human presses the button.
+ * **The button is not a poll.** Its scheduled twin is the hourly catalog sweep's add-only step
+ * (`./auto-add-models.ts`, owner decision 2026-11-30), which runs the same merge with three more
+ * refusals: never onto an empty list, never an id the operator removed, never for an Account whose
+ * `auto_add_models` is off. Neither removes an id — an upstream retiring a model must not silently
+ * take an account out of selection mid-deployment. This button still merges into an empty list,
+ * because a human pressing it is asking for exactly that.
  *
  * **It merges; it never removes.** The list is partly hand-maintained — pinned variants and ids no
  * catalogue lists — and on 2026-11-15 a discovery that *replaced* it dropped one such id, and every

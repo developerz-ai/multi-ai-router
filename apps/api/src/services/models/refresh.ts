@@ -37,6 +37,11 @@ export type CatalogRefreshOutcome =
       readonly source?: ModelListingSource
       /** Set when the upstream said its listing continues past the page asked for. */
       readonly detail?: string
+      /**
+       * The upstream-side ids an HTTP listing carried, for the sweep's add-only auto-add into
+       * `supported_models`. Absent on the subscription path, which the auto-add never touches.
+       */
+      readonly listed?: readonly string[]
     }
   /** Nothing was asked: this Account has no listing to read right now. Not a failure. */
   | { readonly kind: "skipped"; readonly reason: string; readonly detail?: string }
@@ -129,9 +134,15 @@ export async function refreshAccountCatalog(
   const entries = listed.entries.map((entry) => catalogEntry(account.provider, entry))
   await deps.catalog.replaceForAccount(account.id, entries, now)
 
+  const ids = listed.entries.map((entry) => entry.id)
   return listed.truncated === true
-    ? { kind: "refreshed", models: entries.length, detail: "listing truncated at one page" }
-    : { kind: "refreshed", models: entries.length }
+    ? {
+        kind: "refreshed",
+        models: entries.length,
+        listed: ids,
+        detail: "listing truncated at one page",
+      }
+    : { kind: "refreshed", models: entries.length, listed: ids }
 }
 
 /** In the same order {@link isRefreshable} checks, so the reason names the rule that actually fired. */

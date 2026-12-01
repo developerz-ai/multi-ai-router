@@ -1,6 +1,7 @@
 import { createExhaustedWatchRepository } from "@multi-ai-router/db"
 import type { RosterDriftSeries } from "../observability/metric-types"
 import { IDLE_PROBE_MODELS, schedulerFromEnv } from "../scheduler"
+import { createModelAutoAdder, type SupportedModelsWriter } from "../services/accounts"
 import { createLastLoginLookup } from "../services/accounts/last-login"
 import { describeProvider } from "../services/accounts/providers"
 import { readPlanQuota, refreshAccountCatalog } from "../services/models"
@@ -21,6 +22,7 @@ export function createRuntimeScheduler(
   telemetry: ReturnType<typeof createRuntimeTelemetry>,
   request: ReturnType<typeof createRequestServices>,
   admin: AdminServices,
+  supportedModels: SupportedModelsWriter,
   now: () => Date,
 ) {
   const { env, logger } = deps
@@ -99,10 +101,11 @@ export function createRuntimeScheduler(
     credentialMetadata: (account) => credentialReader.read(configDirs.pathFor(account.id)),
     lastLogins: createLastLoginLookup(auditEvents),
     modelCatalog,
-    // Hourly, free, and pointed at `model_catalog` alone: a listing costs no tokens and spends no
-    // quota window, and nothing in routing reads what it writes. `supported_models` — which does
-    // gate routing — stays the operator's, untouched by any timer.
+    // Hourly and free: a listing costs no tokens and spends no quota window. It writes
+    // `model_catalog`, which routing never reads, and extends a non-empty `supported_models`
+    // add-only, through the admin plane's own writer (one row lock, one audit kind).
     refreshCatalog: (account, at) => refreshAccountCatalog(catalogRefreshDeps, account, at),
+    autoAddModels: createModelAutoAdder(supportedModels),
     // The same two seams the rest of the router's looks go through: "Test now" for a real request,
     // and the turn-free gauge for a subscription. Only the start guard is its own.
     cooldownRecheck: {

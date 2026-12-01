@@ -1,18 +1,21 @@
 import { describeError } from "@multi-ai-router/core"
 import type { AccountRepository, AccountRow, ModelCatalogRepository } from "@multi-ai-router/db"
+import type { Logger } from "../../logging/logger"
+import type { ModelAutoAdder } from "../../services/accounts/auto-add-models"
 import { type CatalogRefreshOutcome, selectForRefresh } from "../../services/models"
 import type { ScheduledTask } from "../types"
 
 /**
- * Keeps the model catalog current — **the description, never the routing.**
+ * Keeps the model catalog current — and, **add-only**, the routing list it feeds.
  *
- * This is the one distinction worth being careful about, because the repository already contains a
- * decision that reads like its opposite. `accounts.supported_models` says, on the column itself,
- * that it is "deliberately not refreshed on a timer: a model catalog that changes under a running
- * deployment would change routing without an operator ever asking for it". That still holds and
- * this task does not touch that column. It writes `model_catalog`, which nothing in selection
- * reads: an upstream retiring a model changes what the console and the public listing *say*, and
- * changes nothing about where a request lands.
+ * It writes `model_catalog`, which nothing in selection reads: an upstream retiring a model
+ * changes what the console and the public listing *say*, and nothing about where a request lands.
+ * Then, owner decision 2026-11-30, it **extends** an Account's non-empty `supported_models` with
+ * the ids the provider newly lists (`services/accounts/auto-add-models.ts`), so a new model is
+ * routable without anyone pressing "Discover models". It never removes an id, never brings back
+ * one an operator removed, never writes onto an empty (passthrough) list, and skips an Account
+ * whose `auto_add_models` is off — the old "a timer must not change routing" rule existed because
+ * a self-refreshing list would *drop* names, which an add-only one cannot.
  *
  * Hourly, because that is the cadence at which a catalog is worth having: model ids and context
  * windows move on the order of weeks, and a listing costs no tokens and spends no quota window, so
@@ -41,6 +44,11 @@ export interface ModelCatalogRefreshDeps {
    * discover button ask an upstream through exactly one parser.
    */
   readonly refresh: (account: AccountRow, now: Date) => Promise<CatalogRefreshOutcome>
+  /**
+   * The add-only extension of `supported_models` from a fresh listing, through the one writer.
+   * Absent: the sweep describes and never touches routing (a test, or a runtime built without it).
+   */
+  readonly autoAdd?: ModelAutoAdder
   /** `MODEL_CATALOG_REFRESH_INTERVAL_MINUTES`, in milliseconds. The runner jitters it. */
   readonly intervalMs: number
   /**
@@ -87,7 +95,7 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
       // Selection walks the accounts, so a stamp whose account has since been deleted is never
       // consulted — and the row itself goes with the account, the FK cascade seeing to it.
       const due = selectForRefresh(accounts, ages, deps.batchSize, attemptsById)
-      const tally = { refreshed: 0, models: 0, skipped: 0, failed: 0 }
+      const tally = { refreshed: 0, models: 0, skipped: 0, failed: 0, autoAdded: 0 }
 
       for (const account of due) {
         if (signal.aborted) {
@@ -112,6 +120,8 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
           await deps.catalog.clearAttempt(account.id).catch(() => undefined)
           tally.refreshed += 1
           tally.models += outcome.models
+          if (deps.autoAdd !== undefined && outcome.listed !== undefined)
+            tally.autoAdded += await autoAdd(deps.autoAdd, account, outcome.listed, logger)
           // A truncated listing still refreshed, but the operator should know rows may be missing.
           if (outcome.detail !== undefined)
             logger.info("model catalog refreshed with a note", {
@@ -169,4 +179,31 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
       return { outcome, itemsProcessed: tally.refreshed }
     },
   }
+}
+
+/**
+ * One Account's add-only extension. Its failure costs this Account's new ids for one tick and
+ * nothing else: the catalog is already written, and the next tick asks again.
+ */
+async function autoAdd(
+  adder: ModelAutoAdder,
+  account: AccountRow,
+  listed: readonly string[],
+  logger: Pick<Logger, "info" | "warn">,
+): Promise<number> {
+  const result = await adder(account, listed).catch((error: unknown) => ({
+    ok: false as const,
+    failure: { code: "auto_add_threw", message: describeError(error, Number.POSITIVE_INFINITY) },
+  }))
+  if (!result.ok) {
+    logger.warn("account models auto-add failed", {
+      accountId: account.id,
+      code: result.failure.code,
+      detail: result.failure.message,
+    })
+    return 0
+  }
+  if (result.value.length > 0)
+    logger.info("account models auto-added", { accountId: account.id, count: result.value.length })
+  return result.value.length
 }

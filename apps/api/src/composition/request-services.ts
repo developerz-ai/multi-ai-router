@@ -194,8 +194,8 @@ export function createRequestServices(
       }),
   })
   // One refresh for both transports, built once so the sweep and the login-completion hook can
-  // never disagree about what a refresh is. Free, off the request path, and pointed at
-  // `model_catalog` alone — `supported_models`, which gates routing, stays the operator's.
+  // never disagree about what a refresh is. Free, off the request path, and it writes
+  // `model_catalog` alone — the sweep's add-only `supported_models` step is separate.
   const catalogRefreshDeps: CatalogRefreshDeps = {
     catalog: modelCatalog,
     cipher,

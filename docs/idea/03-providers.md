@@ -338,7 +338,7 @@ tokens; a compatible vendor's Bearer key is just a key.
 | Loopback redirect | `http://localhost:1455/auth/callback` — the only redirect the first-party client registers. Pinned for the generic code flow's builders; **not used to connect** — ChatGPT connects by device code only (below) |
 | Base URL | `https://chatgpt.com/backend-api/codex` |
 | Auth header | `Authorization: Bearer <access_token>` |
-| Model listing | `GET <base>/models?client_version=<CODEX_CLIENT_VERSION>` → `{models: [{slug, context_window, max_context_window, default_reasoning_level, supported_reasoning_levels, …}]}` (the two effort fields land as the row's `reasoning`, `ultra` / `persistent` left out as Codex UI aliases); without `client_version` the backend answers `400`. Pinned in `providers/drivers/openai-oauth-models.ts` (codex-rs `codex-api/src/endpoint/models.rs`, `model-provider/src/models_endpoint.rs` @ `de3721a7`); `client_version` names the newest released CLI (`0.171.0`, 2026-11-20; GPT-6.2 needs `0.166.0`, its `minimal_client_version`). It feeds that query parameter only: no Codex `version` or user-agent header is sent and gates which models are listed — and so which ones route on an Account whose `supportedModels` came from "Discover models" (the hourly sweep writes only `model_catalog`, which routing never reads). Symptom of a stale pin: `no account serves model "<new slug>"` (`404 model_not_found`) for a slug present in the newest openai/codex `codex-rs/models-manager/models.json`; fix by bumping the pin to that release, shipping it, then re-running "Discover models" on each such Account — the bump alone changes nothing until the Account is re-discovered. Declared as the driver's `modelListing`, so the listing service names no provider |
+| Model listing | `GET <base>/models?client_version=<CODEX_CLIENT_VERSION>` → `{models: [{slug, context_window, max_context_window, default_reasoning_level, supported_reasoning_levels, …}]}` (the two effort fields land as the row's `reasoning`, `ultra` / `persistent` left out as Codex UI aliases); without `client_version` the backend answers `400`. Pinned in `providers/drivers/openai-oauth-models.ts` (codex-rs `codex-api/src/endpoint/models.rs`, `model-provider/src/models_endpoint.rs` @ `de3721a7`); `client_version` names the newest released CLI (`0.171.0`, 2026-11-20; GPT-6.2 needs `0.166.0`, its `minimal_client_version`). It feeds that query parameter only: no Codex `version` or user-agent header is sent and gates which models are listed — and so which ones route on an Account whose `supportedModels` came from "Discover models" (and, since the hourly sweep adds listed ids to an Account with `autoAddModels` on and a non-empty list, from that sweep too). Symptom of a stale pin: `no account serves model "<new slug>"` (`404 model_not_found`) for a slug present in the newest openai/codex `codex-rs/models-manager/models.json`; fix by bumping the pin to that release, shipping it, then letting the next hourly sweep add the slug (or re-running "Discover models" on an Account with `autoAddModels` off). Declared as the driver's `modelListing`, so the listing service names no provider |
 | Test now | The probe body goes through the surface's `ResponsesEgressRules` exactly like a translated request (`stream: true`, `instructions: ""`, `store: false`, no `max_output_tokens`), and the SSE is read to its terminal event: a `200` that never completes is a failed test |
 | Required headers | `chatgpt-account-id: <account id>`, `originator: codex_cli_rs`. Prompt-cache affinity: `session-id` (`cacheKeyHeader`) — on a translated request the caller's `prompt_cache_key`, else a key derived from the router session key (one per conversation; carried in the body too), the client's own `session-id` on a `/v1/responses` byte relay, absent on a relay without one; codex-rs sends its `prompt_cache_key` under this header (`core/src/client.rs`) |
 | Account-id claim | `https://api.openai.com/auth` → `chatgpt_account_id` (a top-level `chatgpt_account_id` is accepted as a fallback) |
@@ -950,26 +950,38 @@ provider's own listing wherever it states one (`services/models/listing.ts`, one
 spelling), labels the row `upstream`, and falls back to the shipped table (`services/models/windows/`,
 `shipped`) only where it does not. Nothing is invented: a model in neither is `null`.
 
-| Provider | Listing | Window field | Output field |
-|---|---|---|---|
-| `anthropic-api` | `GET /v1/models` | `max_input_tokens` | `max_tokens` (both `number \| null`, @anthropic-ai/sdk 0.131 `ModelInfo`) |
-| `anthropic-oauth` | SDK handshake (no size) | shipped table, by resolved id | shipped table |
-| `openai-oauth` | Codex `GET /models?client_version=` | `context_window` (then `max_context_window`) | — |
-| `openrouter` | `GET /models` | `top_provider.context_length`, then `context_length` | `top_provider.max_completion_tokens` |
-| `together` | `GET /models` | `context_length` | — |
-| `groq` | `GET /models` | `context_window` | `max_completion_tokens` |
-| `mistral` | `GET /models` | `max_context_length` | — |
-| `openai-compatible` | `GET /models` | `max_model_len` (vLLM), or any spelling above | any spelling above |
-| `gemini` | OpenAI-compat `GET /models` | none — the compat surface omits the native `inputTokenLimit` | — |
-| `openai-api`, `zai`, `minimax` | `GET /models` | none (verified live) — shipped table | shipped table |
-| `kimi`, `deepseek`, `xai` | `GET /models` | any spelling above if stated (not verified live), else shipped table | same |
-| `opencode-go` | `GET /models` | `limit.context` (verified live) | `limit.output` (verified live) |
-| `kilo` | `GET /models`, free text models only (`isFree`) | `top_provider.context_length`, else `context_length` | `top_provider.max_completion_tokens` |
-| `cerebras`, `nvidia`, `ollama`, `anthropic-compatible` | `GET /models` | whatever spelling above the endpoint uses, else `null` | same |
+| Provider | Listing | Window field | Output field | Thinking modes |
+|---|---|---|---|---|
+| `anthropic-api` | `GET /v1/models` | `max_input_tokens` | `max_tokens` (both `number \| null`, @anthropic-ai/sdk 0.131 `ModelInfo`) | `capabilities.thinking.supported`, levels from `capabilities.effort` |
+| `anthropic-oauth` | SDK handshake (no size) | shipped table, by resolved id | shipped table | — |
+| `openai-oauth` | Codex `GET /models?client_version=` | `context_window` (then `max_context_window`) | — | `supported_reasoning_levels`, `default_reasoning_level` |
+| `openrouter` | `GET /models` | `top_provider.context_length`, then `context_length` | `top_provider.max_completion_tokens` | — |
+| `together` | `GET /models` | `context_length` | — | — |
+| `groq` | `GET /models` | `context_window` | `max_completion_tokens` | — |
+| `mistral` | `GET /models` | `max_context_length` | — | — |
+| `openai-compatible` | `GET /models` | `max_model_len` (vLLM), or any spelling above | any spelling above | — |
+| `gemini` | OpenAI-compat `GET /models` | none — the compat surface omits the native `inputTokenLimit` | — | — |
+| `openai-api`, `zai`, `minimax` | `GET /models` | none (verified live) — shipped table | shipped table | — |
+| `kimi`, `deepseek`, `xai` | `GET /models` | any spelling above if stated (not verified live), else shipped table | same | — |
+| `opencode-go`, `opencode-oauth` | `GET /models` on the OpenAI surface | `limit.context` (verified live) | `limit.output` (verified live) | `capabilities.reasoning` (verified live) |
+| `kilo` | `GET /models`, free text models only (`isFree`) | `top_provider.context_length`, else `context_length` | `top_provider.max_completion_tokens` | — |
+| `cerebras`, `nvidia`, `ollama`, `anthropic-compatible` | `GET /models` | whatever spelling above the endpoint uses, else `null` | same | `anthropic-compatible`: Anthropic's `capabilities` if the endpoint answers with `ModelInfo` |
 
-`opencode-go` also states thinking modes, kept on the same row (`ListedModel.reasoning`, optional, so
-no other driver changes). `GET /v1/models` publishes them as `reasoning` on both wire shapes, an extra
-field like `resolved_model`, and `GET /v1/catalog` carries the same object beside the price. Information only: nothing validates a requested effort against it.
+Thinking modes are kept on the same row (`ListedModel.reasoning` / `UpstreamModelEntry.reasoning`,
+optional, so a listing that states none changes nothing). Three listings state them: OpenCode's
+`capabilities.reasoning` (`{supported, toggle?, effort?}` as is), the Codex listing's levels and
+default, and Anthropic's `ModelInfo.capabilities` (@anthropic-ai/sdk 0.131.0 `resources/models.d.ts`).
+Anthropic's is read by the stock parser beside `max_input_tokens`, so any Anthropic-shaped host
+answering with `ModelInfo` gets it too: `thinking.supported` is `supported` (a stated `false` is
+published as `false`), and `effort` names the levels whose `CapabilitySupport` says `supported`, in
+Anthropic's order `low`, `medium`, `high`, `xhigh`, `max`, only when `effort.supported`. `toggle` is
+never set from it — the listing does not say whether thinking can be switched off. A null or absent
+`capabilities`, or an unreadable `thinking` block, is no `reasoning`; a malformed `effort` block or
+level costs only those levels. No other listing's spelling is read: OpenRouter-style
+`supported_parameters` or a bare `reasoning` boolean has no in-repo evidence of its shape yet, so it
+is out of scope rather than guessed. `GET /v1/models` publishes the object as `reasoning` on both wire
+shapes, an extra field like `resolved_model`, and `GET /v1/catalog` carries the same object beside the
+price. Information only: nothing validates a requested effort against it.
 
 `GET /v1/models` then publishes the numbers from the warm store — Anthropic shape `max_input_tokens`
 / `max_tokens`, OpenAI shape `context_length` / `max_completion_tokens`

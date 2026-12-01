@@ -35,6 +35,7 @@ function view(overrides: Partial<AccountView> = {}): AccountView {
     dialect: null,
     modelAliases: null,
     supportedModels: null,
+    autoAddModels: true,
     windowTokenLimits: null,
     providerPreferences: null,
     egressProxy: null,
