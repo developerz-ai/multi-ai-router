@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Updated transitive `ws` from 8.22.0 to 8.23.1 for GHSA-37g9-w4hg-h9qr, a high severity memory exhaustion vulnerability in automatic pong responses.
 - Client, operator and source guidance on Claude gate capacity now matches the implementation: an account-gate refusal tries the next account while a replica-gate refusal skips the remaining Claude accounts (another kind is still tried), the one wait budget is charged for elapsed time on exit from either gate queue, and a replica-ceiling refusal is not promised a fresh `503` when an earlier attempt already holds a `429 account_at_capacity`. No runtime behavior changed.
 - The key form waits for account data before saving, and also waits for pool data for pool scopes. An all-account or explicit-account scope no longer waits on pools, so an empty account list cannot bypass the no-routable-account warning.
 - `bin/bump` refuses a workspace pattern that escapes the checkout (an absolute path or a leading `..`) before discovery or staging, leaving the tree byte-identical with no stage or lock artifact. Concurrent bumps are serialized by a lock in the git metadata directory, held from the initial version read through writeback, so two runs cannot read the same pre-bump version and lose each other's changelog entry. A TERM/INT during writeback restores every touched file to its pre-bump bytes, removes the newly created release file, and leaves no partial version update or lock artifact. Pinned by `test/integration/bump.test.ts`.
