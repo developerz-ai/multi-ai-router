@@ -22,7 +22,7 @@
 # a refusal leaves the tree byte for byte as it was. Running it twice for the same version changes
 # nothing. Concurrent bumps serialize on a lock held from the version read through writeback; work
 # space patterns are checked for containment before staging; a signal during writeback restores the
-# tree. An escaping pattern or a signal leaves no worktree or lock artifact.
+# tree. The checkout-local lock persists so all contenders share its inode.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
@@ -35,60 +35,35 @@ cd "$TOPLEVEL"
 die() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
 ok() { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
 
-# One bump at a time per checkout: the version is read under the lock, held through writeback,
-# so a second run cannot decide from the pre-bump version and overwrite the first run's changelog.
-# The lock lives inside .git (or TMPDIR for a disposable checkout with no .git), never as a
-# tracked or untracked worktree file; it is removed on every exit path. Different trees never
-# contend because each checkout has its own directory.
-# A loser refuses immediately, so two bumps cannot both decide the version from a stale read.
-lock_dir=""
+# Serialize on a checkout-local lock. A flock inode must never be unlinked.
+lock_owned=""
 unlock() {
-  [ -n "$lock_dir" ] || return 0
-  flock -u 9 2>/dev/null || true
-  exec 9>&- 2>/dev/null || true
-  [ ! -d "$lock_dir/lock.d" ] || rm -rf "$lock_dir/lock.d"
-  rm -f "$lock_dir/lock"
-  rmdir "$lock_dir" 2>/dev/null || true
-  lock_dir=""
+  case "$lock_owned" in
+    flock) flock -u 9 2>/dev/null || true; exec 9>&- ;;
+    mkdir) rm -rf "$lock_dir/lock.d" ;;
+  esac
+  lock_owned=""
 }
 lock_bump() {
-  # Key on TOPLEVEL: a fixture may copy bin/bump to another path, and copies writing this checkout
-  # must serialize on the checkout, not on where the script lives.
-  checkout=$TOPLEVEL
-  # A path-safe key, not a hash command with a platform-specific name (shasum/md5sum differ).
-  lock_key=$(printf '%s\n' "$checkout" | tr -c 'A-Za-z0-9' '_' | cut -c1-96)
-  if [ -d "$TOPLEVEL/.git" ]; then
+  if [ -d "$TOPLEVEL/.git" ] && [ ! -L "$TOPLEVEL/.git" ]; then
     lock_parent="$TOPLEVEL/.git"
   else
-    lock_parent="${TMPDIR:-/tmp}"
+    lock_parent="$TOPLEVEL"
   fi
-  lock_dir="$lock_parent/bump-lock-$lock_key"
-  # A stale lock file from a killed process is safe to take over: the kernel-held fd lock (or the
-  # mkdir token on macOS), not the file, is what serializes live runs. Both file and directory go
-  # on release, so a refused or interrupted bump leaves no artifact.
-  mkdir -p "$lock_dir" || die "could not create the bump lock under ${TMPDIR:-/tmp}"
-  exec 9>"$lock_dir/lock" || die "could not open the bump lock for $checkout"
-  # A loser that dies before acquiring must not leave the shared lock file behind.
+  lock_dir="$lock_parent/.bump-lock"
+  [ ! -L "$lock_dir" ] || die "bump lock directory is a symlink"
+  mkdir "$lock_dir" 2>/dev/null || [ -d "$lock_dir" ] || die "could not create the bump lock"
+  [ ! -L "$lock_dir" ] || die "bump lock directory is a symlink"
   trap 'unlock' EXIT
-  # Non-blocking: a loser is refused at once, leaving the winner's changelog intact, rather than
-  # waiting for a run that may hold the lock past a release window. The fd lock is released by the
-  # kernel even after SIGKILL; atomic mkdir is the portable fallback for macOS, where flock is absent.
   if command -v flock >/dev/null 2>&1; then
-    flock -n -x 9 || die "could not acquire the bump lock for $checkout — another bump is running"
+    [ ! -L "$lock_dir/lock" ] || die "bump lock file is a symlink"
+    exec 9>>"$lock_dir/lock" || die "could not open the bump lock"
+    flock -n -x 9 || die "could not acquire the bump lock: another bump is running"
+    lock_owned=flock
   else
-    # The mkdir token is how non-flock systems serialize; the fd is closed so the token is the only
-    # state that outlives this process, and unlock removes it on every exit path.
-    exec 9>&-
-    if ! mkdir "$lock_dir/lock.d" 2>/dev/null; then
-      owner=$(cat "$lock_dir/lock.d/owner" 2>/dev/null || true)
-      if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
-        die "could not acquire the bump lock for $checkout — another bump is running"
-      fi
-      rm -rf "$lock_dir/lock.d"
-      mkdir "$lock_dir/lock.d" 2>/dev/null ||
-        die "could not acquire the bump lock for $checkout — another bump is running"
-    fi
-    printf '%s\n' "$$" >"$lock_dir/lock.d/owner"
+    mkdir "$lock_dir/lock.d" 2>/dev/null ||
+      die "could not acquire the bump lock: another bump is running or a stale lock needs removal"
+    lock_owned=mkdir
   fi
 }
 
@@ -96,9 +71,8 @@ source_file="packages/core/src/version.ts"
 image="ghcr.io/developerz-ai/multi-ai-router"
 link_base="https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
 
-# A workspace pattern must be inside the checkout before it is expanded. Validate every pattern
-# here, before discovery, staging or any write: an absolute path or one that normalizes to a
-# leading `..` would make bin/bump stage and rewrite a package.json outside the release tree.
+# A workspace pattern must be inside the checkout before it is expanded. Reject parent components
+# on the original JSON entries, before shell splitting or glob expansion.
 # --print-pin only reads the tree; it needs no lock, jq or workspace discovery at all.
 if [ "${1:-}" = "--print-pin" ]; then
   current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
@@ -107,31 +81,17 @@ fi
 
 if [ "${1:-}" != "--print-pin" ]; then
   command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
+  jq -e '(.workspaces // []) | type == "array" and all(.[]; type == "string" and (startswith("/") | not) and (split("/") | index("..") | not) and (test("[[:space:]]") | not))' package.json >/dev/null ||
+    die "workspace pattern escapes the checkout or is invalid"
+  validated_workspaces=""
+  set -f
   for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
-    case "$pattern" in
-      /*|..|../*) die "workspace pattern escapes the checkout: $pattern" ;;
+    case "/$pattern/" in
+      //*|*/../*) die "workspace pattern escapes the checkout: $pattern" ;;
     esac
-    normalized=$(printf '%s\n' "$pattern" | awk '{
-      depth = 0; up = 0
-      count = split($0, part, "/")
-      for (i = 1; i <= count; i++) {
-        if (part[i] == "" || part[i] == ".") continue
-        if (part[i] == "..") {
-          if (depth > 0) depth--; else up++
-        } else stack[++depth] = part[i]
-      }
-      result = ""
-      for (i = 1; i <= up; i++) result = result (i > 1 ? "/" : "") ".."
-      for (i = 1; i <= depth; i++)
-        result = result (up > 0 || i > 1 ? "/" : "") stack[i]
-      print result
-    }')
-    case "$normalized" in
-      ..|../*) die "workspace pattern escapes the checkout: $pattern" ;;
-    esac
-    # Space separated: patterns are globs and must be expanded per-item below, never as one word.
     validated_workspaces="${validated_workspaces:+$validated_workspaces }$pattern"
   done
+  set +f
   lock_bump
   # Read after the lock: a loser sees the winner's version, not the one it started with.
   current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
