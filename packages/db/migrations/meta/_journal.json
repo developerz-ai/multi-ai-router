@@ -428,6 +428,13 @@
       "when": 1796090291122,
       "tag": "0060_account_auto_add_models",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796111651392,
+      "tag": "0061_quota_window_limit_usd",
+      "breakpoints": true
     }
   ]
 }

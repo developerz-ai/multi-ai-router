@@ -52,6 +52,7 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "window",
       "advisory",
       "utilization",
+      "limitUsd",
       "utilizationSource",
       "resetsAt",
       "resetSource",
@@ -331,6 +332,8 @@ describe("usage records are one row per upstream attempt", () => {
 describe("quota window state carries its own trustworthiness", () => {
   test("utilization is nullable, because a threshold-triggered source reports nothing", () => {
     expect(schema.quotaWindows.utilization.notNull).toBe(false)
+    // A spend_limit cap, when the provider states one; every other window has none.
+    expect(schema.quotaWindows.limitUsd.notNull).toBe(false)
   })
 
   test("both sources are always present, so a gauge is never read bare", () => {

@@ -145,6 +145,11 @@ export interface QuotaWindowView {
   /** The operator's configured ceiling. Not a provider fact — never reaches routing. */
   readonly tokenLimit: number | null
   /**
+   * A `spend_limit` window's cap in US dollars, as the provider stated it (OpenRouter's per-key
+   * `limit`); null for every other window. Absent from an API older than #597.
+   */
+  readonly limitUsd?: number | null
+  /**
    * `tokensUsed` spread across equal slices of the window's span, oldest first. Empty where the
    * bar is absent.
    *

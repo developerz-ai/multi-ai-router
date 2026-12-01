@@ -166,6 +166,12 @@ export const QuotaWindowState = z.object({
    * `blocksRouting === false`, which is durable retirement evidence set by recovery.
    */
   advisory: z.boolean().optional(),
+  /**
+   * The cap behind a `spend_limit` window, in US dollars, when the provider states it (OpenRouter's
+   * per-key `limit`). With `utilization` it says what is left of the cap ("$12.40 left of $30").
+   * Absent for every other window, and for a cap the provider did not state.
+   */
+  limitUsd: z.number().nonnegative().optional(),
   /** Durable evidence metadata; providers never synthesize these fields. */
   revision: z.number().int().nonnegative().optional(),
   evidenceState: z.enum(["current", "expired", "superseded_by_recovery"]).optional(),

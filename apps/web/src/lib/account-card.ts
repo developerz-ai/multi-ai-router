@@ -1,7 +1,7 @@
 import type { ResetSource } from "@multi-ai-router/core"
 import { hasSpentWindow, isCredentialRejected } from "./account-status"
 import type { AccountView, QuotaWindowView } from "./api/types"
-import { formatAbsolute, formatDate } from "./format"
+import { formatAbsolute, formatCost, formatDate } from "./format"
 import {
   formatUtilization,
   orderedQuotaWindows,
@@ -191,9 +191,16 @@ function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHe
       tight: false,
     }
   }
+  const tight = binding.utilization >= TIGHT_UTILIZATION
+  if (
+    binding.window === "spend_limit" &&
+    binding.limitUsd !== undefined &&
+    binding.limitUsd !== null
+  ) {
+    return spendCapHero(binding.limitUsd, binding.utilization, binding, nowMs, tight)
+  }
   const label = quotaWindowLabel(binding.window)
   const left = `${formatUtilization(Math.max(0, 1 - binding.utilization))} left`
-  const tight = binding.utilization >= TIGHT_UTILIZATION
   const resetsAtMs = binding.resetSource === "unknown" ? null : parseInstant(binding.resetsAt)
   if (resetsAtMs === null || resetsAtMs <= nowMs) {
     return {
@@ -211,6 +218,34 @@ function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHe
     detail: `until ${label} resets at ${formatAbsolute(resetsAtMs)} · ${left}`,
     countdown: true,
     trust: binding.resetSource === "estimated" ? "estimated" : null,
+    tight,
+  }
+}
+
+/**
+ * A capped key (OpenRouter's per-key `limit`, #597): what is left of the cap in dollars, big, and
+ * the cap and its reset under it. The dollars are the provider's own (cap times unspent share), so
+ * no qualifier; a cap with no reset says so, because then only a person raises it.
+ */
+function spendCapHero(
+  limitUsd: number,
+  utilization: number,
+  window: QuotaWindowView,
+  nowMs: number,
+  tight: boolean,
+): AccountHero {
+  const left = Math.max(0, limitUsd * (1 - utilization))
+  const resetsAtMs = window.resetSource === "unknown" ? null : parseInstant(window.resetsAt)
+  const when =
+    resetsAtMs === null || resetsAtMs <= nowMs
+      ? "never resets"
+      : `resets ${formatAbsolute(resetsAtMs)}`
+  return {
+    kind: "routable",
+    headline: formatCost(left),
+    detail: `left of the ${formatCost(limitUsd)} key limit · ${when}`,
+    countdown: false,
+    trust: null,
     tight,
   }
 }

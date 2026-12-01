@@ -67,7 +67,10 @@ export const openRouterKeyRead: ProviderQuotaRead = {
       limited: false,
       resetSource: "unknown",
       windows: [],
-      quotaWindows: [advisoryWindow("spend_limit", utilization, resetsAt, at)],
+      // The cap rides along so the console can say what is left of it in dollars (#597).
+      quotaWindows: [
+        { ...advisoryWindow("spend_limit", utilization, resetsAt, at), limitUsd: limit },
+      ],
     }
   },
 }

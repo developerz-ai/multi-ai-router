@@ -67,6 +67,7 @@ describe("the openrouter key reading, failures first", () => {
         resetSource: "unknown",
         lastCheckedAt: AT,
         advisory: true,
+        limitUsd: 30,
       },
     ])
   })
@@ -86,6 +87,7 @@ describe("the openrouter key reading, failures first", () => {
         resetSource: "provider-reported",
         lastCheckedAt: AT,
         advisory: true,
+        limitUsd: 30,
       },
     ])
   })
@@ -96,6 +98,17 @@ describe("the openrouter key reading, failures first", () => {
       AT,
     )
     expect(signal?.quotaWindows?.[0]?.utilization).toBeCloseTo(0.25)
+  })
+
+  test("the cap rides on the window in dollars, so the console can say what is left of it", () => {
+    const signal = quotaRead().read(
+      key({ limit: 30, limit_reset: "daily", limit_remaining: 12.4 }),
+      AT,
+    )
+    const window = signal?.quotaWindows?.[0]
+    expect(window?.limitUsd).toBe(30)
+    // What is left, as the console computes it: the cap times the unspent share.
+    expect((window?.limitUsd ?? 0) * (1 - (window?.utilization ?? 0))).toBeCloseTo(12.4)
   })
 
   test("the endpoint is OpenRouter's own, and never one an operator pointed elsewhere", () => {

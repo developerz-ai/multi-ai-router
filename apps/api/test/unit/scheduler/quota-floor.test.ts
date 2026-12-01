@@ -47,6 +47,7 @@ function window(accountId: string, overrides: Partial<QuotaWindowRow> = {}): Quo
     accountId,
     window: "five_hour",
     utilization: 0.9,
+    limitUsd: null,
     utilizationSource: "continuous",
     resetsAt: new Date(NOW.getTime() - 1),
     resetSource: "provider-reported",

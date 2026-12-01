@@ -189,6 +189,60 @@ describe("describeHero", () => {
     expect(hero.detail).toContain("60% left")
   })
 
+  test("a capped key leads with what is left of the cap in dollars (#597)", () => {
+    const capped = (utilization: number, resetsAt: string | null) =>
+      describeHero(
+        {
+          account: account({
+            provider: "openrouter",
+            availability: availability("active", [
+              window({
+                window: "spend_limit",
+                utilization,
+                limitUsd: 30,
+                resetsAt,
+                resetSource: resetsAt === null ? "unknown" : "provider-reported",
+              }),
+            ]),
+          }),
+          loginLost: false,
+        },
+        NOW,
+      )
+    const daily = capped(0.587, "2026-07-27T00:00:00.000Z")
+    expect(daily.kind).toBe("routable")
+    expect(daily.headline).toBe("$12.39")
+    expect(daily.detail).toContain("left of the $30.00 key limit")
+    expect(daily.detail).toContain("resets")
+    expect(daily.countdown).toBe(false)
+    expect(daily.tight).toBe(false)
+    const never = capped(0.9, null)
+    expect(never.headline).toBe("$3.00")
+    expect(never.detail).toContain("never resets")
+    expect(never.tight).toBe(true)
+  })
+
+  test("a cap the provider did not state keeps the percentage headline", () => {
+    const hero = describeHero(
+      {
+        account: account({
+          availability: availability("active", [
+            window({
+              window: "spend_limit",
+              utilization: 0.25,
+              limitUsd: null,
+              resetsAt: null,
+              resetSource: "unknown",
+            }),
+          ]),
+        }),
+        loginLost: false,
+      },
+      NOW,
+    )
+    expect(hero.headline).toBe("75% left")
+  })
+
   test("a routable account at 85% or more of a window reads amber", () => {
     const hero = describeHero(
       {
