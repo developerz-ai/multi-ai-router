@@ -31,6 +31,16 @@ bin/verify-version v1.0.0   # …and the tag you are about to push names it
 ```
 
 `bin/bump` writes no changelog prose, commits nothing and tags nothing.
+It refuses absolute workspace patterns and any `..` component before discovery.
+Concurrent bumps take a lock under `.git/.bump-lock`, or `.bump-lock` in a
+checkout without a `.git` directory, held from the initial version read through
+writeback: the loser is refused,
+and can never overwrite the winner's changelog entry from a stale version read.
+If TERM or INT arrives during writeback, every file touched by the bump is
+restored to its pre-bump bytes and the new `docs/changelog/X.Y.Z.md` is removed,
+leaving no partial version update. The flock lock file persists to keep its inode
+stable. On systems without flock, an interrupted process may leave a `lock.d`
+token after SIGKILL; remove it only after confirming no bump is running.
 
 `bin/check` catches a mismatch too (a drift test in `packages/core` walks the
 workspace globs), and `release.yml` runs `bin/verify-version` against the tag
