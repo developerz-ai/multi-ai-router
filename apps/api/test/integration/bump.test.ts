@@ -142,18 +142,21 @@ async function read(root: string, path: string): Promise<string> {
 }
 
 /**
- * Every file under the tree, by path, so a rerun can be compared byte for byte. `except` leaves
- * out the one file a test made unreadable.
+ * Worktree directories and file contents, excluding git metadata. Non-git fixtures use a
+ * persistent checkout lock, which is excluded. `except` leaves out one unreadable file.
  */
 async function snapshot(root: string, except?: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {}
+  const gitDir = join(root, ".git")
+  const checkoutLock = join(root, ".bump-lock")
+  const hasGit = existsSync(gitDir)
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    if (
-      entry.isFile() &&
-      !path.includes("/.bump-lock/") &&
-      path !== (except && join(root, except))
-    ) {
+    if (path === gitDir || path.startsWith(`${gitDir}/`)) continue
+    if (!hasGit && (path === checkoutLock || path.startsWith(`${checkoutLock}/`))) continue
+    if (entry.isDirectory()) {
+      files[`${path}/`] = "directory"
+    } else if (entry.isFile() && path !== (except && join(root, except))) {
       files[path] = await Bun.file(path).text()
     }
   }
@@ -161,6 +164,16 @@ async function snapshot(root: string, except?: string): Promise<Record<string, s
 }
 
 describe("bin/bump", () => {
+  test("snapshot detects empty worktree directories but ignores git metadata", async () => {
+    const root = await fixture()
+    await mkdir(join(root, ".git"))
+    const before = await snapshot(root)
+    await write(root, ".git/metadata", "changed")
+    expect(await snapshot(root)).toEqual(before)
+    await mkdir(join(root, ".bump-lock"))
+    expect(await snapshot(root)).not.toEqual(before)
+  })
+
   test("refuses a symlinked checkout lock without touching its target", async () => {
     const root = await fixture()
     const outside = await mkdtemp(join(tmpdir(), "bump-lock-target-"))
@@ -340,9 +353,8 @@ describe("bin/bump", () => {
         expect(await read(root, "docs/changelog/unreleased.md")).toBe("# Unreleased\n")
         child.kill(signal)
         expect(await child.exited).not.toBe(0)
-        // snapshot() skips .bump-lock paths, so the status check is what proves the worktree has
-        // no leftover lock directory, scratch file or other artifact. The lock lives in .git here,
-        // which neither check requires: the next bump must simply acquire it and succeed.
+        // The snapshot catches empty directories that git status cannot report. The lock lives
+        // in .git here, so the next bump must also acquire it and succeed.
         expect(await snapshot(root)).toEqual(before)
         expect(await git(root, "status", "--porcelain")).toBe("")
         expect(existsSync(join(root, "docs/changelog/2.38.0.md"))).toBe(false)
