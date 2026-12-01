@@ -1,3 +1,4 @@
+import { isRoutableNow } from "./account-status"
 import type { AccountView, KeyScopeView, PoolView } from "./api/types"
 
 // Which accounts a router key can actually reach. Pure — a scope, the pools and the accounts in,
@@ -29,4 +30,39 @@ export function scopeReaches(
 ): boolean {
   const ids = reachableAccountIds(scope, pools, accounts)
   return accounts.some((account) => ids.has(account.id) && predicate(account))
+}
+
+/**
+ * The two counts an operator needs before trusting a key: how many accounts its scope reaches at
+ * all, and how many of those could serve the next request. Built on `reachableAccountIds`, so
+ * `total` is the same set the candidates come from and the console cannot disagree with
+ * `filterCandidates` (CLAUDE.md non-negotiable 6: the router's own intersection).
+ *
+ * `routable` uses `isRoutableNow`, not the status alone: an active Claude sub at 100% of its
+ * five-hour window is green on every status list and answers 429, so counting it would make the
+ * card promise capacity the router will not route to. Zero routable against a nonzero total is
+ * the pre-save warning, in both the card and the form.
+ */
+export interface ScopeReachCounts {
+  readonly total: number
+  readonly routable: number
+}
+
+export function scopeReachCounts(
+  scope: KeyScopeView,
+  pools: readonly PoolView[],
+  accounts: readonly AccountView[],
+): ScopeReachCounts {
+  const ids = reachableAccountIds(scope, pools, accounts)
+  let routable = 0
+  for (const account of accounts) {
+    if (!ids.has(account.id)) continue
+    if (
+      !account.hasCredential ||
+      !isRoutableNow(account.status, account.availability?.quotaWindows)
+    )
+      continue
+    routable += 1
+  }
+  return { total: ids.size, routable }
 }

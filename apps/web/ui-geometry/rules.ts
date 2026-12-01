@@ -202,7 +202,20 @@ export function assertAccountDetail(c: Checker, meas: PageMeas, width: number): 
 
 /** Keys: the spend list inside its card, clear of the state pill. */
 export function assertKeys(c: Checker, meas: PageMeas): PageReport {
-  return assertCards(c, meas, "keys", false)
+  // The stress figure is the notional/metered *figure* itself, not just its row:
+  // a five-digit spend may fit in a grid whose other labels shrink. Measure that
+  // dd span too, while keeping the whole block containment and pill-clearance
+  // rules that already guard the rest of the cost block.
+  const report = assertCards(c, meas, "keys", true)
+  meas.cards.forEach((card, i) => {
+    if (card.costText === null) return
+    c.check(
+      contained(card.costText, card.box),
+      `keys: card ${i + 1} spend figure escapes its card by ${(-clearance(card.costText, card.box)).toFixed(1)}px`,
+    )
+    clearOfBadges(c, "keys", i, card, "spend figure", card.costText)
+  })
+  return report
 }
 
 /**

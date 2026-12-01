@@ -135,6 +135,10 @@ describe("assertKeys", () => {
   const keyCard = (over: Partial<CardMeas> = {}) =>
     card({ costText: null, badges: [badge("rgb(18, 22, 31)", { text: "active" })], ...over })
 
+  test("a missing figure fails even when its cost block exists", () => {
+    expect(failsWith(page([keyCard()]), "cost-text", assertKeys)).toBe(true)
+  })
+
   test("a five-digit spend list spilling past its card fails", () => {
     const spilled: Box = { x: 110, y: 200, width: 400, height: 30 }
     expect(
@@ -149,10 +153,38 @@ describe("assertKeys", () => {
     ).toBe(true)
   })
 
-  test("keys need no stored badge and no cost-text span", () => {
+  test("keys need no stored badge but do measure the spend figure", () => {
     const c = new Checker()
-    assertKeys(c, page([keyCard()]))
+    assertKeys(c, page([keyCard({ costText: COST })]))
     expect(c.failures).toEqual([])
+  })
+
+  test("a five-digit spend dd escaping its card fails even when the block fits", () => {
+    const figure: Box = { x: 110, y: 200, width: 400, height: 30 }
+    expect(
+      failsWith(page([keyCard({ costText: figure })]), "spend figure escapes its card", assertKeys),
+    ).toBe(true)
+  })
+
+  test("a spend dd reaching the state pill fails", () => {
+    const through: Box = { x: 340, y: 62, width: 60, height: 14 }
+    expect(
+      failsWith(
+        page([keyCard({ costText: through })]),
+        "spend figure intersects badge",
+        assertKeys,
+      ),
+    ).toBe(true)
+  })
+
+  test("keys keep the zero-match selector guard on the whole cost block", () => {
+    expect(
+      failsWith(
+        page([keyCard({ costBlock: null, costText: null })]),
+        "zero cost blocks",
+        assertKeys,
+      ),
+    ).toBe(true)
   })
 })
 
