@@ -1,9 +1,10 @@
+import type { ModelReasoning } from "@multi-ai-router/core"
 import { z } from "zod"
 import type { UpstreamModelEntry } from "./listing"
 
 /**
  * The stock model-listing parse (`{data: [{id, …}]}`), apart from the asking in `listing.ts`: what
- * each vendor calls a model's size, and how a listing is deduplicated.
+ * each vendor calls a model's size and thinking modes, and how a listing is deduplicated.
  */
 
 /**
@@ -30,6 +31,50 @@ const size = z
  * A loose object throughout: a provider adding a field must never fail the listing, and an entry
  * that is malformed in a way this cannot read still yields its id.
  */
+/** One `CapabilitySupport` (`{supported: boolean}`); anything else is "not stated". */
+const support = z
+  .looseObject({ supported: z.boolean() })
+  .nullish()
+  .catch(undefined)
+  .transform((value) => value?.supported)
+
+/**
+ * Anthropic's `ModelInfo.capabilities`, the two blocks that describe thinking.
+ *
+ * Provenance: @anthropic-ai/sdk 0.131.0, `resources/models.d.ts` — `ModelCapabilities.thinking`
+ * (`ThinkingCapability {supported, types: {adaptive, enabled}}`) and `ModelCapabilities.effort`
+ * (`EffortCapability {supported, low, medium, high, xhigh: … | null, max}`, each level a
+ * `CapabilitySupport`). `capabilities` itself is `ModelCapabilities | null`. It lives here rather
+ * than on the `anthropic-api` driver for the same reason `max_input_tokens` does: it is the
+ * Anthropic dialect's own listing shape, read by the stock parser for every Anthropic-shaped host
+ * (an `anthropic-compatible` proxy in front of Anthropic answers with the same `ModelInfo`), and a
+ * driver listing would drop the `has_more` truncation signal the stock read carries.
+ *
+ * Blast radius: the `reasoning` on `anthropic-api` (and Anthropic-shaped) catalog rows, published on
+ * `/v1/models` and `/v1/catalog`. Information only — nothing routes or validates on it. A reshaped
+ * block costs the reasoning fact, never the row, its sizes, or the listing.
+ */
+const anthropicCapabilities = z
+  .looseObject({
+    thinking: z.looseObject({ supported: z.boolean() }).optional().catch(undefined),
+    effort: z
+      .looseObject({
+        supported: z.boolean(),
+        low: support,
+        medium: support,
+        high: support,
+        xhigh: support,
+        max: support,
+      })
+      .optional()
+      .catch(undefined),
+  })
+  .nullish()
+  .catch(undefined)
+
+/** Anthropic's effort levels, in its own ascending order (the `EffortCapability` keys). */
+const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
+
 const entrySchema = z.looseObject({
   id: z.unknown().optional(),
   context_length: size.optional(),
@@ -48,6 +93,7 @@ const entrySchema = z.looseObject({
       max_completion_tokens: size.optional(),
     })
     .nullish(),
+  capabilities: anthropicCapabilities,
 })
 
 export const listingSchema = z.object({
@@ -81,7 +127,30 @@ export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
       // Last: Anthropic's spelling of the output ceiling, and the most generic-sounding name here.
       entry.max_tokens ??
       null,
+    ...reasoningOf(entry.capabilities),
   }
+}
+
+/**
+ * `capabilities.thinking.supported` is the fact; the levels `capabilities.effort` marks supported
+ * ride beside it. Thinking unreadable or absent is "nobody said": no `reasoning` at all. A stated
+ * `supported: false` is published as stated. `toggle` stays absent — the listing never says whether
+ * thinking can be switched off.
+ */
+function reasoningOf(
+  capabilities: ParsedEntry["capabilities"],
+): Pick<UpstreamModelEntry, "reasoning"> {
+  const thinking = capabilities?.thinking
+  if (thinking === undefined) return {}
+  if (!thinking.supported) return { reasoning: { supported: false } }
+  const effortBlock = capabilities?.effort
+  const effort =
+    effortBlock?.supported === true
+      ? ANTHROPIC_EFFORT_LEVELS.filter((level) => effortBlock[level] === true)
+      : []
+  const reasoning: ModelReasoning =
+    effort.length === 0 ? { supported: true } : { supported: true, effort }
+  return { reasoning }
 }
 
 /**

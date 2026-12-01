@@ -126,17 +126,19 @@ export function egressHarness(
       batchSize: options.batchSize ?? 50,
       failureThreshold: 3,
       swapCooldownMs: 6 * 3_600_000,
+      nudgeMinGapMs: 60_000,
     },
   })
   const add = (provider: "openrouter" | "anthropic-oauth" | "openai-oauth" = "openrouter") =>
     store.accounts.create({ label: provider, provider, authMaterial: "sealed" })
   const proxyOf = async (id: string) => (await store.accounts.findById(id))?.egressProxy ?? null
-  const sweep = (minutes = 5) => {
+  const sweep = (minutes = 5, nudged?: readonly string[]) => {
     clock.now = new Date(clock.now.getTime() + minutes * 60_000)
     return service.sweep({
       now: clock.now,
       logger: { info: line, warn: line },
       signal: new AbortController().signal,
+      ...(nudged === undefined ? {} : { nudged }),
     })
   }
   /** Everything an operator or a log could see. */

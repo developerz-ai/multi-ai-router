@@ -76,8 +76,9 @@ export interface SchedulerConfig {
   /**
    * How often the model catalog is re-read from each account's upstream. Hourly by default, which
    * it can afford to be: a model listing costs no tokens and spends no quota window, unlike the
-   * keepalive above. It writes only `model_catalog` — a description nothing in routing reads — so
-   * an upstream retiring a model changes what the listing *says* and never where a request lands.
+   * keepalive above. It writes `model_catalog` — a description nothing in routing reads — and only
+   * *adds* to a non-empty `supported_models`, so an upstream retiring a model changes what the
+   * listing *says* and never takes an Account out of selection.
    */
   readonly modelCatalogRefreshIntervalMinutes: number
   /**

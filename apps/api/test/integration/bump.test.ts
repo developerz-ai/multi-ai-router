@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
+import { existsSync } from "node:fs"
 import { chmod, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -16,6 +17,14 @@ const LINK_BASE = "https://github.com/developerz-ai/multi-ai-router/releases/tag
 const UNRELEASED_BODY = "\n### Added\n\n- A thing.\n\n### Fixed\n\n- Another thing.\n"
 
 const dirs: string[] = []
+
+async function until(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(20)
+  }
+}
 
 /**
  * Root (CAP_DAC_OVERRIDE) reads and writes through any file mode, so a test whose failure comes
@@ -102,7 +111,8 @@ async function bump(root: string, version: string): Promise<Ran> {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  return { output: stdout + stderr, exitCode: await child.exited }
+  const exitCode = await child.exited
+  return { output: stdout + stderr, exitCode }
 }
 
 async function read(root: string, path: string): Promise<string> {
@@ -117,7 +127,11 @@ async function snapshot(root: string, except?: string): Promise<Record<string, s
   const files: Record<string, string> = {}
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    if (entry.isFile() && path !== (except && join(root, except))) {
+    if (
+      entry.isFile() &&
+      !path.includes("/.bump-lock/") &&
+      path !== (except && join(root, except))
+    ) {
       files[path] = await Bun.file(path).text()
     }
   }
@@ -125,6 +139,166 @@ async function snapshot(root: string, except?: string): Promise<Record<string, s
 }
 
 describe("bin/bump", () => {
+  test("refuses a symlinked checkout lock without touching its target", async () => {
+    const root = await fixture()
+    const outside = await mkdtemp(join(tmpdir(), "bump-lock-target-"))
+    dirs.push(outside)
+    await write(outside, "lock", "keep me")
+    await symlink(outside, join(root, ".bump-lock"))
+    const ran = await bump(root, "2.38.0")
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("symlink")
+    expect(await read(outside, "lock")).toBe("keep me")
+  })
+
+  for (const missing of [false, true]) {
+    test(`passes ${missing ? "missing" : "empty"} workspaces to the version gate`, async () => {
+      const root = await fixture()
+      const manifest = JSON.parse(await read(root, "package.json"))
+      if (missing) delete manifest.workspaces
+      else manifest.workspaces = []
+      await write(root, "package.json", `${JSON.stringify(manifest, null, 2)}\n`)
+      const ran = await bump(root, "2.38.0")
+      expect(ran.output).not.toContain("validated_workspaces")
+      expect(ran.exitCode).toBe(1)
+      expect(ran.output).toContain("found no workspace manifests")
+    })
+  }
+
+  test("refuses a workspace pattern that escapes the checkout, before staging or touching a file", async () => {
+    const root = await fixture()
+    const outside = await mkdtemp(join(tmpdir(), "router-bump-outside-workspace-"))
+    dirs.push(outside)
+    await write(outside, "package.json", '{"name":"outside","version":"9.9.9"}\n')
+    const manifest = JSON.parse(await read(root, "package.json"))
+    manifest.workspaces = ["apps/*", "../outside/*"]
+    await write(root, "package.json", `${JSON.stringify(manifest, null, 2)}\n`)
+    const before = await snapshot(root)
+    const outsideBefore = await read(outside, "package.json")
+    const stageBefore = new Set(
+      (await readdir(tmpdir())).filter((name) => name.startsWith("bump.")),
+    )
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("workspace pattern escapes the checkout")
+    expect(await snapshot(root)).toEqual(before)
+    expect(await read(outside, "package.json")).toBe(outsideBefore)
+    expect((await readdir(tmpdir())).filter((name) => name.startsWith("bump."))).toEqual([
+      ...stageBefore,
+    ])
+  })
+
+  test("refuses a pattern that leaves the checkout and re-enters it", async () => {
+    const root = await fixture()
+    const manifest = JSON.parse(await read(root, "package.json"))
+    manifest.workspaces = ["apps/*", "apps/../packages/*"]
+    await write(root, "package.json", `${JSON.stringify(manifest, null, 2)}\n`)
+    const before = await snapshot(root)
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("workspace pattern escapes the checkout")
+    expect(await snapshot(root)).toEqual(before)
+  })
+
+  test("two concurrent bumps are refused without clobbering the real winner", async () => {
+    const root = await fixture()
+    const control = await mkdtemp(join(tmpdir(), "bump-control-"))
+    dirs.push(control)
+    const script = await read(root, "bin/bump")
+    await write(
+      root,
+      "bin/bump",
+      script.replace(
+        'cd "$repo"\n# Byte-identical',
+        'touch "$CONTROL/ready"; while [ ! -f "$CONTROL/go" ]; do sleep 0.05; done\ncd "$repo"\n# Byte-identical',
+      ),
+    )
+    const before = await snapshot(root)
+    const winner = Bun.spawn([join(root, "bin/bump"), "2.38.0"], {
+      cwd: root,
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env, CONTROL: control },
+    })
+    try {
+      await until(() => existsSync(join(control, "ready")), "winner before writeback")
+      for (const version of ["2.38.1", "2.38.2"]) {
+        const ran = await bump(root, version)
+        expect(ran.exitCode).toBe(1)
+        expect(ran.output).toContain("another bump is running")
+        expect(await snapshot(root)).toEqual(before)
+      }
+      await writeFile(join(control, "go"), "go")
+      expect(await winner.exited).toBe(0)
+      expect(await read(root, "docs/changelog/2.38.0.md")).toContain(UNRELEASED_BODY)
+      expect(await read(root, "CHANGELOG.md")).toContain("- [2.38.0](docs/changelog/2.38.0.md)")
+    } finally {
+      winner.kill()
+      await winner.exited
+    }
+  })
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    test(`${signal} during writeback restores the tree and releases the lock`, async () => {
+      const root = await fixture()
+      const control = await mkdtemp(join(tmpdir(), "bump-signal-"))
+      dirs.push(control)
+      const script = await read(root, "bin/bump")
+      await write(
+        root,
+        "bin/bump",
+        script.replace(
+          'done_files="$done_files $file"',
+          'if [ "$file" = "$changelog" ]; then touch "$CONTROL/ready"; while :; do sleep 0.05; done; fi\n  done_files="$done_files $file"',
+        ),
+      )
+      const before = await snapshot(root)
+      const child = Bun.spawn([join(root, "bin/bump"), "2.38.0"], {
+        cwd: root,
+        stdout: "ignore",
+        stderr: "ignore",
+        env: { ...process.env, CONTROL: control },
+      })
+      try {
+        await until(
+          () => existsSync(join(control, "ready")),
+          "writeback after release and unreleased writes",
+        )
+        expect(await read(root, "docs/changelog/2.38.0.md")).toContain(UNRELEASED_BODY)
+        expect(await read(root, "docs/changelog/unreleased.md")).toBe("# Unreleased\n")
+        child.kill(signal)
+        expect(await child.exited).not.toBe(0)
+        expect(await snapshot(root)).toEqual(before)
+        expect(existsSync(join(root, "docs/changelog/2.38.0.md"))).toBe(false)
+      } finally {
+        child.kill()
+        await child.exited
+      }
+    })
+  }
+
+  test("refuses an absolute workspace pattern without changing the tree", async () => {
+    const root = await fixture()
+    const absolute = await mkdtemp(join(tmpdir(), "router-bump-absolute-"))
+    dirs.push(absolute)
+    await write(absolute, "package.json", '{"name":"absolute","version":"9.9.9"}\n')
+    const manifest = JSON.parse(await read(root, "package.json"))
+    manifest.workspaces = [absolute]
+    await write(root, "package.json", `${JSON.stringify(manifest, null, 2)}\n`)
+    const before = await snapshot(root)
+
+    const ran = await bump(root, "2.38.0")
+
+    expect(ran.exitCode).toBe(1)
+    expect(ran.output).toContain("workspace pattern escapes the checkout")
+    expect(await snapshot(root)).toEqual(before)
+    expect(await read(absolute, "package.json")).toContain('"9.9.9"')
+  })
+
   test("moves unreleased.md into the release's file and lists it in the index", async () => {
     const root = await fixture()
 

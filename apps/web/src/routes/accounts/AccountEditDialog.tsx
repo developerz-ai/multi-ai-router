@@ -16,6 +16,7 @@ import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { endpointMove } from "../../lib/endpoint-move"
 import { DIALECT_HINT, dialectChoices } from "../../lib/provider-display"
 import styles from "./AccountEditDialog.module.scss"
+import { AutoAddModelsField } from "./AutoAddModelsField"
 import { BillingFields } from "./BillingFields"
 import { CredentialRotateField } from "./CredentialRotateField"
 import { EgressProxyPanel } from "./EgressProxyPanel"
@@ -52,23 +53,20 @@ const KEY_FOR_NEW_ENDPOINT = "credential_required_for_new_endpoint"
 /**
  * Edit an upstream account in place.
  *
- * Separate from the add form on purpose: creating picks a provider and explains
- * which login it takes, editing rotates a credential and tunes routing. The two
- * share a provider descriptor and nothing else, and folding them together would
- * mean one dialog whose every field is conditional on which half it is being.
+ * Separate from the add form on purpose: creating picks a provider and its login, editing rotates a
+ * credential and tunes routing; one dialog for both would make every field conditional.
  *
- * **The provider is not editable, and neither is the config directory.** An
- * account's provider decides its driver, its credential rule and its dialect
- * set; changing it in place would be a different account wearing the same id and
- * the same usage history. Delete and re-add is the honest spelling.
+ * **The provider is not editable, and neither is the config directory.** An account's provider
+ * decides its driver, its credential rule and its dialect set; changing it in place would be a
+ * different account wearing the same id and the same usage history. Delete and re-add is the honest
+ * spelling.
  *
- * **The credential box rotates, it never reveals.** No endpoint in this system
- * returns stored credential material, so the box opens empty and an empty box
- * means "leave the stored one alone". It is absent entirely for a provider with
- * a connect flow: a Claude subscription's tokens live in its own
- * `CLAUDE_CONFIG_DIR` and the router must never hold one (CLAUDE.md
- * non-negotiable 1), and offering a paste box for an OAuth provider would invite
- * an operator to hand-extract a token instead of pressing Connect.
+ * **The credential box rotates, it never reveals.** No endpoint in this system returns stored
+ * credential material, so the box opens empty and an empty box means "leave the stored one alone".
+ * It is absent entirely for a provider with a connect flow: a Claude subscription's tokens live in
+ * its own `CLAUDE_CONFIG_DIR` and the router must never hold one (CLAUDE.md non-negotiable 1), and
+ * offering a paste box for an OAuth provider would invite an operator to hand-extract a token
+ * instead of pressing Connect.
  */
 export function AccountEditDialog(props: AccountEditDialogProps) {
   const [label, setLabel] = createSignal("")
@@ -82,6 +80,7 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
   const [billing, setBilling] = createSignal<AccountBilling>("metered")
   const [ceilings, setCeilings] = createSignal<CeilingInputs>({})
   const [preferences, setPreferences] = createSignal("")
+  const [autoAdd, setAutoAdd] = createSignal(true)
 
   // What the dialog opened on. `props.account` is a live row that follows every poll, so an edit
   // is diffed against this copy: an id discovered meanwhile is not one the operator removed.
@@ -96,10 +95,8 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
     readonly dialect: string
   } | null>(null)
 
-  // Sync-from-props, re-seeded whenever the dialog opens on a different account.
-  // The credential is deliberately not among them: there is nothing to seed it
-  // from, and a placeholder that looked like one would be a lie about what the
-  // console can see.
+  // Sync-from-props, re-seeded whenever the dialog opens on a different account. Never the
+  // credential: there is nothing to seed it from, and a placeholder would lie about what we see.
   createEffect(
     on(
       () => (props.open ? props.account : null),
@@ -120,6 +117,7 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
         setBilling(account?.billing ?? "metered")
         setCeilings(seedCeilings(account?.windowTokenLimits))
         setPreferences(formatPreferences(account?.providerPreferences))
+        setAutoAdd(account?.autoAddModels ?? true)
       },
     ),
   )
@@ -164,18 +162,15 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
       modelAliases: Object.keys(aliasMap).length > 0 ? aliasMap : null,
       ...numeric("weight", weight()),
       ...numeric("priority", priority()),
-      // Stated every time, like every other field this form owns: `PATCH` reads an absent field as
-      // "leave it", and a control the operator can see but that sends nothing is a control that
-      // silently does not work. Withheld only where the provider is the answer — sending one there
-      // is a write the API refuses whichever value it carries.
+      // Stated every save (an absent field is "leave it"); withheld only where the provider is the
+      // answer, since the API refuses that write whichever value it carries.
       ...(props.provider?.billingFixed === true ? {} : { billing: billing() }),
-      // Same gate as the control itself: where the boxes are shown they are stated every save
-      // (`null` clears), and where they are not, nothing is sent — an edit of an account whose
-      // ceilings this form never displayed must not silently clear them.
+      // Same gate as the control: an account whose ceilings this form never showed keeps them.
       ...(props.provider?.transport === "agent-sdk"
         ? { windowTokenLimits: parseCeilings(ceilings()) }
         : {}),
       ...(takesPreferences && prefs.ok ? { providerPreferences: prefs.value } : {}),
+      ...(props.provider?.transport === "http" ? { autoAddModels: autoAdd() } : {}),
     })
   }
 
@@ -255,6 +250,11 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
           onInput={(event) => setSupportedModels(event.currentTarget.value)}
           placeholder="glm-4.6, glm-4.7"
           value={supportedModels()}
+        />
+        <AutoAddModelsField
+          onChange={setAutoAdd}
+          shown={props.provider?.transport === "http"}
+          value={autoAdd()}
         />
 
         <BillingFields

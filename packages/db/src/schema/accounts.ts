@@ -8,6 +8,7 @@ import {
 } from "@multi-ai-router/core"
 import { sql } from "drizzle-orm"
 import {
+  boolean,
   check,
   integer,
   jsonb,
@@ -167,10 +168,12 @@ export const accounts = pgTable(
      * router will act on — it filters the account out of selection for anything
      * else, and it is what `GET /v1/models` enumerates.
      *
-     * Populated by the operator, or by `POST /:id/models/discover`, which reads
-     * the provider's own listing and merges it in. Deliberately not refreshed on
-     * a timer: a model catalog that changes under a running deployment would
-     * change routing without an operator ever asking for it.
+     * Populated by the operator, by `POST /:id/models/discover`, which reads
+     * the provider's own listing and merges it in, and by the hourly
+     * `model_catalog_refresh` sweep when {@link autoAddModels} is on. The sweep
+     * only **adds** listed ids, never removes one, never brings back an id an
+     * operator removed, and only extends a list that is already non-empty —
+     * writing a first list onto an empty one would narrow a passthrough.
      *
      * **Written only through `editSupportedModels`** (row lock, one transaction),
      * never through the field-wise `update`: an id leaves this list only when a
@@ -186,6 +189,12 @@ export const accounts = pgTable(
      * account. NULL means nothing was removed inside the window.
      */
     supportedModelsRemoved: jsonb("supported_models_removed").$type<SupportedModelRemoval[]>(),
+
+    /**
+     * Whether the hourly catalog sweep adds ids the provider newly lists to a non-empty
+     * {@link supportedModels}. Add-only; an operator who wants the list frozen turns it off.
+     */
+    autoAddModels: boolean("auto_add_models").notNull().default(true),
 
     /**
      * Operator-set token ceilings per quota window, keyed by `QuotaWindowKind`.

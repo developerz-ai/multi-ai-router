@@ -96,6 +96,8 @@ export const createAccountBody = z
      * provider whose surface reads no such field (`rules.ts`), and invalid fields are a `400`.
      */
     providerPreferences: ProviderPreferences.optional(),
+    /** Absent is on: the hourly sweep adds newly listed ids to a non-empty `supportedModels`. */
+    autoAddModels: z.boolean().optional(),
   })
   .strict()
 
@@ -127,6 +129,8 @@ export const updateAccountBody = z
     windowTokenLimits: WINDOW_TOKEN_LIMITS.nullable().optional(),
     /** `null` clears them: the account's requests go as the client sent them. */
     providerPreferences: ProviderPreferences.nullable().optional(),
+    /** Off freezes the list against the sweep; Discover and the operator's edits still write it. */
+    autoAddModels: z.boolean().optional(),
     weight: WEIGHT.optional(),
     priority: PRIORITY.optional(),
     /** Not nullable: every account is billed one of the two ways, so there is nothing to clear. */

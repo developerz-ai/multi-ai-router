@@ -22,6 +22,7 @@ export function sharedRuntimeInput(
     ...(deps.recovery === undefined ? {} : { recovery: deps.recovery }),
     cipher: deps.cipher,
     call,
+    ...(deps.onProxyUnanswered === undefined ? {} : { onProxyUnanswered: deps.onProxyUnanswered }),
     ...(deps.invokeSdk === undefined ? {} : { invokeSdk: deps.invokeSdk }),
     ...(deps.quota === undefined ? {} : { quota: deps.quota }),
     ...(deps.prices === undefined ? {} : { prices: deps.prices }),

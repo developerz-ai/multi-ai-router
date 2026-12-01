@@ -1,6 +1,7 @@
 import { createExhaustedWatchRepository } from "@multi-ai-router/db"
 import type { RosterDriftSeries } from "../observability/metric-types"
 import { IDLE_PROBE_MODELS, schedulerFromEnv } from "../scheduler"
+import { createModelAutoAdder, type SupportedModelsWriter } from "../services/accounts"
 import { createLastLoginLookup } from "../services/accounts/last-login"
 import { describeProvider } from "../services/accounts/providers"
 import { readPlanQuota, refreshAccountCatalog } from "../services/models"
@@ -21,6 +22,7 @@ export function createRuntimeScheduler(
   telemetry: ReturnType<typeof createRuntimeTelemetry>,
   request: ReturnType<typeof createRequestServices>,
   admin: AdminServices,
+  supportedModels: SupportedModelsWriter,
   now: () => Date,
 ) {
   const { env, logger } = deps
@@ -40,8 +42,13 @@ export function createRuntimeScheduler(
   const { health, catalog, recoveryComponents } = warm
   const { configDirs, transcripts, credentialFreshness, credentialReader } = cli
   const { adminSessions, metrics } = telemetry
-  const { usageGaugeProbe, backgroundStartGuard, cooldownRecheckGuard, catalogRefreshDeps } =
-    request
+  const {
+    usageGaugeProbe,
+    backgroundStartGuard,
+    cooldownRecheckGuard,
+    catalogRefreshDeps,
+    egressCheckNudge,
+  } = request
   // Built AFTER the admin plane, not before: the keepalive sweep spends the admin plane's own
   // "Test now" rather than a second probe of its own, so a scheduled probe and an operator's button
   // press share one cooldown, one subprocess gate, and one audit kind. Nothing between the two
@@ -99,10 +106,11 @@ export function createRuntimeScheduler(
     credentialMetadata: (account) => credentialReader.read(configDirs.pathFor(account.id)),
     lastLogins: createLastLoginLookup(auditEvents),
     modelCatalog,
-    // Hourly, free, and pointed at `model_catalog` alone: a listing costs no tokens and spends no
-    // quota window, and nothing in routing reads what it writes. `supported_models` — which does
-    // gate routing — stays the operator's, untouched by any timer.
+    // Hourly and free: a listing costs no tokens and spends no quota window. It writes
+    // `model_catalog`, which routing never reads, and extends a non-empty `supported_models`
+    // add-only, through the admin plane's own writer (one row lock, one audit kind).
     refreshCatalog: (account, at) => refreshAccountCatalog(catalogRefreshDeps, account, at),
+    autoAddModels: createModelAutoAdder(supportedModels),
     // The same two seams the rest of the router's looks go through: "Test now" for a real request,
     // and the turn-free gauge for a subscription. Only the start guard is its own.
     cooldownRecheck: {
@@ -140,7 +148,8 @@ export function createRuntimeScheduler(
       read: (account) => readPlanQuota({ ...catalogRefreshDeps, health, now }, account),
     },
     egressProxyCheck: {
-      sweep: (ctx) => admin.egressProxies.sweep(ctx),
+      // Accounts a request found unanswered through their proxy are checked first (`nudge.ts`).
+      sweep: (ctx) => admin.egressProxies.sweep({ ...ctx, nudged: egressCheckNudge.take() }),
       intervalMs: env.egressProxy.checkIntervalMinutes * 60_000,
     },
     poolReap: { pools: repositories.pools, reaper: admin.poolReaper },
@@ -162,6 +171,12 @@ export function createRuntimeScheduler(
     logger,
     now,
     onTick: (result) => metrics.observeTask(result),
+  })
+
+  // The early run is the task's own tick: same advisory lock, same run record, never two at once.
+  egressCheckNudge.attach(async () => {
+    const result = await scheduler.runNow("egress_proxy_check")
+    return result.status === "success" || result.status === "partial"
   })
 
   return { scheduler }

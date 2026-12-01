@@ -119,6 +119,8 @@ export interface ScheduledTaskDeps
    * does nothing.
    */
   readonly refreshCatalog?: ModelCatalogRefreshDeps["refresh"]
+  /** The sweep's add-only `supported_models` extension. Absent: the sweep never touches routing. */
+  readonly autoAddModels?: ModelCatalogRefreshDeps["autoAdd"]
   /** The hourly look at accounts on a long cooldown. Absent means no task is built. */
   readonly cooldownRecheck?: CooldownRecheckPorts
   /** The background read of plans that report usage on their own endpoint. Absent: no task. */

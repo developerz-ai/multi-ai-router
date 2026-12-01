@@ -11,11 +11,13 @@ import { accountRow as durableAccountRow } from "../../support/account-row"
  * refuses to touch.
  *
  * The line this file guards is the one the whole feature rests on. `accounts.supported_models`
- * gates routing and is deliberately timer-free: the column's own note says a catalog refreshing
- * itself would change routing without an operator asking. This refresh writes `model_catalog`
- * instead, which nothing in selection reads — so an upstream retiring a model changes what the
- * listing *says* and never where a request lands. A test that let this write `supported_models`
- * would be reintroducing exactly the behaviour that decision rejected.
+ * gates routing, and a catalog that rewrote it on a timer could *remove* a name mid-deployment.
+ * This refresh writes `model_catalog` alone, which nothing in selection reads — so an upstream
+ * retiring a model changes what the listing *says* and never where a request lands. Since
+ * 2026-11-30 the sweep may also **extend** a non-empty `supported_models` with newly listed ids,
+ * but as its own add-only step (`services/accounts/auto-add-models.ts`) through the one writer;
+ * this refresh only hands it the ids it listed. Its deps carry no `supported_models` writer at
+ * all, and a test that gave it one would let a listing remove routing names again.
  */
 
 const NOW = new Date("2026-07-28T12:00:00.000Z")
@@ -80,7 +82,9 @@ describe("refreshing one account's catalog", () => {
 
     const outcome = await refreshAccountCatalog(deps, accountRow(), NOW)
 
-    expect(outcome).toEqual({ kind: "refreshed", models: 2 })
+    // The listed ids travel back for the sweep's add-only step; the only write here is the catalog.
+    expect(outcome).toEqual({ kind: "refreshed", models: 2, listed: ["glm-4.6", "glm-5.2"] })
+    expect(Object.keys(deps).sort()).toEqual(["catalog", "cipher", "fetch", "timeoutMs"])
     expect(writes).toHaveLength(1)
     expect(writes[0]?.rows).toEqual([
       {
@@ -114,6 +118,7 @@ describe("refreshing one account's catalog", () => {
     expect(await refreshAccountCatalog(deps, accountRow(), NOW)).toEqual({
       kind: "refreshed",
       models: 0,
+      listed: [],
     })
     expect(writes[0]?.rows).toEqual([])
   })

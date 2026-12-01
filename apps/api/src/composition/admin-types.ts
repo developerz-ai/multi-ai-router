@@ -24,7 +24,7 @@ import type { AccountCliOwnership } from "../providers/claude-sdk/account-owners
 import type { AccountConfigDirs } from "../providers/claude-sdk/config-dir"
 import type { OwnerLaunchConfig } from "../providers/claude-sdk/owner-launch"
 import type { ReplicaLeaseManager } from "../providers/claude-sdk/replica-lease"
-import type { CredentialRefresher } from "../services/accounts"
+import type { CredentialRefresher, SupportedModelsWriter } from "../services/accounts"
 import type { createBackgroundStartGuard } from "../services/accounts/background-admission"
 import type { CoherenceHooks } from "../services/admin"
 import type { SessionStore } from "../services/admin-auth"
@@ -122,4 +122,6 @@ export interface AdminPlane {
    * every freshly written credential, and it must be armed before the listener opens.
    */
   readonly refresher: CredentialRefresher
+  /** The one `supportedModels` writer, for the catalog sweep's add-only auto-add. */
+  readonly supportedModels: SupportedModelsWriter
 }

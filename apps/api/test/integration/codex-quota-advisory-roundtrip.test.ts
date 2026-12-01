@@ -235,6 +235,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
             modelAliases: null,
             supportedModels: null,
             supportedModelsRemoved: null,
+            autoAddModels: true,
             windowTokenLimits: null,
             providerPreferences: null,
             egressProxy: null,

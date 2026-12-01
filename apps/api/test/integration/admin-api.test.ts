@@ -454,6 +454,20 @@ describe("accounts", () => {
     expect(store.rows.accounts).toHaveLength(0)
   })
 
+  test("the auto-add toggle defaults on, is shown in the view, and a PATCH turns it off", async () => {
+    const { app } = harness()
+    const account = await newAccount(app, { label: "zai-1", provider: "zai" })
+    expect((account as { autoAddModels?: unknown }).autoAddModels).toBe(true)
+
+    const path = `${ADMIN_ACCOUNTS_BASE_PATH}/${account.id}`
+    expect((await call(app, "PATCH", path, { autoAddModels: "no" })).status).toBe(400)
+    const off = await call(app, "PATCH", path, { autoAddModels: false })
+    expect(off.status).toBe(200)
+    expect((off.body as { autoAddModels: boolean }).autoAddModels).toBe(false)
+    const reread = await call(app, "GET", path)
+    expect((reread.body as { autoAddModels: boolean }).autoAddModels).toBe(false)
+  })
+
   test("an id that is not a uuid is a 400, and an unknown one a 404", async () => {
     const { app } = harness()
     expect((await call(app, "GET", `${ADMIN_ACCOUNTS_BASE_PATH}/nonsense`)).status).toBe(400)

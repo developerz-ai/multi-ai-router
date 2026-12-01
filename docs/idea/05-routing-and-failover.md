@@ -325,9 +325,15 @@ native. The deferral is recorded as an `aliased-deferred` policy note.
 The declared set (`supportedModels`) is stated **upstream-side**, which is why the check runs after
 the rename. `GET /v1/models` publishes the requested-side inverse of exactly this check, derived
 from the same function rather than restated — see
-[06-protocol-translation.md](06-protocol-translation.md#model-names). Nothing populates the set on a
-timer: an operator types it, or presses **Discover models**, and a catalog that refreshed itself
-would move traffic off an account the moment a provider retired one name.
+[06-protocol-translation.md](06-protocol-translation.md#model-names). An operator types the set, or
+presses **Discover models**; and since 2026-11-30 (owner decision) the hourly `model_catalog_refresh`
+sweep **extends** it with ids the provider newly lists, so a new model is routable without a button.
+That timer is **add-only**: a catalog that *replaced* the set would move traffic off an account the
+moment a provider retired one name, so the sweep never removes an id, never re-adds one an operator
+removed (while `supported_models_removed` remembers it), and never writes onto an **empty** set —
+empty is passthrough (or the provider's model family), and a first list would narrow it. Claude
+subscriptions, `manual`-listing providers (OpenRouter) and any Account whose `auto_add_models` toggle
+is off ("Add new models the provider lists", default on) are skipped.
 
 ### The model name `free`
 
@@ -685,7 +691,8 @@ duplicate copies cannot crowd out the last one.
 Rules:
 
 - **Attempts are bounded by the pool** — the chain walks to the next candidate, and the next, until
-  one serves or every eligible account has been tried. That is the default and there is no number
+  one serves or the eligible walk ends. A full replica gate skips remaining Claude accounts, while
+  another kind can still be tried. The pool bound is the default and there is no number
   behind it: a fixed cap of three meant a pool of six subscriptions stopped after two failures with
   four healthy accounts unasked, which is the opposite of what a deep pool is for (2026-09-05, the
   Extra-Usage outage). The walk still terminates in at most one attempt per candidate, and the
@@ -838,13 +845,16 @@ blameless**: the breaker never strikes for it, the reading on the same response 
 chain, Test now, the idle and recovery probes — cools the account,
 a designated recovery probe that draws one settles `uncertain` (its permit is not spent), and the
 hourly recheck reads it as still cooling. The chain walks the remaining accounts first, with no wait;
-once every one was asked it asks the account that last answered `overloaded` again — whatever the
-final account said, so a later seat's own limit cannot decide it — after `ROUTING_OVERLOAD_RETRY_BASE_MS` (default
-1000), doubling, `ROUTING_OVERLOAD_RETRIES` times (default 2; `0` asks no more; its own budget,
-apart from the stale-session replay's, so neither spends the other) — always before a
-byte is on the wire. Still overloaded: the client hears **`503 upstream_overloaded`** with a
-`Retry-After` (the upstream's own when it stated one, else
-`ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`), never a router-made `429 quota_exhausted`. Prod,
+when the walk is done it asks an account that answered `overloaded` again, after
+`ROUTING_OVERLOAD_RETRY_BASE_MS` (default 1000), doubling, `ROUTING_OVERLOAD_RETRIES` times (default
+2; `0` asks no more; its own budget, apart from the stale-session replay's, so neither spends the
+other) — always before a byte is on the wire. A full router gate stops that waiting walk for its
+provider, and a failed gate or `ROUTING_MAX_ATTEMPTS` cap can stop the walk before the retry.
+Still overloaded: the client usually hears **`503 upstream_overloaded`** with a `Retry-After` (the
+upstream's own when it stated one, else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`), never a
+router-made `429 quota_exhausted` for the overload itself. A capacity verdict an earlier attempt
+already held can be the answer instead (for example `429 account_at_capacity`): the chain returns
+its held verdict rather than rendering a fresh rejection. Prod,
 2026-11-07 00:22..01:56Z: Go's overload read as `rate-limited` cooled both Go seats, spent their
 recovery permits and answered 199 requests `429` while neither seat was out of anything.
 The prefill tag was observed later the same day at 14:56 / 15:06 / 15:07Z and had the same
@@ -854,8 +864,8 @@ cannot drift between their drivers; generic words such as "limit" or "capacity" 
 ### `account-full` and `router-full`: the router's own gate is full
 
 At the shared Claude concurrency gate (`providers/claude-sdk/concurrency.ts`) a Claude subscription request takes its account's permit and then the replica's global one. It queues for them for at most `CLAUDE_SDK_QUEUE_WAIT_MS`
-(default 60 000) **in total, per request**: one budget, drawn on by every later acquire of the same
-request (the next candidate, the fast transport's fallback to the SDK, a busy-session retry). With
+(default 60 000) **in total, per request**: one budget, charged for elapsed time on exit from either
+queue, including on later attempts (the next candidate, the fast transport's fallback to the SDK, a busy-session retry). With
 nothing left, an acquire takes a slot that is free at once or fails at once. Only the two request
 paths pass a budget; the Test now probe (and through it the idle probe, the credential keepalive and
 `cooldown_recheck`) and the idle query (model list, usage gauge) keep the unbounded queue.
@@ -1182,7 +1192,7 @@ resolved by the same rule — **the most actionable failure wins, never simply t
 | Rank | Failure | The caller's next step |
 |---|---|---|
 | 1 | A clock fixes it — `429` | Wait the `Retry-After`, then the pool serves. |
-| 2 | A human fixes it — `402` top up, `502` re-authenticate the Account | One named action, by the operator. Reachable only once the chain is over: a `401`/`403` mid-chain is walked past (the account parked, the next candidate tried), so a `502` here means every candidate was tried or the attempt cap ran out. It still outranks a later candidate's relayed `400`, the same way `402` does — a pre-existing property of this table, not a new one. |
+| 2 | A human fixes it — `402` top up, `502` re-authenticate the Account | One named action, by the operator. Reachable only once the chain is over: a `401`/`403` mid-chain is walked past (the account parked, the next candidate tried), so a `502` here means the eligible walk ended. It still outranks a later candidate's relayed `400`, the same way `402` does — a pre-existing property of this table, not a new one. |
 | 2½ | The upstream was reached and hit its deadline — `504` | Retry; transient, but names no instant. A chain whose every attempt timed out answers this, never the empty-pool `503` — that status says nothing was attempted, and a coding agent's retry policy reads the two differently. A *connect* failure contributes nothing: the account was never reached, which is what "nothing" means. |
 | 3 | The upstream answered — relayed verbatim | Whatever the provider said, in the provider's own words. |
 | 4 | *This one Account* could not take *this request* — `400` no faithful conversion into its dialect, `500` a credential this router cannot read | Nothing the caller can use. |
@@ -1412,7 +1422,7 @@ failover, and sends the smallest real completion the account's dialect can make.
 | What it does | One `GET` at the provider's own model listing, on this account's own dialect and credential, through the same attempt path — then **merges** the ids into `supportedModels` so selection and `GET /v1/models` both see them. It adds every listed id the account lacks and keeps every id it already has. |
 | Never removes | An id on the list the catalogue does not carry — a pinned variant, a hand-added id — is kept and answered as `notInCatalogue`, beside `added`. Removing one is a separate, deliberate `PATCH /:id/models {"remove": [...]}` (the console's "Remove these from the account"). Prod 2026-11-15: a discovery that replaced the list dropped a hand-added id, and ~320 tasks over 19 h were refused `model-unsupported`. |
 | Cost | None. A listing bills no tokens and spends no quota window, which is why it carries neither a cooldown nor a confirmation — the opposite of Test now on both counts. |
-| Not a poll | Nothing schedules it. A catalog that refreshed itself would change routing without an operator asking, and an upstream retiring one name would quietly take an account out of selection mid-deployment. |
+| Its scheduled twin | The button itself is never scheduled, but the hourly catalog sweep runs the same add-only merge for every Account it lists, with three extra refusals: an empty `supportedModels` is never written (it would narrow a passthrough), an id in `supported_models_removed` is never re-added, and an Account whose `auto_add_models` is off is skipped. Nothing on a timer **removes** an id: an upstream retiring one name must never quietly take an account out of selection mid-deployment. |
 | Empty answer | Written as *nothing*, never as `[]`. An upstream that listed no models has told the router nothing; declaring "serves no model" would turn a config gap into a `503` per request. |
 | Refused for | Claude subscriptions — the Agent SDK owns that catalog and there is no listing endpoint to ask — and any provider with no implementation. Refused by name, before a socket is opened. |
 | Where the write goes | Through the one `supportedModels` writer (below), so it holds the row lock, audits the ids that moved and refreshes the warm routing catalog exactly like an operator's edit would. A second audit row, `account.models_discovered`, records that the question was asked at all. |
@@ -1426,6 +1436,7 @@ transaction). The field-wise account `update` cannot write the column at all. It
 | Writer | Shape | Removes an id when |
 |---|---|---|
 | "Discover models" | add | never |
+| `model_catalog_refresh` sweep (`catalog-sweep`) | add, only to a non-empty list, never an id in the removal memory, only when `auto_add_models` is on | never |
 | `PATCH /api/admin/accounts/:id/models` `{ add?, remove? }` | add / remove single ids | the caller named it in `remove` |
 | `PUT /api/admin/accounts/:id/models` `{ models, removing }` | full replace | the caller named it in `removing`; an id the replacement drops that `removing` does not name refuses the write `409 supported_models_removal_unacknowledged`, naming it |
 | `PATCH /api/admin/accounts/:id` `{ supportedModels, supportedModelsRemoving? }` | full replace | same rule as `PUT`; refused before any other field in the body is written |
@@ -1436,7 +1447,7 @@ before another edit cannot drop the id that edit added, and two operators adding
 land — the add/remove operation never round-trips the list, and the lock serializes the two writes.
 
 **Every change is audited** as `account.supported_models_changed` with `added`, `removed`, the
-`source` (`discover`, `operator-edit`, `operator-replace`, `account-update`) and the caller as the
+`source` (`discover`, `catalog-sweep`, `operator-edit`, `operator-replace`, `account-update`) and the caller as the
 row's actor, plus one `account supported models changed` info line. An edit that changes nothing
 writes no row.
 

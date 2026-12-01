@@ -7,8 +7,11 @@ import type { ListedModel, ProviderModelListing } from "../model-listing"
  * Provenance: prod 2026-11-23/24, the stock `GET …/models?limit=1000` answered `400` on every sweep,
  * with keys that served inference: Google refuses a query parameter it does not declare. Ids are
  * listed under their resource name (`models/gemini-2.5-flash`) while a request and an alias map name
- * the bare one, so the prefix is dropped. The surface states no sizes. Blast radius: the catalog sweep
- * and Discover for `gemini`; routing and live requests do not read it.
+ * the bare one, so the prefix is dropped. The surface states no sizes and no thinking modes — those
+ * are on the native `/v1beta/models` (`inputTokenLimit`/`outputTokenLimit`), which this driver does
+ * not read: no in-repo evidence of that response's shape yet, so Gemini windows stay `null` rather
+ * than guessed. Blast radius: the catalog sweep and Discover for `gemini`; routing and live requests
+ * do not read it.
  */
 const RESOURCE_PREFIX = /^models\//
 

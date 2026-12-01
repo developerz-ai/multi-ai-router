@@ -131,9 +131,8 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
             ...(deps.credentialCold === undefined ? {} : { cold: deps.credentialCold }),
           }),
         ]),
-    // Hourly, and free: a model listing costs no tokens and spends no quota window. It writes only
-    // `model_catalog`, which nothing in routing reads — see that task's header for why that is not
-    // in tension with `supported_models` being deliberately timer-free.
+    // Hourly, and free: a model listing costs no tokens and spends no quota window. It writes
+    // `model_catalog`, and extends a non-empty `supported_models` add-only — see that task's header.
     ...(deps.refreshCatalog === undefined || deps.modelCatalog === undefined
       ? []
       : [
@@ -141,6 +140,7 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
             accounts: deps.accounts,
             catalog: deps.modelCatalog,
             refresh: deps.refreshCatalog,
+            ...(deps.autoAddModels === undefined ? {} : { autoAdd: deps.autoAddModels }),
             intervalMs: intervals.model_catalog_refresh,
             batchSize: env.scheduler.modelCatalogRefreshBatchSize,
             startupDelayMs: env.schedulerLimits.modelCatalogRefreshStartupDelaySeconds * 1000,

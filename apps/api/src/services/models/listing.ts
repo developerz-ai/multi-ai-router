@@ -40,7 +40,10 @@ export interface UpstreamModelEntry {
   readonly id: string
   readonly contextTokens: number | null
   readonly maxOutputTokens: number | null
-  /** Only a driver with its own listing states this; the stock reader never does. */
+  /**
+   * Stated by a driver with its own listing (OpenCode, ChatGPT/Codex), or by the stock reader from
+   * Anthropic's `ModelInfo.capabilities`. Absent is unknown, never "does not think".
+   */
   readonly reasoning?: ModelReasoning
 }
 

@@ -69,6 +69,8 @@ export interface UpdateAccountInput {
   readonly windowTokenLimits?: Readonly<Partial<Record<QuotaWindowKind, number>>> | null
   /** OpenRouter's `provider` object, validated by the API. `null` clears it. */
   readonly providerPreferences?: Readonly<Record<string, unknown>> | null
+  /** The hourly catalog sweep's add-only extension of `supportedModels`. */
+  readonly autoAddModels?: boolean
   readonly weight?: number
   readonly priority?: number
   /** Not nullable: every account is billed one of the two ways, so there is nothing to clear. */

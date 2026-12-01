@@ -22,24 +22,83 @@
 # order (ascending), so a maintenance release cut after a newer one lands in its place. The whole
 # result is checked by bin/verify-version in a scratch copy before anything in the tree is written;
 # a refusal leaves the tree byte for byte as it was. Running it twice for the same version changes
-# nothing.
+# nothing. Concurrent bumps serialize on a lock held from the version read through writeback; work
+# space patterns are checked for containment before staging; a signal during writeback restores the
+# tree. The checkout-local lock persists so all contenders share its inode.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
 # docker and network) and prints the one line a pin PR needs.
 set -eu
 
-cd "$(dirname "$0")/.."
+TOPLEVEL=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$TOPLEVEL"
 
 die() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
 ok() { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
+
+# Serialize on a checkout-local lock. A flock inode must never be unlinked.
+lock_owned=""
+unlock() {
+  case "$lock_owned" in
+    flock) flock -u 9 2>/dev/null || true; exec 9>&- ;;
+    mkdir) rm -rf "$lock_dir/lock.d" ;;
+  esac
+  lock_owned=""
+}
+lock_bump() {
+  if [ -d "$TOPLEVEL/.git" ] && [ ! -L "$TOPLEVEL/.git" ]; then
+    lock_parent="$TOPLEVEL/.git"
+  else
+    lock_parent="$TOPLEVEL"
+  fi
+  lock_dir="$lock_parent/.bump-lock"
+  [ ! -L "$lock_dir" ] || die "bump lock directory is a symlink"
+  mkdir "$lock_dir" 2>/dev/null || [ -d "$lock_dir" ] || die "could not create the bump lock"
+  [ ! -L "$lock_dir" ] || die "bump lock directory is a symlink"
+  trap 'unlock' EXIT
+  if command -v flock >/dev/null 2>&1; then
+    [ ! -L "$lock_dir/lock" ] || die "bump lock file is a symlink"
+    exec 9>>"$lock_dir/lock" || die "could not open the bump lock"
+    flock -n -x 9 || die "could not acquire the bump lock: another bump is running"
+    lock_owned=flock
+  else
+    mkdir "$lock_dir/lock.d" 2>/dev/null ||
+      die "could not acquire the bump lock: another bump is running or a stale lock needs removal"
+    lock_owned=mkdir
+  fi
+}
 
 source_file="packages/core/src/version.ts"
 image="ghcr.io/developerz-ai/multi-ai-router"
 link_base="https://github.com/developerz-ai/multi-ai-router/releases/tag/v"
 
-current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
-[ -n "$current" ] || die "no VERSION constant found in $source_file"
+# A workspace pattern must be inside the checkout before it is expanded. Reject parent components
+# on the original JSON entries, before shell splitting or glob expansion.
+# --print-pin only reads the tree; it needs no lock, jq or workspace discovery at all.
+if [ "${1:-}" = "--print-pin" ]; then
+  current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
+  [ -n "$current" ] || die "no VERSION constant found in $source_file"
+fi
+
+if [ "${1:-}" != "--print-pin" ]; then
+  command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
+  jq -e '(.workspaces // []) | type == "array" and all(.[]; type == "string" and (startswith("/") | not) and (split("/") | index("..") | not) and (test("[[:space:]]") | not))' package.json >/dev/null ||
+    die "workspace pattern escapes the checkout or is invalid"
+  validated_workspaces=""
+  set -f
+  for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
+    case "/$pattern/" in
+      //*|*/../*) die "workspace pattern escapes the checkout: $pattern" ;;
+    esac
+    validated_workspaces="${validated_workspaces:+$validated_workspaces }$pattern"
+  done
+  set +f
+  lock_bump
+  # Read after the lock: a loser sees the winner's version, not the one it started with.
+  current=$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' "$source_file")
+  [ -n "$current" ] || die "no VERSION constant found in $source_file"
+fi
 
 if [ "${1:-}" = "--print-pin" ]; then
   version="${2:-$current}"
@@ -62,7 +121,6 @@ printf '%s\n' "$next" | grep -Eq \
   '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$' ||
   die "not a semver this project can tag: $next"
 
-command -v jq >/dev/null 2>&1 || die "jq is required (bin/verify-version needs it too)"
 
 # Nothing is written here until the whole proposed tree has passed bin/verify-version: every file
 # this changes, every file the gate reads, and the gate itself are copied into a scratch tree, the
@@ -97,7 +155,8 @@ fi
 [ -f Dockerfile ] || die "Dockerfile is missing — its image version label moves with the rest"
 
 manifests="package.json"
-for pattern in $(jq -r '.workspaces // [] | .[]' package.json); do
+# Validated above, before discovery, staging and mktemp; the expansion is intentionally unquoted.
+for pattern in ${validated_workspaces}; do
   for member in ${pattern%\*}*/; do
     [ -f "${member}package.json" ] && manifests="$manifests ${member}package.json"
   done
@@ -124,9 +183,18 @@ refuse_symlinks() {
 for file in $entries_dir $written; do
   refuse_symlinks "$file"
 done
+# Discovery produced paths, not just the fixed set: a workspace member reached through a link
+# would carry a write outside the checkout, so check every one before staging.
+for file in $manifests; do
+  refuse_symlinks "$file"
+done
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/bump.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+# Own the scratch tree from the moment it exists: even a failed backup or a signal while copying
+# must leave no artifact behind. `writing` is set only during writeback, where contents are restored.
+writing=""
+trap 'exit 1' INT TERM
+trap '[ "$writing" != 1 ] || restore; rm -rf "$stage"; unlock' EXIT
 
 # Every file this may overwrite is backed up first, before anything else: a backup that cannot be
 # taken stops the bump with the tree untouched, and a write that fails later restores from these.
@@ -252,6 +320,7 @@ if [ "$need_write" = 0 ]; then
   exit 0
 fi
 done_files=""
+writing=1
 restore() {
   for file in $done_files; do
     # Best effort, and every file is tried: one that cannot be put back must not stop the rest.
@@ -270,6 +339,7 @@ for file in $written; do
     die "could not write $file — the files already written were put back (any that could not be are named above)"
   }
 done
-
+writing=""
+unlock
 ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, ${lockfile:+bun.lock, }Dockerfile, $release_file, $changelog"
 ok "bin/verify-version v$next agrees. Next: review the entries in $release_file, bin/check, PR, then tag v$next on the merged commit."
