@@ -47,6 +47,21 @@ function ratio(a: Rgb, b: Rgb): number {
   return (light + 0.05) / (dark + 0.05)
 }
 
+test("the account detail sheet uses semantic tokens and never suppresses focus", () => {
+  const sheet = readFileSync(
+    join(import.meta.dir, "../../src/routes/accounts/AccountDetail.module.scss"),
+    "utf8",
+  )
+  // No raw colour literal can enter the sheet: every paint comes from a token whose own contrast
+  // is checked above, in both themes.
+  expect(/#[0-9a-fA-F]{3,8}\b|\brgba?\(/.test(sheet)).toBe(false)
+  expect(sheet).toContain("background: var(--surface-overlay)")
+  expect(sheet).toContain("background: var(--scrim)")
+  expect(sheet).toContain("@include m.focus-ring")
+  expect(sheet).toContain("prefers-reduced-motion: reduce")
+  expect(sheet).toContain("max-width: 1279px")
+})
+
 test("a button's resting edge is the one that clears 3:1", () => {
   const button = readFileSync(
     join(import.meta.dir, "../../src/components/Button.module.scss"),

@@ -1,6 +1,16 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -31,9 +41,12 @@ async function until(condition: () => boolean, what: string): Promise<void> {
  * from a mode (0444, 0000) proves nothing there and is skipped, saying why in its name.
  */
 const ROOT = process.getuid?.() === 0
+// Each case copies a whole fixture tree and runs two real shell scripts, so a loaded shard can
+// exceed bun's 5 s default even with the offline flag set. Give every case in this file room.
+const TEST_TIMEOUT_MS = 30_000
 const permissionTest = (name: string, body: () => Promise<void>): void => {
   if (ROOT) test.skip(`${name} (skipped: running as root, file modes do not block it)`, body)
-  else test(name, body)
+  else test(name, body, TEST_TIMEOUT_MS)
 }
 
 afterAll(async () => {
@@ -94,9 +107,25 @@ interface Ran {
   readonly exitCode: number
 }
 
+/** A command in the fixture tree; no git command ever runs against this repository. */
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  )
+  const child = Bun.spawn(["git", "-C", cwd, ...args], { env, stdout: "pipe", stderr: "pipe" })
+  const stdout = await new Response(child.stdout).text()
+  const stderr = await new Response(child.stderr).text()
+  if ((await child.exited) !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`)
+  return stdout.trim()
+}
+
 async function bump(root: string, version: string): Promise<Ran> {
   const child = Bun.spawn([join(root, "bin/bump"), version], {
     cwd: root,
+    // bin/verify-version reaches `git ls-remote --tags origin` unless this is set. In a fixture
+    // tree there is no origin; the call blocks on the network and the test times out before the
+    // script finishes. bin/check is the offline gate, and this is the suite's documented escape.
+    env: { ...process.env, VERIFY_VERSION_OFFLINE: "1" },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -113,18 +142,21 @@ async function read(root: string, path: string): Promise<string> {
 }
 
 /**
- * Every file under the tree, by path, so a rerun can be compared byte for byte. `except` leaves
- * out the one file a test made unreadable.
+ * Worktree directories and file contents, excluding git metadata. Non-git fixtures use a
+ * persistent checkout lock, which is excluded. `except` leaves out one unreadable file.
  */
 async function snapshot(root: string, except?: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {}
+  const gitDir = join(root, ".git")
+  const checkoutLock = join(root, ".bump-lock")
+  const hasGit = existsSync(gitDir)
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    if (
-      entry.isFile() &&
-      !path.includes("/.bump-lock/") &&
-      path !== (except && join(root, except))
-    ) {
+    if (path === gitDir || path.startsWith(`${gitDir}/`)) continue
+    if (!hasGit && (path === checkoutLock || path.startsWith(`${checkoutLock}/`))) continue
+    if (entry.isDirectory()) {
+      files[`${path}/`] = "directory"
+    } else if (entry.isFile() && path !== (except && join(root, except))) {
       files[path] = await Bun.file(path).text()
     }
   }
@@ -132,6 +164,16 @@ async function snapshot(root: string, except?: string): Promise<Record<string, s
 }
 
 describe("bin/bump", () => {
+  test("snapshot detects empty worktree directories but ignores git metadata", async () => {
+    const root = await fixture()
+    await mkdir(join(root, ".git"))
+    const before = await snapshot(root)
+    await write(root, ".git/metadata", "changed")
+    expect(await snapshot(root)).toEqual(before)
+    await mkdir(join(root, ".bump-lock"))
+    expect(await snapshot(root)).not.toEqual(before)
+  })
+
   test("refuses a symlinked checkout lock without touching its target", async () => {
     const root = await fixture()
     const outside = await mkdtemp(join(tmpdir(), "bump-lock-target-"))
@@ -197,8 +239,39 @@ describe("bin/bump", () => {
     expect(await snapshot(root)).toEqual(before)
   })
 
+  test("puts the lock in the git dir of a linked worktree, not in its checkout", async () => {
+    const root = await fixture()
+    await git(root, "init", "-q")
+    await git(root, "config", "user.email", "bump-test@example.invalid")
+    await git(root, "config", "user.name", "bump test")
+    await git(root, "add", ".")
+    await git(root, "commit", "-qm", "fixture")
+    const worktree = join(root, "..", `${root.split("/").at(-1)}-linked`)
+    dirs.push(worktree)
+    await git(root, "worktree", "add", "-q", "-b", "bump-linked", worktree)
+    // Untracked paths in the worktree are exactly what the old checkout-local lock left behind.
+    const before = await git(worktree, "status", "--porcelain")
+    expect(before).toBe("")
+
+    const ran = await bump(worktree, "2.38.0")
+
+    expect(ran.exitCode).toBe(0)
+    expect(ran.output).toContain("2.38.0")
+    const status = await git(worktree, "status", "--porcelain")
+    expect(status).not.toContain(".bump-lock")
+    expect(await read(worktree, "packages/core/src/version.ts")).toContain('"2.38.0"')
+    const gitDir = await git(worktree, "rev-parse", "--absolute-git-dir")
+    expect(gitDir).toContain(`${join(root, ".git", "worktrees")}/`)
+    expect((await stat(join(gitDir, ".bump-lock"))).isDirectory()).toBe(true)
+    expect(existsSync(join(worktree, ".bump-lock"))).toBe(false)
+  })
+
   test("two concurrent bumps are refused without clobbering the real winner", async () => {
     const root = await fixture()
+    await git(root, "init", "-q")
+    const foreign = await mkdtemp(join(tmpdir(), "bump-foreign-git-"))
+    dirs.push(foreign)
+    await git(foreign, "init", "-q")
     const control = await mkdtemp(join(tmpdir(), "bump-control-"))
     dirs.push(control)
     const script = await read(root, "bin/bump")
@@ -215,7 +288,12 @@ describe("bin/bump", () => {
       cwd: root,
       stdout: "ignore",
       stderr: "ignore",
-      env: { ...process.env, CONTROL: control },
+      env: {
+        ...process.env,
+        CONTROL: control,
+        GIT_DIR: join(foreign, ".git"),
+        GIT_WORK_TREE: root,
+      },
     })
     try {
       await until(() => existsSync(join(control, "ready")), "winner before writeback")
@@ -238,6 +316,9 @@ describe("bin/bump", () => {
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     test(`${signal} during writeback restores the tree and releases the lock`, async () => {
       const root = await fixture()
+      await git(root, "init", "-q")
+      await git(root, "config", "user.email", "bump-test@example.invalid")
+      await git(root, "config", "user.name", "bump test")
       const control = await mkdtemp(join(tmpdir(), "bump-signal-"))
       dirs.push(control)
       const script = await read(root, "bin/bump")
@@ -249,6 +330,13 @@ describe("bin/bump", () => {
           'if [ "$file" = "$changelog" ]; then touch "$CONTROL/ready"; while :; do sleep 0.05; done; fi\n  done_files="$done_files $file"',
         ),
       )
+      // A clean status before the signal means any path reported afterwards is an artifact the
+      // interrupted bump left in the worktree, not something this test set up. Commit the injected
+      // script so the fixture's bin/bump is the one the second, unmodified bump runs from after
+      // writeback below, and so no injected edit is mistaken for an artifact.
+      await git(root, "add", ".")
+      await git(root, "commit", "-qm", "fixture")
+      expect(await git(root, "status", "--porcelain")).toBe("")
       const before = await snapshot(root)
       const child = Bun.spawn([join(root, "bin/bump"), "2.38.0"], {
         cwd: root,
@@ -265,8 +353,20 @@ describe("bin/bump", () => {
         expect(await read(root, "docs/changelog/unreleased.md")).toBe("# Unreleased\n")
         child.kill(signal)
         expect(await child.exited).not.toBe(0)
+        // The snapshot catches empty directories that git status cannot report. The lock lives
+        // in .git here, so the next bump must also acquire it and succeed.
         expect(await snapshot(root)).toEqual(before)
+        expect(await git(root, "status", "--porcelain")).toBe("")
         expect(existsSync(join(root, "docs/changelog/2.38.0.md"))).toBe(false)
+        // Undo the injected hang, then bump again in the same fixture. A lock left held by the
+        // signalled process (or a lock.d token it failed to remove) would refuse this bump.
+        await write(root, "bin/bump", script)
+        const retry = await bump(root, "2.38.0")
+        expect(retry.exitCode).toBe(0)
+        expect(retry.output).not.toContain("another bump is running")
+        expect(retry.output).toContain("2.38.0")
+        expect(await read(root, "packages/core/src/version.ts")).toContain('"2.38.0"')
+        expect(await read(root, "docs/changelog/2.38.0.md")).toContain(UNRELEASED_BODY)
       } finally {
         child.kill()
         await child.exited
@@ -316,6 +416,8 @@ describe("bin/bump", () => {
     expect(await read(root, "packages/core/src/version.ts")).toContain('"2.38.0"')
   })
 
+  // Two invocations each pay shell and jq startup in a cloned tree; under a loaded shard that
+  // exceeds bun's 5 s default even when the script succeeds. Give the two runs room.
   test("changes nothing when run twice for the same version", async () => {
     const root = await fixture()
     expect((await bump(root, "2.38.0")).exitCode).toBe(0)
@@ -324,7 +426,7 @@ describe("bin/bump", () => {
     expect((await bump(root, "2.38.0")).exitCode).toBe(0)
 
     expect(await snapshot(root)).toEqual(once)
-  })
+  }, 30_000)
 
   // 2.37.10 is cut from the 2.37 line after 2.38.0 shipped. Appended, its footer link followed
   // 2.38.0's and the gate refused the tree for links that do not ascend; listed under Unreleased,

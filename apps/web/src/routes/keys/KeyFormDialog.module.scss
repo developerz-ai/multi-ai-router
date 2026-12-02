@@ -49,27 +49,77 @@
   background: var(--surface-sunken);
 }
 
-.target {
-  @include tappable(2rem);
+// Each target is a real button: a labelled, focusable control with a pressed state,
+// not a checkbox whose label is the only hit target. Arrow keys move focus;
+// Space and Enter toggle without disturbing other selections.
+.tile {
+  @include tappable(2.5rem);
 
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  padding-inline: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-1);
-  font-size: var(--text-sm);
+  background: var(--surface-overlay);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.target:hover {
+.tile:hover {
+  border-color: var(--accent);
   background: var(--surface-raised);
 }
 
-.checkbox {
+.tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tileLabel {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.indicator {
   flex: none;
-  width: 1rem;
-  height: 1rem;
-  accent-color: var(--accent);
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-pill, 999px);
+}
+
+.tile[aria-pressed="true"] .indicator {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--surface-overlay);
+}
+
+.members,
+.emptyMembers {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.chip {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-end: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-1);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -77,11 +127,20 @@
   font-size: var(--text-sm);
 }
 
+.warning {
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-1);
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+  line-height: var(--line-snug);
+}
+
 .blocked {
   padding: var(--space-3);
   border: 1px solid var(--warn);
   border-radius: var(--radius-1);
-  background: color-mix(in srgb, var(--warn) 10%, var(--surface-overlay));
+  background: var(--warn-soft);
   font-size: var(--text-sm);
   line-height: var(--line-snug);
 }
@@ -90,7 +149,7 @@
   padding: var(--space-3);
   border: 1px solid var(--danger);
   border-radius: var(--radius-1);
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface-overlay));
+  background: var(--danger-soft);
   font-size: var(--text-sm);
   line-height: var(--line-snug);
 }

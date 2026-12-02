@@ -47,7 +47,7 @@ export function logAttemptFailure(
  * The one line an operator reads when a relayed stream ends in an upstream error (an in-stream
  * Codex refusal, a MiniMax in-body failure, a protocol error). `errorClass` is the closed signal
  * the usage row carries; `upstreamMessage` is the driver hook's reading of the upstream's words,
- * which never reaches a usage row.
+ * which never reaches a usage row. Diagnostic-bearing lines omit provider text entirely.
  */
 export function logStreamFailure(
   log: Logger | undefined,
@@ -59,12 +59,23 @@ export function logStreamFailure(
   cause?: unknown,
   /** Event types the stream carried, by count — names only (`stream-cap.ts`, 12.8). */
   eventTypes?: Readonly<Record<string, number>>,
+  /** Bounded terminal-frame diagnostics: malformation and scanned length, never frame content. */
+  diagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null,
+  salvage?: SalvageDetail | null,
 ): void {
   log?.warn("upstream stream failure", {
     accountId,
     errorClass,
     ...(eventTypes === undefined ? {} : { eventTypes }),
-    upstreamMessage: scrubbedQuote(message, reasonMaxChars),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
+    ...(salvage == null ? {} : { salvageLoss: salvage.loss }),
+    ...(diagnostics == null ? { upstreamMessage: scrubbedQuote(message, reasonMaxChars) } : {}),
     ...(cause instanceof Error
       ? { transportError: scrubbedQuote(transportCause(cause), reasonMaxChars) }
       : {}),
@@ -83,12 +94,17 @@ export function logIncomplete(
   reason: string | null,
   eventTypes?: Readonly<Record<string, number>>,
   upstream?: UpstreamReason | null,
+  diagnostics?: { readonly malformed: boolean; readonly scannedFrameLength: number | null } | null,
 ): void {
   const fields = {
     accountId,
     reason: reason ?? "no-terminal-event",
     ...(upstream === undefined || upstream === null ? {} : { upstreamReason: upstream.reason }),
     ...(upstream?.length == null ? {} : { upstreamReasonLength: upstream.length }),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   }
   // A limit the upstream named is ordinary; a stream that just stopped is a fault.
@@ -131,6 +147,11 @@ export function logUsageUnread(
   lostTo?: string | null,
   /** Why the salvage scanner could not read that frame, and its length: never its bytes. */
   salvage?: SalvageDetail | null,
+  /** Bounded terminal-frame diagnostics, never frame text. */
+  diagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null,
 ): void {
   log?.warn("upstream usage unread", {
     accountId,
@@ -140,6 +161,10 @@ export function logUsageUnread(
     ...(salvage === undefined || salvage === null
       ? {}
       : { salvageLoss: salvage.loss, frameBytes: salvage.frameBytes }),
+    ...(diagnostics?.malformed === true ? { malformed: true } : {}),
+    ...(diagnostics?.scannedFrameLength == null
+      ? {}
+      : { scannedFrameLength: diagnostics.scannedFrameLength }),
     ...(eventTypes === undefined ? {} : { eventTypes }),
   })
 }

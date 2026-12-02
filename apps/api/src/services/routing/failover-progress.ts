@@ -16,13 +16,15 @@ import type { AttemptFailure, FailureKind } from "./failure-kind"
 import type { Candidate } from "./types"
 
 /**
- * Every account was asked and one said `overloaded`: the provider's shared backend is busy, which a
+ * The eligible walk ended and an account said `overloaded`: the provider's shared backend is busy, which a
  * short wait fixes and another account does not. So that account is asked again after
  * `overloadRetryBaseMs`, doubling per retry, `overloadRetries` times — before any byte is on the
  * wire, as every retry here — unless its provider is in `gateRefusedProviders`: the router's own
- * full gate refused it this request, and a wait would meet the same gate. Then the chain stops and
- * the client hears `503` + `Retry-After` (`UpstreamOverloadedError`), not a router-made `429` for
- * the overload itself.
+ * full gate refused it this request, and a wait would meet the same gate. Then the chain stops
+ * without asking that provider again. The client usually hears `503` + `Retry-After`
+ * (`UpstreamOverloadedError`), not a router-made `429` for the overload itself, but a capacity
+ * verdict an earlier attempt already held can be the answer instead (for example a held `429`
+ * `account_at_capacity`, since the chain returns its held verdict).
  */
 export function waitOutOverload(
   ordered: readonly Candidate[],

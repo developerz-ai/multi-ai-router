@@ -11,7 +11,12 @@ const card = (text: string | null, stored = false): CardMeas => ({
   costBlockText: text,
   badges: stored ? [{ text: "stored", box: BOX, background: "rgb(0, 0, 0)", opacity: "1" }] : [],
 })
-const page = (cards: CardMeas[]): PageMeas => ({ cards, scrollWidth: 10, viewportWidth: 10 })
+const page = (cards: CardMeas[]): PageMeas => ({
+  cards,
+  scrollWidth: 10,
+  viewportWidth: 10,
+  viewportHeight: 10,
+})
 const keys = { cards: 2, figures: [{ label: "big", text: "$45,679" }], storedCardNotZero: false }
 
 describe("assertStress", () => {

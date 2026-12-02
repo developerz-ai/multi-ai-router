@@ -6,7 +6,11 @@ import { AccountCard, type AccountCardHandlers } from "./AccountCard"
 import styles from "./AccountCard.module.scss"
 
 export interface AccountCardsProps extends AccountCardHandlers {
+  /** Opening a card's detail pane keeps the list mounted and updates only the URL. */
+  readonly onOpenDetail: (account: AccountView) => void
   readonly accounts: readonly AccountView[]
+  /** The account whose detail pane is open; marks its card while the list stays mounted. */
+  readonly selectedId: string | null
   /** Names the list for assistive tech — one per provider group. */
   readonly label: string
   readonly nowMs: number
@@ -34,7 +38,7 @@ export function AccountCards(props: AccountCardsProps) {
         {(id) => {
           const account = latest(id, byId)
           return (
-            <li>
+            <li data-selected={props.selectedId === id ? "true" : undefined}>
               <AccountCard
                 {...props}
                 account={account()}
