@@ -70,3 +70,9 @@
   font-size: var(--text-xs);
   line-height: var(--line-snug);
 }
+
+// Why the figure may be short: said on the tile, in the warning tone, only when it is true.
+.unpriced {
+  color: var(--warn);
+  font-size: var(--text-xs);
+}

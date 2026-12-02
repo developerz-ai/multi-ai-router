@@ -1,9 +1,15 @@
-import { formatCost } from "../../lib/format"
+import { Show } from "solid-js"
+import { formatCost, formatCount } from "../../lib/format"
 import styles from "./UsageSpendTile.module.scss"
 
 export interface UsageSpendTileProps {
   readonly metered: number
   readonly notional: number
+  /**
+   * Attempts the price table could not price; their spend is in neither figure. Above 0 it is said
+   * here, on the tile, because it is the reason the figure may be short; null or 0 says nothing.
+   */
+  readonly unpriced?: number | null
 }
 
 /**
@@ -38,6 +44,12 @@ export function UsageSpendTile(props: UsageSpendTileProps) {
       <span class={styles.note}>
         Metered is estimated pay-as-you-go spend; notional is subscription use at list price
       </span>
+      <Show when={(props.unpriced ?? 0) > 0}>
+        <span class={styles.unpriced}>
+          {formatCount(props.unpriced ?? 0)} unpriced attempt{props.unpriced === 1 ? "" : "s"} — in
+          neither figure
+        </span>
+      </Show>
     </div>
   )
 }
