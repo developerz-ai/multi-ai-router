@@ -37,7 +37,7 @@ export function createFrameMeter(dialect: Dialect) {
       name = undefined
       // A keepalive commits only once its whole comment frame is closed. A partial line that merely
       // starts with `:` is not a frame yet; the next read may carry the wall behind it.
-      comment = commentPending
+      comment ||= commentPending
       commentPending = false
     } else if (head[0] === 101 /* e */) {
       const text = decoder.decode(Uint8Array.from(head.slice(0, end)))

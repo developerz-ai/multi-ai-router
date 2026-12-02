@@ -382,6 +382,26 @@ describe("a keepalive comment split across reads", () => {
   const driver = driverOf("anthropic-api")
   const base = { dialect: "anthropic" as const, driver, maxBytes: 65_536 }
 
+  test("a closed keepalive followed by a preamble in the same read commits", async () => {
+    const wire = ": open\n\n" + START
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(wire))
+      },
+    })
+    const clock = fakeClock()
+    const peek = peekSuccess(
+      new Response(body, { headers: { "content-type": "text/event-stream" } }),
+      { ...base, hold: { ms: 5_000, clock } },
+    )
+    await tick()
+    clock.advance(5_000)
+    const result = await peek
+    if (result.kind !== "clear") throw new Error("expected clear")
+    expect(result.commit.trigger).toBe("comment")
+    await result.response.body?.cancel()
+  })
+
   // The comment's first byte arrives in one read; the overload completes in the next. The peek must
   // not commit on the partial comment before the next read classifies the wall.
   test("a partial comment does not commit before the overload behind it is read", async () => {
