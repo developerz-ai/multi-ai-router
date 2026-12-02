@@ -141,17 +141,27 @@ export function readSdkRequest(body: Uint8Array | null): SdkRequest {
   }
 }
 
-/** Server tools require upstream execution, which subscription passthrough cannot provide. */
+/**
+ * Anthropic *server tools* — any declared tool whose `type` is neither absent nor `"custom"`: web
+ * search, the advisor, web fetch, computer use — run on Anthropic's side of the API, which this
+ * transport cannot reach: it registers client tools only, and the SDK's own built-ins stay outside
+ * the allowlist (CLAUDE.md non-negotiable 2). Fast mode and API-key accounts relay them natively
+ * (Claude Code sends `web_search_20250305` whenever WebSearch is on), so the refusal is retryable,
+ * exactly as `STRUCTURED_OUTPUT_UNCARRIED` is: its tail is the phrase `failure-rules-request.ts`
+ * classifies as `claude-sdk:server-tool-unsupported`. Through 2.83.1 it was a plain
+ * `InvalidRequestError`, a `400` with no failover. Thrown before a slot is taken. Only the index is
+ * echoed: the `type` is client-supplied bytes of unbounded shape.
+ */
+export const SERVER_TOOLS_UNCARRIED =
+  "server tools (web search, the advisor and other non-client tools) cannot be carried by the Claude Agent SDK transport"
+
 function rejectServerTools(value: unknown): void {
   if (!Array.isArray(value)) return
   for (const [index, tool] of value.entries()) {
     if (typeof tool !== "object" || tool === null) continue
     const type: unknown = Reflect.get(tool, "type")
-    if (type !== undefined && type !== "custom") {
-      throw new InvalidRequestError(
-        `tools[${index}].type is unsupported for Claude subscriptions; only client tools are supported`,
-      )
-    }
+    if (type !== undefined && type !== "custom")
+      throw new Error(`tools[${index}].type: ${SERVER_TOOLS_UNCARRIED}`)
   }
 }
 

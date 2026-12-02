@@ -55,20 +55,25 @@ describe("a request-attributable refusal", () => {
     expect(decision.action === "attempt" && decision.candidate.account.id).toBe("c")
   })
 
-  test("a lone refusal no clock clears, with no untried candidate left, is a request wall (slice 09 R1)", () => {
-    const uncarried: AttemptFailure = {
-      kind: "server-error",
-      status: 400,
-      message: "claude-sdk:structured-output-unsupported",
-      requestAttributable: true,
-      permanentForRequest: true,
-    }
-    const progress = noteRequestAttributable(recordAttempt(NO_ATTEMPTS, "a"), uncarried)
-    expect(planNextAttempt(candidates(account("a")), progress, uncarried)).toEqual({
-      action: "stop",
-      reason: "request-wall",
+  for (const signal of [
+    "claude-sdk:structured-output-unsupported",
+    "claude-sdk:server-tool-unsupported",
+  ]) {
+    test(`a lone ${signal}, with no untried candidate left, is a request wall (slice 09 R1)`, () => {
+      const uncarried: AttemptFailure = {
+        kind: "server-error",
+        status: 400,
+        message: signal,
+        requestAttributable: true,
+        permanentForRequest: true,
+      }
+      const progress = noteRequestAttributable(recordAttempt(NO_ATTEMPTS, "a"), uncarried)
+      expect(planNextAttempt(candidates(account("a")), progress, uncarried)).toEqual({
+        action: "stop",
+        reason: "request-wall",
+      })
     })
-  })
+  }
 
   // Through 2.76.1 this asserted the opposite ("clears with time … keeps its held 429"). Prod
   // 2026-11-23: one session's body drew 873 such refusals over seven hours on a one-account pool,

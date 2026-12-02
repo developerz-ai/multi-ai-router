@@ -31,9 +31,11 @@ describe("a request-attributable refusal", () => {
     const flagged = SDK_FAILURE_RULES.filter((rule) => rule.requestAttributable).map(
       (rule) => rule.signal,
     )
-    // structured-output-unsupported: R1, `structured-output-refusal.test.ts`.
+    // structured-output-unsupported: R1, `structured-output-refusal.test.ts`;
+    // server-tool-unsupported: `server-tool-refusal.test.ts`.
     expect(flagged).toEqual([
       "claude-sdk:structured-output-unsupported",
+      "claude-sdk:server-tool-unsupported",
       "claude-sdk:extra-usage-gated",
       "claude-sdk:extra-usage-gated",
     ])
