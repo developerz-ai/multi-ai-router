@@ -49,6 +49,7 @@ export function AccountsMobileList(props: AccountsMobileListProps) {
         <Button
           aria-expanded={open() ? "true" : "false"}
           class={styles.toggle}
+          data-phone-toggle
           onClick={() => props.onToggle(account())}
           size="sm"
           tone="ghost"
