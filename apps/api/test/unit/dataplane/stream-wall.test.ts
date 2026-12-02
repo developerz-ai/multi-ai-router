@@ -255,6 +255,51 @@ describe("preamble read past is bounded apart from the deciding event", () => {
   }
   const overloaded = frame("error", { code: "server_is_overloaded", message: "busy" })
 
+  test("without a preamble budget all split preamble bytes count toward maxBytes", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(6000) } })
+    for (const first of [3000, 10]) {
+      const peek = await peekSuccess(
+        perFrame([
+          created.slice(0, first),
+          created.slice(first, 5000),
+          created.slice(5000),
+          overloaded,
+        ]),
+        base,
+      )
+      if (peek.kind !== "clear") throw new Error("preamble escaped the whole-body cap")
+      expect(peek.commit.trigger).toBe("cap")
+      expect(peek.commit.bytes).toBe(5000)
+      await peek.response.body?.cancel()
+    }
+  })
+
+  test("without a preamble budget pending bytes count alongside earlier preamble", async () => {
+    const created = frame("response.created", echo)
+    const pending = `event: ${"x".repeat(1500)}`
+    const peek = await peekSuccess(perFrame([created, pending, overloaded]), base)
+    if (peek.kind !== "clear") throw new Error("pending bytes escaped the whole-body cap")
+    expect(peek.commit.trigger).toBe("cap")
+    expect(peek.commit.bytes).toBe(created.length + pending.length)
+    await peek.response.body?.cancel()
+  })
+
+  test("pending bytes share the remaining combined budget with completed preamble", async () => {
+    const empty = frame("response.created", { response: { instructions: "" } })
+    const preamble = frame("response.created", {
+      response: { instructions: "i".repeat(4090 - empty.length) },
+    })
+    const pending = `event: ${"x".repeat(5000)}`
+    const peek = await peekSuccess(perFrame([preamble, pending, overloaded]), {
+      ...base,
+      preambleMaxBytes: 4096,
+    })
+    if (peek.kind !== "clear") throw new Error("pending frame escaped the combined cap")
+    expect(peek.commit.trigger).toBe("cap")
+    expect(peek.commit.bytes).toBe(preamble.length + pending.length)
+    await peek.response.body?.cancel()
+  })
+
   // The two boundaries below shared one root cause: a commit taken from bytes the framing had not
   // classified yet, so the overload behind them never got its verdict. Both are deterministic per
   // read boundary, not timing races.

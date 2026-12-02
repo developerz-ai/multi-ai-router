@@ -200,14 +200,15 @@ export async function peekSuccess(
       // commit before the overload behind it classifies.
       if (meter?.sawComment() === true) verdict ??= { commit: "comment" }
       const unresolved = meter?.pendingBytes() ?? 0
-      // An unnamed frame may be either preamble or the deciding event. Give it both budgets,
-      // but do not let an unclosed frame bypass the bounds indefinitely.
-      if (unresolved > input.maxBytes + (input.preambleMaxBytes ?? 0)) verdict ??= { commit: "cap" }
       const preamble =
         input.preambleMaxBytes === undefined
           ? 0
           : Math.max(0, (meter?.preambleBytes() ?? 0) - unresolved)
-      verdict ??= overCap(input, read - unresolved, preamble)
+      // An unnamed frame may use either budget, but previously charged bytes cannot use it again.
+      if (input.preambleMaxBytes !== undefined && read > input.maxBytes + input.preambleMaxBytes)
+        verdict ??= { commit: "cap" }
+      const chargedRead = input.preambleMaxBytes === undefined ? read : read - unresolved
+      verdict ??= overCap(input, chargedRead, preamble)
       if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {
@@ -240,7 +241,7 @@ export async function peekSuccess(
   }
 }
 
-/** Unresolved bytes are bounded separately by the sum of both budgets before this is called. */
+/** Unresolved bytes are bounded by the combined budgets before this is called. */
 function overCap(
   input: SuccessPeekInput,
   read: number,
