@@ -12,7 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { type Browser, chromium, type Page } from "playwright"
+import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
 import { accounts, keys, NOW } from "./fixture"
 import {
@@ -22,6 +22,8 @@ import {
   measureDetailContrast,
   pinnedFontsInstalled,
 } from "./geometry"
+import { assertKeyScopeKeyboard } from "./keys-keyboard"
+import { assertPhoneRecheckLink, openPhoneCards } from "./phone"
 import {
   assertAccountDetail,
   assertAccounts,
@@ -97,46 +99,6 @@ const SURFACES: readonly Surface[] = [
     },
   },
 ]
-
-/**
- * The phone Accounts list: lanes first, metered accounts folded behind Show. Proves the list is
- * what renders, then expands the metered row and every lane's card so the caller measures them.
- * The surface URL opens the detail sheet (`?account=`), which covers the list at this width: it is
- * closed for the presses, then reopened from that account's card the way a keyboard does (focus,
- * Enter), so the detail checks after it run on the same open sheet as at every other width.
- */
-async function openPhoneCards(page: Page, checker: Checker, where: string): Promise<void> {
-  const lane = '[data-geometry="accounts-phone"] [data-geometry="account-lane"]'
-  const listed = await page
-    .waitForSelector(lane, { timeout: 30_000 })
-    .then(() => true)
-    .catch(() => false)
-  checker.check(
-    listed,
-    `${where}: the phone lane list never rendered — the grid is showing instead`,
-  )
-  if (!listed) return
-  const detailId = new URL(page.url()).searchParams.get("account")
-  if ((await page.locator("[data-account-detail]").count()) > 0) {
-    await page.getByRole("button", { name: "Close account details" }).click()
-  }
-  checker.check(
-    (await page.locator('[data-geometry="account-card"]').count()) === 0,
-    `${where}: cards are open before any Details press — the phone list should start folded`,
-  )
-  const show = page.getByRole("button", { name: "Show", exact: true })
-  if ((await show.count()) > 0) await show.click()
-  // The list's own toggles only: an open card carries a Details press of its own (the detail
-  // pane), and pressing that would cover the list with a sheet.
-  const folded = page.locator('[data-phone-toggle][aria-expanded="false"]')
-  for (let open = await folded.count(); open > 0; open = await folded.count()) {
-    await folded.first().click()
-  }
-  if (detailId !== null) {
-    await page.locator(`[data-card-id="${detailId}"]`).focus()
-    await page.keyboard.press("Enter")
-  }
-}
 
 async function main(): Promise<number> {
   // This file is apps/web/ui-geometry/run.ts — the package root is one level up.
@@ -292,42 +254,8 @@ async function main(): Promise<number> {
       }
 
       if (width === PHONE) {
-        // Real keyboard activation checks native button behavior, not synthetic DOM events.
-        let savedScope: unknown
-        await page.route("**/api/admin/keys/*", async (route) => {
-          if (route.request().method() !== "PATCH") return route.fallback()
-          savedScope = route.request().postDataJSON().scope
-          await route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify(keys[0]),
-          })
-        })
-        await page.getByRole("button", { name: "More actions for legacy-runner" }).click()
-        await page.getByRole("menuitem", { name: "Edit" }).click()
-        const first = page.getByRole("button", { name: /nightly fleet/ })
-        const second = page.getByRole("button", { name: /overflow fleet/ })
-        await first.focus()
-        await page.keyboard.press("ArrowRight")
-        checker.check(
-          await second.evaluate((el) => document.activeElement === el),
-          "keys: arrow did not move focus to the next pool",
-        )
-        await page.keyboard.press("Space")
-        checker.check(
-          (await second.getAttribute("aria-pressed")) === "true",
-          "keys: keyboard did not select the second pool",
-        )
-        await page.getByRole("button", { name: "Save key" }).click()
-        await page.waitForTimeout(100)
-        const expected = ["pool-reach-b"]
-        const actual = savedScope as { kind?: string; poolIds?: string[] } | undefined
-        checker.check(
-          actual?.kind === "pools" &&
-            expected.every((id) => actual.poolIds?.includes(id)) &&
-            actual.poolIds?.length === 2,
-          "keys: keyboard selection was not submitted with both pools",
-        )
+        await assertKeyScopeKeyboard(page, checker)
+        await assertPhoneRecheckLink(page, checker, server.origin)
       }
 
       // Reported even when a surface failed to render: an unmocked call is often why.

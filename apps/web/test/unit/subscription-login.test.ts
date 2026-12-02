@@ -150,6 +150,27 @@ describe("login lifetime from the API", () => {
     expect(isLoginExpiringSoon({ ...login(4, true), status: "disabled" }, NOW)).toBe(false)
     expect(summarizeSubscriptions([login(4, true)], NOW).warnDays).toBe(5)
   })
+
+  test("the danger tone alone does not make a login expiring: the server's flag decides", () => {
+    // 36 hours left is danger-toned (under two days), but a one-day server window says not yet.
+    const account = sub({
+      credential: {
+        ...credential(new Date(NOW + 36 * HOUR).toISOString()),
+        renewalWarnDays: 1,
+        renewalRequiredSoon: false,
+      },
+    })
+    expect(describeLoginExpiry(account, NOW).tone).toBe("danger")
+    expect(isLoginExpiringSoon(account, NOW)).toBe(false)
+    expect(summarizeSubscriptions([account], NOW).expiringSoon).toHaveLength(0)
+  })
+
+  test("with no server flag, the console's own week is the window", () => {
+    const inDays = (days: number) =>
+      sub({ credential: credential(new Date(NOW + days * 24 * HOUR).toISOString()) })
+    expect(isLoginExpiringSoon(inDays(6), NOW)).toBe(true)
+    expect(isLoginExpiringSoon(inDays(8), NOW)).toBe(false)
+  })
 })
 
 describe("subscriptionBadge", () => {

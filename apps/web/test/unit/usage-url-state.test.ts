@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { parseUsageUrl, usageUrlParams } from "../../src/routes/usage/usage-url-state"
+import {
+  DEFAULT_USAGE_WINDOW,
+  parseUsageUrl,
+  usageUrlParams,
+} from "../../src/routes/usage/usage-url-state"
 
 /** The Usage page's URL contract: #229's links into this page rely on these exact names. */
 
@@ -27,20 +31,21 @@ describe("parseUsageUrl", () => {
     expect(parseUsageUrl({ window: "today", from, to }).range).toEqual({ from, to })
   })
 
-  test("a window or range the server would refuse falls back to 30d", () => {
-    expect(parseUsageUrl({ window: "century" }).range).toBe("30d")
-    expect(parseUsageUrl({ from: "nope", to: "also-nope" }).range).toBe("30d")
+  test("a window or range the server would refuse falls back to the default window", () => {
+    expect(parseUsageUrl({ window: "century" }).range).toBe(DEFAULT_USAGE_WINDOW)
+    expect(parseUsageUrl({ from: "nope", to: "also-nope" }).range).toBe(DEFAULT_USAGE_WINDOW)
     expect(
       parseUsageUrl({ from: "2026-10-08T00:00:00.000Z", to: "2026-10-01T00:00:00.000Z" }).range,
-    ).toBe("30d")
-    expect(parseUsageUrl({ from: "2026-10-01T00:00:00.000Z" }).range).toBe("30d")
+    ).toBe(DEFAULT_USAGE_WINDOW)
+    expect(parseUsageUrl({ from: "2026-10-01T00:00:00.000Z" }).range).toBe(DEFAULT_USAGE_WINDOW)
   })
 
-  test("non-ISO from/to shapes that Date.parse accepts fall back to 30d", () => {
+  test("non-ISO from/to shapes that Date.parse accepts fall back to the default window", () => {
     // The API validates from/to with z.iso.datetime(); a hand-edited link in any other shape
-    // (slashes, swapped fields) must get the same 7-day fallback as any refused window, not a 400.
-    expect(parseUsageUrl({ from: "2026/10/01", to: "2026/10/08" }).range).toBe("30d")
-    expect(parseUsageUrl({ from: "10/01/2026", to: "10/08/2026" }).range).toBe("30d")
+    // (slashes, swapped fields) must get the same fallback to the default as any refused window,
+    // not a 400.
+    expect(parseUsageUrl({ from: "2026/10/01", to: "2026/10/08" }).range).toBe(DEFAULT_USAGE_WINDOW)
+    expect(parseUsageUrl({ from: "10/01/2026", to: "10/08/2026" }).range).toBe(DEFAULT_USAGE_WINDOW)
   })
 
   test("unrelated params are never turned into filters", () => {

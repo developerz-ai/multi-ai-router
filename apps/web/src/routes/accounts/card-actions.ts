@@ -44,13 +44,15 @@ export function primaryAction(
   if (canConnect && (loginLost || connectLabel(account) === "Connect")) {
     return { id: "connect", label: connectLabel(account) }
   }
-  if (canConnect && loginExpiring) return { id: "connect", label: "Reconnect" }
   if (isCredentialRejected(account) || account.status === "needs_reauth") {
     return { id: "edit", label: "Rotate key" }
   }
   if (account.status === "cooling_down" || hasSpentWindow(account.availability?.quotaWindows)) {
     return { id: "recheck", label: "Re-check" }
   }
+  // A login still working is a proactive press: a hold the clock clears is the more urgent card
+  // state, so Re-check leads there and Reconnect waits in the overflow menu.
+  if (canConnect && loginExpiring) return { id: "connect", label: "Reconnect" }
   return { id: "test", label: "Test now" }
 }
 

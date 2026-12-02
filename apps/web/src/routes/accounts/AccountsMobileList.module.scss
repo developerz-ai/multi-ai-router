@@ -33,3 +33,10 @@
 .srOnly {
   @include visually-hidden;
 }
+
+// One Reconnect pair over the whole list: the phone has no provider group headers to carry it.
+.reconnect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

@@ -22,6 +22,12 @@ export interface CapacityTimelineProps {
    * and built once per account, so a clock tick or a poll updates it in place, never rebuilds it.
    */
   readonly laneExtra?: (lane: Accessor<Lane>) => JSX.Element
+  /**
+   * A control after the groups (the phone list's metered Show/Hide), and the groups it reveals,
+   * drawn after it: in reading and Tab order the revealed lanes follow the press that showed them.
+   */
+  readonly disclosure?: JSX.Element
+  readonly disclosed?: readonly LaneGroup[]
 }
 
 /**
@@ -36,6 +42,23 @@ export function CapacityTimeline(props: CapacityTimelineProps) {
   const groups = keyedList(
     () => props.groups,
     (group) => group.provider,
+  )
+  const disclosed = keyedList(
+    () => props.disclosed ?? [],
+    (group) => group.provider,
+  )
+  const section = (list: typeof groups) => (
+    <For each={list.ids()}>
+      {(provider) => (
+        <GroupSection
+          group={list.latest(provider)}
+          laneExtra={props.laneExtra}
+          mode={props.mode}
+          nowMs={props.nowMs}
+          onAction={props.onAction}
+        />
+      )}
+    </For>
   )
   // A tick label right beside "now" would print over it, so those are dropped.
   const nowAt = () => axisPosition(props.nowMs, props.nowMs, props.mode)
@@ -69,17 +92,9 @@ export function CapacityTimeline(props: CapacityTimelineProps) {
         </div>
         <span />
       </div>
-      <For each={groups.ids()}>
-        {(provider) => (
-          <GroupSection
-            group={groups.latest(provider)}
-            laneExtra={props.laneExtra}
-            mode={props.mode}
-            nowMs={props.nowMs}
-            onAction={props.onAction}
-          />
-        )}
-      </For>
+      {section(groups)}
+      {props.disclosure}
+      {section(disclosed)}
       <TimelineLegend zoomed={props.mode === "zoom"} />
     </section>
   )

@@ -1,6 +1,5 @@
 import { createSignal, createUniqueId, type JSX, Show } from "solid-js"
 import { Badge } from "../../components/Badge"
-import { Button } from "../../components/Button"
 import { Icon } from "../../components/Icon"
 import { StatusDot } from "../../components/StatusDot"
 import type { ProviderGroup as Group } from "../../lib/account-groups"
@@ -8,6 +7,7 @@ import type { AccountView } from "../../lib/api/types"
 import { formatAbsolute } from "../../lib/format"
 import { formatDuration } from "../../lib/reset-countdown"
 import styles from "./ProviderGroup.module.scss"
+import { ReconnectQueueButtons } from "./ReconnectQueueButtons"
 
 export interface ProviderGroupProps {
   readonly group: Group
@@ -102,26 +102,12 @@ export function ProviderGroup(props: ProviderGroupProps) {
           </Show>
         </div>
 
-        {/* The guided reconnect over a queue: the logins already gone (primary, they are failing
-            requests), and the ones still working inside the warn window. */}
-        <Show when={props.group.reconnectable.length + props.group.expiring.length > 0}>
-          <div class={styles.actions}>
-            <Show when={props.group.reconnectable.length > 0}>
-              <Button
-                onClick={() => props.onReconnectAll(props.group.reconnectable)}
-                size="sm"
-                tone="primary"
-              >
-                Reconnect all ({props.group.reconnectable.length})
-              </Button>
-            </Show>
-            <Show when={props.group.expiring.length > 0}>
-              <Button onClick={() => props.onReconnectAll(props.group.expiring)} size="sm">
-                Reconnect expiring ({props.group.expiring.length})
-              </Button>
-            </Show>
-          </div>
-        </Show>
+        <ReconnectQueueButtons
+          class={styles.actions}
+          expiring={props.group.expiring}
+          onReconnectAll={props.onReconnectAll}
+          reconnectable={props.group.reconnectable}
+        />
       </header>
 
       <div class={styles.panel} hidden={!open()} id={panelId}>

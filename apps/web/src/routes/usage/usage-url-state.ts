@@ -17,10 +17,10 @@ import { USAGE_FILTER_NAMES, type UsageFilters } from "../../lib/api/usage-param
  * plus `owner`, `tool` and `model`, each repeated once per value (`?owner=alice&owner=bob`).
  * They are the API's own parameter names, so the URL reads the same as the request it causes.
  *
- * The default window, 7 days, is the absence of a param: a fresh visit to `/usage` is a clean URL.
- * Anything the server would refuse (an unknown window, a half-given or backwards range) falls
- * back to the default rather than being forwarded, and nothing outside `owner`/`tool`/`model` is
- * ever read as a filter: the server answers `400` to an unknown key.
+ * The default window (`DEFAULT_USAGE_WINDOW`, below) is the absence of a param: a fresh visit to
+ * `/usage` is a clean URL. Anything the server would refuse (an unknown window, a half-given or
+ * backwards range) falls back to the default rather than being forwarded, and nothing outside
+ * `owner`/`tool`/`model` is ever read as a filter: the server answers `400` to an unknown key.
  */
 
 // Thirty days is what fills the daily heatmaps (E opens Usage there); a link with `window` still wins.
