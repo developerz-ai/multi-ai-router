@@ -25,6 +25,7 @@ import { AccountsNotices } from "./accounts/AccountsNotices"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
 import { ProviderGroup } from "./accounts/ProviderGroup"
+import { createPhoneExpansion } from "./accounts/phone-expansion"
 import { usePoolMembership } from "./accounts/pool-membership"
 import { useAccountRowActions } from "./accounts/row-actions"
 import { SelectedAccountDetail } from "./accounts/SelectedAccountDetail"
@@ -44,14 +45,7 @@ export default function AccountsRoute() {
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
   // Phone width is E's compact list (#593); a card opens in place under its lane.
   const wide = createMediaQuery(SIDEBAR_QUERY)
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
-  const expand = (id: string, open: boolean) =>
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (open) next.add(id)
-      else next.delete(id)
-      return next
-    })
+  const phone = createPhoneExpansion()
 
   const accounts = useAllAccounts()
   const pools = usePoolMembership()
@@ -135,6 +129,17 @@ export default function AccountsRoute() {
     />
   )
 
+  const empty = () => (
+    <AccountsEmpty
+      filtered={status() !== "" || provider() !== ""}
+      onAdd={() => setAdding(true)}
+      onClear={() => {
+        setStatus("")
+        setProvider("")
+      }}
+    />
+  )
+
   const startReconnectAll = (queue: readonly AccountView[]) => {
     if (queue.length === 0) return
     setConnecting(null)
@@ -150,7 +155,7 @@ export default function AccountsRoute() {
     onEdit: openEdit,
     onReveal: (account) => {
       // On the phone list the card lives under its lane: open it so the link can focus it.
-      if (!wide()) expand(account.id, true)
+      if (!wide()) phone.reveal(account.id)
       if (status() !== "" && status() !== account.status) setStatus("")
       if (provider() !== "" && provider() !== account.provider) setProvider("")
     },
@@ -198,34 +203,26 @@ export default function AccountsRoute() {
         {() => (
           <Show
             fallback={
-              <AccountsEmpty
-                filtered={status() !== "" || provider() !== ""}
-                onAdd={() => setAdding(true)}
-                onClear={() => {
-                  setStatus("")
-                  setProvider("")
-                }}
+              <AccountsMobileList
+                card={(account) => (
+                  <Cards accounts={[account()]} label={`${account().label} details`} />
+                )}
+                empty={empty()}
+                expanded={phone.expanded()}
+                fleet={accountList()}
+                groups={groups()}
+                nowMs={now()}
+                onAction={laneAction}
+                onReconnectAll={startReconnectAll}
+                onToggle={(account) => phone.toggle(account.id)}
+                orderNowMs={groupingNow()}
+                revealed={phone.revealed()}
+                sort={sort()}
               />
             }
-            when={groups().length > 0}
+            when={wide()}
           >
-            <Show
-              fallback={
-                <AccountsMobileList
-                  card={(account) => (
-                    <Cards accounts={[account()]} label={`${account().label} details`} />
-                  )}
-                  expanded={expanded()}
-                  fleet={accountList()}
-                  nowMs={now()}
-                  onAction={laneAction}
-                  onToggle={(account) => expand(account.id, !expanded().has(account.id))}
-                  shown={shown()}
-                  sort={sort()}
-                />
-              }
-              when={wide()}
-            >
+            <Show fallback={empty()} when={groups().length > 0}>
               <div class={styles.groups}>
                 <For each={groupOrder()}>
                   {(provider) => (

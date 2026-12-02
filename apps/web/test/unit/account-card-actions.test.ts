@@ -32,6 +32,28 @@ describe("primaryAction", () => {
     expect(primaryAction(working, CLI, false, false).id).toBe("test")
   })
 
+  test("a hold outranks proactive Reconnect: a cooling or spent card with an expiring login leads with Re-check", () => {
+    const working = (over: Partial<AccountView>) =>
+      ({
+        ...sub("active"),
+        hasCredential: true,
+        credential: { present: true },
+        ...over,
+      }) as unknown as AccountView
+    const cooling = working({ status: "cooling_down" })
+    expect(primaryAction(cooling, CLI, false, true)).toEqual({ id: "recheck", label: "Re-check" })
+    const spent = working({
+      availability: {
+        quotaWindows: [
+          { window: "five_hour", spent: true, resetsAt: null, resetSource: "unknown" },
+        ],
+      },
+    } as unknown as Partial<AccountView>)
+    expect(primaryAction(spent, CLI, false, true)).toEqual({ id: "recheck", label: "Re-check" })
+    // Reconnect is still one press away, in the menu.
+    expect(overflowActions(cooling, CLI, "recheck").map((a) => a.id)).toContain("connect")
+  })
+
   test("a disabled account with a lost login leads with Enable", () => {
     expect(primaryAction(sub("disabled"), CLI, true).id).toBe("enable")
     expect(overflowActions(sub("disabled"), CLI, "enable").map((a) => a.id)).toContain("connect")

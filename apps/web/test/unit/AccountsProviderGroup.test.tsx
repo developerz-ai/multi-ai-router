@@ -102,6 +102,14 @@ describe("ProviderGroup reconnect buttons", () => {
     expect(queues).toEqual([["soon-1", "soon-2"], ["dead"]])
   })
 
+  test("only expiring logins, none gone: exactly Reconnect expiring, and it walks that queue", () => {
+    const queues = buttons({ expiring: [account("soon-1"), account("soon-2")] }, (found) => {
+      expect(found.map((b) => b.textContent)).toEqual(["Reconnect expiring (2)"])
+      found[0]?.click()
+    })
+    expect(queues).toEqual([["soon-1", "soon-2"]])
+  })
+
   test("nothing expiring and nothing gone, no reconnect button", () => {
     buttons({}, (found) => expect(found).toHaveLength(0))
   })

@@ -182,6 +182,33 @@ describe("CapacityTimeline", () => {
     )
   })
 
+  test("the 5h bar label flips side at the track's midpoint; the 7d reset label keeps the bottom row", () => {
+    // Day axis: now is the track's start, noon-from-now its midpoint. Class names are asserted
+    // (DOM, not layout): the side is the class, and the rows are the two label kinds.
+    const early = withWindows({ label: "early" }, [
+      window("five_hour", 0.4, NOW + 2 * HOUR),
+      window("seven_day", 0.3, NOW + 20 * HOUR),
+    ])
+    const late = withWindows({ label: "late" }, [window("five_hour", 0.4, NOW + 15 * HOUR)])
+    mount(
+      [early, late],
+      (root) => {
+        const earlyBar = lane(root, "early")?.querySelector("[data-bar-label]")
+        expect(earlyBar?.className).toContain("barLabelAfter")
+        const lateBar = lane(root, "late")?.querySelector("[data-bar-label]")
+        expect(lateBar).not.toBeNull()
+        expect(lateBar?.className).not.toContain("barLabelAfter")
+        const reset = [...(lane(root, "early")?.querySelectorAll("span") ?? [])].find((span) =>
+          span.textContent?.startsWith("7d ·"),
+        )
+        expect(reset?.className).toContain("tickLabel")
+        expect(reset?.className).not.toContain("barLabel")
+        expect(reset?.hasAttribute("data-bar-label")).toBe(false)
+      },
+      "day",
+    )
+  })
+
   test("a clock tick label right beside now is suppressed", () => {
     const local = new Date(NOW)
     const nearNoon = new Date(

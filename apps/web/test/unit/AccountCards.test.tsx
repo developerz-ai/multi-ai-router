@@ -245,6 +245,34 @@ describe("AccountCards", () => {
     )
   })
 
+  test("an estimated hero: the ~ is sight only, and the spoken figure says (estimated)", () => {
+    withMount(
+      [
+        account({
+          status: "cooling_down",
+          availability: availability("cooling_down", {
+            resetsAt: "2026-07-26T02:09:00.000Z",
+            resetSource: "estimated",
+          }),
+        }),
+      ],
+      {},
+      (container) => {
+        const figure = container.querySelector<HTMLElement>("[data-countdown]")
+        const tilde = [...(figure?.querySelectorAll("span") ?? [])].find(
+          (span) => span.textContent?.trim() === "~",
+        )
+        expect(tilde?.getAttribute("aria-hidden")).toBe("true")
+        // What a screen reader reads: the figure with every aria-hidden part taken out.
+        const spoken = figure?.cloneNode(true) as HTMLElement
+        for (const hidden of spoken.querySelectorAll("[aria-hidden='true']")) hidden.remove()
+        expect(spoken.textContent).not.toContain("~")
+        expect(spoken.textContent).toContain("2h 9m")
+        expect(spoken.textContent).toContain("(estimated)")
+      },
+    )
+  })
+
   test("window rows: reported is unmarked, estimated prefixed ~, unknown in words, spent tagged", () => {
     withMount(
       [

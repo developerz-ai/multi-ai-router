@@ -145,11 +145,16 @@ export interface SubscriptionHealth {
 /**
  * A subscription login that still works but is inside the server's warn window: the account that
  * should be reconnected before it dies. Disabled accounts are never asked.
+ *
+ * The server's `renewalRequiredSoon` decides when it is sent; the console's own week applies only
+ * to an API that sends no verdict. The danger tone (under two days) is display only: a server with
+ * a one-day window has not asked for 36 hours left to be reconnected yet.
  */
 export function isLoginExpiringSoon(account: AccountView, nowMs: number): boolean {
   if (!isSubscriptionLogin(account) || account.status === "disabled") return false
   const login = describeLoginExpiry(account, nowMs)
-  return login.kind === "valid" && login.tone !== "neutral"
+  if (login.kind !== "valid" || login.expiresAtMs === null) return false
+  return credentialOf(account)?.renewalRequiredSoon ?? login.expiresAtMs - nowMs <= LOGIN_WARN_MS
 }
 
 /**
