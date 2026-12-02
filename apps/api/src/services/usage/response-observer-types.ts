@@ -39,6 +39,11 @@ export interface ResponseObservationFacts {
    */
   readonly usageStated: boolean
   /**
+   * That sample came out of an over-cap frame the salvage scanner refused (`rebuildUsage`): the
+   * counts stand, the frame's loss is still logged. Optional so a hand-built facts object stays valid.
+   */
+  readonly usageRecovered?: boolean
+  /**
    * The dollars the upstream itself says it billed (`ResponseObservationDescriptor.reportedCost`),
    * or null when it stated none this driver trusts. Optional so a hand-built facts object stays
    * valid; the observer always states it.

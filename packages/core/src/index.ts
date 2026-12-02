@@ -88,6 +88,7 @@ export {
   UpstreamAuthError,
   UpstreamOverloadedError,
   UpstreamTimeoutError,
+  UpstreamUnavailableError,
 } from "./errors"
 export {
   generateRouterKey,

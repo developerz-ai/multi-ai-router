@@ -164,6 +164,10 @@ export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
     "ROUTING_OVERLOAD_RETRIES",
     "answer an all-overloaded chain at once with 503 + Retry-After instead of asking again",
   ],
+  [
+    "ROUTING_CONNECTION_RETRIES",
+    "answer a chain that ended on a dropped connection at once instead of asking that account again",
+  ],
   ["SHUTDOWN_DRAIN_MS", "close in-flight responses immediately instead of waiting for them"],
   [
     "SHUTDOWN_READY_GRACE_MS",

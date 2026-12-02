@@ -188,6 +188,7 @@ export function benchApp(options: BenchAppOptions): BenchApp {
             idleMs: 55_000,
             totalMs: 3_600_000,
             wallHoldMs: 5_000,
+            wallPreambleMaxBytes: 2_097_152,
           },
         },
       }),

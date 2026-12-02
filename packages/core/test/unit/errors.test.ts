@@ -24,6 +24,7 @@ import {
   UpstreamAuthError,
   UpstreamOverloadedError,
   UpstreamTimeoutError,
+  UpstreamUnavailableError,
 } from "../../src/index"
 
 interface ErrorCase {
@@ -38,6 +39,12 @@ const cases: readonly ErrorCase[] = [
     name: "NoHealthyAccountError",
     ctor: NoHealthyAccountError,
     code: "no_healthy_account",
+    status: 503,
+  },
+  {
+    name: "UpstreamUnavailableError",
+    ctor: UpstreamUnavailableError,
+    code: "upstream_unavailable",
     status: 503,
   },
   { name: "QuotaExhaustedError", ctor: QuotaExhaustedError, code: "quota_exhausted", status: 429 },

@@ -3,7 +3,13 @@ import { httpDriver } from "../../../src/providers"
 import { createSilentHold } from "../../../src/services/dataplane/silent-hold"
 import { peekSuccess } from "../../../src/services/dataplane/success-wall"
 
-const CLOCKS = { firstByteMs: 1, idleMs: 55_000, totalMs: 1, wallHoldMs: 5_000 }
+const CLOCKS = {
+  firstByteMs: 1,
+  idleMs: 55_000,
+  totalMs: 1,
+  wallHoldMs: 5_000,
+  wallPreambleMaxBytes: 2_097_152,
+}
 
 /** A clock the test moves: timers fire in order as time passes them. */
 function manual() {

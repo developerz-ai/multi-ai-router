@@ -32,6 +32,8 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
       ...(failover.maxAttempts === undefined ? {} : { maxAttempts: failover.maxAttempts }),
       overloadRetries: failover.overloadRetries,
       overloadRetryBaseMs: failover.overloadRetryBaseMs,
+      connectionRetries: failover.connectionRetries,
+      connectionRetryMs: failover.connectionRetryMs,
       modelThrottleWaitMs: failover.modelThrottleWaitMs,
     },
     selection: {

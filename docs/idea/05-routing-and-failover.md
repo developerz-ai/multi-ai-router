@@ -1139,11 +1139,21 @@ cancelled where it threw. A typed router error thrown after start stays the rout
 
 ### What a chain that failed answers
 
-When every attempt failed on capacity — `overloaded`, `server-error`, `connection`, `timeout`, and
-nothing else — and no attempt left a more actionable answer, the `503 no_healthy_account` carries
-wall `capacity` (`retryable: true`) and a `Retry-After`: the soonest breaker cooldown among the
-accounts it tried, else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` (plan 101, 13.8). Any other
-failure in the chain names no wait. When the planner stopped on a **request wall** — the request
+Attempts were made and every one failed with no answer worth relaying (a reset, an answer the
+router could not read): the client hears **`503 upstream_unavailable`**, an upstream
+fault recorded as `upstream_error`, never `no_healthy_account`, which says the pool had nobody to
+ask (through 2.83.1 a single reset on a one-account pool read as the operator's capacity). When
+every failure was capacity — `overloaded`, `server-error`, `connection`, `timeout`, and nothing
+else — it carries wall `capacity` (`retryable: true`) and a `Retry-After`: the soonest breaker
+cooldown among the accounts it tried, else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` (plan 101,
+13.8). Any other failure in the chain names no wait. A timeout is held as its own verdict, so a
+chain ending on one deadline answers `504 upstream_timeout`, not this.
+
+Before that, a walk that ends on a dropped **connection** (reset or refused, no byte to the
+client) asks the account that dropped it again, `ROUTING_CONNECTION_RETRIES` times (1),
+`ROUTING_CONNECTION_RETRY_MS` (250 ms) apart: one socket failed, not the account, and with one
+account in scope there is nobody to walk to. An untried sibling is still asked first, with no wait.
+A `timeout` is not retried in place: its deadline already waited. When the planner stopped on a **request wall** — the request
 itself refused wherever it goes (`requestAttributable`, e.g. `claude-sdk:extra-usage-gated` in its
 third-party-apps wording) — the
 answer is the request's own `400` (wall `request`), never a `429` a retry would meet again (05.14).
@@ -1596,7 +1606,8 @@ Some upstreams answer a wall with a success status: MiniMax a drained balance as
 - **A streaming client is held too, bounded by `UPSTREAM_STREAM_WALL_HOLD_MS`** (5 s). The first event that decides ends the hold at once; an upstream still silent when it expires is committed with what it sent, and the read in flight is carried into the relay, so a reasoning upstream that thinks for minutes cannot run a client's header timeout down. `UPSTREAM_STREAM_WALL_HOLD_MS` bounds the hold once the upstream has sent a byte. With zero bytes the status line waits past it, so a silent account can fail over. That extra silence is one budget per request, `UPSTREAM_IDLE_TIMEOUT_MS` minus the wall hold, shared by every attempt and recovery re-run (`dataplane/silent-hold.ts`): the first silent account spends all of it and fails over, the next silent one commits at the wall hold and no further account is tried. The commit comes after one idle clock plus one wall hold (about 60 s at the defaults), but **it is not a head on the wire**: `Bun.serve` sends a complete header block only with the first body byte (1.4.2 and 1.4.4), so the client of a second silent account waits for that account too, up to two idle clocks (about 110 s); uncapped it was one idle clock per silent account, 165 s for three. Waiting for response headers is not part of it (`UPSTREAM_FIRST_BYTE_TIMEOUT_MS`, per attempt). The Agent-SDK and fast paths are not held. Through 2.76.1 an upstream that sent headers and nothing else was committed at the hold's expiry, and its later failure was in-stream. `SERVER_IDLE_TIMEOUT_SECONDS` is off while the handler runs (`middleware/idleClock.ts`), so the hold never trips it. A wall inside the hold fails over to a sibling in the same call (2.53.0; before it, a streaming client was committed at the upstream's headers and every such wall stayed in-stream).
 - **An upstream stream** is read to its first event that is not a preamble (`message_start`, `ping`, `response.created`, `response.in_progress`, and since 2.77.0 Codex's `response.metadata` / `codex.response.metadata`, which arrive before its `error`; Codex answers a spent plan as `response.created` then `response.failed`). An error there is a wall; anything else — content, a keepalive comment — commits.
 - **A JSON body** is read whole, because an envelope is only an envelope once complete.
-- Either read stops at `UPSTREAM_ERROR_MAX_BYTES` and commits, and the upstream's own clocks (first-byte, idle, `UPSTREAM_TIMEOUT_MS`) bound the wait.
+- Either read stops at `UPSTREAM_ERROR_MAX_BYTES` and commits, and the upstream's own clocks (first-byte, idle, `UPSTREAM_TIMEOUT_MS`) bound the wait. Preamble frames read past do **not** count toward that bound: Codex echoes the request's instructions and tools in `response.created` and `response.in_progress`, so for a large agent the two outgrew 64 KiB before the `error` behind them arrived, and the peek committed every Codex overload as a `200` (prod v2.83.1: 130 of 130 `server_is_overloaded`, 49 `cyber_policy` refusals; no `success_wall` row for Codex since 2.58.0). The preamble is bounded apart, by `UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES` (2 MiB), so a stream of preamble alone still commits.
+- Every commit logs why and how many bytes the peek read (`success peek committed`, `trigger` + `bytes`): `debug` for a deciding event or the body's end, `info` for a byte bound (`cap`, `preamble-cap`), the hold, a keepalive `comment`, or an `unreadable` frame — the commits a wall could hide behind.
 - The driver's own success hook decides first (MiniMax `base_resp`, Codex stream codes), then the dialect's explicit error shape worded into a kind by the driver's rules; an explicit error no rule names is a retryable `server-error`.
 - A wall is the failure it names: the breaker settles it, the chain walks on, and with nobody left the client hears `429` (clock), `402` (human), `503` (capacity) — never a `2xx`.
 - Its usage row records the upstream's own `2xx` with `errorClass` `success_wall` (2.58.0), so the rate is countable in prod: `router_upstream_errors_total{error_class="success_wall"}`, or `usage_records` where `error_class = 'success_wall'`.

@@ -234,6 +234,30 @@ export function decodeSlotKey(raw: readonly number[]): string | null {
   return key
 }
 
+/** The members that state usage: each is what the upstream counted once its value closed. */
+const USAGE_SLOTS: readonly string[] = ["usage", "message.usage", "response.usage"]
+
+/**
+ * The usage a refused frame had already stated whole (prod v2.83.1: 7.4% of one Codex account's
+ * successes lost it), with the root `type` the reader keys on. Each slot parses on its own: a bad
+ * `type` falls back to the SSE event name (#632). Null when none parsed. Usage alone is trusted.
+ */
+export function rebuildUsage(
+  captured: ReadonlyMap<string, readonly number[]>,
+  decoder: TextDecoder,
+): Record<string, unknown> | null {
+  const slot = (path: string) => {
+    const bytes = captured.get(path)
+    return bytes === undefined ? null : rebuildSalvage(new Map([[path, bytes]]), false, decoder)
+  }
+  let rebuilt: Record<string, unknown> | null = null
+  for (const one of USAGE_SLOTS.map(slot))
+    if (one !== null) rebuilt = { ...(rebuilt ?? {}), ...one }
+  const type = slot("type")?.type
+  if (rebuilt !== null && typeof type === "string") rebuilt.type = type
+  return rebuilt
+}
+
 /**
  * The rebuilt shallow payload from the captured slots, or null when a required or optional member
  * does not parse. A malformed ceiling slot is lost as if it never existed. `sawRootErrorObject`

@@ -151,7 +151,13 @@ test("a spent model-family window holds that model and leaves the account servin
 })
 
 describe("a streamed fast turn runs on the streamed clocks", () => {
-  const clocks = { firstByteMs: 30, idleMs: 30, totalMs: 60_000, wallHoldMs: 5 }
+  const clocks = {
+    firstByteMs: 30,
+    idleMs: 30,
+    totalMs: 60_000,
+    wallHoldMs: 5,
+    wallPreambleMaxBytes: 2_097_152,
+  }
 
   // Prod 2026-11: a fast stream that went quiet held its client for the whole 600 s total.
   test("headers that never come are a timeout at the first-byte clock", async () => {

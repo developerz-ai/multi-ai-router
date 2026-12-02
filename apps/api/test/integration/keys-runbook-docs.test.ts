@@ -10,6 +10,7 @@ import {
   QuotaExhaustedError,
   type RouterError,
   ScopeViolationError,
+  UpstreamUnavailableError,
 } from "@multi-ai-router/core"
 
 /**
@@ -47,6 +48,7 @@ describe("docs/KEYS.md", () => {
         new QuotaExhaustedError("x"),
         new KeyVerificationUnavailableError("x"),
         new NoHealthyAccountError("x"),
+        new UpstreamUnavailableError("x"),
       ].map((e: RouterError) => [e.code, e.status]),
     )
     const rows = read("docs/KEYS.md")

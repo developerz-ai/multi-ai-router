@@ -23,8 +23,9 @@
  *   that sets `ROUTING_MAX_ATTEMPTS`; nothing raises the bound past the candidates that exist.
  * - **Each attempt is a distinct account.** Never retry the same account inside one request —
  *   except the one in-place replay a stale SDK session earns, which is recovery on the *same*
- *   account and explicitly not a failover, and the two waits once the walk ran out: an
- *   `overloaded` backend (`waitOutOverload`) and a model hold lapsing (`waitOutThrottle`).
+ *   account and explicitly not a failover, and the waits once the walk ran out: an `overloaded`
+ *   backend (`waitOutOverload`), a dropped connection (`retryAfterReset`) and a model hold lapsing
+ *   (`waitOutThrottle`).
  */
 
 import { replayInPlace, waitOutOverload } from "./failover-progress"
@@ -48,6 +49,9 @@ export interface FailoverOptions {
   readonly overloadRetries?: number
   /** `ROUTING_OVERLOAD_RETRY_BASE_MS`: the first of those waits. */
   readonly overloadRetryBaseMs?: number
+  /** `ROUTING_CONNECTION_RETRIES` / `_MS`: asks of the last account after a reset ({@link retryAfterReset}). */
+  readonly connectionRetries?: number
+  readonly connectionRetryMs?: number
   /** `ROUTING_MODEL_THROTTLE_WAIT_MS`: this chain's total wait on model holds. Absent: none. */
   readonly modelThrottleWaitMs?: number
   /** The account this session is bound to, when it has a binding. */
@@ -72,6 +76,8 @@ export interface FailoverProgress {
    * request must not spend `ROUTING_OVERLOAD_RETRIES`, nor an overload wait the replay.
    */
   readonly overloadRetries: number
+  /** Same-account asks after a connection reset ({@link retryAfterReset}). Absent: none. */
+  readonly connectionRetries?: number
   /** Set the instant the first byte reaches the client. Never unset. */
   readonly bytesStreamed: boolean
   /**
@@ -140,6 +146,8 @@ export type FailoverDecision =
       readonly delayMs?: number
       /** The wait is a model hold lapsing ({@link waitOutThrottle}), not an overloaded backend. */
       readonly throttle?: true
+      /** The ask follows a dropped connection (`retryAfterReset`), not an overloaded backend. */
+      readonly reset?: true
     }
   | { readonly action: "stop"; readonly reason: FailoverStopReason }
 

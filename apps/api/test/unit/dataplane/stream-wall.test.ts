@@ -208,6 +208,155 @@ test("codex metadata is a preamble: the overload behind it is a wall, not a comm
   }
 })
 
+describe("preamble read past is bounded apart from the deciding event", () => {
+  const frame = (type: string, extra: object = {}) =>
+    `event: ${type}\ndata: ${JSON.stringify({ type, ...extra })}\n\n`
+  /** One frame per read, as a network hands a slow upstream over. */
+  const perFrame = (frames: readonly string[]) => {
+    let index = 0
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = frames[index]
+          index += 1
+          if (next === undefined) controller.close()
+          else controller.enqueue(encoder.encode(next))
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  }
+  const echo = { response: { instructions: "i".repeat(3_000) } }
+  const base = {
+    dialect: "openai-responses" as const,
+    driver: driverOf("openai-oauth"),
+    maxBytes: 4096,
+  }
+  const overloaded = frame("error", { code: "server_is_overloaded", message: "busy" })
+
+  test("preamble past maxBytes still lets the wall behind it decide", async () => {
+    const peek = await peekSuccess(
+      perFrame([frame("response.created", echo), frame("response.in_progress", echo), overloaded]),
+      { ...base, preambleMaxBytes: 1_000_000 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  // Review of #632: the prod shape is a large preamble frame arriving across reads, and a chunk that
+  // ends one frame and starts the next. Neither may be charged to the wrong bound.
+  test("a preamble frame split across reads is read past while it is still arriving", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(6_000) } })
+    const peek = await peekSuccess(
+      perFrame([created.slice(0, 4_500), created.slice(4_500), overloaded]),
+      { ...base, preambleMaxBytes: 1_000_000 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("Codex's shape: an 80 KiB response.created split after 70 KiB, then the overload", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(80_000) } })
+    const peek = await peekSuccess(
+      perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
+      { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  // Round 3 of #632: a frame whose name is not known yet counts toward the preamble bound, not the
+  // deciding-event cap, whatever order its members come in.
+  for (const [order, body] of [
+    ["type first", { type: "response.created", response: { instructions: "i".repeat(80_000) } }],
+    [
+      "response before type",
+      { response: { instructions: "i".repeat(80_000) }, type: "response.created" },
+    ],
+  ] as const) {
+    test(`a data-only 80 KiB response.created (${order}) split at 70 KiB still lets the wall decide`, async () => {
+      const created = `data: ${JSON.stringify(body)}\n\n`
+      const peek = await peekSuccess(
+        perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
+        { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+      )
+      expect(peek.kind).toBe("wall")
+    })
+  }
+
+  test("a 2 MiB line across 32 reads is scanned once, not from its start on every read", async () => {
+    const line = `event: response.created\ndata: {"type":"response.created","x":"${"i".repeat(2_097_152)}`
+    const reads = Array.from({ length: 32 }, (_, k) =>
+      line.slice((k * line.length) / 32, ((k + 1) * line.length) / 32),
+    )
+    let examined = 0
+    const split = String.prototype.split
+    const indexOf = Uint8Array.prototype.indexOf
+    String.prototype.split = function (this: string, ...args: Parameters<typeof split>) {
+      examined += this.length
+      return split.apply(this, args)
+    } as typeof split
+    Uint8Array.prototype.indexOf = function (this: Uint8Array, value: number, from = 0) {
+      const at = indexOf.call(this, value, from)
+      examined += (at === -1 ? this.length : at + 1) - from
+      return at
+    }
+    try {
+      const peek = await peekSuccess(perFrame(reads), { ...base, preambleMaxBytes: 4_194_304 })
+      if (peek.kind === "clear") await peek.response.body?.cancel()
+    } finally {
+      String.prototype.split = split
+      Uint8Array.prototype.indexOf = indexOf
+    }
+    // Linear: a few passes over the 2 MiB (meter, framing, salvage), never one per read.
+    expect(examined).toBeLessThan(6 * line.length)
+  })
+
+  test("the preamble bound does not depend on read boundaries", async () => {
+    const frames = Array.from({ length: 7 }, () => frame("response.in_progress", echo))
+    const options = { ...base, preambleMaxBytes: 20_000 }
+    for (const reads of [[...frames, overloaded], [frames.join("") + overloaded]]) {
+      const peek = await peekSuccess(perFrame(reads), options)
+      if (peek.kind !== "clear") throw new Error(`${reads.length} reads: the wall outran the cap`)
+      expect(peek.commit.trigger).toBe("preamble-cap")
+      await peek.response.body?.cancel()
+    }
+  })
+
+  test("a chunk ending a preamble and starting the wall charges each to its own bound", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(2_900) } })
+    const error = frame("error", { code: "server_is_overloaded", message: "m".repeat(2_900) })
+    const peek = await peekSuccess(
+      perFrame([created + error.slice(0, 2_048), error.slice(2_048)]),
+      { ...base, preambleMaxBytes: 4_096 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("preamble alone past its own bound commits, and says so", async () => {
+    const frames = Array.from({ length: 50 }, () => frame("response.in_progress", echo))
+    const peek = await peekSuccess(perFrame([...frames, overloaded]), {
+      ...base,
+      preambleMaxBytes: 20_000,
+    })
+    if (peek.kind !== "clear") throw new Error("an endless preamble held the peek")
+    expect(peek.commit.trigger).toBe("preamble-cap")
+    expect(peek.commit.bytes).toBeLessThan(30_000)
+    await peek.response.body?.cancel()
+  })
+
+  test("the deciding event itself is still held to maxBytes", async () => {
+    const big = frame("response.output_text.delta", { delta: "x".repeat(10_000) })
+    const peek = await peekSuccess(
+      perFrame([frame("response.created", echo), big.slice(0, 5_000), big.slice(5_000)]),
+      {
+        ...base,
+        preambleMaxBytes: 1_000_000,
+      },
+    )
+    if (peek.kind !== "clear") throw new Error("expected clear")
+    expect(peek.commit.trigger).toBe("cap")
+    await peek.response.body?.cancel()
+  })
+})
+
 describe("a streaming client, upstream breaks after content", () => {
   test("anthropic: the stream ends with one error event carrying router, not a reset", async () => {
     const result = await stream(["a", "b"], [breaksAfter([START, BLOCK, DELTA]), sse(STREAM)])

@@ -299,8 +299,9 @@ describe("a same-dialect Codex stream that ends inside its over-cap response.com
 describe("an over-cap translated Codex response.completed the salvage scanner cannot read", () => {
   // Over the 64 KiB observation cap, so only the salvage scanner reads the frame.
   const CANARY = "PROMPT-CANARY-7f3a"
+  /** No usage stated, so nothing in the frame can be recovered: only the loss is left to name. */
   const overCap = () =>
-    completed(USAGE).replace(
+    completed(undefined).replace(
       '"status":"completed"',
       `"instructions":"${CANARY}${"i".repeat(80_000)}","status":"completed"`,
     )
@@ -354,7 +355,12 @@ describe("an over-cap translated Codex response.completed the salvage scanner ca
   })
 
   test("a well-formed one is read whole: tokens recorded, no line", async () => {
-    const { row, lines } = await drive(overCap)
+    const { row, lines } = await drive(() =>
+      completed(USAGE).replace(
+        '"status":"completed"',
+        `"instructions":"${CANARY}${"i".repeat(80_000)}","status":"completed"`,
+      ),
+    )
     expect(row).toMatchObject({
       outcome: "success",
       tokensIn: 18,
@@ -364,4 +370,63 @@ describe("an over-cap translated Codex response.completed the salvage scanner ca
     })
     expect(lines.some((entry) => entry.msg === "upstream usage unread")).toBe(false)
   })
+})
+
+/**
+ * Prod v2.83.1, 7 days to 2026-12-02: 7.4% of one Codex account's translated successes (15.8% on
+ * 12-02; 1,498 of 15,611 in the last 24 h) landed with no tokens, every line `lostTo: salvage` on a
+ * whole stream. The scanner had read the frame's `usage` member whole, then refused the frame for a
+ * malformation after it, and threw the usage away with the frame. A usage object that closed is
+ * what the upstream stated whatever follows it: it is recorded, while the frame stays lost (no
+ * terminal is read from it) and its loss is still logged, now as recovered.
+ */
+describe("an over-cap Codex response.completed malformed after its usage", () => {
+  const CANARY = "PROMPT-CANARY-9b1e"
+  /** The usage member closes inside the over-cap frame; the malformation comes after it. */
+  const withUsage = () =>
+    completed(USAGE).replace(
+      '"status":"completed"',
+      `"instructions":"${CANARY}${"i".repeat(80_000)}","status":"completed"`,
+    )
+
+  for (const [name, salvageLoss, malformed] of [
+    [
+      "never closes",
+      "unclosed",
+      (whole: string) => `${whole.slice(0, whole.lastIndexOf("}}"))}\n\n`,
+    ],
+    ["has bytes after its closing brace", "trailing-bytes", (whole: string) => `${whole}{}\n\n`],
+  ] as const) {
+    test(`one that ${name} still records the tokens it stated, and logs the loss`, async () => {
+      const lines: Record<string, unknown>[] = []
+      const logger = createLogger({
+        level: "info",
+        write: (line) => void lines.push(JSON.parse(line) as Record<string, unknown>),
+      })
+      const { app, usage } = harness({
+        accounts: [codexAccount()],
+        responses: [() => stream(malformed(withUsage().slice(0, -2)))],
+        logger,
+      })
+      const res = await app.request(
+        "/v1/chat/completions",
+        post(JSON.stringify(CHAT_REQUEST.body), bearer()),
+      )
+      await res.text()
+      await settle()
+      expect(usage.rows[0]).toMatchObject({
+        outcome: "success",
+        tokensIn: 18,
+        tokensOut: 9,
+        cacheReadTokens: 3,
+        reasoningTokens: 4,
+        costBasis: "notional",
+        errorClass: null,
+      })
+      expect(lines.some((entry) => entry.msg === "upstream usage unread")).toBe(false)
+      const line = lines.find((entry) => entry.msg === "upstream frame unread, usage recovered")
+      expect(line).toMatchObject({ lostTo: "salvage", salvageLoss })
+      expect(JSON.stringify(lines)).not.toContain(CANARY)
+    })
+  }
 })

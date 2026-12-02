@@ -136,14 +136,13 @@ error class table is in
 | 429 `key_rate_limited` / `quota_exhausted` | the key's rate limit, or accounts cooling (clock-recoverable); with `Retry-After` |
 | 503 `key_verification_unavailable` | transient; retry after `Retry-After: 1`, a bounded number of times |
 | 503 `no_healthy_account` | nothing in scope can serve this request; read the message (below). No `Retry-After` |
+| 503 `upstream_unavailable` | accounts were asked and every attempt failed with nothing to relay (a dropped connection, an unreadable answer). May clear on retry: after `Retry-After` when present, else back off (exponential, bounded) rather than retry at once. An upstream that missed its deadline is `504 upstream_timeout` instead |
 
 For `no_healthy_account`, the message names the cause:
 
 - A model no in-scope account serves: a client change. Pick another model, or ask the operator for
   a wider scope.
 - A missing endpoint, or a misconfigured account: an operator fix.
-- "every attempt failed": may clear on retry. Back off (exponential, bounded) rather than retry at
-  once.
 - Anything else, including an account that is disabled or needs re-auth: the operator.
 
 A revoked key and a never-existed key look the same (`401`). If you were working an hour ago,

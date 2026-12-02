@@ -168,6 +168,20 @@ export class UpstreamOverloadedError extends RetryableRouterError {
 }
 
 /**
+ * Every attempt the chain made failed with no answer worth relaying: the connection was reset or
+ * refused, or the router could not read what came back (a deadline is held as
+ * {@link UpstreamTimeoutError} instead), and the one retry
+ * a reset earns was spent. An upstream fault, kept apart from {@link NoHealthyAccountError}, which
+ * says the pool had no account to ask: prod v2.83.1 answered a single reset on a one-account pool as
+ * `no_healthy_account`, filing a provider's dropped socket under the operator's capacity. `503`, with
+ * a `Retry-After` when every failure was one a wait clears.
+ */
+export class UpstreamUnavailableError extends RetryableRouterError {
+  readonly code = "upstream_unavailable"
+  readonly status = 503
+}
+
+/**
  * The request's one bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`) ran out with its account gate
  * full. The budget is shared across both Claude gate halves and charged for elapsed time on exit
  * from either gate queue, so the refusal can name the half still queued on. `429` plus a

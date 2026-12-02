@@ -17,6 +17,7 @@ import {
   PARENT_CHILDREN,
   QUOTE,
   rebuildSalvage,
+  rebuildUsage,
   SLOT_MAX_BYTES,
   semanticFingerprint,
   slotPath,
@@ -30,16 +31,16 @@ export interface ResponseSalvage {
   finish(): Record<string, unknown> | null
   /** Why `finish` returned null; null before `finish` and after one that read the frame. */
   readonly loss: SalvageLoss | null
+  /** The usage members captured whole, read even when `finish` refused the frame (`rebuildUsage`). */
+  usage(): Record<string, unknown> | null
   readonly retainedBytes: number
 }
 
 export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   const captured = new Map<string, number[]>()
-  // The escaped captures a literal capture may take the room from, and the ones that stand in for
-  // a literal slot: those inherit its priority and give way only when the frame would fail. An
-  // escaped copy of the same value the literal slot held is that slot itself — it is in neither
-  // set, so no capture takes its room.
+  // Escaped captures a literal one may take room from, and those standing in for a literal slot
+  // (its priority, giving way only when the frame would fail). A same-value copy is in neither.
   const evictable = new Set<string>()
   const inherited = new Set<string>()
   // Priority alone crosses a parent replacement; no child bytes may survive it.
@@ -121,9 +122,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
     // instead, so newly decoded slots never crowd out evidence the literal-only scanner kept.
     if (retained >= maximumBytes && !capture.escaped) release(evictable)
     if (retained >= maximumBytes && capture.escaped) {
-      // An escaped capture gives way at a full budget: it drops itself rather than failing the
-      // frame. Its bytes are canonical already, so there is no encoding overhead to reclaim
-      // first: the room it holds is what its value costs.
+      // Its bytes are canonical already: the room it holds is what its value costs.
       retained -= capture.bytes.length
       capture.bytes = []
       capture.dropped = true
@@ -393,6 +392,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
     get loss() {
       return loss
     },
+    usage: () => rebuildUsage(captured, decoder),
     get retainedBytes() {
       return retained
     },
