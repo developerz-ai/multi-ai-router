@@ -25,6 +25,8 @@ export function createFrameMeter(dialect: Dialect) {
   let head: number[] = []
   let lineBytes = 0
   let comment = false
+  /** A colon at the head of a line, before its closing LF is read. */
+  let commentPending = false
   const decoder = new TextDecoder()
   const endLine = () => {
     let end = head.length
@@ -33,6 +35,10 @@ export function createFrameMeter(dialect: Dialect) {
       preamble += frame
       frame = 0
       name = undefined
+      // A keepalive commits only once its whole comment frame is closed. A partial line that merely
+      // starts with `:` is not a frame yet; the next read may carry the wall behind it.
+      comment = commentPending
+      commentPending = false
     } else if (head[0] === 101 /* e */) {
       const text = decoder.decode(Uint8Array.from(head.slice(0, end)))
       if (text.startsWith("event:")) name = text.slice(6).trim()
@@ -47,9 +53,12 @@ export function createFrameMeter(dialect: Dialect) {
      */
     observe(chunk: Uint8Array): { readonly offset: number; readonly preamble: number }[] {
       const ends: { offset: number; preamble: number }[] = []
+      // Report a comment only for the read that closed it. A comment completed in a prior read has
+      // already been acted on; it must not commit a later read that carries the real deciding frame.
+      comment = false
       let from = 0
       while (from < chunk.length) {
-        if (lineBytes === 0 && chunk[from] === COLON) comment = true
+        if (lineBytes === 0 && chunk[from] === COLON) commentPending = true
         const lf = chunk.indexOf(LF, from)
         const end = lf === -1 ? chunk.length : lf
         if (head.length < HEAD_BYTES)
@@ -68,7 +77,11 @@ export function createFrameMeter(dialect: Dialect) {
     /** Bytes read past as preamble: closed frames, and the one arriving unless named otherwise. */
     preambleBytes: () =>
       preamble + (name === undefined || isPreambleName(dialect, name) ? frame : 0),
-    /** A keepalive comment line started in what was read. */
+    /** Bytes of the in-flight frame whose classification is still pending (no `event:` name yet).
+     * They cannot be charged to either bound until the frame is read: the error behind them may be
+     * the deciding wall, and a cap on a half-read frame would commit it as a success. */
+    pendingBytes: () => (name === undefined ? frame : 0),
+    /** A keepalive comment frame closed in what was read, not a partial line. */
     sawComment: () => comment,
   }
 }

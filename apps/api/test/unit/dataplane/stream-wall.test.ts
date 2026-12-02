@@ -330,6 +330,27 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     expect(peek.kind).toBe("wall")
   })
 
+  // An overload frame whose `event:` line arrives in a later read starts with its name pending. Its
+  // own bytes, even past the preamble cap, must not commit a preamble-cap 200 before the error frame
+  // is classified: the wall behind them decides.
+  test("an overload frame starting just below the preamble cap is a wall, not a preamble-cap commit", async () => {
+    const payload = JSON.stringify({
+      type: "error",
+      error: { code: "server_is_overloaded", message: "b".repeat(6_000) },
+    })
+    // Data before `event:`: the first read crosses the preamble cap with the frame's name still
+    // pending, so its bytes must not be charged to the preamble bound before the error is read.
+    const frame = `data: ${payload}\nevent: error\n\n`
+    const cap = 3_000
+    const head = frame.slice(0, cap + 100)
+    const peek = await peekSuccess(perFrame([head, frame.slice(head.length)]), {
+      ...base,
+      preambleMaxBytes: cap,
+    })
+    if (peek.kind === "clear") throw new Error(`committed as ${peek.commit.trigger}`)
+    expect(peek.kind).toBe("wall")
+  })
+
   test("preamble alone past its own bound commits, and says so", async () => {
     const frames = Array.from({ length: 50 }, () => frame("response.in_progress", echo))
     const peek = await peekSuccess(perFrame([...frames, overloaded]), {
@@ -354,6 +375,31 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     if (peek.kind !== "clear") throw new Error("expected clear")
     expect(peek.commit.trigger).toBe("cap")
     await peek.response.body?.cancel()
+  })
+})
+
+describe("a keepalive comment split across reads", () => {
+  const driver = driverOf("anthropic-api")
+  const base = { dialect: "anthropic" as const, driver, maxBytes: 65_536 }
+
+  // The comment's first byte arrives in one read; the overload completes in the next. The peek must
+  // not commit on the partial comment before the next read classifies the wall.
+  test("a partial comment does not commit before the overload behind it is read", async () => {
+    const parts = [": OPENROUTER PROCESSING\n\n".slice(0, 4), RATE_LIMITED]
+    let index = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = parts[index]
+        index += 1
+        if (next === undefined) controller.close()
+        else controller.enqueue(encoder.encode(next))
+      },
+    })
+    const result = await peekSuccess(
+      new Response(body, { headers: { "content-type": "text/event-stream" } }),
+      base,
+    )
+    expect(result.kind).toBe("wall")
   })
 })
 
