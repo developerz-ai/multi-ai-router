@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - [Unreleased](docs/changelog/unreleased.md) <a id="unreleased"></a>
+- [2.84.0](docs/changelog/2.84.0.md) — 2026-12-02 · [v2.84.0][2.84.0]
 - [2.83.1](docs/changelog/2.83.1.md) — 2026-11-28 · [v2.83.1][2.83.1] <a id="2831--2026-11-28"></a>
 - [2.83.0](docs/changelog/2.83.0.md) — 2026-11-28 · [v2.83.0][2.83.0] <a id="2830--2026-11-28"></a>
 - [2.82.1](docs/changelog/2.82.1.md) — 2026-11-28 · [v2.82.1][2.82.1] <a id="2821--2026-11-28"></a>
@@ -319,3 +320,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [2.82.1]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.82.1
 [2.83.0]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.83.0
 [2.83.1]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.83.1
+[2.84.0]: https://github.com/developerz-ai/multi-ai-router/releases/tag/v2.84.0
