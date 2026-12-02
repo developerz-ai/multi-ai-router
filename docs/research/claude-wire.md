@@ -52,7 +52,10 @@ The order, start to finish:
 
 `bin/claude-trace --help` describes the live diagnostics. They require Bun, Python 3, `uv`,
 `claude` and an existing Claude login. `uv` obtains the pinned proxy in its own tool environment;
-no Python dependency is installed into the router. These commands make real, billed requests.
+no Python dependency is installed into the router. Set `UV_PYTHON` for the trace proxy
+if your default interpreter needs to build its dependencies from source (for example,
+`UV_PYTHON=3.12 bin/claude-trace conversation --model claude-opus-5-5`).
+These commands make real, billed requests.
 They are deliberately absent from CI and `bin/test`.
 
 Choose the same concrete model for comparisons. Model names are explicit; the diagnostic
@@ -545,3 +548,24 @@ Claude-account-scoped router key also completed Agent delegation through the
 deployed router: task-started observed, tool-free child computed 42, parent
 returned 42. Agent execution stayed in the diagnostic client; the router only
 forwarded inference/tool traffic. The temporary key was revoked afterward.
+
+
+## Fast-mode recalibration, 2026-12-02
+
+Agent SDK `0.3.334` ships CLI `2.1.334`. The packaged Linux x64/glibc executable matches
+the CLI on the workstation and the SDK manifest, with SHA-256
+`38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05` and 417153592 bytes.
+
+Opus 5.5 returned HTTP 200 on all 16 native requests across PTY, print, SDK, conversation,
+subagents and automatic compaction. The conversation included a follow-up after manual
+compaction, the automatic compaction trace completed five turns, and the delegated arithmetic
+agent completed its child turn and returned to the parent. The existing checksum projection and
+seed matched all 16 requests; the interactive prompt suffix was `f92`. Stainless remained
+`0.128.0` with runtime `v26.12.1`. The native header order, baseline beta list and first-party
+main and blocking-subagent classes match the existing profile. The local TLS stub matched JA3 and
+header order with Bun `1.4.4`.
+
+The router integration test exercises the fast invoker with a stub upstream. It relays a client
+tool call, preserves the call ID and result in the next request, then streams the final message
+and records both usage events. Native CLI traces and the stub test cover their respective
+transports. The production pod was on `2.83.1` during the log review.
