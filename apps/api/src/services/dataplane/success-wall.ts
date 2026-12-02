@@ -198,6 +198,9 @@ export async function peekSuccess(
       // A keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs on.
       if (meter?.sawComment() === true) verdict ??= { commit: "comment" }
       const unresolved = meter?.pendingBytes() ?? 0
+      // An unnamed frame may be either preamble or the deciding event. Give it both budgets,
+      // but do not let an unclosed frame bypass the bounds indefinitely.
+      if (unresolved > input.maxBytes + (input.preambleMaxBytes ?? 0)) verdict ??= { commit: "cap" }
       verdict ??= overCap(
         input,
         read - unresolved,

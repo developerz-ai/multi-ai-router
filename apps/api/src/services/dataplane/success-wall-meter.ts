@@ -16,7 +16,7 @@ const HEAD_BYTES = 64
  * preamble too unless its `event:` line named something else: only a frame known to be the deciding
  * event is held to `maxBytes`. A name is learned from an `event:` line or, for a data-only frame, when
  * it closes and the framing reads it; nothing is guessed from a line's prefix, so member order
- * cannot matter. A line whose first byte is `:` is a keepalive comment.
+ * cannot matter. A closed frame containing comments but no event or data fields is a keepalive.
  */
 export function createFrameMeter(dialect: Dialect) {
   let preamble = 0
@@ -25,8 +25,8 @@ export function createFrameMeter(dialect: Dialect) {
   let head: number[] = []
   let lineBytes = 0
   let comment = false
-  /** A colon at the head of a line, before its closing LF is read. */
   let commentPending = false
+  let eventOrData = false
   const decoder = new TextDecoder()
   const endLine = () => {
     let end = head.length
@@ -37,11 +37,15 @@ export function createFrameMeter(dialect: Dialect) {
       name = undefined
       // A keepalive commits only once its whole comment frame is closed. A partial line that merely
       // starts with `:` is not a frame yet; the next read may carry the wall behind it.
-      comment ||= commentPending
+      comment ||= commentPending && !eventOrData
       commentPending = false
-    } else if (head[0] === 101 /* e */) {
+      eventOrData = false
+    } else if (head[0] === 101 /* e */ || head[0] === 100 /* d */) {
       const text = decoder.decode(Uint8Array.from(head.slice(0, end)))
-      if (text.startsWith("event:")) name = text.slice(6).trim()
+      if (text === "event" || text.startsWith("event:")) {
+        eventOrData = true
+        name = text.slice(6).trim()
+      } else if (text === "data" || text.startsWith("data:")) eventOrData = true
     }
     head = []
     lineBytes = 0
@@ -77,9 +81,7 @@ export function createFrameMeter(dialect: Dialect) {
     /** Bytes read past as preamble: closed frames, and the one arriving unless named otherwise. */
     preambleBytes: () =>
       preamble + (name === undefined || isPreambleName(dialect, name) ? frame : 0),
-    /** Bytes of the in-flight frame whose classification is still pending (no `event:` name yet).
-     * They cannot be charged to either bound until the frame is read: the error behind them may be
-     * the deciding wall, and a cap on a half-read frame would commit it as a success. */
+    /** Bytes of the in-flight frame whose classification is still pending (no `event:` name yet). */
     pendingBytes: () => (name === undefined ? frame : 0),
     /** A keepalive comment frame closed in what was read, not a partial line. */
     sawComment: () => comment,

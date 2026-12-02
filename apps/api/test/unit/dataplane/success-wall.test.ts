@@ -215,7 +215,7 @@ describe("a wall inside a 2xx, with a healthy sibling", () => {
     const encoder = new TextEncoder()
     const parts = [
       ": OPENROUTER PROCE",
-      'SSING\nevent: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+      'SSING\n\nevent: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
     ]
     const first = () =>
       new Response(

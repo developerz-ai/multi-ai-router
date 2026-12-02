@@ -351,6 +351,31 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     expect(peek.kind).toBe("wall")
   })
 
+  test("a 4090 byte preamble followed by a split event name admits a small overload", async () => {
+    const empty = frame("response.created", { response: { instructions: "" } })
+    const preamble = frame("response.created", {
+      response: { instructions: "i".repeat(4090 - empty.length) },
+    })
+    expect(encoder.encode(preamble).length).toBe(4090)
+    const peek = await peekSuccess(
+      perFrame([preamble + overloaded.slice(0, 9), overloaded.slice(9)]),
+      {
+        ...base,
+        preambleMaxBytes: 4096,
+      },
+    )
+    if (peek.kind !== "wall") throw new Error(`committed as ${peek.commit.trigger}`)
+    expect(peek.classification.kind).toBe("overloaded")
+  })
+
+  test("unclosed comment lines cannot hold unbounded bytes", async () => {
+    const reads = Array.from({ length: 100 }, () => ": keepalive\n".repeat(100))
+    const peek = await peekSuccess(perFrame(reads), { ...base, preambleMaxBytes: 4096 })
+    if (peek.kind !== "clear") throw new Error("expected bounded commit")
+    expect(peek.commit.bytes).toBeLessThanOrEqual(9600)
+    await peek.response.body?.cancel()
+  })
+
   test("preamble alone past its own bound commits, and says so", async () => {
     const frames = Array.from({ length: 50 }, () => frame("response.in_progress", echo))
     const peek = await peekSuccess(perFrame([...frames, overloaded]), {
@@ -405,7 +430,10 @@ describe("a keepalive comment split across reads", () => {
   // The comment's first byte arrives in one read; the overload completes in the next. The peek must
   // not commit on the partial comment before the next read classifies the wall.
   test("a partial comment does not commit before the overload behind it is read", async () => {
-    const parts = [": OPENROUTER PROCESSING\n\n".slice(0, 4), RATE_LIMITED]
+    const keepalive = ": OPENROUTER PROCESSING\n\n"
+    const overloaded =
+      'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    const parts = [keepalive.slice(0, 4), keepalive.slice(4) + overloaded]
     let index = 0
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -419,7 +447,28 @@ describe("a keepalive comment split across reads", () => {
       new Response(body, { headers: { "content-type": "text/event-stream" } }),
       base,
     )
-    expect(result.kind).toBe("wall")
+    if (result.kind !== "wall") throw new Error(`committed as ${result.commit.trigger}`)
+    expect(result.classification.kind).toBe("overloaded")
+  })
+
+  test("a comment inside a preamble frame is not a keepalive", async () => {
+    const overloaded =
+      'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    const parts = [START.replace("\n\n", "\n: keepalive\n\n"), overloaded]
+    let index = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const part = parts[index++]
+        if (part === undefined) controller.close()
+        else controller.enqueue(encoder.encode(part))
+      },
+    })
+    const result = await peekSuccess(
+      new Response(body, { headers: { "content-type": "text/event-stream" } }),
+      base,
+    )
+    if (result.kind !== "wall") throw new Error(`committed as ${result.commit.trigger}`)
+    expect(result.classification.kind).toBe("overloaded")
   })
 })
 
