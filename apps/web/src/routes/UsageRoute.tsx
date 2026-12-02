@@ -27,9 +27,11 @@ import { useUsageUrlState } from "./usage/usage-url-state"
  * Usage as a calendar (direction E): time is the axis, so a bad day stands out.
  *
  * Top to bottom: the window and Export CSV; "More" (custom range, filters, weekly reports); four
- * headline tiles and the quieter measures; the daily heatmaps; rate limits by UTC hour; failures grouped by what fixes
- * them; quota gauges. Under the fold, one control each: the line chart (when the heatmaps took its
- * place), the breakdowns per key/owner/tool/account/pool/model, and the live request feed.
+ * headline tiles (the quieter measures folded under them); the daily heatmaps; rate limits by UTC
+ * hour; failures grouped by what fixes them. Under the fold, one control each: quota by account,
+ * the line chart (when the heatmaps took its place), the breakdowns per key/owner/tool/account/
+ * pool/model, and the live request feed. How the figures are counted is folded too; its warnings
+ * are not.
  *
  * Every figure is measured: `GET /api/admin/usage` aggregates the `UsageRecord` rows the router
  * writes off the request path. **Metered and notional spend are shown apart and never summed**,
@@ -98,11 +100,14 @@ export default function UsageRoute() {
               windowLabel={usageSummaryWindowLabel(data().window)}
             />
 
-            <UsageQuota
-              accounts={loadedData(accounts) ?? []}
-              failed={accounts.isError}
-              nowMs={now()}
-            />
+            {/* Quota per window lives on the Accounts cards and the Overview timeline now. */}
+            <UsageFold hint="every window, per account" summary="Quota by account">
+              <UsageQuota
+                accounts={loadedData(accounts) ?? []}
+                failed={accounts.isError}
+                nowMs={now()}
+              />
+            </UsageFold>
 
             {/* The chart is drawn in the calendar's place when the window has no daily grain;
                 otherwise it waits here, so attempts against requests is never off the page. */}
