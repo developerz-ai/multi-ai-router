@@ -1,7 +1,8 @@
 # Free models
 
-What costs nothing, what each one needs from you, and how to use it. Read off each vendor's own page on
-**2026-11-23** unless it says otherwise; `.dz/schedules/free-providers.md` re-checks it weekly.
+What costs nothing, what each one needs from you, and how to use it. Availability read off OpenRouter's
+and Kilo's own live model listings on **2026-12-02**; tool-call and allowance notes without a newer date
+were checked on 2026-11-23, as marked below. `.dz/schedules/free-providers.md` re-checks it weekly.
 
 ## Add one in a minute
 
@@ -39,25 +40,39 @@ same kind of account with your own account id in the address.
 
 ## Providers and models
 
-Called with a real key and one forced tool call on **2026-11-23**. "Agents" means safe to hand tools to.
+Availability from the vendors' own listings on **2026-12-02** (OpenRouter `GET /api/v1/models`,
+Kilo `GET /api/gateway/models`). "Answered" is a forced tool call with a real key on **2026-11-23**
+and has not been re-run for this refresh. Newly listed ids have no answer on record here and rank
+behind the other proven models, but ahead of legacy Particle despite its older answer record because
+it is no longer listed free. NVIDIA listing availability was not checked. "Agents" means safe to hand tools to.
 
-| Provider | Model id | Answered | For |
-|---|---|---|---|
-| NVIDIA | `stepfun-ai/step-5-preview` | yes, 1.5 to 25 s | agents, smartest here |
-| NVIDIA | `nvidia/nemotron-3.5-super-vl-120b-a12b` | yes, 1 to 4 s | agents |
-| NVIDIA | `nvidia/nemotron-3-ultra-550b-a55b` | yes, 1 to 2 s | agents |
-| NVIDIA | `nvidia/nemotron-3.5-lightning-30b-a3b`, `poolside/laguna-xs-2.1` | yes, under 1 s | small jobs |
-| NVIDIA | `moonshotai/kimi-k3.1-pro` | yes, 38 s | slow |
-| NVIDIA | `mistralai/mistral-large-4-1t-a52b` | 2 s alone, 112 s and a `504` under load | not for agents |
-| NVIDIA | `minimaxai/minimax-m3.1-flash`, `z-ai/glm-5.3-flash` | no answer in 90 s | no |
-| Kilo, no key | `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`, `baidu/ernie-5.5-flash-preview:free`, `reflection/beam-free`, `particle-ai/particle-1:free` | yes, 1 to 2 s | agents, until the hourly allowance |
-| Gemini | `gemini-3.6-flash` | yes, 1 s; 5 a minute per model | short jobs |
-| Gemini | `gemini-3.5-flash-lite` | yes, 11 to 13 s | short jobs |
-| Gemini | `gemini-3.8-flash` | `503`, high demand | retry later |
-| Groq | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` | yes, 0.4 s | short text: 8,000 tokens a minute |
-| Token Harbor | `deepseek-v4.1-flash:free`, `mimo-v2.6-flash:free` | yes, 1 to 3 s | text |
-| Requesty | `google/gemma-4-31b-it` | yes, 2 s; one call at a time | text |
-| Dahl | `zai-org/GLM-5.3-Flash` and the rest | `429` at capacity, or no answer | no, today |
+| Provider | Model id | Listed 2026-12-02 | Answered 2026-11-23 | For |
+|---|---|---|---|---|
+| NVIDIA | `stepfun-ai/step-5-preview` | NVIDIA availability unverified; absent from both gateway listings | yes, 1.5 to 25 s | agents, smartest ranked (index 28.5) |
+| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-super-vl-120b-a12b` | yes (index 13.6), on Kilo's free shortlist | yes, 1 to 4 s | agents |
+| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3-ultra-550b-a55b` | yes (index 11.8), on Kilo's free shortlist | yes, 1 to 2 s | agents |
+| OpenRouter, Kilo | `baidu/ernie-5.5-flash-preview:free` | yes, on Kilo's free shortlist | yes, 1 to 2 s | agents, until the hourly allowance |
+| Token Harbor | `deepseek-v4.1-flash:free` | preset; not on either listing | yes, 1 to 3 s | text |
+| Token Harbor | `mimo-v2.6-flash:free` | preset; not on either listing | yes, 1 to 3 s | text |
+| OpenRouter, Kilo | `recursive/flint-v1.0:free` | yes | judged in the earlier round | unscored |
+| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3.5-lightning-30b-a3b` | yes (index 5.5) | yes, under 1 s | small jobs |
+| OpenRouter, Kilo | `liquid/lfm-3-1.7b:free` | yes (index 6, tools) | no record here | untried: text, tools |
+| OpenRouter, Kilo | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | yes | no record here | untried: reasoning |
+| OpenRouter, Kilo | `particle-ai/particle-1:free` (not on either 2026-12-02 listing; only `particle-ai/particle-1` is listed, at a nonzero price with Kilo `isFree: false`) | no | yes, 1 to 2 s in the 2026-11-23 round | legacy row for Accounts that already declare it, not newly listed free |
+| Gemini | `gemini-3.6-flash` | not ranked: billed on a paid project | yes, 1 s; 5 a minute per model | short jobs |
+| Gemini | `gemini-3.5-flash-lite` | not ranked | yes, 11 to 13 s | short jobs |
+| Gemini | `gemini-3.8-flash` | not ranked | `503`, high demand | retry later |
+| Groq | `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` | not ranked: plan-dependent | yes, 0.4 s | short text: 8,000 tokens a minute |
+| Requesty | `google/gemma-4-31b-it` | preset; not on either listing | yes, 2 s; one call at a time | text |
+| Dahl | `zai-org/GLM-5.3-Flash` and the rest | trial; capacity on 2026-11-23 | `429` at capacity, or no answer | no, today |
+
+Absent from the OpenRouter and Kilo listings: Step 5 preview, `dots-studio/dots-3-note-preview:free`,
+`inclusionai/ling-3.2-flash:free`, `reflection/beam-free` and the free variant of
+`particle-ai/particle-1`. Step 5 preview remains ranked for NVIDIA, whose current listing was not
+verified. Particle remains a legacy row for Accounts that already declare it, but cannot be added from
+those gateway listings; the other three are dropped. Newly listed free ids (`liquid/lfm-3-1.7b:free`,
+the Nano Omni reasoning variant) rank behind the other models with a real answer but ahead of legacy
+Particle, despite its older answer record. This refresh sent no inference traffic.
 
 ## Two things to know before an agent uses one
 
@@ -70,7 +85,10 @@ Called with a real key and one forced tool call on **2026-11-23**. "Agents" mean
 
 - **`"model": "free"`**: the router tries the smartest free model your key reaches, then the next, until one answers.
   It never bills anything, and no other model name is ever moved onto it.
-- **`GET /v1/free-models`**: the same list, smartest first, to pick from yourself.
+- **`GET /v1/free-models`**: the same list, smartest first, to pick from yourself. It reports
+  `ranking_as_of` (2026-12-02) beside it, so a stale ranking shows its age. The order comes from
+  `apps/api/src/services/models/free-ranking.ts`, judged on the dated vendor listings, published
+  index scores and the answer-quality record above.
 - **As a fallback**: name your own model first and send `free` when that fails. The router does not make that choice
   for you: the client picks the model.
 
