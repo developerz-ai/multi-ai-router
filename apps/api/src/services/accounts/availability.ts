@@ -84,6 +84,8 @@ export interface QuotaWindowView {
    * chose and the console labels as such. It never reaches routing.
    */
   readonly tokenLimit: number | null
+  /** A `spend_limit` cap in US dollars as the provider stated it (a fact, unlike `tokenLimit`). */
+  readonly limitUsd: number | null
   /**
    * The same measurement as {@link tokensUsed}, spread across equal slices of the window's span,
    * oldest first — what the console draws as a sparkline beside the bar.
@@ -250,6 +252,7 @@ function toWindowView(
     // ceiling with no measurable span (`overage`) has nothing to count.
     tokensUsed: measurement?.tokens ?? null,
     tokenLimit: limit,
+    limitUsd: window.limitUsd ?? null,
     tokenSeries: measurement?.series ?? [],
   }
 }

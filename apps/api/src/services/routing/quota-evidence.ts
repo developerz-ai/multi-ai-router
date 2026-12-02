@@ -60,6 +60,8 @@ export function toQuotaEvidence(row: {
   blocksRouting: boolean
   /** Display-only window — set only when the persisted row carries the marker on. */
   advisory?: boolean
+  /** A `spend_limit` window's cap in dollars; null on every other row. */
+  limitUsd?: number | null
 }): QuotaEvidence {
   return {
     window: row.window,
@@ -75,6 +77,7 @@ export function toQuotaEvidence(row: {
     // Conditional spread — an absent `advisory` keeps the field off the object so existing
     // `toEqual` assertions and the production invariant (advisory means display-only) survive.
     ...(row.advisory === true ? { advisory: true } : {}),
+    ...(row.limitUsd === null || row.limitUsd === undefined ? {} : { limitUsd: row.limitUsd }),
   }
 }
 /** Expired facts are unknown capacity, never a fabricated zero-utilization reading. */

@@ -123,3 +123,21 @@ test("catalog mapper omits advisory when the row does not carry it", () => {
   })
   expect("advisory" in mapped).toBe(false)
 })
+
+test("catalog mapper carries a spend_limit window's dollar cap, and leaves it off when null", () => {
+  const row = {
+    window: "spend_limit" as const,
+    utilization: 0.25,
+    utilizationSource: "continuous" as const,
+    resetsAt: null,
+    resetSource: "unknown" as const,
+    lastCheckedAt: new Date(1000),
+    revision: 0,
+    retiredAt: null,
+    evidenceState: "current" as const,
+    blocksRouting: true,
+    advisory: true,
+  }
+  expect(toQuotaEvidence({ ...row, limitUsd: 30 }).limitUsd).toBe(30)
+  expect("limitUsd" in toQuotaEvidence({ ...row, limitUsd: null })).toBe(false)
+})

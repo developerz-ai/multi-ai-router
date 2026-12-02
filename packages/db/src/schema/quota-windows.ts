@@ -59,6 +59,11 @@ export const quotaWindows = pgTable(
 
     /** Fraction of the window consumed, 0..1. NULL is a valid, expected reading. */
     utilization: doublePrecision("utilization"),
+    /**
+     * A `spend_limit` window's cap in US dollars, when the provider states it; NULL otherwise. With
+     * `utilization` it is what is left of the cap. Never read by routing.
+     */
+    limitUsd: doublePrecision("limit_usd"),
     utilizationSource: utilizationSource("utilization_source").notNull().default("none"),
 
     resetsAt: timestamp("resets_at", { withTimezone: true, mode: "date" }),

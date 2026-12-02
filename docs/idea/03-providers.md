@@ -641,6 +641,10 @@ advisory `spend_limit` window: utilization `1 − limit_remaining/limit`, reset 
 boundary — daily the next 00:00 UTC, weekly the next Monday 00:00 UTC, monthly the 1st of the next
 month 00:00 UTC — labeled `provider-reported`, and no reset at all for `limit_reset: null`. An
 uncapped key (`limit: null`) is `quota:no-plan`. Not read for an account with a base-URL override.
+The window also carries the cap itself as `limitUsd`, so the console's account card leads with what
+is left of it in dollars ("$12.40 left of the $30.00 key limit · resets …", or "· never resets").
+The account's own balance is not read: `GET /api/v1/credits` accepts only a management key, and the
+router holds the inference key (openrouter.ai/docs/api-reference/get-credits, read 2026-12-01).
 
 A key past its cap answers `402` or `403 Key limit exceeded`, `credits-exhausted`. Through 2.59.0
 that parked the account `exhausted` whatever the cap's reset (prod: `openrouter-glm53-fallback`,

@@ -357,6 +357,7 @@ test("atomic catalog hydrates private recovery and public-safe routing evidence"
     advisory: false,
     retiredAt: EPOCH,
     utilization: null,
+    limitUsd: null,
     utilizationSource: "none",
     resetsAt: null,
     resetSource: "unknown",

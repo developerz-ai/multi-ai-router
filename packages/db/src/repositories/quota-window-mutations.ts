@@ -31,6 +31,8 @@ const conflict = {
     evidenceState: "current" as const,
     blocksRouting: true,
     utilization: sql`case when ${equalTime} then greatest(${quotaWindows.utilization}, ${incoming("utilization")}) else ${incoming("utilization")} end`,
+    // The cap travels with the reading that states it; a reading without one keeps the held cap.
+    limitUsd: sql`coalesce(${incoming("limit_usd")}, ${quotaWindows.limitUsd})`,
     utilizationSource: sql`case when ${equalTime} and not ${moreUsed} then ${quotaWindows.utilizationSource} else ${incoming("utilization_source")} end`,
     resetsAt: sql`case when ${equalTime} then greatest(${quotaWindows.resetsAt}, ${incoming("resets_at")}) else ${incoming("resets_at")} end`,
     resetSource: sql`case when ${equalTime} and not ${laterReset} then ${quotaWindows.resetSource} else ${incoming("reset_source")} end`,
@@ -44,6 +46,7 @@ function insertValues({ accountId, state }: QuotaWindowWrite) {
     accountId,
     window: state.window,
     utilization: state.utilization ?? null,
+    limitUsd: state.limitUsd ?? null,
     utilizationSource: state.utilizationSource,
     resetsAt: state.resetsAt ?? null,
     resetSource: state.resetSource,

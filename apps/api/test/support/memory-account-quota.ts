@@ -40,6 +40,8 @@ export function memoryAccountQuota(
       revision: held === undefined ? 0 : held.revision + 1,
       utilization:
         held !== undefined && equal && !moreUsed ? held.utilization : (state.utilization ?? null),
+      // As the database does: a reading without a cap keeps the held one.
+      limitUsd: state.limitUsd ?? held?.limitUsd ?? null,
       utilizationSource:
         held !== undefined && equal && !moreUsed ? held.utilizationSource : state.utilizationSource,
       resetsAt:
