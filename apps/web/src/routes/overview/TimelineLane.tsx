@@ -33,6 +33,13 @@ export interface TimelineLaneProps {
   readonly lane: Lane
   readonly mode: AxisMode
   readonly nowMs: number
+  /**
+   * Runs an out lane's Top up or Reconnect in place. Without it the action is a link to the
+   * account on the Accounts page (Overview); with it, a button (the Accounts page itself).
+   */
+  readonly onAction?: (lane: Lane) => void
+  /** Rendered at the end of the lane, under the track: the Accounts page's expandable card. */
+  readonly children?: JSX.Element
 }
 
 /**
@@ -52,7 +59,7 @@ export function TimelineLane(props: TimelineLaneProps) {
   const future = () => span(props.nowMs, Number.MAX_SAFE_INTEGER)
 
   return (
-    <li class={cx(styles.lane, thin() && styles.thinLane)}>
+    <li class={cx(styles.lane, thin() && styles.thinLane)} data-geometry="account-lane">
       <span class={styles.srOnly}>
         {laneSummary(props.lane, props.nowMs, (ms) => dayTime(ms, props.nowMs))}
       </span>
@@ -111,6 +118,9 @@ export function TimelineLane(props: TimelineLaneProps) {
       >
         <NextCell {...props} />
       </div>
+      <Show when={props.children !== undefined}>
+        <div class={styles.extra}>{props.children}</div>
+      </Show>
     </li>
   )
 }
@@ -137,18 +147,42 @@ function NextCell(props: TimelineLaneProps) {
       }
       when={kind() === "exhausted" || kind() === "reauth"}
     >
-      <A
-        class={styles.action}
-        href={attentionHref(kind() === "exhausted" ? "exhausted" : "reauth", props.lane.account.id)}
+      <Show
+        fallback={
+          <A
+            class={styles.action}
+            href={attentionHref(
+              kind() === "exhausted" ? "exhausted" : "reauth",
+              props.lane.account.id,
+            )}
+          >
+            <ActionWords lane={props.lane} />
+          </A>
+        }
+        when={props.onAction}
       >
-        {kind() === "exhausted" ? TOP_UP_LABEL : "Reconnect"}
-        <span class={styles.srOnly}>
-          {" "}
-          {props.lane.account.label}
-          {kind() === "exhausted" ? `: ${TOP_UP_DETAIL}` : ""}
-        </span>
-      </A>
+        {(run) => (
+          <button class={styles.action} onClick={() => run()(props.lane)} type="button">
+            <ActionWords lane={props.lane} />
+          </button>
+        )}
+      </Show>
     </Show>
+  )
+}
+
+/** "Top up" or "Reconnect", and for a screen reader the account and what the press runs. */
+function ActionWords(props: { readonly lane: Lane }) {
+  const exhausted = () => props.lane.kind === "exhausted"
+  return (
+    <>
+      {exhausted() ? TOP_UP_LABEL : "Reconnect"}
+      <span class={styles.srOnly}>
+        {" "}
+        {props.lane.account.label}
+        {exhausted() ? `: ${TOP_UP_DETAIL}` : ""}
+      </span>
+    </>
   )
 }
 

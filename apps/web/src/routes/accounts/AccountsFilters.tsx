@@ -1,5 +1,5 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, For } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import { type FilterChip, providerChips, statusChips } from "../../lib/account-filters"
 import { ACCOUNT_SORTS, type AccountSort, SORT_PHRASE } from "../../lib/account-sort"
 import type { AccountView } from "../../lib/api/types"
@@ -16,6 +16,8 @@ export interface AccountsFiltersProps {
   readonly shown: number
   readonly sort: AccountSort
   readonly onSort: (sort: AccountSort) => void
+  /** Phone width: the three rows fold behind one "Filter and sort" so the list starts near the top. */
+  readonly folded?: boolean
 }
 
 /**
@@ -27,7 +29,7 @@ export interface AccountsFiltersProps {
 export function AccountsFilters(props: AccountsFiltersProps) {
   const filter = () => ({ status: props.status, provider: props.provider })
 
-  return (
+  const rows = () => (
     <div class={styles.filters}>
       <ChipRow
         chips={statusChips(props.accounts, filter())}
@@ -63,6 +65,15 @@ export function AccountsFilters(props: AccountsFiltersProps) {
         {props.shown} account{props.shown === 1 ? "" : "s"} · {SORT_PHRASE[props.sort]}
       </p>
     </div>
+  )
+
+  return (
+    <Show fallback={rows()} when={props.folded === true}>
+      <details class={styles.folded}>
+        <summary>Filter and sort</summary>
+        {rows()}
+      </details>
+    </Show>
   )
 }
 

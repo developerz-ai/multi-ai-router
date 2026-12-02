@@ -12,7 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { type Browser, chromium } from "playwright"
+import { type Browser, chromium, type Page } from "playwright"
 import { installAdminMock } from "./admin-mock"
 import { accounts, keys, NOW } from "./fixture"
 import {
@@ -98,6 +98,46 @@ const SURFACES: readonly Surface[] = [
   },
 ]
 
+/**
+ * The phone Accounts list: lanes first, metered accounts folded behind Show. Proves the list is
+ * what renders, then expands the metered row and every lane's card so the caller measures them.
+ * The surface URL opens the detail sheet (`?account=`), which covers the list at this width: it is
+ * closed for the presses, then reopened from that account's card the way a keyboard does (focus,
+ * Enter), so the detail checks after it run on the same open sheet as at every other width.
+ */
+async function openPhoneCards(page: Page, checker: Checker, where: string): Promise<void> {
+  const lane = '[data-geometry="accounts-phone"] [data-geometry="account-lane"]'
+  const listed = await page
+    .waitForSelector(lane, { timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false)
+  checker.check(
+    listed,
+    `${where}: the phone lane list never rendered — the grid is showing instead`,
+  )
+  if (!listed) return
+  const detailId = new URL(page.url()).searchParams.get("account")
+  if ((await page.locator("[data-account-detail]").count()) > 0) {
+    await page.getByRole("button", { name: "Close account details" }).click()
+  }
+  checker.check(
+    (await page.locator('[data-geometry="account-card"]').count()) === 0,
+    `${where}: cards are open before any Details press — the phone list should start folded`,
+  )
+  const show = page.getByRole("button", { name: "Show", exact: true })
+  if ((await show.count()) > 0) await show.click()
+  // The list's own toggles only: an open card carries a Details press of its own (the detail
+  // pane), and pressing that would cover the list with a sheet.
+  const folded = page.locator('[data-phone-toggle][aria-expanded="false"]')
+  for (let open = await folded.count(); open > 0; open = await folded.count()) {
+    await folded.first().click()
+  }
+  if (detailId !== null) {
+    await page.locator(`[data-card-id="${detailId}"]`).focus()
+    await page.keyboard.press("Enter")
+  }
+}
+
 async function main(): Promise<number> {
   // This file is apps/web/ui-geometry/run.ts — the package root is one level up.
   const webDir = fileURLToPath(new URL("../", import.meta.url))
@@ -167,8 +207,14 @@ async function main(): Promise<number> {
       for (const surface of SURFACES) {
         // A card grid that never renders is a named failure for this surface and
         // width, not a thrown timeout that skips the egress report below.
+        const phoneList = width === PHONE && surface.name === "accounts"
         const rendered = await page
           .goto(`${server.origin}${surface.path}`)
+          // At phone width Accounts is E's lane list (#593): open every card in place first, so the
+          // same card geometry is measured as on the desktop grid.
+          .then(() =>
+            phoneList ? openPhoneCards(page, checker, `${surface.name} @${width}`) : null,
+          )
           .then(() => page.waitForSelector(surface.measure.cardSelector, { timeout: 30_000 }))
           .then(() => true)
           .catch(() => false)

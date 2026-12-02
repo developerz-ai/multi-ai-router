@@ -79,3 +79,15 @@
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
+
+// Phone width: one control instead of three rows of chips.
+// A list item, so the browser's disclosure arrow stays: it is the only sign this opens.
+.folded > summary {
+  display: list-item;
+  padding-block: var(--space-3);
+  min-height: var(--tap-target);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
