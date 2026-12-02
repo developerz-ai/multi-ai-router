@@ -199,6 +199,33 @@ describe("a wall inside a 2xx, with a healthy sibling", () => {
     expect(result.health.stateOf(result.calls[0] as string).breaker.status).toBe("cooling_down")
   })
 
+  test("a partial keepalive comment does not commit before the overload behind it classifies", async () => {
+    // The comment line and the overload frame each span a read. The first read alone is a partial
+    // comment: it must not relay a 200. The complete comment in the second read answers the client's
+    // idle timer, as documented, and the bytes replay in order.
+    const comment = ": OPENROUTER PROCESSING\n\n"
+    const overloaded =
+      'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    const bytes = new TextEncoder().encode(comment + overloaded)
+    const first = comment.length + Math.floor(overloaded.length / 2)
+    const chunked = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes.subarray(0, first))
+            controller.enqueue(bytes.subarray(first))
+            controller.close()
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      )
+    const result = await runOn([account("a", { provider: "anthropic-api" })], [chunked], MESSAGES)
+
+    expect(result.calls).toHaveLength(1)
+    expect(result.status).toBe(200)
+    expect(result.body).toBe(comment + overloaded)
+  })
+
   test("a streaming client is failed over too: a first-event error never reaches it", async () => {
     // Its status line is held only until the first event decides, bounded by
     // `UPSTREAM_STREAM_WALL_HOLD_MS` (`success-wall.ts`); a wall decides at once.

@@ -16,7 +16,9 @@ const HEAD_BYTES = 64
  * preamble too unless its `event:` line named something else: only a frame known to be the deciding
  * event is held to `maxBytes`. A name is learned from an `event:` line or, for a data-only frame, when
  * it closes and the framing reads it; nothing is guessed from a line's prefix, so member order
- * cannot matter. A closed frame containing comments but no event or data fields is a keepalive.
+ * cannot matter. A frame whose name is not yet known is reported separately as pending, so the
+ * caller can hold the preamble bound until it classifies. A closed frame containing comments but no
+ * event or data fields is a keepalive.
  */
 export function createFrameMeter(dialect: Dialect) {
   let preamble = 0
