@@ -90,11 +90,12 @@ describe("UsageRoute export control", () => {
     try {
       const anchor = link(container)
       expect(anchor).toBeDefined()
-      expect(search(anchor?.getAttribute("href") ?? "").get("window")).toBe("7d")
+      // The page opens on 30 days (#598); picking another window moves the export with it.
+      expect(search(anchor?.getAttribute("href") ?? "").get("window")).toBe("30d")
       const buttons = Array.from(container.querySelectorAll("button"))
-      buttons.find((b) => b.textContent?.trim() === "30 days")?.click()
+      buttons.find((b) => b.textContent?.trim() === "7 days")?.click()
       await settle()
-      expect(search(link(container)?.getAttribute("href") ?? "").get("window")).toBe("30d")
+      expect(search(link(container)?.getAttribute("href") ?? "").get("window")).toBe("7d")
     } finally {
       dispose()
       container.remove()

@@ -217,6 +217,34 @@ describe("AccountCards", () => {
     )
   })
 
+  test("an estimated return is marked ~ on the big figure, not with a pill", () => {
+    withMount(
+      [
+        account({
+          status: "cooling_down",
+          availability: availability("cooling_down", {
+            resetsAt: "2026-07-26T02:09:00.000Z",
+            resetSource: "estimated",
+          }),
+        }),
+      ],
+      {},
+      (container) => {
+        const figure = container.querySelector("[data-countdown]")
+        expect(figure?.textContent?.startsWith("~2h 9m")).toBe(true)
+        expect(figure?.querySelector("[title]")?.getAttribute("title")?.toLowerCase()).toContain(
+          "estimated",
+        )
+        // No badge reading "estimated" in the hero (the window rows may still say it).
+        const hero = figure?.parentElement
+        const badges = [...(hero?.querySelectorAll("*") ?? [])].filter(
+          (el) => el.textContent?.trim().toLowerCase() === "estimated" && el.children.length === 0,
+        )
+        expect(badges).toHaveLength(0)
+      },
+    )
+  })
+
   test("window rows: reported is unmarked, estimated prefixed ~, unknown in words, spent tagged", () => {
     withMount(
       [

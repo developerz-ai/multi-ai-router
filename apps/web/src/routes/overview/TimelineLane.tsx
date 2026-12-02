@@ -91,7 +91,12 @@ export function TimelineLane(props: TimelineLaneProps) {
           {(fresh) => <span class={styles.fresh} style={span(fresh().startMs, fresh().endMs)} />}
         </Show>
         <Show when={props.lane.fiveHour}>
-          {(bar) => <WindowBar bar={bar()} row="top" style={span(bar().startMs, bar().endMs)} />}
+          {(bar) => (
+            <>
+              <WindowBar bar={bar()} row="top" style={span(bar().startMs, bar().endMs)} />
+              <BarLabel bar={bar()} position={at(bar().endMs)} />
+            </>
+          )}
         </Show>
         <Show when={props.lane.week}>
           {(bar) => (
@@ -167,6 +172,31 @@ function NextCell(props: TimelineLaneProps) {
           </button>
         )}
       </Show>
+    </Show>
+  )
+}
+
+/**
+ * The 5h bar's use, just past its end ("5h 71%", "5h spent"), as E draws it. Sight only: the lane's
+ * sentence already says it. On the track side with more room, like a reset label.
+ */
+function BarLabel(props: { readonly bar: LaneBar; readonly position: number }) {
+  const label = () => tickLabelStyle(props.position)
+  const use = () =>
+    props.bar.spent
+      ? "spent"
+      : props.bar.used === null
+        ? ""
+        : `${Math.round(props.bar.used * 100)}%`
+  return (
+    <Show when={use() !== ""}>
+      <span
+        class={cx(styles.barLabel, label().after && styles.barLabelAfter)}
+        data-bar-label
+        style={label().style}
+      >
+        {props.bar.label} {use()}
+      </span>
     </Show>
   )
 }

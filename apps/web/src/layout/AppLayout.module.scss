@@ -50,6 +50,9 @@
 }
 
 .topbarBrand {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
@@ -117,7 +120,22 @@
   padding-inline: var(--space-2);
 }
 
+// The pulse before the name, in the accent: the only colour in the brand.
+.brandMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-1);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .brandName {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
