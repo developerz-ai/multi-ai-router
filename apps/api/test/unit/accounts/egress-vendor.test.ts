@@ -113,7 +113,11 @@ async function proxy(onData: (socket: Socket, head: string) => void): Promise<st
 }
 
 describe("the CONNECT probe", () => {
-  const probe = createProxyProbe(250)
+  // The CONTROL assertion distinguishes a silent upstream from a dead proxy by waiting for a
+  // second CONNECT. A 250 ms socket deadline loses that race when the event loop is loaded and a
+  // host that actively declined the tunnel is reported as a timeout. Keep the classification
+  // thresholds while giving a loaded runner room to answer.
+  const probe = createProxyProbe(2_000)
   const answers = (head: string) => proxy((socket) => socket.end(head))
 
   test("asks for the tunnel with the proxy's own credentials and nothing else", async () => {

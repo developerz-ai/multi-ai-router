@@ -190,6 +190,8 @@ for (const stage of ["registered", "prepared", "executing", "eof"] as const) {
   test.skipIf(process.platform !== "linux")(
     `native lease termination during ${stage} retires only after descendants exit`,
     async () => {
+      // These stages assert prompt retirement after SIGUSR2, so the lease stays short; the
+      // readiness wait above absorbs guardian startup before the short deadline is used.
       const f = await nativeGuardian("run-fenced", stage === "eof" ? 30_000 : 800)
       try {
         await f.registered()
@@ -215,7 +217,9 @@ for (const reason of ["expiry", "eof"] as const) {
   test.skipIf(process.platform !== "linux")(
     `native metadata ${reason} retains uncertain ownership marker`,
     async () => {
-      const f = await nativeGuardian("hold-fenced", reason === "eof" ? 30_000 : 800)
+      // Long enough for spawn plus fsync, short enough for the expiry assertion inside the
+      // test's five-second budget.
+      const f = await nativeGuardian("hold-fenced", reason === "eof" ? 30_000 : 1_800)
       try {
         await f.registered()
         await f.prepare()

@@ -5,7 +5,9 @@ import { join, resolve } from "node:path"
 import { Duplex } from "node:stream"
 import { ownerMonotonicMilliseconds } from "../../../src/providers/claude-sdk/owner-clock"
 
-export async function nativeGuardian(mode = "run-fenced", ttl = 600, previous?: string) {
+// The lease must outlive a cold guardian spawn plus fsync on a loaded CI runner. Tests assert
+// that bad renewals are refused, not that a 600 ms lease races process startup.
+export async function nativeGuardian(mode = "run-fenced", ttl = 5_000, previous?: string) {
   const root = await mkdtemp(join(tmpdir(), "guardian-fence-"))
   const id = crypto.randomUUID()
   const marker = crypto.randomUUID()
@@ -58,8 +60,16 @@ export async function nativeGuardian(mode = "run-fenced", ttl = 600, previous?: 
   async function waitFor(read: () => boolean) {
     const end = performance.now() + 2500
     while (!read()) {
-      if (child.exitCode !== null || child.signalCode !== null)
-        throw new Error(`guardian exited: ${protocol}`)
+      if (child.exitCode !== null || child.signalCode !== null) {
+        // Exit 75 here means setup refused the supplied deadline: report it as an invalid
+        // lease, not as an unexplained protocol exit. The original failure text (no reason)
+        // hid a racily-expired 600ms lease on busy CI runners.
+        if (child.exitCode === 75)
+          throw new Error(`guardian refused lease setup: ${protocol} (deadline ${deadline})`)
+        throw new Error(
+          `guardian exited: ${protocol} (code ${child.exitCode}, signal ${child.signalCode})`,
+        )
+      }
       if (performance.now() >= end) throw new Error(`guardian wait timed out: ${protocol}`)
       await new Promise((done) => setTimeout(done, 5))
     }
@@ -72,7 +82,15 @@ export async function nativeGuardian(mode = "run-fenced", ttl = 600, previous?: 
     state,
     marker,
     markers: () => readdir(join(state, "owners")),
-    registered: () => waitFor(() => protocol.includes("R")),
+    registered: async () => {
+      await waitFor(() => protocol.includes("R"))
+      // A terminal byte can already be in the sibling pipe when R is read: surface a failed
+      // setup (exit 75) at the call site that caused it instead of at the next protocol wait.
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error(
+          `guardian exited after R: ${protocol} (code ${child.exitCode}, signal ${child.signalCode})`,
+        )
+    },
     async prepare() {
       control.write("P")
       await waitFor(() => protocol.includes("A"))

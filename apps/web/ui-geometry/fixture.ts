@@ -12,6 +12,57 @@ import type { FixtureAccount, FixtureKey } from "./fixture-types"
 export { usage } from "./fixture-usage"
 export { NOW }
 
+// Pool membership for the big-spender key's reach line. Two distinct accounts, one
+// listed twice through overlapping pools: the deduplicated total must read 2, not 3.
+const REACH_POOL_A_ID = "pool-reach-a"
+
+const reachPools: readonly PoolView[] = [
+  {
+    id: REACH_POOL_A_ID,
+    name: "nightly fleet",
+    policy: "round-robin",
+    overflowAccountId: null,
+    members: [
+      {
+        accountId: ID.accApiKey,
+        label: "anthropic-console-api",
+        provider: "anthropic-api",
+        status: "active",
+        weight: 100,
+        priority: 0,
+      },
+    ],
+    createdAt: iso(-60 * DAY),
+    updatedAt: iso(-DAY),
+  },
+  {
+    id: "pool-reach-b",
+    name: "overflow fleet",
+    policy: "round-robin",
+    overflowAccountId: null,
+    members: [
+      {
+        accountId: ID.accApiKey,
+        label: "anthropic-console-api",
+        provider: "anthropic-api",
+        status: "active",
+        weight: 100,
+        priority: 0,
+      },
+      {
+        accountId: ID.accExhausted,
+        label: "anthropic-backup-api",
+        provider: "anthropic-api",
+        status: "exhausted",
+        weight: 100,
+        priority: 0,
+      },
+    ],
+    createdAt: iso(-60 * DAY),
+    updatedAt: iso(-DAY),
+  },
+]
+
 // The admin-API fixture `bin/ui-geometry` serves to the built SPA from Playwright
 // route mocks. Nothing here is real: no credential is valid, no host is reachable,
 // and no router process exists during a gate run — the browser talks to a static
@@ -258,6 +309,9 @@ export const keys: readonly FixtureKey[] = [
     id: ID.keyBigSpender,
     name: "team-batch-pipeline",
     prefix: "mar_live_9f2Kd",
+    // 2 distinct accounts across 2 overlapping pools, only 1 routable now:
+    // the deduplicated count line paints at every viewport.
+    scope: { kind: "pools", poolIds: reachPools.map((pool) => pool.id), accountIds: [] },
     owner: "fixture-owner",
     ownerKind: "person",
     tool: "claude-code",
@@ -267,7 +321,7 @@ export const keys: readonly FixtureKey[] = [
     id: ID.keyRevoked,
     name: "legacy-runner",
     prefix: "mar_live_old01",
-    scope: { kind: "pools", poolIds: ["pool-1"], accountIds: [] },
+    scope: { kind: "pools", poolIds: [REACH_POOL_A_ID], accountIds: [] },
     revoked: true,
     revokedAt: iso(-10 * DAY),
     lastUsedAt: iso(-11 * DAY),
@@ -276,5 +330,5 @@ export const keys: readonly FixtureKey[] = [
   }),
 ]
 
-/** `GET /pools` — empty; nothing on either table needs a member to render. */
-export const pools: readonly PoolView[] = []
+/** `GET /pools` — overlapping membership, the widest scope line the cards can render. */
+export const pools: readonly PoolView[] = reachPools

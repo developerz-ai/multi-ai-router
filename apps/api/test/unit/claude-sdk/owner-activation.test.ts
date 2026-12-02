@@ -22,10 +22,12 @@ async function fixture() {
     termGraceMs: 30,
     pollMs: 5,
     maximumChildren: 10,
-    admissionTimeoutMs: 1000,
+    // Spawn plus fsync of the ownership namespace can exceed a second on a loaded runner. The
+    // test asserts that a lost generation refuses activation, not that startup beats 1 s.
+    admissionTimeoutMs: 10_000,
     cleanupMaximumEntries: 100,
     cleanupMaximumDepth: 8,
-    operationTimeoutMs: 1000,
+    operationTimeoutMs: 10_000,
     shutdownDrainMs: 1000,
   }
   return { root, id, configDir, config }

@@ -6,6 +6,7 @@ import type { ApiKeyView } from "../../lib/api/types"
 import { cx } from "../../lib/cx"
 import { formatDate, formatRelative, formatTimestamp, formatWindow } from "../../lib/format"
 import { attributionLine } from "../../lib/key-describe"
+import type { ScopeReachCounts } from "../../lib/key-scope"
 import { EXPIRY_WARNING_DAYS, expiresSoon, type KeyState, keyState } from "../../lib/key-state"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import styles from "./KeyCard.module.scss"
@@ -36,6 +37,8 @@ export interface KeyCardProps extends KeyCardActions {
   readonly apiKey: ApiKeyView
   readonly nowMs: number
   readonly poolNames: ReadonlyMap<string, string> | undefined
+  /** Precomputed per key by the list, so polling does not recount every card. */
+  readonly reach: ScopeReachCounts | undefined
   readonly usage: UsageRowSummary
   readonly usageBucket: "hour" | "day"
   readonly usageLoading: boolean
@@ -111,7 +114,7 @@ export function KeyCard(props: KeyCardProps) {
         claimCopy={props.claimCopy}
         fetchValue={props.fetchValue}
       />
-      <KeyCardScope poolNames={props.poolNames} scope={props.apiKey.scope} />
+      <KeyCardScope poolNames={props.poolNames} reach={props.reach} scope={props.apiKey.scope} />
       <KeyCardUsage
         bucket={props.usageBucket}
         keyName={props.apiKey.name}
