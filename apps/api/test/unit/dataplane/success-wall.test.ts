@@ -238,6 +238,28 @@ describe("a wall inside a 2xx, with a healthy sibling", () => {
     expect(result.body).toBe(STREAM)
   })
 
+  test("a keepalive comment split across reads does not commit before the overload behind it", async () => {
+    const encoder = new TextEncoder()
+    const parts = [
+      ": OPENROUTER PROCE",
+      'SSING\n\nevent: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+    ]
+    const first = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const part of parts) controller.enqueue(encoder.encode(part))
+            controller.close()
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      )
+    const result = await run("anthropic-api", ["a", "b"], [first, sse(STREAM)])
+
+    expect(result.calls).toHaveLength(2)
+    expect(result.body).toBe(STREAM)
+  })
+
   test("a streaming client is failed over on an error right after message_start", async () => {
     const opened = `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { ...MESSAGE, content: [] } })}\n\n`
     const limited = `${opened}event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}\n\n`

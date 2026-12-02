@@ -196,10 +196,18 @@ export async function peekSuccess(
         { commit: "preamble-cap" },
       )
       // A complete keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs
-      // on. The meter reports it only once the whole line has arrived, so its first byte cannot
+      // on. The meter reports it only once the whole frame has arrived, so its first byte cannot
       // commit before the overload behind it classifies.
       if (meter?.sawComment() === true) verdict ??= { commit: "comment" }
-      verdict ??= overCap(input, read, meter?.preambleBytes(), meter?.pendingBytes())
+      const unresolved = meter?.pendingBytes() ?? 0
+      // An unnamed frame may be either preamble or the deciding event. Give it both budgets,
+      // but do not let an unclosed frame bypass the bounds indefinitely.
+      if (unresolved > input.maxBytes + (input.preambleMaxBytes ?? 0)) verdict ??= { commit: "cap" }
+      const preamble =
+        input.preambleMaxBytes === undefined
+          ? 0
+          : Math.max(0, (meter?.preambleBytes() ?? 0) - unresolved)
+      verdict ??= overCap(input, read - unresolved, preamble)
       if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {
@@ -232,22 +240,15 @@ export async function peekSuccess(
   }
 }
 
-/**
- * The deciding event past `maxBytes`, or (bounded apart) the preamble before it past its own.
- * Bytes whose frame is still being classified count toward `maxBytes` (a read cannot grow without
- * bound) but not toward the preamble bound, which would commit before the frame's wall is read.
- */
+/** Unresolved bytes are bounded separately by the sum of both budgets before this is called. */
 function overCap(
   input: SuccessPeekInput,
   read: number,
   preamble: number | undefined,
-  pending: number | undefined,
 ): Verdict | undefined {
-  const charged = preamble ?? 0
-  if (read - charged > input.maxBytes) return { commit: "cap" }
-  if (input.preambleMaxBytes === undefined) return undefined
-  const bounded = charged - (pending ?? 0)
-  if (bounded > input.preambleMaxBytes) return { commit: "preamble-cap" }
+  if (read - (preamble ?? 0) > input.maxBytes) return { commit: "cap" }
+  if (input.preambleMaxBytes !== undefined && (preamble ?? 0) > input.preambleMaxBytes)
+    return { commit: "preamble-cap" }
   return undefined
 }
 
