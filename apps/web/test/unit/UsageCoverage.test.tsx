@@ -133,3 +133,22 @@ test("a truncated owner or tool breakdown is named, not lumped into other groups
     node.remove()
   }
 })
+
+test("the legacy and incomplete-history warnings stay visible when the counting notes fold away", () => {
+  const coverage = { ...usageCoverage(2), legacy: true, incomplete: true }
+  const node = document.createElement("div")
+  document.body.append(node)
+  const dispose = render(() => <UsageCoverage summary={{ coverage, bucket: "day" }} />, node)
+  try {
+    const details = node.querySelector("details")
+    expect(details?.open).toBe(false)
+    expect(details?.textContent).toContain("per chart point")
+    const outside = [...node.querySelectorAll("p")].filter((p) => p.closest("details") === null)
+    const words = outside.map((p) => p.textContent ?? "").join(" ")
+    expect(words).toContain("Legacy daily history is preserved")
+    expect(words).toContain("Missing evidence is not zero traffic")
+  } finally {
+    dispose()
+    node.remove()
+  }
+})
