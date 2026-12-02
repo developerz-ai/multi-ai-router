@@ -12,6 +12,7 @@ import {
   axisPosition,
   focusStrip,
 } from "../../lib/time-axis"
+import { TOP_UP_DETAIL, TOP_UP_LABEL } from "../../lib/top-up"
 import styles from "./CapacityTimeline.module.scss"
 import { dayName, dayTime } from "./when"
 
@@ -140,8 +141,12 @@ function NextCell(props: TimelineLaneProps) {
         class={styles.action}
         href={attentionHref(kind() === "exhausted" ? "exhausted" : "reauth", props.lane.account.id)}
       >
-        {kind() === "exhausted" ? "Re-check" : "Reconnect"}
-        <span class={styles.srOnly}> {props.lane.account.label}</span>
+        {kind() === "exhausted" ? TOP_UP_LABEL : "Reconnect"}
+        <span class={styles.srOnly}>
+          {" "}
+          {props.lane.account.label}
+          {kind() === "exhausted" ? `: ${TOP_UP_DETAIL}` : ""}
+        </span>
       </A>
     </Show>
   )

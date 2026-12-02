@@ -75,13 +75,13 @@ describe("AttentionRows", () => {
     }
   })
 
-  test("an exhausted row is red, offers Re-check, keeps the top-up words, and prints no time", () => {
+  test("an exhausted row is red, offers Top up, says the re-check follows paying, and prints no time", () => {
     mount([fleetAccount({ id: "x1", label: "broke", status: "exhausted" })], (root) => {
       const row = root.querySelector("li")
       expect(row?.className).toContain("urgent")
       expect(row?.textContent).toContain("needs top-up")
-      expect(row?.querySelector("a")?.textContent).toBe("Re-check broke")
-      expect(row?.textContent).not.toContain("Top up")
+      expect(row?.querySelector("a")?.textContent).toBe("Top up broke: re-check after paying")
+      expect(row?.textContent).not.toContain("Re-check")
       expect(row?.textContent).not.toMatch(/\d|in \d|ago/)
     })
   })

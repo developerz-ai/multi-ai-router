@@ -1,6 +1,7 @@
 import { isCredentialRejected } from "./account-status"
 import type { AccountView } from "./api/types"
 import { describeLoginExpiry, isSubscriptionLogin } from "./subscription-login"
+import { TOP_UP_DETAIL, TOP_UP_LABEL } from "./top-up"
 
 // Overview's attention rows, pure half: one row per account only a person can bring back.
 //
@@ -22,7 +23,12 @@ export interface AttentionRow {
   readonly urgent: boolean
   /** The words after the name. Never a countdown on an exhausted row. */
   readonly text: string
-  readonly action: { readonly label: string; readonly href: string }
+  readonly action: {
+    readonly label: string
+    readonly href: string
+    /** Read after the account in the button's accessible name, when the label alone undersells it. */
+    readonly detail?: string
+  }
 }
 
 /** Reading order: the two red kinds first, reauth before exhausted, then the quiet ones. */
@@ -36,8 +42,8 @@ const ORDER: Readonly<Record<AttentionKind, number>> = {
 /**
  * Where each row's button lands. The Accounts screen owns the reconnect dialog and Re-check now,
  * so the row deep-links there by account id instead of growing a second copy of either flow. There
- * is no billing integration: the operator pays at the provider, then presses Re-check, so the
- * button says Re-check and the row's words carry the top-up.
+ * is no billing integration: the operator pays at the provider, then re-checks, so the button
+ * says Top up and its accessible name says the re-check it leads to.
  */
 export function attentionHref(kind: AttentionKind, accountId: string): string {
   const param = kind === "exhausted" ? "recheck" : kind === "rejected" ? "edit" : "reconnect"
@@ -82,7 +88,7 @@ function row(kind: AttentionKind, account: AccountView, nowMs: number): Attentio
         account,
         urgent: true,
         text: "out of credit · needs top-up, no reset is coming",
-        action: { label: "Re-check", href },
+        action: { label: TOP_UP_LABEL, href, detail: TOP_UP_DETAIL },
       }
     case "rejected":
       return {

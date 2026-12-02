@@ -15,8 +15,8 @@ const sub = (status: AccountView["status"]) =>
   }) as unknown as AccountView
 
 describe("primaryAction", () => {
-  test("an exhausted account with a lost login leads with Re-check, matching its hero", () => {
-    expect(primaryAction(sub("exhausted"), CLI, true).id).toBe("recheck")
+  test("an exhausted account with a lost login leads with Top up, matching its hero", () => {
+    expect(primaryAction(sub("exhausted"), CLI, true)).toEqual({ id: "recheck", label: "Top up" })
     // Reconnect is still one press away.
     expect(overflowActions(sub("exhausted"), CLI, "recheck").map((a) => a.id)).toContain("connect")
   })

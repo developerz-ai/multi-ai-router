@@ -207,7 +207,7 @@ describe("OverviewRoute", () => {
     }
   })
 
-  test("an exhausted account is a red row with Re-check, and no countdown anywhere on its lane", async () => {
+  test("an exhausted account is a red row with Top up, and no countdown anywhere on its lane", async () => {
     stubFetch([{ ...(account() as object), status: "exhausted", label: "broke" }])
     const { dispose, container } = mount()
     try {
@@ -216,7 +216,7 @@ describe("OverviewRoute", () => {
       const row = container.querySelector("ul[aria-label='Needs a person'] li")
       expect(row?.className).toContain("urgent")
       expect(row?.textContent).toContain("needs top-up")
-      expect(row?.textContent).toContain("Re-check")
+      expect(row?.textContent).toContain("Top up")
       expect(container.textContent).toContain("Needs top-up · no reset is coming")
       expect(container.textContent).not.toMatch(/back in|in \d/)
     } finally {

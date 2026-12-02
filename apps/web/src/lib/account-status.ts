@@ -47,7 +47,7 @@ const PRESENTATION: Readonly<Record<AccountStatus, StatusPresentation>> = {
     token: "--danger",
     fill: "solid",
     label: "Exhausted",
-    hint: "Out of credits. Needs top-up — there is no reset to wait for. Press Re-check once paid.",
+    hint: "Out of credits. Needs top-up — there is no reset to wait for. Press Top up once paid.",
   },
   needs_reauth: {
     token: "--danger",

@@ -1,5 +1,6 @@
 import { hasSpentWindow, isCredentialRejected } from "../../lib/account-status"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
+import { TOP_UP_LABEL } from "../../lib/top-up"
 import { connectLabel } from "./account-cells"
 
 // Which press an account card leads with, and what goes behind its overflow menu. Pure: the
@@ -24,19 +25,19 @@ export interface CardAction {
 
 /**
  * The one press the card's state asks for. A lost login is Reconnect, a refused key is a rotation
- * in Edit, a switched-off account is Enable, anything a clock or a top-up clears is Re-check (the
- * top-up itself happens at the provider; Re-check is what brings the account back after it), and a
- * healthy account is Test now.
+ * in Edit, a switched-off account is Enable, an out-of-credit one is Top up (the top-up itself happens
+ * at the provider; the press is the Re-check that brings the account back after it), anything a
+ * clock clears is Re-check, and a healthy account is Test now.
  */
 export function primaryAction(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
   loginLost: boolean,
 ): CardAction {
-  // A state the hero leads with outranks the login: an exhausted card says "top up, then Re-check"
+  // A state the hero leads with outranks the login: an exhausted card says "Top up at the provider"
   // and a disabled one "Enable", so the button agrees. Reconnect stays in the overflow menu.
   if (account.status === "disabled") return { id: "enable", label: "Enable" }
-  if (account.status === "exhausted") return { id: "recheck", label: "Re-check" }
+  if (account.status === "exhausted") return { id: "recheck", label: TOP_UP_LABEL }
   const canConnect = (provider?.connectFlow ?? null) !== null
   if (canConnect && (loginLost || connectLabel(account) === "Connect")) {
     return { id: "connect", label: connectLabel(account) }

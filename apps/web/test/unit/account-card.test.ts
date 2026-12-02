@@ -76,7 +76,7 @@ describe("describeHero", () => {
     expect(hero.headline).toBe("Needs top-up")
     expect(hero.countdown).toBe(false)
     expect(`${hero.headline} ${hero.detail}`).not.toMatch(/\d/)
-    expect(hero.detail).toContain("top up, then Re-check")
+    expect(hero.detail).toContain("Top up at the provider, then this re-check brings it back.")
   })
 
   test("a cooling account leads with the countdown to its binding window and says when", () => {
