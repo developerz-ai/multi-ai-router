@@ -133,3 +133,50 @@ describe("an OpenRouter 404 caused by the account's own provider filter", () => 
     expect(health.stateOf("restricted-2").breaker.status).toBe("active")
   })
 })
+
+test("a Groq tier TPM 413 retries a paid sibling without cooling the first account", async () => {
+  const ids = ["free", "paid"]
+  const { app, upstream, health, usage } = harness({
+    accounts: ids.map((id) =>
+      account(id, {
+        provider: "groq",
+        baseUrl: `https://${id}.groq.test/openai/v1`,
+        cipher: CRYPTOR,
+      }),
+    ),
+    pools: [
+      {
+        id: POOL,
+        name: POOL,
+        policy: "priority-failover",
+        members: ids.map((accountId, priority) => ({ accountId, priority })),
+      },
+    ],
+    scope: "pools",
+    poolIds: [POOL],
+    maxAttempts: 8,
+    responses: [
+      () =>
+        Response.json(
+          {
+            error: {
+              code: "rate_limit_exceeded",
+              message:
+                "Request too large for model `openai/gpt-oss-120b` in organization `org` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 33128",
+            },
+          },
+          { status: 413 },
+        ),
+      ok,
+    ],
+  })
+  const response = await send(app)
+  expect(response.status).toBe(200)
+  await response.text()
+  expect(hosts(upstream.calls)).toEqual(["free.groq.test", "paid.groq.test"])
+  expect(health.stateOf("free").breaker.status).toBe("active")
+  expect(usage.rows.map((row) => [row.accountId, row.httpStatus, row.outcome])).toEqual([
+    ["free", 413, "client_error"],
+    ["paid", 200, "success"],
+  ])
+})

@@ -42,6 +42,11 @@
     border-color: var(--border-strong);
   }
 
+  // The card itself is the J/K tab stop; show where row navigation is.
+  &:focus-visible {
+    @include focus-ring;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     transition: none;
   }
@@ -58,6 +63,12 @@
 .card[data-linked="true"] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+// The card whose detail pane is open. Keeps the selection legible in the list that
+// stays mounted behind the pane, without moving the spend or the plan badge.
+.grid > li[data-selected="true"] > .card {
+  border-color: var(--accent);
 }
 
 .card[data-hero="reauth"],

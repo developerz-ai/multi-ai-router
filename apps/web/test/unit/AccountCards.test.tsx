@@ -86,10 +86,12 @@ const DEFAULTS: Omit<AccountCardsProps, "accounts"> = {
   onDiscoverModels: () => {},
   onEdit: () => {},
   onEnable: () => {},
+  onOpenDetail: () => {},
   onRecheck: () => {},
   onTest: () => {},
   providerFor: () => PROVIDER,
   recheckingIds: new Set(),
+  selectedId: null,
   testingIds: new Set(),
   usage: new Map(),
   usageBucket: "day",
@@ -119,6 +121,23 @@ function withMount(
     container.remove()
   }
 }
+
+test("each card offers a detail control that reports its own account", () => {
+  let opened: string | null = null
+  withMount(
+    [account({ id: "acc-1", label: "Prod One" }), account({ id: "acc-2", label: "Prod Two" })],
+    { onOpenDetail: (row) => (opened = row.id) },
+    (container) => {
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>("[data-detail-open]")]
+      expect(buttons.map((button) => button.dataset.detailOpen)).toEqual(["acc-1", "acc-2"])
+      // J/K row navigation needs a focusable card (see useAccountDetail).
+      const cards = [...container.querySelectorAll<HTMLElement>("article[data-card-id]")]
+      expect(cards.map((card) => card.tabIndex)).toEqual([0, 0])
+      buttons[1]?.click()
+      expect(opened).toBe("acc-2")
+    },
+  )
+})
 
 const buttonNamed = (root: ParentNode, name: string): HTMLButtonElement => {
   const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -571,6 +590,41 @@ describe("AccountCards", () => {
     withMount([account({ billing: "subscription" })], { usage }, (container) => {
       expect(container.textContent).toContain("$0.00 notional")
     })
+  })
+
+  test("the selected card is marked and survives a prop-only refresh", () => {
+    const [selectedId, setSelectedId] = createSignal<string | null>("acc-2")
+    const [accounts, setAccounts] = createSignal([
+      account({ id: "acc-1" }),
+      account({ id: "acc-2" }),
+    ])
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <AccountCards {...DEFAULTS} accounts={accounts()} selectedId={selectedId()} />
+        </QueryClientProvider>
+      ),
+      container,
+    )
+    try {
+      const selected = () =>
+        [...container.querySelectorAll("li[data-selected='true']")].map(
+          (item) => item.querySelector("article")?.dataset.cardId,
+        )
+      expect(selected()).toEqual(["acc-2"])
+      const card = container.querySelector("article[data-card-id='acc-2']")
+      setAccounts([account({ id: "acc-1" }), account({ id: "acc-2", label: "updated" })])
+      expect(selected()).toEqual(["acc-2"])
+      expect(container.querySelector("article[data-card-id='acc-2']") === card).toBe(true)
+      expect(card?.querySelector("h3")?.textContent).toBe("updated")
+      setSelectedId(null)
+      expect(selected()).toEqual([])
+    } finally {
+      dispose()
+      container.remove()
+    }
   })
 
   test("a refetch recreates no card: an open menu and a typed model survive, the figures update", () => {

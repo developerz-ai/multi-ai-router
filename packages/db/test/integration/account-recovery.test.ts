@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { eq, sql } from "drizzle-orm"
 import { createAccountBreakerRepository } from "../../src/repositories/account-breaker"
+import { accountBreakers } from "../../src/schema/account-breakers"
 import { accountRecoveries } from "../../src/schema/account-recoveries"
 import { recoveryFixture, url } from "./account-recovery-fixture"
 
@@ -220,7 +221,11 @@ describe.skipIf(!url)("durable recovery ownership and one issuance", () => {
       expected: input.expected,
       observedRevision: 0,
       status: "cooling_down",
-      cooldownUntil: new Date(Date.now() + 400),
+      // A short wall-clock window is scheduler-dependent: on a loaded runner the first `begin()`
+      // lands after expiry and admits a generation, then the test fails with a real row. The
+      // 60-second recovery cooldown still bounds the second assertion, so hold the breaker clock
+      // long enough that the first read is deterministic and the second stays inside it.
+      cooldownUntil: new Date(Date.now() + 60_000),
       cooldownSource: "estimated",
       consecutiveFailures: 1,
     })
@@ -237,7 +242,13 @@ describe.skipIf(!url)("durable recovery ownership and one issuance", () => {
       })
     // Inside the breaker's own backoff: no generation.
     expect(await begin()).toBeUndefined()
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    // Advance the persisted breaker clock instead of sleeping: this is a durable repository, and a
+    // wall-clock wait is neither a gate on its behaviour nor reliable under a loaded runner.
+    await fixture
+      .db()
+      .update(accountBreakers)
+      .set({ cooldownUntil: sql`clock_timestamp() - interval '1 second'` })
+      .where(eq(accountBreakers.accountId, input.accountId))
     // Past it, and still 59 s inside the recovery cooldown the succeeded row carries.
     expect(await begin()).toMatchObject({ state: "pending", permitId: null })
   })
