@@ -15,12 +15,12 @@ function headers(toolNames?: readonly string[]) {
   })
 }
 
-describe("Claude fast profile (2.1.331)", () => {
+describe("Claude fast profile (2.1.334)", () => {
   test("carries the tool-provenance beta and the native runtime version", () => {
     expect(FAST_BETAS).toContain("tool-provenance-2026-10-26")
     const out = headers()
     expect(out["User-Agent"]).toBe(`claude-cli/${CLAUDE_FAST_CLI_VERSION} (external, cli)`)
-    expect(out["User-Agent"]).toContain("2.1.331")
+    expect(out["User-Agent"]).toContain("2.1.334")
     expect(out["X-Stainless-Runtime-Version"]).toBe("v26.12.1")
     expect(out["X-Stainless-Package-Version"]).toBe("0.128.0")
     expect(out["x-claude-1p-request-class"]).toBe("main")

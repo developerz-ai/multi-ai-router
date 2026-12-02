@@ -1,7 +1,7 @@
 import { arch, platform } from "node:os"
 import { CLAUDE_FAST_CLI_VERSION } from "./integrity"
 
-// Provenance: CLI 2.1.331 OAuth captures, 2026-11-24. See docs/research/claude-wire.md.
+// Provenance: CLI 2.1.334 OAuth captures, 2026-12-02. See docs/research/claude-wire.md.
 export const HUMAN_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
 export const SDK_IDENTITY = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
 export const FAST_URL = "https://api.anthropic.com/v1/messages?beta=true"

@@ -1,8 +1,15 @@
-import { any, messagePhrase, pattern, phrase, type SdkRule } from "./failure-rules-vocabulary"
+import {
+  any,
+  apiStatus,
+  messagePhrase,
+  pattern,
+  phrase,
+  type SdkRule,
+} from "./failure-rules-vocabulary"
 import { SERVER_TOOLS_UNCARRIED, STRUCTURED_OUTPUT_UNCARRIED } from "./request"
 
 /**
- * The first seven rows of the Agent-SDK failure classification table
+ * The request rows of the Agent-SDK failure classification table
  * (docs/idea/11-anthropic-agent-sdk.md §9), most specific first: the failures that are about the
  * *request* — the client's own shape, a session the CLI no longer holds, or a router image too old
  * for the model asked for. They are the head of the table because they are the most specific
@@ -36,6 +43,25 @@ export const SDK_REQUEST_FAILURE_RULES: readonly SdkRule[] = [
       "which requires a tool call, but the request declared no tools",
       "is recognized but its payload is one this router cannot read",
     ),
+  },
+  {
+    // Production fast-mode 400s on 2026-11-30. These are request errors the client can fix.
+    kind: "invalid-request",
+    signal: "claude-sdk:adaptive-thinking-unsupported",
+    status: 400,
+    clientMessage: "the requested model does not support adaptive thinking",
+    match: (text) =>
+      apiStatus(400)(text) &&
+      text.message.includes("adaptive thinking is not supported on this model"),
+  },
+  {
+    kind: "invalid-request",
+    signal: "claude-sdk:thinking-budget-required",
+    status: 400,
+    clientMessage: "thinking.budget_tokens is required when thinking.type is enabled",
+    match: (text) =>
+      apiStatus(400)(text) &&
+      text.message.includes("thinking.enabled.budget_tokens: field required"),
   },
   {
     // Our own throw (`request.ts`), before any slot: this transport cannot constrain the answer's

@@ -169,22 +169,26 @@ describe("captured CLI integrity projection", () => {
       matches: true,
     })
   })
-  test("calibrates 2.1.331 with the captured seed and prompt suffix", () => {
+  // Synthetic projections cross-checked with libxxhash independently of Bun.
+  test.each([
+    { version: "2.1.331", suffix: "17a", checksum: "37adf" },
+    { version: "2.1.334", suffix: "f92", checksum: "62fdc" },
+  ])("calibrates $version against the independently verified checksum", (fixture) => {
     const current = {
       model: "claude-opus-5-5",
       messages: [{ role: "user", content: "Remember marker TRACE_42. Reply with only TRACE_OK." }],
       system: [
         {
           type: "text",
-          text: "x-anthropic-billing-header: cc_version=2.1.331.17a; cc_entrypoint=cli; cch=37adf; cc_turn_origin=human;",
+          text: `x-anthropic-billing-header: cc_version=${fixture.version}.${fixture.suffix}; cc_entrypoint=cli; cch=${fixture.checksum}; cc_turn_origin=human;`,
         },
       ],
       max_tokens: 64,
       stream: true,
     }
     expect(inspectIntegrity(JSON.stringify(current))).toMatchObject({
-      expected: "37adf",
-      actual: "37adf",
+      expected: fixture.checksum,
+      actual: fixture.checksum,
       matches: true,
     })
   })
@@ -212,6 +216,9 @@ describe("captured CLI integrity projection", () => {
     )
   })
   test("version suffix uses original user text, not inserted context", () => {
+    expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.334")).toBe(
+      "f92",
+    )
     expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.331")).toBe(
       "17a",
     )

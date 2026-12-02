@@ -36,7 +36,7 @@ Every fallback calls `onFallback(reason, accountId)` (for the `claude_fast_fallb
 counter) and warns **once per Account and reason**. An Account whose `.claude.json` lacks its
 identity, or whose alias never resolves, falls back on every request, and debug logs alone hid it.
 
-The calibrated profile is CLI `2.1.331`, SDK `0.3.331`, Bun `1.4.4`. A custom CLI override,
+The calibrated profile is CLI `2.1.334`, SDK `0.3.334`, Bun `1.4.4`. A custom CLI override,
 a different Bun version or SDK manifest, or a binary SHA-256 differing from the captured Linux x64
 glibc build disables
 the direct transport at boot and emits a warning. The check accepts the image's staged PATH copy
@@ -103,8 +103,8 @@ requirements, completion checks and private artifact handling.
 
 The [wire record](../research/claude-wire.md) distinguishes observed TTY, print, SDK, tool,
 subagent, notification and compaction behavior from reconstruction. The checksum matched 22/22
-private captures for CLI `2.1.301` and 15/15 for CLI `2.1.319` on 2026-11-07 and 16/16 for CLI `2.1.331` on 2026-11-24, with the same
-per-version seed and suffix algorithm. A local CLI/Bun comparison matched ClientHello fingerprints
+private captures for CLI `2.1.301`, 15/15 for `2.1.319`, 16/16 for `2.1.331`, and
+16/16 for `2.1.334`, using the same seed and suffix algorithm. A local CLI/Bun comparison matched ClientHello fingerprints
 and header order. These results do not establish identical production behavior or
 account-enforcement outcomes.
 The initial RSS observation was about 265 MiB for the CLI process; a controlled router memory/
@@ -235,3 +235,11 @@ the source instead of only classified after an upstream rejects it. Conservative
 native attribution header survive; the SDK path and the scrub rules themselves are unchanged.
 This is the same fleet rule every Claude subscription transport follows
 (`docs/standards/harness-fingerprint-scrubbing.md`).
+
+
+### Thinking request refusals
+
+A Claude upstream `400` for unsupported adaptive thinking carries
+`claude-sdk:adaptive-thinking-unsupported`. An enabled thinking request missing its token budget
+carries `claude-sdk:thinking-budget-required`. Both return a request wall with the correction in
+`error.message`. The caller can choose a supported thinking mode or provide the required budget.
