@@ -20,6 +20,7 @@ test("fast Messages relays a client tool call and streams the follow-up", async 
 
   const first = await send(messages, false)
   expect(first.status).toBe(200)
+  expect(h.sent[0]?.tools).toMatchObject(base.tools)
   const turn = z
     .object({ stop_reason: z.string(), content: z.tuple([z.looseObject({ id: z.string() })]) })
     .parse(await first.json())

@@ -37,6 +37,8 @@ interface HarnessOptions {
   readonly runQuery?: () => never
   /** Leave the structured-output constraint off the body. */
   readonly plain?: boolean
+  /** Replaces the structured-output constraint with these fields (the server-tool refusal). */
+  readonly extra?: Record<string, unknown>
 }
 
 function harness(accounts: Parameters<typeof catalog>[0], options: HarnessOptions = {}) {
@@ -51,7 +53,7 @@ function harness(accounts: Parameters<typeof catalog>[0], options: HarnessOption
     runQuery: () => {
       launches++
       if (options.runQuery) options.runQuery()
-      throw new Error("a structured-output turn must never launch the SDK")
+      throw new Error("an uncarried-field turn must never launch the SDK")
     },
   })
   const invokeSdk: SdkInvoker = (input) => {
@@ -91,7 +93,9 @@ function harness(accounts: Parameters<typeof catalog>[0], options: HarnessOption
           messages: [{ role: "user", content: "grade this" }],
           ...(options.plain
             ? {}
-            : { output_config: { format: { type: "json_schema", schema: SCHEMA } } }),
+            : (options.extra ?? {
+                output_config: { format: { type: "json_schema", schema: SCHEMA } },
+              })),
         }),
       }),
     })
@@ -176,6 +180,39 @@ describe("a structured-output request on the Agent-SDK transport, through the ch
 
     expect(answer.status).toBe(400)
     expect(h.counts().launches).toBe(1)
+    unstruck(h, "sub")
+  })
+})
+
+describe("a server-tool request on the Agent-SDK transport, through the chain", () => {
+  // Claude Code's WebSearch: the SDK never carries a server tool, fast mode and API keys do.
+  const extra = { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] }
+
+  test("fails over to an API-key account that relays it; the SDK account is not struck", async () => {
+    const h = harness(
+      [
+        subscriptionAccount("sub"),
+        account("api", { provider: "anthropic-api", apiKey: "sk-ant-offline" }),
+      ],
+      { extra },
+    )
+
+    const answer = await outcome(h.dispatch())
+
+    expect(answer.status).toBe(200)
+    expect(h.counts()).toEqual({ sdkCalls: 1, launches: 0, httpCalls: 1 })
+    unstruck(h, "sub")
+  })
+
+  test("a one-account pool ends as the 400 request wall naming server tools", async () => {
+    const h = harness([subscriptionAccount("sub")], { extra })
+
+    const answer = await outcome(h.dispatch())
+
+    expect(answer.status).toBe(400)
+    expect(answer.body).toContain('"code":"invalid_request"')
+    expect(answer.body).toContain("server tools")
+    expect(h.counts()).toEqual({ sdkCalls: 1, launches: 0, httpCalls: 0 })
     unstruck(h, "sub")
   })
 })

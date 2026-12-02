@@ -6,7 +6,7 @@ import {
   phrase,
   type SdkRule,
 } from "./failure-rules-vocabulary"
-import { STRUCTURED_OUTPUT_UNCARRIED } from "./request"
+import { SERVER_TOOLS_UNCARRIED, STRUCTURED_OUTPUT_UNCARRIED } from "./request"
 
 /**
  * The request rows of the Agent-SDK failure classification table
@@ -78,6 +78,20 @@ export const SDK_REQUEST_FAILURE_RULES: readonly SdkRule[] = [
     // No clock clears it on this pool, so a one-account chain ends as the wall too.
     permanentForRequest: true,
     match: messagePhrase(STRUCTURED_OUTPUT_UNCARRIED.toLowerCase()),
+  },
+  {
+    // Our own throw (`request.ts`), before any slot, for the same reason as the row above: a
+    // declared server tool (Claude Code's WebSearch, the advisor) runs on Anthropic's side, which
+    // this transport cannot reach, while fast mode and API-key accounts relay it natively. Same
+    // classification, so the chain tries the next account and strikes none.
+    kind: "server-error",
+    signal: "claude-sdk:server-tool-unsupported",
+    status: 400,
+    clientMessage:
+      "the request's server tools (web search, the advisor and other non-client tools) cannot be honoured on a Claude subscription's Agent SDK transport; no account that carries server tools natively served the request",
+    requestAttributable: true,
+    permanentForRequest: true,
+    match: messagePhrase(SERVER_TOOLS_UNCARRIED.toLowerCase()),
   },
   {
     // The turn *ran* and answered free-form text where a tool call was forced: an upstream that

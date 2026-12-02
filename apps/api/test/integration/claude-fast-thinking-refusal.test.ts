@@ -37,7 +37,10 @@ test.each([
 
   expect(response.status).toBe(400)
   expect(await response.json()).toMatchObject({
-    error: { message: example.guidance, router: { wall: "request", signal: example.signal } },
+    error: {
+      message: example.guidance,
+      router: { wall: "request", signal: example.signal, retryable: false },
+    },
   })
   expect(h.sent).toHaveLength(1)
   expect(h.sent[0]?.thinking).toEqual(example.thinking)
