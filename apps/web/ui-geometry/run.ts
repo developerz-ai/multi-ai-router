@@ -101,6 +101,9 @@ const SURFACES: readonly Surface[] = [
 /**
  * The phone Accounts list: lanes first, metered accounts folded behind Show. Proves the list is
  * what renders, then expands the metered row and every lane's card so the caller measures them.
+ * The surface URL opens the detail sheet (`?account=`), which covers the list at this width: it is
+ * closed for the presses, then reopened from that account's card the way a keyboard does (focus,
+ * Enter), so the detail checks after it run on the same open sheet as at every other width.
  */
 async function openPhoneCards(page: Page, checker: Checker, where: string): Promise<void> {
   const lane = '[data-geometry="accounts-phone"] [data-geometry="account-lane"]'
@@ -113,15 +116,25 @@ async function openPhoneCards(page: Page, checker: Checker, where: string): Prom
     `${where}: the phone lane list never rendered — the grid is showing instead`,
   )
   if (!listed) return
+  const detailId = new URL(page.url()).searchParams.get("account")
+  if ((await page.locator("[data-account-detail]").count()) > 0) {
+    await page.getByRole("button", { name: "Close account details" }).click()
+  }
   checker.check(
     (await page.locator('[data-geometry="account-card"]').count()) === 0,
     `${where}: cards are open before any Details press — the phone list should start folded`,
   )
   const show = page.getByRole("button", { name: "Show", exact: true })
   if ((await show.count()) > 0) await show.click()
-  const details = page.getByRole("button", { name: /^Details for / })
-  for (let open = await details.count(); open > 0; open = await details.count()) {
-    await details.first().click()
+  // The list's own toggles only: an open card carries a Details press of its own (the detail
+  // pane), and pressing that would cover the list with a sheet.
+  const folded = page.locator('[data-phone-toggle][aria-expanded="false"]')
+  for (let open = await folded.count(); open > 0; open = await folded.count()) {
+    await folded.first().click()
+  }
+  if (detailId !== null) {
+    await page.locator(`[data-card-id="${detailId}"]`).focus()
+    await page.keyboard.press("Enter")
   }
 }
 
