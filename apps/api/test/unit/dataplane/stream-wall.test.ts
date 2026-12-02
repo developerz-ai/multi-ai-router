@@ -42,10 +42,11 @@ function sse(text: string): () => Response {
 function splitBytes(text: string, sizes: readonly number[]): Response {
   const bytes = encoder.encode(text)
   let offset = 0
+  let index = 0
   return new Response(
     new ReadableStream<Uint8Array>({
       pull(controller) {
-        const size = sizes.shift()
+        const size = sizes[index++]
         if (size === undefined || offset === bytes.length) {
           controller.close()
           return

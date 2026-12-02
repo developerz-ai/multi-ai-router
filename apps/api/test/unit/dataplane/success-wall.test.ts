@@ -208,21 +208,18 @@ describe("a wall inside a 2xx, with a healthy sibling", () => {
       'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
     const bytes = new TextEncoder().encode(comment + overloaded)
     const first = comment.length + Math.floor(overloaded.length / 2)
-    const chunked = new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(bytes.subarray(0, first))
-          controller.enqueue(bytes.subarray(first))
-          controller.close()
-        },
-      }),
-      { status: 200, headers: { "content-type": "text/event-stream" } },
-    )
-    const result = await runOn(
-      [account("a", { provider: "anthropic-api" })],
-      [() => chunked.clone()],
-      MESSAGES,
-    )
+    const chunked = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes.subarray(0, first))
+            controller.enqueue(bytes.subarray(first))
+            controller.close()
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      )
+    const result = await runOn([account("a", { provider: "anthropic-api" })], [chunked], MESSAGES)
 
     expect(result.calls).toHaveLength(1)
     expect(result.status).toBe(200)
