@@ -17,6 +17,10 @@
 
 ### Fixed
 
+- Claude fast-mode thinking refusals name the setting to correct. Production on 2026-11-30 logged eight 400s for unsupported adaptive thinking and six for enabled thinking missing its token budget. Both now carry distinct request-wall signals and actionable messages. Spec: `docs/idea/claude-fast-mode.md`.
+
+- Calibrate Claude subscription fast mode for Claude Code 2.1.334 and Agent SDK 0.3.334. Cover a client tool call, result and streamed follow-up through `/v1/messages`. The trace proxy accepts `UV_PYTHON` to select a Python with compatible dependency wheels. Spec: `docs/idea/claude-fast-mode.md`.
+
 - Updated transitive `ws` from 8.22.0 to 8.23.1 for GHSA-37g9-w4hg-h9qr, a high severity memory exhaustion vulnerability in automatic pong responses.
 - Client, operator and source guidance on Claude gate capacity now matches the implementation: an account-gate refusal tries the next account while a replica-gate refusal skips the remaining Claude accounts (another kind is still tried), the one wait budget is charged for elapsed time on exit from either gate queue, and a replica-ceiling refusal is not promised a fresh `503` when an earlier attempt already holds a `429 account_at_capacity`. No runtime behavior changed.
 - The key form waits for account data before saving, and also waits for pool data for pool scopes. An all-account or explicit-account scope no longer waits on pools, so an empty account list cannot bypass the no-routable-account warning.

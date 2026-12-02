@@ -212,6 +212,9 @@ describe("captured CLI integrity projection", () => {
     )
   })
   test("version suffix uses original user text, not inserted context", () => {
+    expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.334")).toBe(
+      "f92",
+    )
     expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.331")).toBe(
       "17a",
     )

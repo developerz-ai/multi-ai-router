@@ -113,6 +113,7 @@ async function main(): Promise<void> {
   })
   const proxyLog = await open(resolve(root, "proxy.log"), "w", 0o600)
   const proxyEnv = { ...env }
+  if (process.env.UV_PYTHON) proxyEnv.UV_PYTHON = process.env.UV_PYTHON
   for (const key of Object.keys(proxyEnv))
     if (/^(https?_proxy|all_proxy|no_proxy|node_extra_ca_certs)$/i.test(key)) delete proxyEnv[key]
   const mitm = Bun.spawn(
