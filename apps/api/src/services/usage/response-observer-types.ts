@@ -55,9 +55,22 @@ export interface ResponseObservationFacts {
    * `data` length, when the first loss was an over-cap frame. Optional, as above.
    */
   readonly unavailableSalvage?: SalvageDetail | null
+  /** Diagnostics for the same first lost frame as `unavailableReason`. */
+  readonly unavailableDiagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null
   readonly terminal: "none" | "completed" | "explicit_error" | "explicit_incomplete"
   readonly failure: FailureClassification | null
   readonly incompleteReason: "max_output_tokens" | "content_filter" | "unknown" | null
+  /**
+   * Bounded terminal-frame diagnostics: malformation and scanned length only. Optional so a
+   * hand-built facts object stays valid.
+   */
+  readonly diagnostics?: {
+    readonly malformed: boolean
+    readonly scannedFrameLength: number | null
+  } | null
   /**
    * The upstream's own `incomplete_details.reason` as log fields (`response-terminal.ts`), so a
    * reason the mapping above calls `unknown` is still named on the log line. Optional so a

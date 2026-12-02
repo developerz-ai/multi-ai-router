@@ -112,6 +112,76 @@ async function codexFixture(health = createHealthStore({ jitter: () => 0 })) {
 }
 
 describe("codex in-stream refusal flows through the data plane", () => {
+  test("usage warning pairs the first lost frame with its length", async () => {
+    const f = await codexFixture()
+    const lost = `{"type":"response.completed","padding":"${"x".repeat(65_536)}`
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${lost}\n\ndata: {bad}\n\ndata: {"type":"response.completed","response":{}}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    const warn = f.lines.find((line) => line.msg === "upstream usage unread")
+    expect(warn).toMatchObject({
+      malformed: true,
+      scannedFrameLength: encoder.encode(lost).length,
+      frameBytes: encoder.encode(lost).length,
+    })
+    expect(typeof warn?.salvageLoss).toBe("string")
+  })
+
+  test("failure warning excludes the preceding creation frame diagnostics", async () => {
+    const f = await codexFixture()
+    const created = JSON.stringify({ type: "response.created", padding: "x".repeat(65_536) })
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${created}\n\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt"}}}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    const warn = f.lines.find((line) => line.msg === "upstream stream failure")
+    expect(warn).toMatchObject({ errorClass: "codex:stream-error:invalid_prompt" })
+    expect(warn?.scannedFrameLength).toBeUndefined()
+    expect(warn?.salvageLoss).toBeUndefined()
+    expect(warn?.malformed).toBeUndefined()
+  })
+
+  test("an unknown incomplete reason is logged verbatim alongside its normalized value", async () => {
+    const f = await codexFixture()
+    f.source.enqueue(
+      encoder.encode(
+        'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_messages"}}}\n\n',
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    expect(f.lines.find((line) => line.msg === "upstream response incomplete")).toMatchObject({
+      reason: "unknown",
+      upstreamReason: "max_messages",
+    })
+  })
+  test("an unrecognized incomplete reason is never logged as request text", async () => {
+    const f = await codexFixture()
+    const reason = "private request sentinel"
+    f.source.enqueue(
+      encoder.encode(
+        `data: ${JSON.stringify({
+          type: "response.incomplete",
+          response: { status: "incomplete", incomplete_details: { reason } },
+        })}\n\n`,
+      ),
+    )
+    f.source.close()
+    while (!(await f.reader.read()).done) {}
+    expect(f.lines.find((line) => line.msg === "upstream response incomplete")).toMatchObject({
+      reason: "unknown",
+      upstreamReason: "<unrecognized>",
+      upstreamReasonLength: reason.length,
+    })
+    expect(JSON.stringify(f.lines)).not.toContain(reason)
+  })
   test("a response.failed with invalid_prompt leaves the account active and logs a redacted warn line", async () => {
     const f = await codexFixture()
     // The upstream message carries a fake key. The new warn line will quote it; the redactor
@@ -158,6 +228,61 @@ describe("codex in-stream refusal flows through the data plane", () => {
     for (const line of f.lines) {
       expect(JSON.stringify(line)).not.toContain(FAKE_KEY)
     }
+  })
+
+  test("a structurally scannable over-cap frame warns length without frame content", async () => {
+    const f = await codexFixture()
+    // The bounded scanner extracts evidence but does not validate skipped JSON fields.
+    f.source.enqueue(
+      encoder.encode(
+        'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"' +
+          "x".repeat(5000) +
+          '"},"instructions":"' +
+          "y".repeat(65_536) +
+          '",}}\n\n',
+      ),
+    )
+    await f.reader.read()
+    f.requestAbort.abort()
+    await f.reader.read().catch(() => {})
+    await Promise.resolve()
+    const warns = f.lines.filter((l) => l.msg === "upstream stream failure")
+    expect(warns).toHaveLength(1)
+    const warn = warns[0]
+    if (warn === undefined) throw new Error("no warn line")
+    expect(warn.malformed).toBeUndefined()
+    expect(typeof warn.scannedFrameLength).toBe("number")
+    expect(warn.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(warn)).not.toContain("y".repeat(65_536))
+    expect(JSON.stringify(warn)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(warn)).not.toContain("reject:")
+    expect(JSON.stringify(f.rows)).not.toContain("y".repeat(65_536))
+  })
+
+  test("an over-cap terminal frame warns frame length without frame content", async () => {
+    const f = await codexFixture()
+    // Valid JSON past the observation cap still yields classification from the salvage path,
+    // and the frame length is reported without any of its content.
+    const overCap =
+      'event: response.failed\ndata: {"type":"response.failed","response":{"error":{"code":"invalid_prompt","message":"reject"},"instructions":"' +
+      "x".repeat(65_536) +
+      '"}}\n\n'
+    f.source.enqueue(encoder.encode(overCap))
+    await f.reader.read()
+    f.requestAbort.abort()
+    await f.reader.read().catch(() => {})
+    await Promise.resolve()
+    const warns = f.lines.filter((l) => l.msg === "upstream stream failure")
+    expect(warns).toHaveLength(1)
+    const warn = warns[0]
+    if (warn === undefined) throw new Error("no warn line")
+    expect(typeof warn.scannedFrameLength).toBe("number")
+    expect(warn.scannedFrameLength).toBeGreaterThan(0)
+    expect(JSON.stringify(warn)).not.toContain("x".repeat(65_536))
+    expect(JSON.stringify(warn)).not.toContain(FAKE_KEY)
+    expect(JSON.stringify(f.rows)).not.toContain("x".repeat(65_536))
+    expect(JSON.stringify(f.rows)).not.toContain(FAKE_KEY)
+    expect(f.rows[0]).toMatchObject({ errorClass: "codex:stream-error:invalid_prompt" })
   })
 
   test("an unknown code classifies server-error with the closed `other` signal and does not leak the message", async () => {

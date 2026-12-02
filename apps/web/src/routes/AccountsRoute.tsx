@@ -1,5 +1,5 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
 import { matchesFilter } from "../lib/account-filters"
@@ -12,7 +12,6 @@ import { loadedData } from "../lib/loaded"
 import {
   useAllAccounts,
   useCreateAccount,
-  useDeleteAccount,
   useRecheckAllAccounts,
   useUpdateAccount,
 } from "../lib/queries/accounts"
@@ -21,9 +20,6 @@ import { useTableUsage } from "../lib/queries/table-usage"
 import styles from "./AccountsRoute.module.scss"
 import { AccountCards } from "./accounts/AccountCards"
 import { AccountConnect } from "./accounts/AccountConnect"
-import { AccountDeleteDialog } from "./accounts/AccountDeleteDialog"
-import { AccountDeletionNotice } from "./accounts/AccountDeletionNotice"
-import { AccountDisableDialog } from "./accounts/AccountDisableDialog"
 import { AccountEditDialog } from "./accounts/AccountEditDialog"
 import { AccountFormDialog } from "./accounts/AccountFormDialog"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
@@ -36,6 +32,9 @@ import { ProviderGroup } from "./accounts/ProviderGroup"
 import { usePoolMembership } from "./accounts/pool-membership"
 import { ReconnectSequence } from "./accounts/ReconnectSequence"
 import { useAccountRowActions } from "./accounts/row-actions"
+import { SelectedAccountDetail } from "./accounts/SelectedAccountDetail"
+import { useAccountDetail } from "./accounts/useAccountDetail"
+import { useAccountRemoval } from "./accounts/useAccountRemoval"
 
 /** Account CRUD, recovery controls and deletion cleanup outcomes. */
 export default function AccountsRoute() {
@@ -46,20 +45,20 @@ export default function AccountsRoute() {
   const [sort, setSort] = createSignal<AccountSort>("soonest")
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<AccountView | null>(null)
-  const [deferredDeletionLabel, setDeferredDeletionLabel] = createSignal<string | null>(null)
-  const [pendingDelete, setPendingDelete] = createSignal<AccountView | null>(null)
-  const [pendingDisable, setPendingDisable] = createSignal<AccountView | null>(null)
   const [connecting, setConnecting] = createSignal<AccountView | null>(null)
-  /** The accounts a "Reconnect all" run walks, or null while none is running. */
   const [reconnectQueue, setReconnectQueue] = createSignal<readonly AccountView[] | null>(null)
 
-  // Both filters run client-side over the whole fleet: the API's `?status=` misses live-only
-  // states, and the chips count every provider, which a `?provider=` read cannot.
   const accounts = useAllAccounts()
   const pools = usePoolMembership()
+  const removal = useAccountRemoval(pools.membership, pools.retry)
   const providers = useProviders()
   const providerList = () => loadedData(providers) ?? []
   const accountList = () => loadedData(accounts) ?? []
+
+  const detail = useAccountDetail(() => loadedData(accounts))
+  onCleanup(() => detail.dispose())
+  const { detailId, openDetail, closeDetail } = detail
+
   const shown = () =>
     accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
   const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow(), sort()))
@@ -82,7 +81,6 @@ export default function AccountsRoute() {
 
   const create = useCreateAccount()
   const update = useUpdateAccount()
-  const remove = useDeleteAccount()
   const row = useAccountRowActions(
     (id) => accountList().find((account) => account.id === id)?.label,
   )
@@ -99,10 +97,6 @@ export default function AccountsRoute() {
   const closeEdit = () => {
     update.reset()
     setEditing(null)
-  }
-  const closeDelete = () => {
-    remove.reset()
-    setPendingDelete(null)
   }
 
   const startReconnectAll = (queue: readonly AccountView[]) => {
@@ -142,10 +136,10 @@ export default function AccountsRoute() {
         test={row.tests}
       />
       <DeepLinkNotices link={link} onRetryProviders={() => void providers.refetch()} />
-      <AccountDeletionNotice
-        label={deferredDeletionLabel()}
-        onDismiss={() => setDeferredDeletionLabel(null)}
-      />
+      <Show when={detail.missingId()}>
+        {(id) => <p role="status">Account {id()} not found.</p>}
+      </Show>
+      <removal.Notice />
 
       <AccountsFilters
         accounts={accountList()}
@@ -190,11 +184,19 @@ export default function AccountsRoute() {
                       >
                         <AccountCards
                           accounts={group().accounts}
+                          selectedId={detailId()}
                           label={`${group().name} accounts`}
                           nowMs={now()}
                           onConnect={setConnecting}
-                          onDelete={setPendingDelete}
-                          onDisable={setPendingDisable}
+                          onDelete={removal.setPendingDelete}
+                          onDisable={removal.setPendingDisable}
+                          onOpenDetail={(account) => {
+                            const opener =
+                              document.activeElement instanceof HTMLElement
+                                ? document.activeElement
+                                : null
+                            openDetail(account, opener)
+                          }}
                           onDiscoverModels={row.onDiscoverModels}
                           onEdit={openEdit}
                           onEnable={(account) =>
@@ -217,6 +219,26 @@ export default function AccountsRoute() {
           </Show>
         )}
       </QueryBoundary>
+
+      <SelectedAccountDetail
+        account={detail.selected()}
+        discoveringIds={row.discoveries.pending()}
+        nowMs={now()}
+        onClose={closeDetail}
+        onConnect={(target) => {
+          closeDetail()
+          setConnecting(target)
+        }}
+        onDiscoverModels={row.onDiscoverModels}
+        onRecheck={row.onRecheck}
+        onTest={row.onTest}
+        provider={providerFor(detail.selected())}
+        recheckingIds={row.rechecks.pending()}
+        testingIds={row.tests.pending()}
+        usage={usage().usage}
+        usageBucket={usage().usageBucket}
+        usageLoading={usage().usageLoading}
+      />
 
       <AccountFormDialog
         busy={create.isPending}
@@ -264,29 +286,7 @@ export default function AccountsRoute() {
         queue={reconnectQueue() ?? []}
       />
 
-      <AccountDisableDialog
-        account={pendingDisable()}
-        onClose={() => setPendingDisable(null)}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-      />
-
-      <AccountDeleteDialog
-        account={pendingDelete()}
-        busy={remove.isPending}
-        error={remove.error}
-        onClose={closeDelete}
-        onRetryPools={pools.retry}
-        pools={pools.membership()}
-        onConfirm={(account) =>
-          remove.mutate(account.id, {
-            onSuccess: (result) => {
-              setDeferredDeletionLabel(result.cleanup === "deferred" ? account.label : null)
-              closeDelete()
-            },
-          })
-        }
-      />
+      <removal.Dialogs />
     </>
   )
 }

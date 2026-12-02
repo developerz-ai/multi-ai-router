@@ -33,22 +33,47 @@ function withMount(props: Parameters<typeof KeyFormDialog>[0], run: () => void):
   }
 }
 
+const ACCOUNT_ID = "33333333-3333-4333-8333-333333333333"
+
 const POOL: PoolView = {
   id: "11111111-1111-4111-8111-111111111111",
   name: "team",
   policy: "sticky",
   overflowAccountId: null,
-  members: [],
+  members: [
+    {
+      accountId: ACCOUNT_ID,
+      label: "claude-sub",
+      provider: "zai",
+      status: "active",
+      weight: 100,
+      priority: 0,
+    },
+  ],
   createdAt: "2026-07-24T12:00:00.000Z",
   updatedAt: "2026-07-24T12:00:00.000Z",
 }
 
-const OTHER_POOL: PoolView = { ...POOL, id: "22222222-2222-4222-8222-222222222222", name: "eu" }
+const OTHER_POOL: PoolView = {
+  ...POOL,
+  id: "22222222-2222-4222-8222-222222222222",
+  name: "eu",
+  members: [
+    {
+      accountId: ACCOUNT_ID,
+      label: "claude-sub",
+      provider: "zai",
+      status: "active",
+      weight: 100,
+      priority: 0,
+    },
+  ],
+}
 
 const ALL_SCOPE = { kind: "all", poolIds: [], accountIds: [] } as const
 
 const ACCOUNT: AccountView = {
-  id: "33333333-3333-4333-8333-333333333333",
+  id: ACCOUNT_ID,
   label: "claude-sub",
   provider: "zai",
   status: "active",
@@ -124,13 +149,12 @@ const selectByLabel = (text: string): HTMLSelectElement => {
 
 const scopeSelect = (): HTMLSelectElement => selectByLabel("Scope")
 
-const targetCheckbox = (name: string): HTMLInputElement => {
-  const found = Array.from(document.body.querySelectorAll<HTMLLabelElement>("label")).find(
-    (element) => element.textContent?.includes(name),
-  )
-  const input = found?.querySelector("input[type=checkbox]")
-  if (!(input instanceof HTMLInputElement)) throw new Error(`no target checkbox for ${name}`)
-  return input
+const targetTile = (name: string): HTMLButtonElement => {
+  const found = Array.from(
+    document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+  ).find((element) => element.textContent?.includes(name))
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`no target tile for ${name}`)
+  return found
 }
 
 function submitForm(): void {
@@ -140,18 +164,170 @@ function submitForm(): void {
 }
 
 describe("KeyFormDialog editing", () => {
+  test("requires only the data needed by the selected scope before saving", () => {
+    for (const kind of ["all", "accounts", "pools"] as const) {
+      for (const accountsLoaded of [false, true]) {
+        for (const poolsLoaded of [false, true]) {
+          let submitted = false
+          withMount(
+            base({
+              accountsLoaded,
+              poolsLoaded,
+              onSubmit: () => {
+                submitted = true
+              },
+            }),
+            () => {
+              typeInto(fieldByLabel("Name"), "test-key")
+              if (kind !== "all") {
+                selectOption(scopeSelect(), kind)
+                targetTile(kind === "pools" ? "team" : "claude-sub").click()
+              }
+              submitForm()
+              const ready = accountsLoaded && (kind !== "pools" || poolsLoaded)
+              expect(submitted).toBe(ready)
+              if (!ready) expect(document.body.textContent).toContain("must load before saving")
+            },
+          )
+        }
+      }
+    }
+  })
+
   test("opens on the key's own name, scope, targets, ceiling and expiry", () => {
     withMount(
       base({ apiKey: key({ expiresAt: "2026-12-01T09:30:00.000Z" }), pools: [POOL, OTHER_POOL] }),
       () => {
         expect(fieldByLabel("Name").value).toBe("ci-agent-3")
         expect(scopeSelect().value).toBe("pools")
-        expect(targetCheckbox("team").checked).toBe(true)
-        expect(targetCheckbox("eu").checked).toBe(false)
+        expect(targetTile("team").getAttribute("aria-pressed")).toBe("true")
+        expect(targetTile("eu").getAttribute("aria-pressed")).toBe("false")
         expect(fieldByLabel("Requests").value).toBe("60")
         expect(fieldByLabel("Per (seconds)").value).toBe("60")
         // Local wall time, so only the round-trip is assertable in any timezone.
         expect(fieldByLabel("Expires at").value).not.toBe("")
+      },
+    )
+  })
+
+  test("pool tiles are labelled buttons with pressed state and member status", () => {
+    withMount(
+      base({
+        apiKey: key(),
+        pools: [
+          {
+            ...POOL,
+            members: POOL.members.map((member) => ({ ...member, status: "exhausted" as const })),
+          },
+          OTHER_POOL,
+        ],
+      }),
+      () => {
+        const before = targetTile("team")
+        expect(before.tagName).toBe("BUTTON")
+        expect(before.getAttribute("aria-pressed")).toBe("true")
+        expect(before.textContent).toContain("1 member")
+        expect(before.textContent).toContain("claude-sub")
+        expect(before.textContent).toContain("Exhausted")
+        expect(targetTile("eu").getAttribute("aria-pressed")).toBe("false")
+      },
+    )
+  })
+
+  test("selecting a pool tile changes only that pool's ids in onSubmit", () => {
+    let submitted: KeyFormValues | undefined
+    withMount(
+      base({
+        apiKey: key(),
+        onSubmit: (values) => (submitted = values),
+      }),
+      () => {
+        targetTile("eu").click()
+        submitForm()
+        expect(submitted?.scope).toEqual({ kind: "pools", poolIds: [POOL.id, OTHER_POOL.id] })
+      },
+    )
+  })
+
+  test("an account tile changes only accountIds in onSubmit", () => {
+    const other: AccountView = {
+      ...ACCOUNT,
+      id: "55555555-5555-4555-8555-555555555555",
+      label: "ops-sub",
+    }
+    let submitted: KeyFormValues | undefined
+    withMount(
+      base({
+        apiKey: key({ scope: { kind: "accounts", poolIds: [], accountIds: [ACCOUNT.id] } }),
+        accounts: [ACCOUNT, other],
+        onSubmit: (values) => (submitted = values),
+      }),
+      () => {
+        const tile = targetTile("ops-sub")
+        expect(tile.getAttribute("aria-pressed")).toBe("false")
+        tile.click()
+        submitForm()
+        expect(submitted?.scope).toEqual({
+          kind: "accounts",
+          accountIds: [ACCOUNT.id, other.id],
+        })
+      },
+    )
+  })
+
+  test("tiles are focusable buttons that respond to keyboard activation", () => {
+    withMount(base({ apiKey: key() }), () => {
+      const tile = targetTile("eu")
+      expect(tile.tagName).toBe("BUTTON")
+      tile.focus()
+      expect(document.activeElement).toBe(tile)
+      targetTile("team").focus()
+      targetTile("team").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      )
+      expect(document.activeElement).toBe(tile)
+      expect(targetTile("team").getAttribute("aria-pressed")).toBe("true")
+      expect(tile.getAttribute("aria-pressed")).toBe("false")
+    })
+  })
+
+  test("warns before saving a selection with no routable account, without widening scope", () => {
+    let submitted: KeyFormValues | undefined
+    const dead: AccountView = { ...ACCOUNT, status: "exhausted" }
+    withMount(
+      base({
+        apiKey: key(),
+        accounts: [dead],
+        pools: [
+          {
+            ...POOL,
+            members: POOL.members.map((member) => ({ ...member, accountId: dead.id })),
+          },
+        ],
+        onSubmit: (values) => (submitted = values),
+      }),
+      () => {
+        expect(document.body.textContent).toContain("No account in this selection can serve")
+        submitForm()
+        expect(submitted).toBeUndefined()
+      },
+    )
+  })
+
+  test("blocks a selected empty pool", () => {
+    let submitted = false
+    withMount(
+      base({
+        apiKey: key(),
+        pools: [{ ...POOL, members: [] }],
+        onSubmit: () => {
+          submitted = true
+        },
+      }),
+      () => {
+        expect(document.body.textContent).toContain("No account in this selection can serve")
+        submitForm()
+        expect(submitted).toBe(false)
       },
     )
   })
@@ -167,7 +343,7 @@ describe("KeyFormDialog editing", () => {
   test("re-scoping a key sends the new scope and nothing else it did not touch", () => {
     let submitted: KeyFormValues | undefined
     withMount(base({ apiKey: key(), onSubmit: (values) => (submitted = values) }), () => {
-      targetCheckbox("eu").click()
+      targetTile("eu").click()
       submitForm()
       expect(submitted?.scope).toEqual({ kind: "pools", poolIds: [POOL.id, OTHER_POOL.id] })
       expect(submitted?.name).toBe("ci-agent-3")
@@ -231,7 +407,7 @@ describe("KeyFormDialog editing", () => {
   test("a scope naming nothing says so rather than swallowing the submit", () => {
     let submitted: KeyFormValues | undefined
     withMount(base({ apiKey: key(), onSubmit: (values) => (submitted = values) }), () => {
-      targetCheckbox("team").click()
+      targetTile("team").click()
       expect(document.body.textContent).toContain("Choose at least one pool")
 
       submitForm()
@@ -385,7 +561,7 @@ describe("KeyFormDialog minting a successor", () => {
       expect(fieldByLabel("Tool").value).toBe("claude-code")
       expect(fieldByLabel("Purpose").value).toBe("nightly builds")
       expect(scopeSelect().value).toBe("pools")
-      expect(targetCheckbox("team").checked).toBe(true)
+      expect(targetTile("team").getAttribute("aria-pressed")).toBe("true")
       expect(fieldByLabel("Requests").value).toBe("120")
       expect(fieldByLabel("Per (seconds)").value).toBe("300")
       // A lifetime is per key — the successor starts unexpired.

@@ -26,10 +26,14 @@ async function fixture() {
     termGraceMs: 30,
     pollMs: 5,
     maximumChildren: 10,
-    admissionTimeoutMs: 1000,
+    // These are fixture budgets for spawning a native helper and its `/bin/cat` child. Under a
+    // loaded CI shard the handshake can take longer than 1 s, which turns a healthy owner into an
+    // `UpstreamAdmissionRefused` and makes unrelated assertions fail. Keep the ordering claims and
+    // give process startup room; the shutdown-drain test overrides its own budget.
+    admissionTimeoutMs: 10_000,
     cleanupMaximumEntries: 100,
     cleanupMaximumDepth: 8,
-    operationTimeoutMs: 1000,
+    operationTimeoutMs: 10_000,
     shutdownDrainMs: 1000,
   }
   return { root, id, configDir, config }
