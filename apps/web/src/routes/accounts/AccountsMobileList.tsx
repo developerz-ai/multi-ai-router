@@ -29,6 +29,8 @@ export interface AccountsMobileListProps {
   /** Which accounts have their full card open under their lane. */
   readonly expanded: ReadonlySet<string>
   readonly onToggle: (account: AccountView) => void
+  /** The last card a link opened from outside the list; the folded metered row unfolds for it. */
+  readonly revealed?: { readonly id: string } | null
   /** Top up (the re-check) or Reconnect, run from the lane itself. */
   readonly onAction: (lane: Lane) => void
   /** The guided reconnect over a queue, as a desktop provider group starts it. */
@@ -54,12 +56,15 @@ export function AccountsMobileList(props: AccountsMobileListProps) {
   const list = createMemo(() => mobileLanes(ordered(), props.sort, props.nowMs))
   const queues = createMemo(() => reconnectQueues(props.groups))
   // A card opened from outside the list (an Overview `?recheck=` link) may sit in the folded
-  // metered row: unfold it, or the card the link named is never seen nor focused.
+  // metered row: unfold it, or the card the link named is never seen nor focused. Only a reveal
+  // does this: an operator who hid the row keeps it hidden while opening other cards.
   createEffect(
     on(
-      () => props.expanded,
-      (open) => {
-        if (list().metered.lanes.some((lane) => open.has(lane.account.id))) setShowMetered(true)
+      () => props.revealed,
+      (revealed) => {
+        if (revealed && list().metered.lanes.some((lane) => lane.account.id === revealed.id)) {
+          setShowMetered(true)
+        }
       },
     ),
   )

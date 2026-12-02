@@ -155,7 +155,7 @@ export default function AccountsRoute() {
     onEdit: openEdit,
     onReveal: (account) => {
       // On the phone list the card lives under its lane: open it so the link can focus it.
-      if (!wide()) phone.expand(account.id, true)
+      if (!wide()) phone.reveal(account.id)
       if (status() !== "" && status() !== account.status) setStatus("")
       if (provider() !== "" && provider() !== account.provider) setProvider("")
     },
@@ -216,6 +216,7 @@ export default function AccountsRoute() {
                 onReconnectAll={startReconnectAll}
                 onToggle={(account) => phone.toggle(account.id)}
                 orderNowMs={groupingNow()}
+                revealed={phone.revealed()}
                 sort={sort()}
               />
             }

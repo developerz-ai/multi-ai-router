@@ -87,6 +87,7 @@ async function mountPhone(run: (container: HTMLElement, urls: string[]) => Promi
     else if (url.includes("/accounts"))
       body = [
         account("sub", "anthropic-oauth", "needs_reauth"),
+        account("other", "anthropic-oauth", "needs_reauth"),
         account("broke", "zai", "exhausted"),
       ]
     return Response.json(body)
@@ -148,8 +149,11 @@ test("phone: a dead login's Reconnect opens its sign-in flow", async () => {
     expect(dialogTitles()).toEqual([])
     lanePress(container, "label-sub", "Reconnect").click()
     await settle()
-    expect(dialogTitles()).toContain("Re-authorize account")
-    expect(document.body.textContent).toContain("label-sub")
+    expect(dialogTitles()).toEqual(["Re-authorize account"])
+    // Two sign-in-capable accounts are out: the open dialog names the pressed one, not the other.
+    const dialog = document.querySelector("dialog[open], [role=dialog]")
+    expect(dialog?.textContent).toContain("label-sub")
+    expect(dialog?.textContent).not.toContain("label-other")
   })
 })
 
@@ -157,9 +161,9 @@ test("phone: Reconnect all walks the gone logins through the guided sequence", a
   await mountPhone(async (container) => {
     const pair = container.querySelector("[data-reconnect-queues]")
     const all = [...(pair?.querySelectorAll("button") ?? [])]
-    expect(all.map((b) => b.textContent)).toEqual(["Reconnect all (1)"])
+    expect(all.map((b) => b.textContent)).toEqual(["Reconnect all (2)"])
     all[0]?.click()
     await settle()
-    expect(dialogTitles()).toEqual(["Reconnect 1 of 1"])
+    expect(dialogTitles()).toEqual(["Reconnect 1 of 2"])
   })
 })

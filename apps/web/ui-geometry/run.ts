@@ -170,16 +170,20 @@ async function main(): Promise<number> {
         // A card grid that never renders is a named failure for this surface and
         // width, not a thrown timeout that skips the egress report below.
         const phoneList = width === PHONE && surface.name === "accounts"
+        let phoneOpened = true
         const rendered = await page
           .goto(`${server.origin}${surface.path}`)
           // At phone width Accounts is E's lane list (#593): open every card in place first, so the
           // same card geometry is measured as on the desktop grid.
-          .then(() =>
-            phoneList ? openPhoneCards(page, checker, `${surface.name} @${width}`) : null,
-          )
+          .then(async () => {
+            if (phoneList)
+              phoneOpened = await openPhoneCards(page, checker, `${surface.name} @${width}`)
+          })
           .then(() => page.waitForSelector(surface.measure.cardSelector, { timeout: 30_000 }))
           .then(() => true)
           .catch(() => false)
+        // openPhoneCards already named what broke; the checks below would only time out on it.
+        if (!phoneOpened) continue
         if (!rendered) {
           checker.check(
             false,

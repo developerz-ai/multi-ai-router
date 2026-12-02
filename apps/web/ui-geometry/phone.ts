@@ -12,8 +12,14 @@ const LANE = '[data-geometry="accounts-phone"] [data-geometry="account-lane"]'
  * The surface URL opens the detail sheet (`?account=`), which covers the list at this width: it is
  * closed for the presses, then reopened from that account's card the way a keyboard does (focus,
  * Enter), so the detail checks after it run on the same open sheet as at every other width.
+ * Resolves false once a named failure is recorded: the caller skips the surface's remaining checks,
+ * which would only time out on a half-opened list and bury that failure.
  */
-export async function openPhoneCards(page: Page, checker: Checker, where: string): Promise<void> {
+export async function openPhoneCards(
+  page: Page,
+  checker: Checker,
+  where: string,
+): Promise<boolean> {
   const listed = await page
     .waitForSelector(LANE, { timeout: 30_000 })
     .then(() => true)
@@ -22,7 +28,7 @@ export async function openPhoneCards(page: Page, checker: Checker, where: string
     listed,
     `${where}: the phone lane list never rendered — the grid is showing instead`,
   )
-  if (!listed) return
+  if (!listed) return false
   const detailId = new URL(page.url()).searchParams.get("account")
   if ((await page.locator("[data-account-detail]").count()) > 0) {
     await page.getByRole("button", { name: "Close account details" }).click()
@@ -48,12 +54,13 @@ export async function openPhoneCards(page: Page, checker: Checker, where: string
       opened,
       `${where}: Details toggle ${index + 1} of ${total} did not stay expanded after its press`,
     )
-    if (!opened) return
+    if (!opened) return false
   }
   if (detailId !== null) {
     await page.locator(`[data-card-id="${detailId}"]`).focus()
     await page.keyboard.press("Enter")
   }
+  return true
 }
 
 /**

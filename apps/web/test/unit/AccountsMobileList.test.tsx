@@ -41,6 +41,7 @@ function mount(
   const actions: string[] = []
   const dispose = render(() => {
     const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+    const [revealed, setRevealed] = createSignal<{ readonly id: string } | null>(null)
     const [now, setNow] = createSignal(NOW)
     const [orderNow, setOrderNow] = createSignal(NOW)
     const [fleet, setFleet] = createSignal<readonly AccountView[]>(options.fleet ?? FLEET)
@@ -52,7 +53,10 @@ function mount(
     }
     advance = (ms) => setNow(now() + ms)
     regroup = () => setOrderNow(now())
-    openFromLink = (id) => setExpanded(new Set([...expanded(), id]))
+    openFromLink = (id) => {
+      setExpanded(new Set([...expanded(), id]))
+      setRevealed({ id })
+    }
     const shown = () => (options.shown ?? ((all) => all))(fleet())
     return (
       <MemoryRouter history={createMemoryHistory()}>
@@ -74,6 +78,7 @@ function mount(
                 setExpanded(next)
               }}
               orderNowMs={orderNow()}
+              revealed={revealed()}
               sort="soonest"
             />
           )}
@@ -253,6 +258,18 @@ describe("AccountsMobileList", () => {
       expect(laneLabels(root)).toContain("key-a")
       expect(root.querySelector('[data-card="key-a"]')?.textContent).toBe("card for key-a")
       expect(button(root, "Hide")?.getAttribute("aria-expanded")).toBe("true")
+    })
+  })
+
+  test("a hidden metered row stays hidden while the operator opens other cards", () => {
+    mount((root) => {
+      openFromLink("key-a")
+      button(root, "Hide")?.click()
+      expect(button(root, "Show")?.getAttribute("aria-expanded")).toBe("false")
+      const other = root.querySelector<HTMLButtonElement>("[data-phone-toggle]")
+      other?.click()
+      expect(other?.getAttribute("aria-expanded")).toBe("true")
+      expect(button(root, "Show")?.getAttribute("aria-expanded")).toBe("false")
     })
   })
 })
