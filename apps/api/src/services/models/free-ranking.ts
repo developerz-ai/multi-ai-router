@@ -24,37 +24,50 @@ export interface FreeModelRow {
 }
 
 /** The day the order below was last judged. Travels with the listing, so an old ranking shows its age. */
-export const FREE_RANKING_AS_OF = "2026-11-23"
+export const FREE_RANKING_AS_OF = "2026-12-02"
 
 /** On OpenRouter and Kilo alike: one id, two sources. */
 const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id] })
 
 /**
- * Provenance: index v5.0.1 as read by mvalentsev/awesome-free-ai-coding, 2026-11-23; ids from each
- * provider's own `GET /models` that day, and every `nvidia` and `openai-compatible` id answered a
- * forced tool call with a real key. The `openai-compatible` ids are Token Harbor's
- * (`free-presets.ts`); a preset nobody has called with a key is offered but not ranked.
- * Left out on that evidence: AIHubMix (ten calls ever, then a `200` whose text is a refusal), and
- * NVIDIA's `minimax-m3.1-flash` and `glm-5.3-flash` (no answer in 90 s, three tries).
- * DeepSeek V4.1 Flash is placed by the paid traffic this router gives it.
- * Unscored rows are placed on this router's own success rate over the 14 days to 2026-11-23: ERNIE
- * 88%, Particle 63%, Ling 16%, which is why Ling is last despite the largest window.
+ * Provenance, all read 2026-12-02:
+ * - `https://openrouter.ai/api/v1/models` (live listing): published AA index per free id, and every
+ *   id below marked free (prompt and completion price `0`) with tools listed among its parameters.
+ *   `https://api.kilo.ai/api/gateway/models` (live listing): the same ids at `isFree: true`, plus
+ *   Kilo's own `kilo-auto/free` shortlist, which names ERNIE, Nemotron Ultra and Nemotron Super VL.
+ * - `https://artificialanalysis.ai/models` (2026-12-02): index v5.0.2; its charts cover these model
+ *   families, but it publishes no combined score for the free `:` variants on either listing.
+ *   The per-id numbers below are the ones each vendor's own listing publishes, not an AA chart score.
+ * - Forced tool call and real answer from the previous judging round, `docs/free.md` 2026-11-23:
+ *   both Nemotron free ids and ERNIE answered in 1 to 2 s. No new inference traffic was sent for
+ *   this refresh; per the evidence standard in `.dz/schedules/free-providers.md` the untried new ids
+ *   stay behind the ones with an answer on record, however high their index or long their window.
+ * - No account was opened and no credential used. OpenRouter's own router id `openrouter/free` is
+ *   not a model row: it is a second alias that picks among these models.
+ *
+ * Changes from the 2026-11-23 order: the top three changed. DeepSeek V4.1 Flash, formerly first, and
+ * MiMo V2.6 Flash, formerly third, drop to fifth and sixth: neither is on either 2026-12-02 listing,
+ * and their Token Harbor preset no longer outranks models with a current free listing. Step 5 preview
+ * rises from second to first on its published index (28.5) and 1.5 to 25 s answer record, though it is
+ * no longer listed by either vendor, so an Account that already declares it keeps its rank while a
+ * fresh one cannot add it from the listing. Super VL (13.6) rises from fourth to second and Ultra
+ * (11.8) from fifth to third, the order Kilo's own `kilo-auto/free` shortlist gives them on
+ * 2026-12-02; ERNIE, which that shortlist also names, rises to fourth on its 1 to 2 s answers. The new
+ * free `liquid/lfm-3-1.7b:free` (index 6, tools) and NVIDIA Nano Omni reasoning variant enter at
+ * ninth and tenth, behind the answer-proven models; Flint and Lightning (index 5.5) follow the presets
+ * at seventh and eighth. Dropped: `dots-3-note-preview`, `reflection/beam-free` and `ling-3.2-flash`,
+ * which the vendors no longer list (the last also refused 84% of 344 router requests to 2026-11-23).
+ * The Token Harbor free presets keep their relative position: neither catalog lists them and this
+ * refresh has no new evidence to move them. `particle-ai/particle-1:free` is kept as a legacy row for
+ * Accounts that already declare it, but neither listing offers it as a free variant on 2026-12-02:
+ * both list only `particle-ai/particle-1` at a nonzero price (Kilo `isFree: false`), so it is not a
+ * newly listed free model.
  */
 export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
-  {
-    name: "deepseek-v4.1-flash",
-    intelligenceIndex: null,
-    ids: { "openai-compatible": ["deepseek-v4.1-flash:free"] },
-  },
   {
     name: "step-5-preview",
     intelligenceIndex: 28.5,
     ids: { nvidia: ["stepfun-ai/step-5-preview"] },
-  },
-  {
-    name: "mimo-v2.6-flash",
-    intelligenceIndex: 26.7,
-    ids: { "openai-compatible": ["mimo-v2.6-flash:free"] },
   },
   {
     name: "nemotron-3.5-super-vl",
@@ -77,12 +90,20 @@ export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
     intelligenceIndex: null,
     ids: both("baidu/ernie-5.5-flash-preview:free"),
   },
-  { name: "beam-1.0", intelligenceIndex: null, ids: { kilo: ["reflection/beam-free"] } },
-  { name: "flint-v1.0", intelligenceIndex: null, ids: both("recursive/flint-v1.0:free") },
   {
-    name: "dots-3-note-preview",
+    name: "deepseek-v4.1-flash",
     intelligenceIndex: null,
-    ids: both("dots-studio/dots-3-note-preview:free"),
+    ids: { "openai-compatible": ["deepseek-v4.1-flash:free"] },
+  },
+  {
+    name: "mimo-v2.6-flash",
+    intelligenceIndex: null,
+    ids: { "openai-compatible": ["mimo-v2.6-flash:free"] },
+  },
+  {
+    name: "flint-v1.0",
+    intelligenceIndex: null,
+    ids: both("recursive/flint-v1.0:free"),
   },
   {
     name: "nemotron-3.5-lightning",
@@ -92,8 +113,21 @@ export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
       nvidia: ["nvidia/nemotron-3.5-lightning-30b-a3b"],
     },
   },
-  { name: "particle-1", intelligenceIndex: null, ids: both("particle-ai/particle-1:free") },
-  { name: "ling-3.2-flash", intelligenceIndex: null, ids: both("inclusionai/ling-3.2-flash:free") },
+  {
+    name: "lfm-3-1.7b",
+    intelligenceIndex: 6,
+    ids: both("liquid/lfm-3-1.7b:free"),
+  },
+  {
+    name: "nemotron-3-nano-omni",
+    intelligenceIndex: null,
+    ids: both("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"),
+  },
+  {
+    name: "particle-1",
+    intelligenceIndex: null,
+    ids: both("particle-ai/particle-1:free"),
+  },
 ]
 
 /** Whether this row says `provider` serves `id` for nothing. */
