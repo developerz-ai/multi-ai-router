@@ -129,8 +129,8 @@ export interface FailureClassification {
   readonly requestAttributable?: boolean
   /**
    * The refusal can never succeed for this request on this pool, however long the client waits:
-   * the Agent SDK's `claude-sdk:structured-output-unsupported` (no carrier for the field, on any
-   * clock) and the third-party wording of `claude-sdk:extra-usage-gated` (the fingerprint is in the
+   * the Agent SDK's `claude-sdk:structured-output-unsupported` and
+   * `claude-sdk:server-tool-unsupported` (no carrier for the field, on any clock) and the third-party wording of `claude-sdk:extra-usage-gated` (the fingerprint is in the
    * body the client resends).
    * A chain whose every account refused it this way ends as the request wall even when fewer than
    * `REQUEST_WALL_AFTER` were tried (`routing/failover.ts`, `walled`). A refusal that clears with

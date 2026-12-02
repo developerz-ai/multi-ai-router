@@ -87,22 +87,33 @@ describe("an Agent-SDK overloaded failure", () => {
 })
 
 describe("an Agent-SDK chain that ends as the request wall names its signal", () => {
-  test("structured output the transport cannot carry", async () => {
-    const h = router("structured")
-    const { response, error } = await ask(h, {
-      output_config: { format: { type: "json_schema", schema: { type: "object" } } },
+  for (const [name, signal, extra] of [
+    [
+      "structured output",
+      "claude-sdk:structured-output-unsupported",
+      { output_config: { format: { type: "json_schema", schema: { type: "object" } } } },
+    ],
+    [
+      "a server tool",
+      "claude-sdk:server-tool-unsupported",
+      { tools: [{ type: "web_search_20250305", name: "web_search" }] },
+    ],
+  ] as const) {
+    test(`${name} the transport cannot carry`, async () => {
+      const h = router("structured")
+      const { response, error } = await ask(h, extra)
+      expect(response.status).toBe(400)
+      expect(response.headers.get("retry-after")).toBeNull()
+      expect(error.router).toMatchObject({
+        wall: "request",
+        scope: "request",
+        signal,
+        retryable: false,
+        reset_at: null,
+        retry_after_s: null,
+      })
     })
-    expect(response.status).toBe(400)
-    expect(response.headers.get("retry-after")).toBeNull()
-    expect(error.router).toMatchObject({
-      wall: "request",
-      scope: "request",
-      signal: "claude-sdk:structured-output-unsupported",
-      retryable: false,
-      reset_at: null,
-      retry_after_s: null,
-    })
-  })
+  }
 
   test("the permanent extra-usage refusal", async () => {
     const h = router({

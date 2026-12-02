@@ -29,8 +29,6 @@ describe("SDK boundary rejection through the data plane", () => {
   for (const fields of [
     { messages: [] },
     { messages: [{ role: "user", content: [{ text: "missing type" }] }] },
-    { tools: [{ type: "web_search_20250305", name: "web_search" }] },
-    { tools: [{ type: "computer_20250124", name: "computer" }] },
   ]) {
     test(`invalid request ${JSON.stringify(fields)} returns 400 before query`, async () => {
       let calls = 0
@@ -52,14 +50,50 @@ describe("SDK boundary rejection through the data plane", () => {
         post(JSON.stringify({ ...message, ...fields }), bearer()),
       )
       expect(response.status).toBe(400)
-      const text = await response.text()
-      if ("tools" in fields) expect(text).toContain("tools[0].type")
+      await response.text()
       expect(calls).toBe(0)
       expect(concurrency.inFlight).toBe(0)
       expect(health.stateOf("sub").breaker.consecutiveFailures).toBe(0)
       await settle()
       expect(usage.rows).toHaveLength(1)
       expect(usage.rows[0]?.outcome).toBe("client_error")
+    })
+  }
+
+  // Through the server-tool change these sat in the loop above as a plain client `400` with no
+  // failover. Fast mode and API-key accounts relay server tools natively, so the SDK's refusal is
+  // retryable; on a one-account pool it ends as the typed request wall, still before `query()`.
+  for (const type of ["web_search_20250305", "computer_20250124"]) {
+    test(`server tool ${type} is the request wall before query, nothing struck`, async () => {
+      let calls = 0
+      const concurrency = createSdkConcurrency({ global: 1, perAccount: 1 })
+      const { app, usage, health } = harness({
+        accounts: [subscriptionAccount("sub")],
+        responses: [],
+        invokeSdk: createSdkInvoker({
+          concurrency,
+          resolveCli: () => cli,
+          runQuery: () => {
+            calls += 1
+            return failedTurn()
+          },
+        }),
+      })
+      const response = await app.request(
+        "/v1/messages",
+        post(JSON.stringify({ ...message, tools: [{ type, name: "native" }] }), bearer()),
+      )
+      expect(response.status).toBe(400)
+      const body = (await response.json()) as { error: { router: unknown } }
+      expect(body.error.router).toMatchObject({
+        wall: "request",
+        signal: "claude-sdk:server-tool-unsupported",
+      })
+      expect(calls).toBe(0)
+      expect(concurrency.inFlight).toBe(0)
+      expect(health.stateOf("sub").breaker.consecutiveFailures).toBe(0)
+      await settle()
+      expect(usage.rows).toHaveLength(1)
     })
   }
 
