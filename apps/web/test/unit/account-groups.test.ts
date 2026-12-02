@@ -123,6 +123,8 @@ describe("groupAccountsByProvider", () => {
     )
     expect(group?.nextLoginExpiryMs).toBe(NOW + 4 * DAY)
     expect(group?.reconnectable.map((a) => a.label)).toEqual(["s3", "s4"])
+    // s2 still works but is inside the 7-day warn window; s1 is not.
+    expect(group?.expiring.map((a) => a.label)).toEqual(["s2"])
     // s3 is counted once, s4 (tokens gone, status still active) adds one.
     expect(group?.attention).toBe(2)
     expect(group?.worst).toBe("needs_reauth")

@@ -3,10 +3,7 @@ import type { JSX } from "solid-js"
 import { render } from "solid-js/web"
 import { loginFact } from "../../src/lib/account-card"
 import type { AccountView, SubscriptionCredentialView } from "../../src/lib/api/types"
-import { summarizeSubscriptions } from "../../src/lib/subscription-login"
 import { LoginLifetimeSummary } from "../../src/routes/accounts/LoginLifetimeSummary"
-import { ReconnectActions } from "../../src/routes/accounts/ReconnectActions"
-import { SubscriptionBanner } from "../../src/routes/accounts/SubscriptionBanner"
 
 /**
  * The console's login-lifetime surfaces: the card footer and the account dialog say "login renews in
@@ -110,51 +107,6 @@ describe("login lifetime in the console", () => {
         expect(container.textContent).toContain("Login renews in 3 days (estimated)")
         expect(container.textContent).toContain("Last interactive login")
         expect(container.textContent).toContain("Access token refreshes")
-      },
-    )
-  })
-
-  test("the banner names the server's warn window, not a hard-coded week", () => {
-    mount(
-      () => <SubscriptionBanner accounts={[ESTIMATED, REPORTED]} nowMs={NOW} />,
-      (container) => {
-        expect(container.textContent).toContain("1 Claude subscription expires within 5 days")
-        expect(container.textContent).toContain("claude est")
-        expect(container.textContent).not.toContain("claude rep")
-      },
-    )
-  })
-
-  test("Reconnect expiring hands exactly the expiring accounts to the reconnect sequence", () => {
-    const dead = { ...sub("dead", credential({ present: false })) }
-    const health = summarizeSubscriptions([ESTIMATED, REPORTED, dead], NOW)
-    const queues: string[][] = []
-    mount(
-      () => (
-        <ReconnectActions
-          health={health}
-          onReconnect={(queue) => queues.push(queue.map((a) => a.id))}
-        />
-      ),
-      (container) => {
-        const buttons = [...container.querySelectorAll("button")]
-        expect(buttons.map((b) => b.textContent)).toEqual([
-          "Reconnect all (1)",
-          "Reconnect expiring (1)",
-        ])
-        buttons[1]?.click()
-        buttons[0]?.click()
-      },
-    )
-    expect(queues).toEqual([["est"], ["dead"]])
-  })
-
-  test("nothing expiring, no Reconnect expiring button", () => {
-    const health = summarizeSubscriptions([REPORTED], NOW)
-    mount(
-      () => <ReconnectActions health={health} onReconnect={() => {}} />,
-      (container) => {
-        expect(container.querySelectorAll("button")).toHaveLength(0)
       },
     )
   })

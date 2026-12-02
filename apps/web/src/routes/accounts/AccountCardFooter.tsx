@@ -16,6 +16,7 @@ export interface AccountCardFooterProps extends AccountCardHandlers {
   readonly provider: ProviderDescriptor | undefined
   readonly nowMs: number
   readonly loginLost: boolean
+  readonly loginExpiring: boolean
   readonly rechecking: boolean
   readonly testing: boolean
   readonly discovering: boolean
@@ -40,7 +41,9 @@ export function AccountCardFooter(props: AccountCardFooterProps) {
       result(),
     ),
   )
-  const primary = createMemo(() => primaryAction(props.account, props.provider, props.loginLost))
+  const primary = createMemo(() =>
+    primaryAction(props.account, props.provider, props.loginLost, props.loginExpiring),
+  )
   const busy = (id: CardActionId) =>
     (id === "recheck" && props.rechecking) ||
     (id === "test" && props.testing) ||

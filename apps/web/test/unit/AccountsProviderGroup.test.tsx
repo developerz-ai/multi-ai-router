@@ -15,6 +15,7 @@ const group = (nextBack: Group["nextBack"]): Group => ({
   worst: "cooling_down",
   nextLoginExpiryMs: null,
   reconnectable: [],
+  expiring: [],
   nextBack,
 })
 
@@ -52,5 +53,56 @@ describe("ProviderGroup next back", () => {
     const { text } = headerText({ atMs: NOW - 60_000, estimated: false })
     expect(text).toContain("next back due")
     expect(text).not.toContain("next back in")
+  })
+})
+
+describe("ProviderGroup reconnect buttons", () => {
+  const account = (id: string) => ({ id, label: id }) as unknown as Group["accounts"][number]
+
+  function buttons(over: Partial<Group>, run: (found: HTMLButtonElement[]) => void): string[][] {
+    const queues: string[][] = []
+    const container = document.createElement("div")
+    // Attached: Solid delegates clicks to the document.
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <ProviderGroup
+          group={{ ...group(null), ...over }}
+          nowMs={NOW}
+          onReconnectAll={(queue) => queues.push(queue.map((a) => a.id))}
+          pools={[]}
+        >
+          {null}
+        </ProviderGroup>
+      ),
+      container,
+    )
+    run(
+      [...container.querySelectorAll("button")].filter((b) =>
+        b.textContent?.startsWith("Reconnect"),
+      ),
+    )
+    dispose()
+    container.remove()
+    return queues
+  }
+
+  test("Reconnect all walks the gone logins, Reconnect expiring the ones inside the warn window", () => {
+    const queues = buttons(
+      { reconnectable: [account("dead")], expiring: [account("soon-1"), account("soon-2")] },
+      (found) => {
+        expect(found.map((b) => b.textContent)).toEqual([
+          "Reconnect all (1)",
+          "Reconnect expiring (2)",
+        ])
+        found[1]?.click()
+        found[0]?.click()
+      },
+    )
+    expect(queues).toEqual([["soon-1", "soon-2"], ["dead"]])
+  })
+
+  test("nothing expiring and nothing gone, no reconnect button", () => {
+    buttons({}, (found) => expect(found).toHaveLength(0))
   })
 })

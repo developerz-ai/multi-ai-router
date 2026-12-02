@@ -102,15 +102,24 @@ export function ProviderGroup(props: ProviderGroupProps) {
           </Show>
         </div>
 
-        <Show when={props.group.reconnectable.length > 0}>
+        {/* The guided reconnect over a queue: the logins already gone (primary, they are failing
+            requests), and the ones still working inside the warn window. */}
+        <Show when={props.group.reconnectable.length + props.group.expiring.length > 0}>
           <div class={styles.actions}>
-            <Button
-              onClick={() => props.onReconnectAll(props.group.reconnectable)}
-              size="sm"
-              tone="primary"
-            >
-              Reconnect all ({props.group.reconnectable.length})
-            </Button>
+            <Show when={props.group.reconnectable.length > 0}>
+              <Button
+                onClick={() => props.onReconnectAll(props.group.reconnectable)}
+                size="sm"
+                tone="primary"
+              >
+                Reconnect all ({props.group.reconnectable.length})
+              </Button>
+            </Show>
+            <Show when={props.group.expiring.length > 0}>
+              <Button onClick={() => props.onReconnectAll(props.group.expiring)} size="sm">
+                Reconnect expiring ({props.group.expiring.length})
+              </Button>
+            </Show>
           </div>
         </Show>
       </header>

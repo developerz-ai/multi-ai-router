@@ -33,6 +33,8 @@ export function primaryAction(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
   loginLost: boolean,
+  /** Still working, inside the warn window: reconnect before it dies, from the card itself. */
+  loginExpiring = false,
 ): CardAction {
   // A state the hero leads with outranks the login: an exhausted card says "Top up at the provider"
   // and a disabled one "Enable", so the button agrees. Reconnect stays in the overflow menu.
@@ -42,6 +44,7 @@ export function primaryAction(
   if (canConnect && (loginLost || connectLabel(account) === "Connect")) {
     return { id: "connect", label: connectLabel(account) }
   }
+  if (canConnect && loginExpiring) return { id: "connect", label: "Reconnect" }
   if (isCredentialRejected(account) || account.status === "needs_reauth") {
     return { id: "edit", label: "Rotate key" }
   }
