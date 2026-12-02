@@ -38,6 +38,26 @@ function sse(text: string): () => Response {
   return () => new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } })
 }
 
+/** An SSE body handed out in exact byte slices, so a line or frame can span reads. */
+function splitBytes(text: string, sizes: readonly number[]): Response {
+  const bytes = encoder.encode(text)
+  let offset = 0
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const size = sizes.shift()
+        if (size === undefined || offset === bytes.length) {
+          controller.close()
+          return
+        }
+        controller.enqueue(bytes.subarray(offset, offset + size))
+        offset += size
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  )
+}
+
 /** An SSE body handed out one part per read, then a transport fault: content, then a reset. */
 function breaksAfter(parts: readonly string[]): () => Response {
   return () => {
@@ -233,6 +253,53 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     maxBytes: 4096,
   }
   const overloaded = frame("error", { code: "server_is_overloaded", message: "busy" })
+
+  // The two boundaries below shared one root cause: a commit taken from bytes the framing had not
+  // classified yet, so the overload behind them never got its verdict. Both are deterministic per
+  // read boundary, not timing races.
+  test("a keepalive comment split across reads does not commit before the overload classifies", async () => {
+    const comment = ": OPENROUTER PROCESSING\n\n"
+    const error = frame("error", { code: "server_is_overloaded", message: "busy" })
+    // The first read holds only the head of the comment line; the second completes both lines.
+    const peek = await peekSuccess(
+      splitBytes(comment + error, [6, comment.length + error.length]),
+      {
+        ...base,
+        preambleMaxBytes: 1_000_000,
+      },
+    )
+
+    expect(peek.kind).toBe("wall")
+    if (peek.kind === "wall") expect(peek.classification.kind).toBe("overloaded")
+  })
+
+  test("an overload frame starting just below the preamble cap is not charged as excess preamble", async () => {
+    // A preamble frame lands just below its cap. The overload frame opens with a comment line and a
+    // `data:` payload split across reads, so its name is still pending when its bytes cross the cap.
+    // Those bytes must not commit `preamble-cap` before the payload classifies as a wall.
+    const preamble = frame("response.created", {
+      type: "response.created",
+      response: { id: "r", status: "in_progress" },
+    })
+    const payload = JSON.stringify({
+      type: "response.failed",
+      response: { status: "failed", error: { code: "server_is_overloaded" } },
+    })
+    const error = `: keepalive\ndata: ${payload}\n\n`
+    const preambleMaxBytes = preamble.length + 8
+    const firstRead = preamble.length + 8
+
+    const peek = await peekSuccess(
+      splitBytes(preamble + error, [firstRead, preamble.length + error.length]),
+      {
+        ...base,
+        preambleMaxBytes,
+      },
+    )
+
+    expect(peek.kind).toBe("wall")
+    if (peek.kind === "wall") expect(peek.classification.kind).toBe("overloaded")
+  })
 
   test("preamble past maxBytes still lets the wall behind it decide", async () => {
     const peek = await peekSuccess(

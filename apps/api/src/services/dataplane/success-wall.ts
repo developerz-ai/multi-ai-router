@@ -195,13 +195,11 @@ export async function peekSuccess(
         () => verdict,
         { commit: "preamble-cap" },
       )
-      // A keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs on.
+      // A complete keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs
+      // on. The meter reports it only once the whole line has arrived, so its first byte cannot
+      // commit before the overload behind it classifies.
       if (meter?.sawComment() === true) verdict ??= { commit: "comment" }
-      verdict ??= overCap(
-        input,
-        read,
-        input.preambleMaxBytes === undefined ? 0 : (meter?.preambleBytes() ?? 0),
-      )
+      verdict ??= overCap(input, read, meter?.preambleBytes(), meter?.pendingBytes())
       if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {
@@ -234,11 +232,22 @@ export async function peekSuccess(
   }
 }
 
-/** The deciding event past `maxBytes`, or (bounded apart) the preamble before it past its own. */
-function overCap(input: SuccessPeekInput, read: number, preamble: number): Verdict | undefined {
-  if (read - preamble > input.maxBytes) return { commit: "cap" }
-  if (input.preambleMaxBytes !== undefined && preamble > input.preambleMaxBytes)
-    return { commit: "preamble-cap" }
+/**
+ * The deciding event past `maxBytes`, or (bounded apart) the preamble before it past its own.
+ * Bytes whose frame is still being classified count toward `maxBytes` (a read cannot grow without
+ * bound) but not toward the preamble bound, which would commit before the frame's wall is read.
+ */
+function overCap(
+  input: SuccessPeekInput,
+  read: number,
+  preamble: number | undefined,
+  pending: number | undefined,
+): Verdict | undefined {
+  const charged = preamble ?? 0
+  if (read - charged > input.maxBytes) return { commit: "cap" }
+  if (input.preambleMaxBytes === undefined) return undefined
+  const bounded = charged - (pending ?? 0)
+  if (bounded > input.preambleMaxBytes) return { commit: "preamble-cap" }
   return undefined
 }
 

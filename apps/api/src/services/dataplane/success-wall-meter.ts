@@ -16,7 +16,9 @@ const HEAD_BYTES = 64
  * preamble too unless its `event:` line named something else: only a frame known to be the deciding
  * event is held to `maxBytes`. A name is learned from an `event:` line or, for a data-only frame, when
  * it closes and the framing reads it; nothing is guessed from a line's prefix, so member order
- * cannot matter. A line whose first byte is `:` is a keepalive comment.
+ * cannot matter. A frame whose name is not yet known is reported separately as pending, so the
+ * caller can hold the preamble bound until it classifies. A complete line whose first byte is `:` is
+ * a keepalive comment.
  */
 export function createFrameMeter(dialect: Dialect) {
   let preamble = 0
@@ -25,10 +27,17 @@ export function createFrameMeter(dialect: Dialect) {
   let head: number[] = []
   let lineBytes = 0
   let comment = false
+  let sawComment = false
   const decoder = new TextDecoder()
   const endLine = () => {
     let end = head.length
     if (head[end - 1] === CR) end -= 1
+    if (comment) {
+      // Only a complete comment line counts. One byte of `:` cannot commit a response while the
+      // rest of its line, and the overload frame behind it, are still arriving.
+      sawComment = true
+      comment = false
+    }
     if (end === 0 && lineBytes <= 1) {
       preamble += frame
       frame = 0
@@ -68,8 +77,14 @@ export function createFrameMeter(dialect: Dialect) {
     /** Bytes read past as preamble: closed frames, and the one arriving unless named otherwise. */
     preambleBytes: () =>
       preamble + (name === undefined || isPreambleName(dialect, name) ? frame : 0),
-    /** A keepalive comment line started in what was read. */
-    sawComment: () => comment,
+    /**
+     * Bytes of the in-flight frame whose name is not known yet. They still count toward `maxBytes`,
+     * but are held out of the preamble bound until the frame classifies: charging them there could
+     * commit before a wall in the same frame is read.
+     */
+    pendingBytes: () => (name === undefined ? frame : 0),
+    /** True once a complete keepalive comment line has been read. */
+    sawComment: () => sawComment,
   }
 }
 
