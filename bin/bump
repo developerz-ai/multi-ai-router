@@ -12,7 +12,9 @@
 # the changelog: the release's file under docs/changelog/ plus its CHANGELOG.md index line and
 # footer link. This writes all of them and then runs `bin/verify-version` — the same check
 # release.yml runs — so "bumped" and "consistent" are one command. It does not write the
-# changelog's prose, commit, or tag: those stay deliberate.
+# changelog's prose, commit, or tag: those stay deliberate. A second run for the same version
+# leaves the tree byte for byte alone: rewriting an identical changelog can still change its
+# trailing newline count.
 #
 # Changelog: docs/changelog/unreleased.md becomes docs/changelog/X.Y.Z.md under the heading
 # `# X.Y.Z — YYYY-MM-DD`, unreleased.md is reset to its bare `# Unreleased` title, CHANGELOG.md (the
@@ -22,7 +24,8 @@
 # a refusal leaves the tree byte for byte as it was. Running it twice for the same version changes
 # nothing. Concurrent bumps serialize on a lock held from the version read through writeback; work
 # space patterns are checked for containment before staging; a signal during writeback restores the
-# tree. The checkout-local lock persists so all contenders share its inode.
+# tree. The lock lives in the git metadata directory (a linked worktree's own git dir when there is
+# one), or in the checkout when .git is absent or a symlink, and persists so contenders share its inode.
 #
 # --print-pin is the other half of a release: every deployment repository pins the image by tag AND
 # digest, and the digest only exists once release.yml has published. It asks the registry (needs
@@ -35,7 +38,8 @@ cd "$TOPLEVEL"
 die() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
 ok() { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
 
-# Serialize on a checkout-local lock. A flock inode must never be unlinked.
+# Serialize on a lock under the git metadata directory, or the checkout when there is no git repo.
+# A flock inode must never be unlinked.
 lock_owned=""
 unlock() {
   case "$lock_owned" in
@@ -45,10 +49,17 @@ unlock() {
   lock_owned=""
 }
 lock_bump() {
-  if [ -d "$TOPLEVEL/.git" ] && [ ! -L "$TOPLEVEL/.git" ]; then
-    lock_parent="$TOPLEVEL/.git"
-  else
-    lock_parent="$TOPLEVEL"
+  lock_parent="$TOPLEVEL"
+  # A linked worktree's .git is a FILE pointing at <main>/.git/worktrees/<name>. Ask git where its
+  # metadata lives instead of assuming .git is a directory: locking in the checkout would leave an
+  # untracked .bump-lock there. A symlinked .git keeps the checkout fallback, and so does a tree
+  # with no git repo (or one whose toplevel is above this checkout).
+  if [ -e "$TOPLEVEL/.git" ] && [ ! -L "$TOPLEVEL/.git" ] && command -v git >/dev/null 2>&1; then
+    git_dir=$(env -i PATH="$PATH" git -C "$TOPLEVEL" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
+    worktree_root=$(env -i PATH="$PATH" git -C "$TOPLEVEL" rev-parse --show-toplevel 2>/dev/null) || worktree_root=""
+    if [ -n "$git_dir" ] && [ "$worktree_root" = "$TOPLEVEL" ] && [ ! -L "$git_dir" ]; then
+      lock_parent="$git_dir"
+    fi
   fi
   lock_dir="$lock_parent/.bump-lock"
   [ ! -L "$lock_dir" ] || die "bump lock directory is a symlink"
@@ -302,6 +313,21 @@ VERIFY_VERSION_OFFLINE=1 bin/verify-version "v$next" ||
 
 cd "$repo"
 # Byte-identical files are not touched, so an unchanged read-only file never fails a release.
+# Nothing to write means nothing to touch, including file timestamps and newline counts.
+need_write=0
+for file in $written; do
+  # A missing target, or a backup that did not materialise, is a real write: only a fully staged
+  # tree that matches byte for byte may take the no-op path.
+  if [ ! -f "$file" ] || [ ! -f "$stage/$file" ] || ! cmp -s "$stage/$file" "$file"; then
+    need_write=1
+    break
+  fi
+done
+if [ "$need_write" = 0 ]; then
+  ok "$current → $next in $source_file, $(echo "$manifests" | wc -w | tr -d ' ') manifests, ${lockfile:+bun.lock, }Dockerfile, $release_file, $changelog"
+  ok "bin/verify-version v$next agrees. Nothing changed: $next is already released."
+  exit 0
+fi
 done_files=""
 writing=1
 restore() {

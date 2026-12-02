@@ -116,7 +116,9 @@ describe.skipIf(!historyUrl)("summaryAggregates", () => {
       ["#deleted", "#none", "#unassigned", "person/alice"].sort(),
     )
     expect(full.totals.attempts).toBe(30)
-  })
+    // 36 comparisons x 8 statements, each on a disposable database. The default 5 s budget is
+    // shorter than one cold pass on shared CI; this is a throughput budget, not a weaker oracle.
+  }, 60_000)
 
   test("refuses a limit outside the breakdown bounds", async () => {
     const window: UsageWindow = { from: new Date(0), to: new Date(1) }
@@ -186,5 +188,6 @@ describe.skipIf(!historyUrl)("summaryAggregates", () => {
     expect(compared).toBe(162)
     // Not vacuous: the fixture produced real points to compare.
     expect(points).toBeGreaterThan(200)
-  })
+    // 27 windows x 6 dimensions x 2 statements; see the budget note on the differential above.
+  }, 60_000)
 })

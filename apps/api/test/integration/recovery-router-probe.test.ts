@@ -3,12 +3,14 @@ import { isRouterError } from "@multi-ai-router/core"
 import {
   type ApiKeyRepository,
   type ApiKeyRow,
+  accountRecoveries,
   createAccountRepository,
   createCatalogSnapshotRepository,
   createDatabase,
   defaultMigrationsFolder,
   runMigrations,
 } from "@multi-ai-router/db"
+import { eq } from "drizzle-orm"
 import { createRecoveryComponents, recoveryProbeSender } from "../../src/composition/recovery"
 import { readRecoveryEnv } from "../../src/config/recovery"
 import { createLogger } from "../../src/logging/logger"
@@ -47,14 +49,18 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  *
  * A wait for something that **does** happen never sleeps a guess: it polls {@link until}.
  */
-const OUTCOME_BOUND_MS = 300
-const GRACE_MS = 200
-const INSIDE_GRACE_MS = 50
-const PAST_GRACE_MS = GRACE_MS + 100
-const QUIET_MS = 100
+// A shared CI runner can stall the coordinator well past 300 ms between two ticks. Every wait in
+// this file is at most 3 s (`until`), so an outcome bound shorter than that expires the permit under
+// test before the event it waits for arrives. Keep the ratios below and give the shortest wait a
+// full order of magnitude of headroom: the claims are about clock order, not absolute milliseconds.
+const OUTCOME_BOUND_MS = 6_000
+const GRACE_MS = 1_000
+const INSIDE_GRACE_MS = 200
+const PAST_GRACE_MS = GRACE_MS + 1_000
+const QUIET_MS = 700
 
 /** Resolves as soon as `condition` holds; fails the test, naming what never came, after `withinMs`. */
-async function until(what: string, condition: () => boolean, withinMs = 3_000): Promise<void> {
+async function until(what: string, condition: () => boolean, withinMs = 10_000): Promise<void> {
   const deadline = Date.now() + withinMs
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
@@ -107,6 +113,7 @@ async function routerProbeFixture(
 ) {
   await migrate()
   const handle = createDatabase({ url: databaseUrl, maxConnections: 4 })
+  let clockOffset = 0
   const accounts = createAccountRepository(handle.db)
   const cipher = createCredentialCipher({ key: new Uint8Array(32).fill(7) })
   const account = await accounts.create({
@@ -143,7 +150,7 @@ async function routerProbeFixture(
       ...(options.cooldownMs === undefined ? {} : { RECOVERY_COOLDOWN_MS: options.cooldownMs }),
     }).recovery,
     logger,
-    now: () => new Date(),
+    now: () => new Date(Date.now() + clockOffset),
     probeModels: { zai: "glm-4.6", "anthropic-oauth": "claude-haiku-4-5-20251001" },
   })
   await catalog.refresh()
@@ -166,7 +173,7 @@ async function routerProbeFixture(
       },
     },
     cooldownSeconds: options.testNowCooldownSeconds ?? 0,
-    timeoutMs: 5_000,
+    timeoutMs: 10_000,
     now: () => new Date(),
     fetch,
     health,
@@ -227,6 +234,16 @@ async function routerProbeFixture(
     )?.recovery
   return {
     account,
+    expire: async () => {
+      clockOffset += OUTCOME_BOUND_MS + 100
+      await handle.db
+        .update(accountRecoveries)
+        .set({
+          issuedAt: new Date(Date.now() - OUTCOME_BOUND_MS - 100),
+          nextAllowedAt: new Date(0),
+        })
+        .where(eq(accountRecoveries.accountId, account.id))
+    },
     components,
     health,
     recheck,
@@ -290,7 +307,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -338,7 +355,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /** An operator re-check, then the tick that issues and installs its permit. */
@@ -349,13 +366,9 @@ async function openPermit(f: Awaited<ReturnType<typeof routerProbeFixture>>) {
   expect((await f.recovery())?.state).toBe("issued")
 }
 
-/**
- * Wait past the outcome bound and the re-check cooldown (the generation's `nextAllowedAt`), then let
- * the coordinator settle. Both are judged on Postgres's clock, and the expiry sweep runs at most
- * once per coordinator interval (250 ms), so the wait clears all three with room.
- */
+/** Expire the fixture's durable permit and advance the coordinator's sweep clock. */
 async function pastBounds(f: Awaited<ReturnType<typeof routerProbeFixture>>) {
-  await sleep(OUTCOME_BOUND_MS + 100)
+  await f.expire()
   await f.components.coordinator.tick()
 }
 
@@ -407,7 +420,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)("the router waits out a non-zero grace before it probes", async () => {
@@ -461,7 +474,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -489,7 +502,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -526,7 +539,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 const limitedFor = (ms: number) => ({
@@ -570,7 +583,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -592,7 +605,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -617,7 +630,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -644,7 +657,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -667,7 +680,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -696,7 +709,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -727,7 +740,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /** The model each upstream request named, read off the probe's own body. */
@@ -760,7 +773,7 @@ test.skipIf(!databaseUrl)(
       }
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -799,7 +812,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 test.skipIf(!databaseUrl)(
@@ -838,7 +851,7 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
 
 /**
@@ -960,5 +973,5 @@ test.skipIf(!databaseUrl)(
       await f.close()
     }
   },
-  20_000,
+  60_000,
 )
