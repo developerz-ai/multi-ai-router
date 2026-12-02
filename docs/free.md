@@ -42,12 +42,13 @@ same kind of account with your own account id in the address.
 
 Availability from the vendors' own listings on **2026-12-02** (OpenRouter `GET /api/v1/models`,
 Kilo `GET /api/gateway/models`). "Answered" is a forced tool call with a real key on **2026-11-23**
-and has not been re-run for this refresh: a newly listed id has no answer on record here, so the
-shipped ranking keeps proven models ahead of it. "Agents" means safe to hand tools to.
+and has not been re-run for this refresh. Newly listed ids have no answer on record here and rank
+behind the other proven models, but ahead of legacy Particle despite its older answer record because
+it is no longer listed free. NVIDIA listing availability was not checked. "Agents" means safe to hand tools to.
 
 | Provider | Model id | Listed 2026-12-02 | Answered 2026-11-23 | For |
 |---|---|---|---|---|
-| NVIDIA | `stepfun-ai/step-5-preview` | no longer listed; kept for Accounts that already declare it | yes, 1.5 to 25 s | agents, smartest ranked (index 28.5) |
+| NVIDIA | `stepfun-ai/step-5-preview` | NVIDIA availability unverified; absent from both gateway listings | yes, 1.5 to 25 s | agents, smartest ranked (index 28.5) |
 | OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-super-vl-120b-a12b` | yes (index 13.6), on Kilo's free shortlist | yes, 1 to 4 s | agents |
 | OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3-ultra-550b-a55b` | yes (index 11.8), on Kilo's free shortlist | yes, 1 to 2 s | agents |
 | OpenRouter, Kilo | `baidu/ernie-5.5-flash-preview:free` | yes, on Kilo's free shortlist | yes, 1 to 2 s | agents, until the hourly allowance |
@@ -65,12 +66,13 @@ shipped ranking keeps proven models ahead of it. "Agents" means safe to hand too
 | Requesty | `google/gemma-4-31b-it` | preset; not on either listing | yes, 2 s; one call at a time | text |
 | Dahl | `zai-org/GLM-5.3-Flash` and the rest | trial; capacity on 2026-11-23 | `429` at capacity, or no answer | no, today |
 
-No longer listed by the vendors: Step 5 preview, `dots-studio/dots-3-note-preview:free`,
+Absent from the OpenRouter and Kilo listings: Step 5 preview, `dots-studio/dots-3-note-preview:free`,
 `inclusionai/ling-3.2-flash:free`, `reflection/beam-free` and the free variant of
-`particle-ai/particle-1`. Step 5 preview and Particle keep their rows for Accounts that already declare
-them, but cannot be added from a fresh listing; the other three are dropped from the ranking. Newly
-listed free ids (`liquid/lfm-3-1.7b:free`, the Nano Omni reasoning variant) are ranked behind models
-with a real answer, since this refresh sent no inference traffic.
+`particle-ai/particle-1`. Step 5 preview remains ranked for NVIDIA, whose current listing was not
+verified. Particle remains a legacy row for Accounts that already declare it, but cannot be added from
+those gateway listings; the other three are dropped. Newly listed free ids (`liquid/lfm-3-1.7b:free`,
+the Nano Omni reasoning variant) rank behind the other models with a real answer but ahead of legacy
+Particle, despite its older answer record. This refresh sent no inference traffic.
 
 ## Two things to know before an agent uses one
 

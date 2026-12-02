@@ -31,17 +31,21 @@ const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id
 
 /**
  * Provenance, all read 2026-12-02:
- * - `https://openrouter.ai/api/v1/models` (live listing): published AA index per free id, and every
- *   id below marked free (prompt and completion price `0`) with tools listed among its parameters.
- *   `https://api.kilo.ai/api/gateway/models` (live listing): the same ids at `isFree: true`, plus
- *   Kilo's own `kilo-auto/free` shortlist, which names ERNIE, Nemotron Ultra and Nemotron Super VL.
+ * - `https://openrouter.ai/api/v1/models` (live listing): the currently listed OpenRouter free ids
+ *   below have prompt and completion price `0` and tools among their parameters; the listing also
+ *   publishes per-id AA index values. `https://api.kilo.ai/api/gateway/models` lists those same
+ *   current free ids with `isFree: true`; its `kilo-auto/free` shortlist names ERNIE, Nemotron Ultra
+ *   and Nemotron Super VL. Particle is a legacy exception, described below.
+ * - NVIDIA ids and Token Harbor presets are provider-specific rows retained from the earlier round,
+ *   not free IDs verified by either gateway catalog. Current NVIDIA listing availability is unverified.
  * - `https://artificialanalysis.ai/models` (2026-12-02): index v5.0.2; its charts cover these model
  *   families, but it publishes no combined score for the free `:` variants on either listing.
  *   The per-id numbers below are the ones each vendor's own listing publishes, not an AA chart score.
  * - Forced tool call and real answer from the previous judging round, `docs/free.md` 2026-11-23:
  *   both Nemotron free ids and ERNIE answered in 1 to 2 s. No new inference traffic was sent for
  *   this refresh; per the evidence standard in `.dz/schedules/free-providers.md` the untried new ids
- *   stay behind the ones with an answer on record, however high their index or long their window.
+ *   stay behind the other answer-proven rows, but ahead of legacy Particle despite its answer record,
+ *   because the additions are currently listed free and Particle is not.
  * - No account was opened and no credential used. OpenRouter's own router id `openrouter/free` is
  *   not a model row: it is a second alias that picks among these models.
  *
@@ -49,12 +53,12 @@ const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id
  * MiMo V2.6 Flash, formerly third, drop to fifth and sixth: neither is on either 2026-12-02 listing,
  * and their Token Harbor preset no longer outranks models with a current free listing. Step 5 preview
  * rises from second to first on its published index (28.5) and 1.5 to 25 s answer record, though it is
- * no longer listed by either vendor, so an Account that already declares it keeps its rank while a
- * fresh one cannot add it from the listing. Super VL (13.6) rises from fourth to second and Ultra
+ * absent from both gateway listings. It is ranked only under NVIDIA, whose current listing availability
+ * was not verified. Super VL (13.6) rises from fourth to second and Ultra
  * (11.8) from fifth to third, the order Kilo's own `kilo-auto/free` shortlist gives them on
  * 2026-12-02; ERNIE, which that shortlist also names, rises to fourth on its 1 to 2 s answers. The new
  * free `liquid/lfm-3-1.7b:free` (index 6, tools) and NVIDIA Nano Omni reasoning variant enter at
- * ninth and tenth, behind the answer-proven models; Flint and Lightning (index 5.5) follow the presets
+ * ninth and tenth, behind the other answer-proven models but ahead of legacy Particle; Flint and Lightning (index 5.5) follow the presets
  * at seventh and eighth. Dropped: `dots-3-note-preview`, `reflection/beam-free` and `ling-3.2-flash`,
  * which the vendors no longer list (the last also refused 84% of 344 router requests to 2026-11-23).
  * The Token Harbor free presets keep their relative position: neither catalog lists them and this
