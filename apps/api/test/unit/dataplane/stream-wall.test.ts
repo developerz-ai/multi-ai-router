@@ -262,6 +262,26 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     expect(peek.kind).toBe("wall")
   })
 
+  test("a data-only 80 KiB response.created split at 70 KiB is named from its type, not committed", async () => {
+    const created = `data: ${JSON.stringify({ type: "response.created", response: { instructions: "i".repeat(80_000) } })}\n\n`
+    const peek = await peekSuccess(
+      perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
+      { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("the preamble bound does not depend on read boundaries", async () => {
+    const frames = Array.from({ length: 7 }, () => frame("response.in_progress", echo))
+    const options = { ...base, preambleMaxBytes: 20_000 }
+    for (const reads of [[...frames, overloaded], [frames.join("") + overloaded]]) {
+      const peek = await peekSuccess(perFrame(reads), options)
+      if (peek.kind !== "clear") throw new Error(`${reads.length} reads: the wall outran the cap`)
+      expect(peek.commit.trigger).toBe("preamble-cap")
+      await peek.response.body?.cancel()
+    }
+  })
+
   test("a chunk ending a preamble and starting the wall charges each to its own bound", async () => {
     const created = frame("response.created", { response: { instructions: "i".repeat(2_900) } })
     const error = frame("error", { code: "server_is_overloaded", message: "m".repeat(2_900) })

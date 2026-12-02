@@ -3,7 +3,7 @@ import type { FailureClassification, ProviderDriver } from "../../providers"
 import { createResponseFraming } from "../usage/response-framing"
 import type { SilentHold } from "./silent-hold"
 import { classifyPayload, isPreamble, WALL_STATUS } from "./success-wall-classify"
-import { createFrameMeter } from "./success-wall-meter"
+import { createFrameMeter, observeInFrameOrder } from "./success-wall-meter"
 import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
 
 /**
@@ -189,8 +189,14 @@ export async function peekSuccess(
       }
       held.push(next.value)
       read += next.value.byteLength
-      meter?.observe(next.value)
-      framing.observe(next.value)
+      verdict = observeInFrameOrder(
+        next.value,
+        framing,
+        meter,
+        input.preambleMaxBytes,
+        () => verdict,
+        { commit: "preamble-cap" },
+      )
       // A keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs on.
       // Only a whole line counts: a chunk can split a data line anywhere, colons included.
       if (sse && verdict === undefined) {
