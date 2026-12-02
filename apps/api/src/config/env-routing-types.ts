@@ -111,6 +111,14 @@ export interface FailoverConfig {
   /** The first wait before such a retry; doubles per retry. */
   readonly overloadRetryBaseMs: number
   /**
+   * Once the walk ends on a dropped connection (reset or refused, no byte to the client), how many
+   * more times the last account is asked before the client hears `503 upstream_unavailable`. `0`
+   * asks no more.
+   */
+  readonly connectionRetries: number
+  /** The wait before each such ask. */
+  readonly connectionRetryMs: number
+  /**
    * Once the walk runs out after a `429` that held one model off its account, the most one chain
    * waits, in total, for such holds to lapse before asking that account again. `0` waits none.
    */

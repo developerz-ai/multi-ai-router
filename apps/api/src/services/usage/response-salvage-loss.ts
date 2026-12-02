@@ -54,6 +54,7 @@ export function measuredSalvage(scanner: ResponseSalvage): MeasuredSalvage {
       scanner.pushChunk(bytes, start, end)
     },
     finish: () => scanner.finish(),
+    usage: () => scanner.usage(),
     get loss() {
       return scanner.loss
     },

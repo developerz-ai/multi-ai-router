@@ -1,8 +1,8 @@
 import type { Dialect } from "@multi-ai-router/core"
-import type { FailureClassification, ProviderDriver, UpstreamFailureKind } from "../../providers"
+import type { FailureClassification, ProviderDriver } from "../../providers"
 import { createResponseFraming } from "../usage/response-framing"
-import { protocolFailure, readResponseTerminal } from "../usage/response-terminal"
 import type { SilentHold } from "./silent-hold"
+import { classifyPayload, isPreamble, WALL_STATUS } from "./success-wall-classify"
 import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
 
 /**
@@ -32,16 +32,38 @@ import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
  * output; Codex answers a spent plan as `response.created` then `response.failed`). That event
  * decides: an error is a wall, anything else commits, and so does a keepalive comment. A JSON body
  * is read whole, because an envelope is only an envelope once complete. Either read stops at
- * `maxBytes` and commits: a wall is a small envelope, never a large one. The upstream's own clocks
- * bound the wait — the caller hands in the watched response.
+ * `maxBytes` and commits: a wall is a small envelope, never a large one. Preamble frames that were
+ * read past are not part of that bound — Codex echoes the request's instructions and tools in each
+ * of them, so two of them outgrew 64 KiB before the `error` behind them arrived (prod v2.83.1: 130 of
+ * 130 overloads committed as `200`). They are bounded on their own, by `preambleMaxBytes`
+ * (`UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES`), so a stream of preamble alone cannot grow the peek
+ * without end. The upstream's own clocks bound the wait — the caller hands in the watched response.
  *
  * **Nothing is changed.** A committed response replays the bytes read, then the rest, pulled on
  * demand: byte for byte, unbuffered past the peek (non-negotiable 10). It adds no time to first
  * token: the bytes held are bytes that precede it, and the first content event ends the hold.
  */
 
+/**
+ * Why a peek committed, for the operator's line: a deciding `event`, the upstream `ended`, a
+ * keepalive `comment`, a frame the framing could not read (`unreadable`), the `hold` expiring, the
+ * deciding event outgrowing `maxBytes` (`cap`), or the preamble outgrowing its own bound (`preamble-cap`).
+ */
+export type PeekCommit =
+  | "event"
+  | "ended"
+  | "comment"
+  | "unreadable"
+  | "hold"
+  | "cap"
+  | "preamble-cap"
+
 export type SuccessPeek =
-  | { readonly kind: "clear"; readonly response: Response }
+  | {
+      readonly kind: "clear"
+      readonly response: Response
+      readonly commit: { readonly trigger: PeekCommit; readonly bytes: number }
+    }
   | {
       readonly kind: "wall"
       readonly classification: FailureClassification
@@ -55,6 +77,11 @@ export interface SuccessPeekInput {
   readonly dialect: Dialect
   readonly driver: Pick<ProviderDriver, "classifyFailure" | "responseObservation">
   readonly maxBytes: number
+  /**
+   * The bound on preamble frames read past before the deciding event; they do not count toward
+   * `maxBytes`. Absent: they do, as for a body with no preamble to read past.
+   */
+  readonly preambleMaxBytes?: number
   /**
    * Ends the peek: the attempt's own deadline and the client, plus the router abandoning the
    * request at shutdown. The upstream body is cancelled and the reason thrown.
@@ -74,38 +101,6 @@ export interface SuccessPeekInput {
   }
 }
 
-/** Opens a response and carries no output: read past, so the event after it can still decide. */
-const PREAMBLE: Readonly<Record<Dialect, readonly string[]>> = {
-  anthropic: ["message_start", "ping"],
-  "openai-chat": [],
-  // Codex states `response.metadata` (and its vendor-prefixed spelling) between the preamble and the
-  // first output or the in-stream wall (prod 2026-11-24: 26 overloads committed on it).
-  "openai-responses": [
-    "response.created",
-    "response.in_progress",
-    "response.metadata",
-    "codex.response.metadata",
-  ],
-}
-
-/**
- * The status a wall answers with. A clock fixes `429`, a human `402`; an exhausted upstream with no
- * finer word is capacity, `503`. Total over the vocabulary, so a new kind is decided here.
- */
-const WALL_STATUS: Readonly<Record<UpstreamFailureKind, number>> = {
-  "rate-limited": 429,
-  "credits-exhausted": 402,
-  auth: 401,
-  "invalid-request": 400,
-  "model-unsupported": 404,
-  "server-error": 503,
-  overloaded: 503,
-  "stale-session": 503,
-  "busy-session": 503,
-  "subprocess-crash": 503,
-  unknown: 502,
-}
-
 /** The two calls the peek makes on a body reader, so both runtimes' reader types satisfy it. */
 interface BodyReader {
   read(): Promise<ReadResult>
@@ -116,16 +111,22 @@ type ReadResult = { done: true; value?: undefined } | { done: false; value: Uint
 
 const HELD = Symbol("held")
 
-type Verdict = "commit" | { readonly payload: unknown; readonly wall: FailureClassification }
+type Verdict =
+  | { readonly commit: PeekCommit }
+  | { readonly payload: unknown; readonly wall: FailureClassification }
 
 export async function peekSuccess(
   response: Response,
   input: SuccessPeekInput,
 ): Promise<SuccessPeek> {
-  if (response.body === null) return { kind: "clear", response }
+  if (response.body === null)
+    return { kind: "clear", response, commit: { trigger: "ended", bytes: 0 } }
   const reader: BodyReader = response.body.getReader()
   const held: Uint8Array[] = []
   let verdict: Verdict | undefined
+  let read = 0
+  /** Bytes read through the chunk that ended the last preamble frame: not the deciding event's. */
+  let preamble = 0
   const framing = createResponseFraming({
     contentType: response.headers.get("content-type"),
     maximumBytes: input.maxBytes,
@@ -133,13 +134,14 @@ export async function peekSuccess(
       if (verdict !== undefined) return
       const wall = classifyPayload(input, response.headers, payload, event)
       if (wall !== null) verdict = { payload, wall }
-      else if (!isPreamble(input.dialect, payload, event)) verdict = "commit"
+      else if (!isPreamble(input.dialect, payload, event)) verdict = { commit: "event" }
+      else if (input.preambleMaxBytes !== undefined) preamble = read
     },
     done() {
-      verdict ??= "commit"
+      verdict ??= { commit: "ended" }
     },
     unavailable() {
-      verdict ??= "commit"
+      verdict ??= { commit: "unreadable" }
     },
   })
 
@@ -148,7 +150,6 @@ export async function peekSuccess(
     "text/event-stream"
   const decoder = new TextDecoder()
   let partial = ""
-  let read = 0
   let ended = false
   /** A read the hold outlasted: the replay takes it first, so no chunk is lost. */
   let pending: Promise<ReadResult> | undefined
@@ -171,7 +172,10 @@ export async function peekSuccess(
       )
       if (next === HELD) {
         const left = hold?.silence?.remainingMs()
-        if (read > 0 || silentSince !== undefined || left === 0) break
+        if (read > 0 || silentSince !== undefined || left === 0) {
+          verdict ??= { commit: "hold" }
+          break
+        }
         silentSince = clock.now()
         holdExpired = left === undefined ? undefined : heldFor(left)
         continue
@@ -180,6 +184,7 @@ export async function peekSuccess(
       if (next.done) {
         ended = true
         framing.finish()
+        verdict ??= { commit: "ended" }
         break
       }
       held.push(next.value)
@@ -190,9 +195,10 @@ export async function peekSuccess(
       if (sse && verdict === undefined) {
         const lines = (partial + decoder.decode(next.value, { stream: true })).split(/\r?\n|\r/)
         partial = lines.pop() ?? ""
-        if (lines.some((line) => line.startsWith(":"))) break
+        if (lines.some((line) => line.startsWith(":"))) verdict = { commit: "comment" }
       }
-      if (read > input.maxBytes || (silentSince !== undefined && verdict === undefined)) break
+      verdict ??= overCap(input, read, preamble)
+      if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {
     // The upstream broke, a clock fired, or the request was abandoned inside the peek. Nothing was
@@ -204,7 +210,7 @@ export async function peekSuccess(
     if (silentSince !== undefined) hold?.silence?.spend(clock.now() - silentSince)
   }
 
-  if (verdict !== undefined && verdict !== "commit") {
+  if (verdict !== undefined && "wall" in verdict) {
     void reader.cancel().catch(() => {})
     return {
       kind: "wall",
@@ -220,36 +226,16 @@ export async function peekSuccess(
       statusText: response.statusText,
       headers: response.headers,
     }),
+    commit: { trigger: verdict === undefined ? "ended" : verdict.commit, bytes: read },
   }
 }
 
-/**
- * The driver's own reading of a success payload first (MiniMax's `base_resp`, Codex's stream
- * codes), then the dialect's explicit error shape, worded into a kind by the driver's rules. An
- * explicit error no rule names is still an error: a retryable `server-error`.
- */
-function classifyPayload(
-  input: SuccessPeekInput,
-  headers: Headers,
-  payload: unknown,
-  event: string | undefined,
-): FailureClassification | null {
-  const own = input.driver.responseObservation?.inspectPayload?.(payload, event) ?? null
-  if (own !== null) return own
-  const terminal = readResponseTerminal(input.dialect, payload, event)
-  if (terminal.failure === null) return null
-  return (
-    input.driver.classifyFailure({ status: 200, headers, body: payload }) ??
-    protocolFailure("protocol:explicit-error")
-  )
-}
-
-function isPreamble(dialect: Dialect, payload: unknown, event: string | undefined): boolean {
-  const type =
-    typeof payload === "object" && payload !== null && "type" in payload
-      ? (payload as { readonly type: unknown }).type
-      : event
-  return typeof type === "string" && PREAMBLE[dialect].includes(type)
+/** The deciding event past `maxBytes`, or (bounded apart) the preamble before it past its own. */
+function overCap(input: SuccessPeekInput, read: number, preamble: number): Verdict | undefined {
+  if (read - preamble > input.maxBytes) return { commit: "cap" }
+  if (input.preambleMaxBytes !== undefined && preamble > input.preambleMaxBytes)
+    return { commit: "preamble-cap" }
+  return undefined
 }
 
 function readOrAbort<T>(read: Promise<T>, signal: AbortSignal | undefined): Promise<T> {

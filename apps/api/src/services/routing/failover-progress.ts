@@ -37,7 +37,8 @@ export function waitOutOverload(
     lastFailure.kind === "overloaded"
       ? progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
       : progress.overloadedAccountId
-  if (busyId === undefined) return waitOutThrottle(ordered, progress, options, exhausted)
+  if (busyId === undefined)
+    return retryAfterReset(ordered, progress, lastFailure, options, exhausted)
   const cap = Math.max(0, Math.trunc(options.overloadRetries ?? 0))
   if (progress.overloadRetries >= cap) return { action: "stop", reason: exhausted }
   const candidate = ordered.find((entry) => entry.account.id === busyId)
@@ -54,6 +55,34 @@ export function waitOutOverload(
     candidate,
     attempt: progress.attemptedAccountIds.length,
     delayMs: base * 2 ** progress.overloadRetries,
+  }
+}
+
+/**
+ * The walk ran out on a dropped connection (`connection`: reset or refused, no byte to the client):
+ * one socket failed, not the account, and with one account in scope there is nobody to walk to. So
+ * that account is asked again after `connectionRetryMs`, `connectionRetries` times (prod v2.83.1: a
+ * single reset on a one-account pool was the client's `503`). Bounded by the option; a timeout is
+ * not retried here — its deadline already waited.
+ */
+function retryAfterReset(
+  ordered: readonly Candidate[],
+  progress: FailoverProgress,
+  lastFailure: AttemptFailure,
+  options: FailoverOptions,
+  exhausted: FailoverStopReason,
+): FailoverDecision {
+  const cap = Math.max(0, Math.trunc(options.connectionRetries ?? 0))
+  const lastId = progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
+  const candidate = ordered.find((entry) => entry.account.id === lastId)
+  if (lastFailure.kind !== "connection" || (progress.connectionRetries ?? 0) >= cap || !candidate)
+    return waitOutThrottle(ordered, progress, options, exhausted)
+  return {
+    action: "retry-in-place",
+    candidate,
+    attempt: progress.attemptedAccountIds.length,
+    delayMs: Math.max(0, options.connectionRetryMs ?? 0),
+    reset: true,
   }
 }
 
@@ -125,10 +154,10 @@ export function noteModelThrottle(
 }
 
 /**
- * Why an attempt went to the same account again: a session replay, a wait on a busy provider, or a
- * wait for a model hold to lapse.
+ * Why an attempt went to the same account again: a session replay, a wait on a busy provider, a
+ * wait for a model hold to lapse, or a dropped connection.
  */
-export type InPlaceReason = "replay" | "overload" | "throttle"
+export type InPlaceReason = "replay" | "overload" | "throttle" | "reset"
 
 /**
  * Folds one dispatched attempt into the progress. Returns a new value; nothing mutates. `true` is a
@@ -142,6 +171,8 @@ export function recordAttempt(
 ): FailoverProgress {
   if (inPlace === false)
     return { ...progress, attemptedAccountIds: [...progress.attemptedAccountIds, accountId] }
+  if (inPlace === "reset")
+    return { ...progress, connectionRetries: (progress.connectionRetries ?? 0) + 1 }
   if (inPlace === "throttle") {
     const waited = (progress.throttleWaitedMs ?? 0) + (progress.throttled?.delayMs ?? 0)
     return { ...progress, throttleWaitedMs: waited }
@@ -155,6 +186,7 @@ export function recordAttempt(
 export function inPlaceReason(decision: FailoverDecision): InPlaceReason | false {
   if (decision.action !== "retry-in-place") return false
   if (decision.throttle === true) return "throttle"
+  if (decision.reset === true) return "reset"
   return decision.delayMs === undefined ? "replay" : "overload"
 }
 

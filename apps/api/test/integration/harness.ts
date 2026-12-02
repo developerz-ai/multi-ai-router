@@ -63,6 +63,8 @@ export interface HarnessOptions {
   readonly failover?: {
     readonly overloadRetries?: number
     readonly overloadRetryBaseMs?: number
+    readonly connectionRetries?: number
+    readonly connectionRetryMs?: number
     readonly modelThrottleWaitMs?: number
   }
   /** `CLAUDE_SDK_QUEUE_WAIT_MS`. Omitted, the shared Claude concurrency gate queues without a bound. */
@@ -117,6 +119,7 @@ export const HARNESS_STREAM_DEADLINES: StreamDeadlines = {
   idleMs: 55_000,
   totalMs: 3_600_000,
   wallHoldMs: 20,
+  wallPreambleMaxBytes: 2_097_152,
 }
 
 export function harness(options: HarnessOptions) {

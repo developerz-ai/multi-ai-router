@@ -85,7 +85,13 @@ describe("a request through an account's proxy that got no answer", () => {
   })
 
   test("a streamed attempt's first-byte deadline expiring nudges", async () => {
-    const stream = { firstByteMs: 20, idleMs: 1_000, totalMs: 2_000, wallHoldMs: 100 }
+    const stream = {
+      firstByteMs: 20,
+      idleMs: 1_000,
+      totalMs: 2_000,
+      wallHoldMs: 100,
+      wallPreambleMaxBytes: 2_097_152,
+    }
     const { outcome, nudged } = await attempt(hang, { stream })
     expect(outcome).toMatchObject({ kind: "failure", failure: { kind: "timeout" } })
     expect(nudged).toEqual(["acct-1"])
@@ -126,7 +132,13 @@ describe("never a nudge", () => {
       new Response(new ReadableStream({ start() {} }), {
         headers: { "content-type": "text/event-stream" },
       })
-    const stream = { firstByteMs: 1_000, idleMs: 20, totalMs: 2_000, wallHoldMs: 1_000 }
+    const stream = {
+      firstByteMs: 1_000,
+      idleMs: 20,
+      totalMs: 2_000,
+      wallHoldMs: 1_000,
+      wallPreambleMaxBytes: 2_097_152,
+    }
     const { outcome, nudged } = await attempt(silent, { stream })
     expect(outcome).toMatchObject({ kind: "failure", failure: { kind: "timeout" } })
     expect(nudged).toEqual([])

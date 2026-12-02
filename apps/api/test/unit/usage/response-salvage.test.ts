@@ -643,3 +643,25 @@ test("an over-cap frame the stream ends inside reads as trailing; one that ends 
   expect(observe(`${completed.slice(0, 3000)}\n\n`)).toMatchObject({ unavailableReason: "salvage" })
   expect(lost).toEqual(["response.completed", "response.completed"])
 })
+
+test("a refused frame still yields the usage it stated whole, and nothing cut inside one", () => {
+  const usage = { input_tokens: 7, output_tokens: 2 }
+  const whole = JSON.stringify({
+    type: "response.completed",
+    response: { usage, status: "completed", instructions: "x".repeat(100) },
+  })
+  const read = (text: string) => {
+    const scanner = createResponseSalvage(CAP)
+    const bytes = encoder.encode(text)
+    scanner.pushChunk(bytes, 0, bytes.length)
+    return { body: scanner.finish(), loss: scanner.loss, usage: scanner.usage() }
+  }
+  // Cut inside a later string: the frame is refused, its closed usage is not.
+  const cut = read(whole.slice(0, whole.indexOf("xxxx")))
+  expect(cut).toMatchObject({ body: null, loss: "in-string" })
+  // Only the usage and the type it is keyed on: never the status a refused frame would claim.
+  expect(cut.usage).toEqual({ type: "response.completed", response: { usage } })
+  expect(read(`${whole}{}`).usage).toEqual({ type: "response.completed", response: { usage } })
+  // Cut inside the usage object: nothing closed, nothing recovered.
+  expect(read(whole.slice(0, whole.indexOf('"output_tokens"'))).usage).toBeNull()
+})

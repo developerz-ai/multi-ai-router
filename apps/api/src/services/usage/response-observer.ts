@@ -16,6 +16,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let counts = ZERO_TOKENS
   let usageInvalid = false
   let usageStated = false
+  let usageRecovered = false
   let reportedCost: number | null = null
   let evidenceUnavailable = false
   let unavailableReason: ResponseObservationFacts["unavailableReason"] = null
@@ -43,6 +44,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       counts: Object.freeze({ ...counts }),
       usageInvalid,
       usageStated,
+      usageRecovered,
       reportedCost,
       evidenceUnavailable,
       unavailableReason,
@@ -83,6 +85,18 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       }
       if (terminal === "none") diagnostics = diag
       changed()
+    },
+    // A refused over-cap frame's whole usage member: counted, while the frame itself stays lost.
+    usage(body, event) {
+      if (spec.operation === "count-tokens") return
+      changed()
+      const reading = readResponseUsage(spec.dialect, body, event, counts)
+      if (reading.counts === counts) return
+      usageStated = true
+      usageRecovered = true
+      counts = reading.counts
+      usageInvalid ||= reading.invalid
+      reportedCost = readReportedCost(body, event) ?? reportedCost
     },
     done: () => {
       changed()

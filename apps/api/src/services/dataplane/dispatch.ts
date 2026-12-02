@@ -1,5 +1,6 @@
 import type { UpstreamStartGuard } from "../../providers/upstream-admission"
 import { type AttemptOutcome, runAttempt } from "./attempt"
+import { logPeekCommit } from "./attempt-log"
 import type { attemptQuota } from "./attempt-quota"
 import type { ChainContext } from "./chain"
 import { routerCacheKey } from "./chain-body"
@@ -92,6 +93,7 @@ export async function dispatch(
     ...(runtime.onProxyUnanswered === undefined
       ? {}
       : { onProxyUnanswered: runtime.onProxyUnanswered }),
+    onPeekCommit: (commit) => logPeekCommit(ctx.log, servable.account.id, commit),
   })
   if (outcome.kind !== "failure") return outcome
   // Read here, while the attempt still holds its own count: the chain gives it back

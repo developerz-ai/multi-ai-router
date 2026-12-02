@@ -137,7 +137,7 @@ export function relaySuccess(
         }),
       )
       // Last, so a logging fault cannot cost the breaker update or the usage row above.
-      if (unread !== null)
+      if (unread !== null || facts.usageRecovered === true)
         logUsageUnread(
           ctx.log,
           servable.account.id,

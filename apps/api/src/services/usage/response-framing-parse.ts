@@ -51,6 +51,8 @@ export function createSalvageSettler(
       event: string | undefined,
       diagnostics?: ObservationDiagnostics,
     ) => void
+    /** The usage a refused frame had already stated, read for usage alone (`rebuildUsage`). */
+    readonly usage?: (body: unknown, event: string | undefined) => void
   },
   event: () => string | undefined,
 ) {
@@ -72,6 +74,8 @@ export function createSalvageSettler(
           loss: scanner.loss,
           frameBytes: scanner.scannedBytes,
         })
+      const usage = scanner.usage()
+      if (usage !== null) input.usage?.(usage, eventName ?? event())
       return
     }
     try {

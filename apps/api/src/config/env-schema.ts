@@ -239,6 +239,10 @@ export const ENV_FIELDS = {
   ROUTING_MAX_ATTEMPTS: atLeastOne.optional(),
   ROUTING_OVERLOAD_RETRIES: wholeNumber.optional(),
   ROUTING_OVERLOAD_RETRY_BASE_MS: atLeastOne.optional(),
+  ROUTING_CONNECTION_RETRIES: wholeNumber.optional(),
+  ROUTING_CONNECTION_RETRY_MS: atLeastOne
+    .refine((value) => value <= 2_147_483_647, "must fit a timer")
+    .optional(),
   ROUTING_MODEL_THROTTLE_WAIT_MS: wholeNumber
     .refine((value) => value <= 2_147_483_647, "must fit a timer")
     .optional(),

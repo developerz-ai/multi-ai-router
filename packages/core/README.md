@@ -44,6 +44,7 @@ never from a path inside `src/`.
 | Class | `code` | HTTP | Raised when |
 |---|---|---|---|
 | `NoHealthyAccountError` | `no_healthy_account` | 503 | Candidates empty for no other named cause (none configured, none supports the model) |
+| `UpstreamUnavailableError` | `upstream_unavailable` | 503 | Accounts were asked and every attempt failed with nothing to relay (a reset, a timeout). Recorded `upstream_error`. Carries `retryAfterSeconds` when every failure was capacity |
 | `QuotaExhaustedError` | `quota_exhausted` | 429 | A rate-limit window is spent. Carries `retryAfterSeconds` / `resetsAt` |
 | `CreditsExhaustedError` | `credits_exhausted` | 402 | Balance drained, plan expired, billing dead. No reset, ever |
 | `ScopeViolationError` | `scope_violation` | 403 | Key scope ∩ pool members is empty, or names an out-of-scope account |

@@ -196,6 +196,9 @@ async function decideAnswer(
       peeked = await peekSuccess(watched, {
         ...plan,
         maxBytes: errorMaxBytes,
+        ...(input.stream === undefined
+          ? {}
+          : { preambleMaxBytes: input.stream.wallPreambleMaxBytes }),
         signal: AbortSignal.any(signals),
         ...(input.clientStreams === true && input.stream !== undefined
           ? { hold: { ms: input.stream.wallHoldMs, silence: input.silentHold } }
@@ -211,7 +214,10 @@ async function decideAnswer(
       }
       return { ...unanswered(input, error), rateLimit }
     }
-    if (peeked.kind === "clear") return { kind: "success", response: peeked.response, rateLimit }
+    if (peeked.kind === "clear") {
+      input.onPeekCommit?.(peeked.commit)
+      return { kind: "success", response: peeked.response, rateLimit }
+    }
     deadline?.release()
     const classification = redactClassification(peeked.classification, secrets)
     return {

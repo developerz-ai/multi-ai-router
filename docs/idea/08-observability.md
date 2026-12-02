@@ -282,13 +282,22 @@ than whitespace after the closing brace, including a second `data:` object), `mi
 
 Two shapes seen in prod. One Codex account showed about 4% of passthrough rows as
 `usage_unobservable` with a tally that stopped at `response.output_item.added`: the body ended
-inside the over-cap `response.completed`, now `trailing`. No reader can take usage from half an
-object, so those rows stay unknown usage, priced `unknown`, and are still written. Prod v2.83.1
-(2026-11-30) logged 122 translated `/v1/chat/completions` streams `lostTo: salvage`,
-`terminal: none`, `lost.response.completed: 1` on whole streams: the frame got its blank line and
-the scanner still could not read it, while the translator finished each answer as a clean
-completion. Which scanner outcome that was is what `salvageLoss` and `frameBytes` are there to
-name; until they do, the outcome and the client's answer are left as they are.
+inside the over-cap `response.completed`, now `trailing`. Prod v2.83.1 logged translated
+`/v1/chat/completions` streams `lostTo: salvage`, `terminal: none`, `lost.response.completed: 1` on
+whole streams (122 on 2026-11-30; 1,498 of one account's 15,611 successes in the 24 h to
+2026-12-02, 7.4% over 7 days): the frame got its blank line and the scanner still refused it,
+while the translator finished each answer as a clean completion.
+
+**A refused frame's usage is still read when its `usage` member closed** (`rebuildUsage`,
+`usage/response-salvage-slots.ts`). The scanner keeps each slot only once its value closes, so a
+`usage`, `response.usage` or `message.usage` it captured is exactly what the upstream stated,
+whatever malformation comes after it. Those counts are recorded and priced; nothing else in the
+frame is trusted (no terminal is read from it, so the frame stays lost), and the loss is still
+logged, as `upstream frame unread, usage recovered` at `warn` with the same `lostTo`,
+`salvageLoss`, `frameBytes` and tally, because that line is the only evidence of what the upstream
+malformed. A frame cut before its usage closed, or a usage no reader can trust, stays unknown usage
+as above. Which malformation Codex sends was not measured in 2.83.1 (no `salvageLoss` there); the
+line names it from the release that carries this.
 
 These rows used to be priced `0.000000`. Prod, 2026-11-10/11: 1,644
 ChatGPT/Codex attempts translated from `/v1/chat/completions` read as free completions.

@@ -89,6 +89,8 @@ const RANK: Readonly<Record<RouterErrorCode, number>> = {
   upstream_auth_failed: 55,
   // Transient like a `429`, but names no instant to come back at.
   upstream_timeout: 50,
+  // Thrown only when the chain ends with nothing held, so never folded; ranked with the timeout.
+  upstream_unavailable: 50,
   // `UPSTREAM_ANSWERED` sits here: the provider's own reply, relayed.
   //
   // Nothing was attempted and nothing was decided — the floor of the router-shaped answers, but

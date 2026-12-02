@@ -136,6 +136,7 @@ error class table is in
 | 429 `key_rate_limited` / `quota_exhausted` | the key's rate limit, or accounts cooling (clock-recoverable); with `Retry-After` |
 | 503 `key_verification_unavailable` | transient; retry after `Retry-After: 1`, a bounded number of times |
 | 503 `no_healthy_account` | nothing in scope can serve this request; read the message (below). No `Retry-After` |
+| 503 `upstream_unavailable` | accounts were asked and every attempt failed (a dropped connection, a timeout); retry after `Retry-After` when present, else with backoff |
 
 For `no_healthy_account`, the message names the cause:
 

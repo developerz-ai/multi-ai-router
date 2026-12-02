@@ -30,6 +30,11 @@ export interface StreamDeadlines {
    * upstream's headers, for the first event that decides wall or content (`success-wall.ts`).
    */
   readonly wallHoldMs: number
+  /**
+   * `UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES`: the preamble frames the peek may read past before the
+   * deciding event, bounded apart from the event itself (`success-wall.ts`).
+   */
+  readonly wallPreambleMaxBytes: number
 }
 
 /** Timers plus a monotonic clock. Injected in tests; `systemTicker` (unref'd timers) otherwise. */

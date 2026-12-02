@@ -6,6 +6,7 @@ import type { SalvageDetail } from "../usage/response-salvage-loss"
 import { loggableReason } from "../usage/response-terminal"
 import type { AttemptOutcome } from "./attempt"
 import { evidenceFields } from "./attempt-evidence"
+import type { PeekCommit } from "./success-wall"
 
 /**
  * The one line an operator reads when an attempt fails.
@@ -41,6 +42,23 @@ export function logAttemptFailure(
     // In-flight count, transport, model, upstream headers and scrub rules, where they apply (#509).
     ...evidenceFields(outcome.evidence),
   })
+}
+
+/**
+ * Why the success peek let a `2xx` through, and how many bytes it read first (`success-wall.ts`).
+ * A deciding event or the body's end is the normal case, at debug; anything else (a byte bound, the
+ * hold, a keepalive, an unreadable frame) is where a wall behind it would reach the client as a
+ * `200`, so it is an info line an operator can count.
+ */
+export function logPeekCommit(
+  log: Logger | undefined,
+  accountId: string,
+  commit: { readonly trigger: PeekCommit; readonly bytes: number },
+): void {
+  const fields = { accountId, trigger: commit.trigger, bytes: commit.bytes }
+  if (commit.trigger === "event" || commit.trigger === "ended")
+    log?.debug("success peek committed", fields)
+  else log?.info("success peek committed", fields)
 }
 
 /**
@@ -135,12 +153,14 @@ export function logUnrecognizedStopReason(
 /**
  * A success whose usage was never read (`usage/usage-unread.ts`). The row says that it happened.
  * This line says what the upstream sent instead: the terminal it reached and the event names it
- * streamed, counted. Names and counts only, never a payload.
+ * streamed, counted. Names and counts only, never a payload. With no `reason` the usage was read,
+ * out of an over-cap frame the scanner refused (`rebuildUsage`): the row has its counts, and this
+ * line still names the loss, which is the only evidence of what the upstream malformed.
  */
 export function logUsageUnread(
   log: Logger | undefined,
   accountId: string,
-  reason: string,
+  reason: string | null,
   terminal: string,
   eventTypes?: Readonly<Record<string, number>>,
   /** What the first unreadable frame was lost to, when one was. */
@@ -153,9 +173,9 @@ export function logUsageUnread(
     readonly scannedFrameLength: number | null
   } | null,
 ): void {
-  log?.warn("upstream usage unread", {
+  log?.warn(reason === null ? "upstream frame unread, usage recovered" : "upstream usage unread", {
     accountId,
-    reason,
+    ...(reason === null ? {} : { reason }),
     terminal,
     ...(lostTo === undefined || lostTo === null ? {} : { lostTo }),
     ...(salvage === undefined || salvage === null

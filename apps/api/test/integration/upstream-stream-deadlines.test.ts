@@ -52,6 +52,7 @@ describe("runAttempt against a real socket", () => {
       idleMs: 5_000,
       totalMs: 60_000,
       wallHoldMs: 5_000,
+      wallPreambleMaxBytes: 2_097_152,
     })
     expect(outcome.kind).toBe("failure")
     expect(outcome.kind === "failure" && outcome.failure.kind).toBe("timeout")
@@ -76,6 +77,7 @@ describe("runAttempt against a real socket", () => {
       idleMs: 150,
       totalMs: 60_000,
       wallHoldMs: 5_000,
+      wallPreambleMaxBytes: 2_097_152,
     })
     expect(outcome.kind).toBe("success")
     if (outcome.kind !== "success") return
@@ -130,7 +132,13 @@ describe("the chain: a hung upstream fails over, a stalled stream fails honestly
         account("b", { apiKey: "sk-b", cipher: CRYPTOR }),
       ],
       responses: [hung, sse],
-      upstreamStream: { firstByteMs: 100, idleMs: 5_000, totalMs: 60_000, wallHoldMs: 5_000 },
+      upstreamStream: {
+        firstByteMs: 100,
+        idleMs: 5_000,
+        totalMs: 60_000,
+        wallHoldMs: 5_000,
+        wallPreambleMaxBytes: 2_097_152,
+      },
     })
     setup.upstream = built.upstream
     const res = await built.app.request("/v1/messages", post(STREAM, bearer()))
@@ -162,7 +170,13 @@ describe("the chain: a hung upstream fails over, a stalled stream fails honestly
         account("b", { apiKey: "sk-b", cipher: CRYPTOR }),
       ],
       responses: [stalled, sse],
-      upstreamStream: { firstByteMs: 5_000, idleMs: 100, totalMs: 60_000, wallHoldMs: 5_000 },
+      upstreamStream: {
+        firstByteMs: 5_000,
+        idleMs: 100,
+        totalMs: 60_000,
+        wallHoldMs: 5_000,
+        wallPreambleMaxBytes: 2_097_152,
+      },
     })
     const res = await built.app.request("/v1/messages", post(STREAM, bearer()))
     expect(res.status).toBe(200)
@@ -183,7 +197,13 @@ describe("the chain: a hung upstream fails over, a stalled stream fails honestly
 describe("a chain waits out one idle clock of silence, however many accounts are silent", () => {
   const silent = () =>
     new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } })
-  const CLOCKS = { firstByteMs: 5_000, idleMs: 400, totalMs: 60_000, wallHoldMs: 60 }
+  const CLOCKS = {
+    firstByteMs: 5_000,
+    idleMs: 400,
+    totalMs: 60_000,
+    wallHoldMs: 60,
+    wallPreambleMaxBytes: 2_097_152,
+  }
   const pool = (n: number) =>
     Array.from({ length: n }, (_, i) => account(`s${i}`, { apiKey: `sk-${i}`, cipher: CRYPTOR }))
 
@@ -282,7 +302,13 @@ describe("a stalled Codex stream ends on the idle clock", () => {
       const built = harness({
         accounts: [codex],
         responses: [stalled],
-        upstreamStream: { firstByteMs: 5_000, idleMs: 100, totalMs: 60_000, wallHoldMs: 5_000 },
+        upstreamStream: {
+          firstByteMs: 5_000,
+          idleMs: 100,
+          totalMs: 60_000,
+          wallHoldMs: 5_000,
+          wallPreambleMaxBytes: 2_097_152,
+        },
       })
       const started = performance.now()
       const res = await built.app.request(

@@ -34,6 +34,8 @@ export function createResponseFraming(
       diagnostics?: ObservationDiagnostics,
     ) => void
     readonly done: () => void
+    /** Usage a refused over-cap frame had already stated whole (`response-salvage-slots.ts`). */
+    readonly usage?: (body: unknown, event: string | undefined) => void
     /**
      * Frames the caller has no use for, decided before their bytes are decoded (by `event:` name)
      * or parsed (by the decoded `data` text). A skipped frame is counted, never held or reported.

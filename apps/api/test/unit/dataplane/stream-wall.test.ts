@@ -208,6 +208,67 @@ test("codex metadata is a preamble: the overload behind it is a wall, not a comm
   }
 })
 
+describe("preamble read past is bounded apart from the deciding event", () => {
+  const frame = (type: string, extra: object = {}) =>
+    `event: ${type}\ndata: ${JSON.stringify({ type, ...extra })}\n\n`
+  /** One frame per read, as a network hands a slow upstream over. */
+  const perFrame = (frames: readonly string[]) => {
+    let index = 0
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = frames[index]
+          index += 1
+          if (next === undefined) controller.close()
+          else controller.enqueue(encoder.encode(next))
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  }
+  const echo = { response: { instructions: "i".repeat(3_000) } }
+  const base = {
+    dialect: "openai-responses" as const,
+    driver: driverOf("openai-oauth"),
+    maxBytes: 4096,
+  }
+  const overloaded = frame("error", { code: "server_is_overloaded", message: "busy" })
+
+  test("preamble past maxBytes still lets the wall behind it decide", async () => {
+    const peek = await peekSuccess(
+      perFrame([frame("response.created", echo), frame("response.in_progress", echo), overloaded]),
+      { ...base, preambleMaxBytes: 1_000_000 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("preamble alone past its own bound commits, and says so", async () => {
+    const frames = Array.from({ length: 50 }, () => frame("response.in_progress", echo))
+    const peek = await peekSuccess(perFrame([...frames, overloaded]), {
+      ...base,
+      preambleMaxBytes: 20_000,
+    })
+    if (peek.kind !== "clear") throw new Error("an endless preamble held the peek")
+    expect(peek.commit.trigger).toBe("preamble-cap")
+    expect(peek.commit.bytes).toBeLessThan(30_000)
+    await peek.response.body?.cancel()
+  })
+
+  test("the deciding event itself is still held to maxBytes", async () => {
+    const big = frame("response.output_text.delta", { delta: "x".repeat(10_000) })
+    const peek = await peekSuccess(
+      perFrame([frame("response.created", echo), big.slice(0, 5_000), big.slice(5_000)]),
+      {
+        ...base,
+        preambleMaxBytes: 1_000_000,
+      },
+    )
+    if (peek.kind !== "clear") throw new Error("expected clear")
+    expect(peek.commit.trigger).toBe("cap")
+    await peek.response.body?.cancel()
+  })
+})
+
 describe("a streaming client, upstream breaks after content", () => {
   test("anthropic: the stream ends with one error event carrying router, not a reset", async () => {
     const result = await stream(["a", "b"], [breaksAfter([START, BLOCK, DELTA]), sse(STREAM)])

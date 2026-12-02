@@ -234,6 +234,28 @@ export function decodeSlotKey(raw: readonly number[]): string | null {
   return key
 }
 
+/** The members that state usage: each is what the upstream counted once its value closed. */
+const USAGE_SLOTS: readonly string[] = ["usage", "message.usage", "response.usage"]
+
+/**
+ * The usage a frame the scanner refused had already stated (prod v2.83.1: 7.4% of one Codex
+ * account's successes lost a `usage` they carried, to a malformation after it). Only whole captured
+ * values, under their parents, with the root `type` the reader keys on; null when none parsed. Read
+ * for usage alone: nothing else in a refused frame is trusted, its terminal least of all.
+ */
+export function rebuildUsage(
+  captured: ReadonlyMap<string, readonly number[]>,
+  decoder: TextDecoder,
+): Record<string, unknown> | null {
+  const kept = new Map([...captured].filter(([path]) => USAGE_SLOTS.includes(path)))
+  if (kept.size === 0) return null
+  const type = captured.get("type")
+  if (type !== undefined) kept.set("type", type)
+  const rebuilt = rebuildSalvage(kept, false, decoder)
+  if (rebuilt !== null && typeof rebuilt.type !== "string") delete rebuilt.type
+  return rebuilt
+}
+
 /**
  * The rebuilt shallow payload from the captured slots, or null when a required or optional member
  * does not parse. A malformed ceiling slot is lost as if it never existed. `sawRootErrorObject`

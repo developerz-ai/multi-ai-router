@@ -3,6 +3,7 @@ import type { ProviderDriver } from "../../providers"
 import type { UpstreamStartGuard } from "../../providers/upstream-admission"
 import type { CredentialCipher } from "../crypto/cipher"
 import type { SilentHold } from "./silent-hold"
+import type { PeekCommit } from "./success-wall"
 import type { FetchLike, RoutableAccount } from "./types"
 import type { StreamDeadlines } from "./upstream-deadline"
 
@@ -68,6 +69,8 @@ export interface AttemptInput {
    * (`accounts/egress/nudge.ts`). Synchronous, in memory, never throws; absent, nothing is nudged.
    */
   readonly onProxyUnanswered?: (accountId: string) => void
+  /** The success peek committed: why, and how many bytes it read first. Synchronous, never throws. */
+  readonly onPeekCommit?: (commit: { readonly trigger: PeekCommit; readonly bytes: number }) => void
 }
 
 /** What the upstream said, when it said something the client should see. */

@@ -1,4 +1,8 @@
-import { InvalidRequestError, NoHealthyAccountError } from "@multi-ai-router/core"
+import {
+  InvalidRequestError,
+  NoHealthyAccountError,
+  UpstreamUnavailableError,
+} from "@multi-ai-router/core"
 import type { AttemptFailure } from "../routing"
 import type { UsageRecord } from "../usage"
 import type { ChainFailure } from "./chain-error"
@@ -51,12 +55,14 @@ export function finishChain(
           }),
         )
   }
+  // Attempts were made and every one failed with nothing worth relaying: the upstream's fault, not
+  // an empty pool. A `Retry-After` only when every failure was one a wait clears (13.8).
   if (lastFailure !== null)
-    throw new NoHealthyAccountError(
+    throw new UpstreamUnavailableError(
       `every attempt failed: ${lastFailure.message}`,
       ending.capacityRetryAfterSeconds === undefined
         ? {}
-        : { wall: "capacity", retryAfterSeconds: ending.capacityRetryAfterSeconds },
+        : { retryAfterSeconds: ending.capacityRetryAfterSeconds },
     )
   throw new NoHealthyAccountError("no candidate account could be attempted")
 }
