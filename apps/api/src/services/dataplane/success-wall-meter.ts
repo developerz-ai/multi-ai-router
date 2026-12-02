@@ -16,7 +16,7 @@ const HEAD_BYTES = 64
  * preamble too unless its `event:` line named something else: only a frame known to be the deciding
  * event is held to `maxBytes`. A name is learned from an `event:` line or, for a data-only frame, when
  * it closes and the framing reads it; nothing is guessed from a line's prefix, so member order
- * cannot matter. A line whose first byte is `:` is a keepalive comment.
+ * cannot matter. A closed frame containing comments but no event or data fields is a keepalive.
  */
 export function createFrameMeter(dialect: Dialect) {
   let preamble = 0
@@ -25,6 +25,8 @@ export function createFrameMeter(dialect: Dialect) {
   let head: number[] = []
   let lineBytes = 0
   let comment = false
+  let commentPending = false
+  let eventOrData = false
   const decoder = new TextDecoder()
   const endLine = () => {
     let end = head.length
@@ -33,9 +35,17 @@ export function createFrameMeter(dialect: Dialect) {
       preamble += frame
       frame = 0
       name = undefined
-    } else if (head[0] === 101 /* e */) {
+      // A keepalive commits only once its whole comment frame is closed. A partial line that merely
+      // starts with `:` is not a frame yet; the next read may carry the wall behind it.
+      comment ||= commentPending && !eventOrData
+      commentPending = false
+      eventOrData = false
+    } else if (head[0] === 101 /* e */ || head[0] === 100 /* d */) {
       const text = decoder.decode(Uint8Array.from(head.slice(0, end)))
-      if (text.startsWith("event:")) name = text.slice(6).trim()
+      if (text === "event" || text.startsWith("event:")) {
+        eventOrData = true
+        name = text.slice(6).trim()
+      } else if (text === "data" || text.startsWith("data:")) eventOrData = true
     }
     head = []
     lineBytes = 0
@@ -47,9 +57,12 @@ export function createFrameMeter(dialect: Dialect) {
      */
     observe(chunk: Uint8Array): { readonly offset: number; readonly preamble: number }[] {
       const ends: { offset: number; preamble: number }[] = []
+      // Report a comment only for the read that closed it. A comment completed in a prior read has
+      // already been acted on; it must not commit a later read that carries the real deciding frame.
+      comment = false
       let from = 0
       while (from < chunk.length) {
-        if (lineBytes === 0 && chunk[from] === COLON) comment = true
+        if (lineBytes === 0 && chunk[from] === COLON) commentPending = true
         const lf = chunk.indexOf(LF, from)
         const end = lf === -1 ? chunk.length : lf
         if (head.length < HEAD_BYTES)
@@ -68,7 +81,9 @@ export function createFrameMeter(dialect: Dialect) {
     /** Bytes read past as preamble: closed frames, and the one arriving unless named otherwise. */
     preambleBytes: () =>
       preamble + (name === undefined || isPreambleName(dialect, name) ? frame : 0),
-    /** A keepalive comment line started in what was read. */
+    /** Bytes of the in-flight frame whose classification is still pending (no `event:` name yet). */
+    pendingBytes: () => (name === undefined ? frame : 0),
+    /** A keepalive comment frame closed in what was read, not a partial line. */
     sawComment: () => comment,
   }
 }
