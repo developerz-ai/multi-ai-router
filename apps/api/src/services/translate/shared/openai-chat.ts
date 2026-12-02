@@ -169,6 +169,11 @@ export interface OpenAiChatToolCall {
   readonly id: string
   readonly type: "function"
   readonly function: { readonly name: string; readonly arguments: string }
+  /** A Gemini-issued signature from an earlier turn, carried verbatim toward an openai-chat target
+   * so a Gemini egress account can replay the call without re-deriving it. The translators carry only
+   * a value already issued; absent for providers that never issued one, and the Gemini egress driver
+   * remains responsible for signing unsigned foreign calls. */
+  readonly extra_content?: { readonly google: { readonly thought_signature: string } } | undefined
 }
 
 export type OpenAiChatRole = "system" | "user" | "assistant" | "tool"

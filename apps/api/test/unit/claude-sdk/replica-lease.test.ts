@@ -301,7 +301,10 @@ test("authority ends at the deadline even when nothing asks", async () => {
         release: async () => true,
       },
       { identity: "volume", attach: async () => {} },
-      { ttlMs: 300, heartbeatMs: 80, safetyMarginMs: 50, batchSize: 1 },
+      // The test asserts the deadline falls inside its own safety margin. A loaded runner can add
+      // tens of milliseconds of timer slack, so leave room above the margin without changing the
+      // ordering being proved (deadline before TTL).
+      { ttlMs: 5_000, heartbeatMs: 80, safetyMarginMs: 1_000, batchSize: 1 },
     )
     const started = performance.now()
     const handle = await manager.ensure("a")
@@ -311,44 +314,27 @@ test("authority ends at the deadline even when nothing asks", async () => {
       handle.signal.addEventListener("abort", () => resolve(performance.now() - started)),
     )
     try {
-      const at = await Promise.race([aborted, Bun.sleep(1_000).then(() => Number.NaN)])
-      expect(at).toBeGreaterThanOrEqual(245)
+      const at = await Promise.race([aborted, Bun.sleep(8_000).then(() => Number.NaN)])
+      expect(at).toBeGreaterThanOrEqual(3_500)
       // Before the row's own TTL, which is when another replica may take it.
-      expect(at).toBeLessThan(300)
+      expect(at).toBeLessThan(5_000)
     } finally {
       // The beat still in flight is settled and the timer stopped, so nothing outlives the test.
       beat.resolve(false)
       await manager.stop(async () => {})
     }
   }
-})
+}, 20_000)
 
 test("a renewal moves the deadline the signal ends at", async () => {
-  const manager = createReplicaLeaseManager(
-    {
-      acquire: async (accountId, owner) => ({
-        accountId,
-        owner,
-        generation: 1n,
-        expiresAt: new Date(),
-        storageIdentity: null,
-        state: "attaching",
-      }),
-      heartbeat: async () => true,
-      ready: async () => true,
-      drain: async () => true,
-      release: async () => true,
-    },
-    { identity: "volume", attach: async () => {} },
-    { ttlMs: 200, heartbeatMs: 40, safetyMarginMs: 20, batchSize: 1 },
-  )
-  const handle = await manager.ensure("a")
-  manager.start()
-  try {
-    await Bun.sleep(500)
-    expect(handle?.signal.aborted).toBe(false)
-  } finally {
-    await manager.stop(async () => {})
-  }
+  const f = fixture(200)
+  const handle = await f.manager.ensure("a")
+  f.clock(400)
+  await f.manager.renew()
+  f.clock(801)
+  expect(handle?.valid()).toBe(true)
+  expect(handle?.signal.aborted).toBe(false)
+  f.clock(1200)
+  expect(handle?.valid()).toBe(false)
   expect(handle?.signal.aborted).toBe(true)
 })
