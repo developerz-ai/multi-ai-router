@@ -120,14 +120,25 @@ describe("SDK request validation", () => {
     })
   }
   for (const type of ["web_search_20250305", "computer_20250124", "bash_20250124"]) {
-    test(`refuses native tool ${type} with its field path`, () => {
+    // Through the server-tool change this asserted `invalid-request` (no failover). Fast mode and
+    // API-key accounts relay server tools natively, so the refusal is now retryable.
+    test(`refuses native tool ${type} with its field path, retryably`, () => {
       const body = new TextEncoder().encode(
         JSON.stringify({
           messages: [{ role: "user", content: "hi" }],
           tools: [{ type, name: "native" }],
         }),
       )
-      expect(() => readSdkRequest(body)).toThrow("tools[0].type")
+      let failure: unknown
+      try {
+        readSdkRequest(body)
+      } catch (error) {
+        failure = error
+      }
+      expect(String(failure)).toContain("tools[0].type")
+      const { classification } = classifySdkFailure(failure)
+      expect(classification.signal).toBe("claude-sdk:server-tool-unsupported")
+      expect(classification.retryable).toBe(true)
     })
   }
 })

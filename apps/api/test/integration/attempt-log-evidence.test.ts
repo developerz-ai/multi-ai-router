@@ -471,22 +471,33 @@ describe("Claude Agent SDK, thrown from the turn", () => {
   })
 })
 
-describe("the structured-output refusal: a failure line with no transport report", () => {
-  const STRUCTURED = request({
-    output_config: {
-      format: { type: "json_schema", schema: { type: "object", properties: {} } },
-    },
-  })
+describe("the uncarried-field refusals: a failure line with no transport report", () => {
+  const UNCARRIED = [
+    [
+      "claude-sdk:structured-output-unsupported",
+      request({
+        output_config: {
+          format: { type: "json_schema", schema: { type: "object", properties: {} } },
+        },
+      }),
+    ],
+    [
+      "claude-sdk:server-tool-unsupported",
+      request({ tools: [{ type: "web_search_20250305", name: "web_search" }] }),
+    ],
+  ] as const
 
-  for (const [name, invoke] of [
-    ["fast mode off", () => throwingSdk()],
-    ["fast credential expired", () => fastInvoker({ expired: true })],
-  ] as const) {
-    test(`${name}: the line exists and carries no transport, model, inFlight or scrubRules`, async () => {
-      const line = onlyFailedLine(await send(invoke(), STRUCTURED))
-      expect(line.signal).toBe("claude-sdk:structured-output-unsupported")
-      absent(line, "transport", "model", "inFlight", "scrubRules")
-    })
+  for (const [signal, body] of UNCARRIED) {
+    for (const [name, invoke] of [
+      ["fast mode off", () => throwingSdk()],
+      ["fast credential expired", () => fastInvoker({ expired: true })],
+    ] as const) {
+      test(`${signal}, ${name}: the line carries no transport, model, inFlight or scrubRules`, async () => {
+        const line = onlyFailedLine(await send(invoke(), body))
+        expect(line.signal).toBe(signal)
+        absent(line, "transport", "model", "inFlight", "scrubRules")
+      })
+    }
   }
 })
 

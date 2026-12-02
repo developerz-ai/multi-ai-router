@@ -714,11 +714,13 @@ Rules:
   `requestAttributable` (the Agent SDK's `claude-sdk:extra-usage-gated`: an unscrubbed harness
   preamble every subscription refuses alike; and `claude-sdk:structured-output-unsupported`: a
   structured-output constraint the Agent-SDK transport cannot carry, which a fast-mode or API-key
-  account serves natively) fails over once with no cooldown and no breaker strike;
+  account serves natively; and `claude-sdk:server-tool-unsupported`: a declared Anthropic server
+  tool, such as Claude Code's web search or the advisor, likewise) fails over once with no cooldown and no breaker strike;
   a second such answer in the same chain (`REQUEST_WALL_AFTER`, 2) stops it with reason
   `request-wall`, rendered with `wall: "request"` (`400`, no `Retry-After`) — never a router `429`. So does a chain whose every
   attempt was refused that way with no untried candidate left, but only for a refusal no clock
-  clears on that pool (`permanentForRequest`: `claude-sdk:structured-output-unsupported`, and since
+  clears on that pool (`permanentForRequest`: `claude-sdk:structured-output-unsupported`,
+  `claude-sdk:server-tool-unsupported`, and since
   2.77.0 `claude-sdk:extra-usage-gated` in its "third-party apps now draw from your extra usage"
   wording only), where a `503` or `429` would send the client back to the
   same refusal (developerz.ai plan 101 slice 09, R1). With siblings in the pool the first refusal
