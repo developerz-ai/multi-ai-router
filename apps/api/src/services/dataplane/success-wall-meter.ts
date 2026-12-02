@@ -3,18 +3,20 @@ import { isPreambleName } from "./success-wall-classify"
 
 const LF = 10
 const CR = 13
-/** Enough of a line to read an `event:` name or the `type` a `data:` line opens with. */
-const HEAD_BYTES = 256
-/** The root `type` a `data:` line opens with: the first member, as every Responses event writes it. */
-const TYPE_AT_HEAD = /^data:\s?\{\s*"type"\s*:\s*"([^"\\]{1,64})"/
+const COLON = 58
+/** Enough of a line to read an `event:` name. */
+const HEAD_BYTES = 64
 
 /**
- * Splits the bytes the success peek reads between the two bounds, by SSE frame boundary rather than
- * by chunk: a preamble frame's bytes count toward the preamble bound **while it is still arriving**,
- * known from its `event:` line (or, with none, the `type` its `data:` opens with), and the deciding
- * event's bytes only from the blank line that ended the frame before it. Review of #632: charging
- * by chunk committed an 80 KiB `response.created` split across reads as `cap` before it closed, and
- * charged the start of an `error` frame to the preamble when one chunk carried both.
+ * Splits the bytes the success peek reads between its two bounds by SSE frame, in one pass over
+ * each read's new bytes (never a rescan of a line still arriving: review of #632 found the old
+ * comment check re-split a long line on every read, quadratic up to the preamble bound).
+ *
+ * A closed frame that decided nothing was read past, so it is preamble. The frame still arriving is
+ * preamble too unless its `event:` line named something else: only a frame known to be the deciding
+ * event is held to `maxBytes`. A name is learned from an `event:` line or, for a data-only frame, when
+ * it closes and the framing reads it; nothing is guessed from a line's prefix, so member order
+ * cannot matter. A line whose first byte is `:` is a keepalive comment.
  */
 export function createFrameMeter(dialect: Dialect) {
   let preamble = 0
@@ -22,47 +24,39 @@ export function createFrameMeter(dialect: Dialect) {
   let name: string | undefined
   let head: number[] = []
   let lineBytes = 0
+  let comment = false
   const decoder = new TextDecoder()
   const endLine = () => {
     let end = head.length
     if (head[end - 1] === CR) end -= 1
-    if (lineBytes === 0 || (lineBytes === 1 && end === 0)) {
-      if (name !== undefined && isPreambleName(dialect, name)) preamble += frame
+    if (end === 0 && lineBytes <= 1) {
+      preamble += frame
       frame = 0
       name = undefined
-    } else {
+    } else if (head[0] === 101 /* e */) {
       const text = decoder.decode(Uint8Array.from(head.slice(0, end)))
       if (text.startsWith("event:")) name = text.slice(6).trim()
-      else nameFromData()
     }
     head = []
     lineBytes = 0
   }
-  /** A data-only frame is named by the `type` its buffered head opens with, before the line ends. */
-  function nameFromData(): void {
-    if (name !== undefined || head.length === 0) return
-    name = TYPE_AT_HEAD.exec(decoder.decode(Uint8Array.from(head)))?.[1]
-  }
-  const currentIsPreamble = () => name !== undefined && isPreambleName(dialect, name)
   return {
     /**
-     * Meters one chunk. Returns, for each frame the chunk ends, the offset just past it and the
-     * preamble bytes at that point, so the caller can hold the preamble bound in frame order.
+     * Meters one read. Returns, for each frame it ends, the offset just past it and the preamble
+     * bytes at that point, so the caller can hold the preamble bound in frame order.
      */
     observe(chunk: Uint8Array): { readonly offset: number; readonly preamble: number }[] {
       const ends: { offset: number; preamble: number }[] = []
       let from = 0
       while (from < chunk.length) {
+        if (lineBytes === 0 && chunk[from] === COLON) comment = true
         const lf = chunk.indexOf(LF, from)
         const end = lf === -1 ? chunk.length : lf
         if (head.length < HEAD_BYTES)
           head.push(...chunk.subarray(from, Math.min(end, from + HEAD_BYTES - head.length)))
         lineBytes += end - from
         frame += end - from
-        if (lf === -1) {
-          nameFromData()
-          return ends
-        }
+        if (lf === -1) return ends
         frame += 1
         const blank = lineBytes === 0 || (lineBytes === 1 && head[0] === CR)
         endLine()
@@ -71,8 +65,11 @@ export function createFrameMeter(dialect: Dialect) {
       }
       return ends
     },
-    /** Bytes of frames read past as preamble, the one still arriving included. */
-    preambleBytes: () => preamble + (currentIsPreamble() ? frame : 0),
+    /** Bytes read past as preamble: closed frames, and the one arriving unless named otherwise. */
+    preambleBytes: () =>
+      preamble + (name === undefined || isPreambleName(dialect, name) ? frame : 0),
+    /** A keepalive comment line started in what was read. */
+    sawComment: () => comment,
   }
 }
 
@@ -89,7 +86,7 @@ export function observeInFrameOrder<V>(
   current: () => V | undefined,
   capped: V,
 ): V | undefined {
-  if (meter === undefined || preambleMaxBytes === undefined) {
+  if (meter === undefined) {
     framing.observe(chunk)
     return current()
   }
@@ -98,7 +95,7 @@ export function observeInFrameOrder<V>(
     framing.observe(chunk.subarray(from, end.offset))
     from = end.offset
     if (current() !== undefined) return current()
-    if (end.preamble > preambleMaxBytes) return capped
+    if (preambleMaxBytes !== undefined && end.preamble > preambleMaxBytes) return capped
   }
   if (from < chunk.length) framing.observe(chunk.subarray(from))
   return current()

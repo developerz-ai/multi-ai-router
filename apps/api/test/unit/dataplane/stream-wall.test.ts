@@ -262,13 +262,51 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     expect(peek.kind).toBe("wall")
   })
 
-  test("a data-only 80 KiB response.created split at 70 KiB is named from its type, not committed", async () => {
-    const created = `data: ${JSON.stringify({ type: "response.created", response: { instructions: "i".repeat(80_000) } })}\n\n`
-    const peek = await peekSuccess(
-      perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
-      { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+  // Round 3 of #632: a frame whose name is not known yet counts toward the preamble bound, not the
+  // deciding-event cap, whatever order its members come in.
+  for (const [order, body] of [
+    ["type first", { type: "response.created", response: { instructions: "i".repeat(80_000) } }],
+    [
+      "response before type",
+      { response: { instructions: "i".repeat(80_000) }, type: "response.created" },
+    ],
+  ] as const) {
+    test(`a data-only 80 KiB response.created (${order}) split at 70 KiB still lets the wall decide`, async () => {
+      const created = `data: ${JSON.stringify(body)}\n\n`
+      const peek = await peekSuccess(
+        perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
+        { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+      )
+      expect(peek.kind).toBe("wall")
+    })
+  }
+
+  test("a 2 MiB line across 32 reads is scanned once, not from its start on every read", async () => {
+    const line = `event: response.created\ndata: {"type":"response.created","x":"${"i".repeat(2_097_152)}`
+    const reads = Array.from({ length: 32 }, (_, k) =>
+      line.slice((k * line.length) / 32, ((k + 1) * line.length) / 32),
     )
-    expect(peek.kind).toBe("wall")
+    let examined = 0
+    const split = String.prototype.split
+    const indexOf = Uint8Array.prototype.indexOf
+    String.prototype.split = function (this: string, ...args: Parameters<typeof split>) {
+      examined += this.length
+      return split.apply(this, args)
+    } as typeof split
+    Uint8Array.prototype.indexOf = function (this: Uint8Array, value: number, from = 0) {
+      const at = indexOf.call(this, value, from)
+      examined += (at === -1 ? this.length : at + 1) - from
+      return at
+    }
+    try {
+      const peek = await peekSuccess(perFrame(reads), { ...base, preambleMaxBytes: 4_194_304 })
+      if (peek.kind === "clear") await peek.response.body?.cancel()
+    } finally {
+      String.prototype.split = split
+      Uint8Array.prototype.indexOf = indexOf
+    }
+    // Linear: a few passes over the 2 MiB (meter, framing, salvage), never one per read.
+    expect(examined).toBeLessThan(6 * line.length)
   })
 
   test("the preamble bound does not depend on read boundaries", async () => {

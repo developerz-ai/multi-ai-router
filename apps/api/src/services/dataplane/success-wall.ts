@@ -126,8 +126,11 @@ export async function peekSuccess(
   const held: Uint8Array[] = []
   let verdict: Verdict | undefined
   let read = 0
-  /** Charges preamble frames to their own bound by frame boundary, not by chunk. */
-  const meter = input.preambleMaxBytes === undefined ? undefined : createFrameMeter(input.dialect)
+  const sse =
+    response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ===
+    "text/event-stream"
+  /** One pass over each read: frame boundaries, the preamble bound, keepalive comments. */
+  const meter = sse ? createFrameMeter(input.dialect) : undefined
   const framing = createResponseFraming({
     contentType: response.headers.get("content-type"),
     maximumBytes: input.maxBytes,
@@ -145,11 +148,6 @@ export async function peekSuccess(
     },
   })
 
-  const sse =
-    response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ===
-    "text/event-stream"
-  const decoder = new TextDecoder()
-  let partial = ""
   let ended = false
   /** A read the hold outlasted: the replay takes it first, so no chunk is lost. */
   let pending: Promise<ReadResult> | undefined
@@ -198,13 +196,12 @@ export async function peekSuccess(
         { commit: "preamble-cap" },
       )
       // A keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs on.
-      // Only a whole line counts: a chunk can split a data line anywhere, colons included.
-      if (sse && verdict === undefined) {
-        const lines = (partial + decoder.decode(next.value, { stream: true })).split(/\r?\n|\r/)
-        partial = lines.pop() ?? ""
-        if (lines.some((line) => line.startsWith(":"))) verdict = { commit: "comment" }
-      }
-      verdict ??= overCap(input, read, meter?.preambleBytes() ?? 0)
+      if (meter?.sawComment() === true) verdict ??= { commit: "comment" }
+      verdict ??= overCap(
+        input,
+        read,
+        input.preambleMaxBytes === undefined ? 0 : (meter?.preambleBytes() ?? 0),
+      )
       if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {
