@@ -1137,14 +1137,15 @@ cancelled where it threw. A typed router error thrown after start stays the rout
 
 ### What a chain that failed answers
 
-Attempts were made and every one failed with no answer worth relaying (a reset, a timeout, an
-answer the router could not read): the client hears **`503 upstream_unavailable`**, an upstream
+Attempts were made and every one failed with no answer worth relaying (a reset, an answer the
+router could not read): the client hears **`503 upstream_unavailable`**, an upstream
 fault recorded as `upstream_error`, never `no_healthy_account`, which says the pool had nobody to
 ask (through 2.83.1 a single reset on a one-account pool read as the operator's capacity). When
 every failure was capacity — `overloaded`, `server-error`, `connection`, `timeout`, and nothing
 else — it carries wall `capacity` (`retryable: true`) and a `Retry-After`: the soonest breaker
 cooldown among the accounts it tried, else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` (plan 101,
-13.8). Any other failure in the chain names no wait.
+13.8). Any other failure in the chain names no wait. A timeout is held as its own verdict, so a
+chain ending on one deadline answers `504 upstream_timeout`, not this.
 
 Before that, a walk that ends on a dropped **connection** (reset or refused, no byte to the
 client) asks the account that dropped it again, `ROUTING_CONNECTION_RETRIES` times (1),

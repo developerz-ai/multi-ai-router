@@ -665,3 +665,27 @@ test("a refused frame still yields the usage it stated whole, and nothing cut in
   // Cut inside the usage object: nothing closed, nothing recovered.
   expect(read(whole.slice(0, whole.indexOf('"output_tokens"'))).usage).toBeNull()
 })
+
+// Review of #632: a malformed root `type` after a whole usage must not cost the usage; the reader
+// falls back to the SSE event name.
+test("a malformed type does not cost the usage before it: the event name keys the read", () => {
+  const usage = { input_tokens: 1200, output_tokens: 34 }
+  const data = `{"response":{"usage":${JSON.stringify(usage)},"instructions":"${"x".repeat(70_000)}"},"type":tru}`
+  const scanner = createResponseSalvage(CAP)
+  const bytes = encoder.encode(data)
+  scanner.pushChunk(bytes, 0, bytes.length)
+  expect(scanner.finish()).toBeNull()
+  expect(scanner.usage()).toEqual({ response: { usage } })
+
+  const observer = createResponseObserver({
+    dialect: "openai-responses",
+    operation: "messages",
+    contentType: "text/event-stream",
+    maximumObservationBytes: CAP,
+  })
+  feed(observer, `event: response.completed\ndata: ${data}\n\n`)
+  const facts = observer.finish()
+  expect(facts.usageStated).toBe(true)
+  expect(facts.counts.tokensIn).toBe(1200)
+  expect(facts.terminal).toBe("none")
+})

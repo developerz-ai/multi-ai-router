@@ -242,6 +242,36 @@ describe("preamble read past is bounded apart from the deciding event", () => {
     expect(peek.kind).toBe("wall")
   })
 
+  // Review of #632: the prod shape is a large preamble frame arriving across reads, and a chunk that
+  // ends one frame and starts the next. Neither may be charged to the wrong bound.
+  test("a preamble frame split across reads is read past while it is still arriving", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(6_000) } })
+    const peek = await peekSuccess(
+      perFrame([created.slice(0, 4_500), created.slice(4_500), overloaded]),
+      { ...base, preambleMaxBytes: 1_000_000 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("Codex's shape: an 80 KiB response.created split after 70 KiB, then the overload", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(80_000) } })
+    const peek = await peekSuccess(
+      perFrame([created.slice(0, 70_000), created.slice(70_000), overloaded]),
+      { ...base, maxBytes: 65_536, preambleMaxBytes: 2_097_152 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
+  test("a chunk ending a preamble and starting the wall charges each to its own bound", async () => {
+    const created = frame("response.created", { response: { instructions: "i".repeat(2_900) } })
+    const error = frame("error", { code: "server_is_overloaded", message: "m".repeat(2_900) })
+    const peek = await peekSuccess(
+      perFrame([created + error.slice(0, 2_048), error.slice(2_048)]),
+      { ...base, preambleMaxBytes: 4_096 },
+    )
+    expect(peek.kind).toBe("wall")
+  })
+
   test("preamble alone past its own bound commits, and says so", async () => {
     const frames = Array.from({ length: 50 }, () => frame("response.in_progress", echo))
     const peek = await peekSuccess(perFrame([...frames, overloaded]), {

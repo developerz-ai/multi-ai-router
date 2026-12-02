@@ -70,4 +70,20 @@ describe("a connection reset with one account in scope", () => {
     expect(upstream.calls).toHaveLength(2)
     expect(usage.rows.every((row) => row.outcome === "upstream_error")).toBe(true)
   })
+
+  test("a lone deadline is held as its own verdict: 504 upstream_timeout, not retried", async () => {
+    const { app, upstream } = harness({
+      accounts: [seat()],
+      responses: [() => Promise.reject(new DOMException("deadline", "TimeoutError"))],
+      failover: { connectionRetries: 1, connectionRetryMs: 1 },
+    })
+
+    const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
+    const body = JSON.stringify(await res.json())
+    await settle()
+
+    expect(res.status).toBe(504)
+    expect(body).toContain("upstream_timeout")
+    expect(upstream.calls).toHaveLength(1)
+  })
 })

@@ -3,6 +3,7 @@ import type { FailureClassification, ProviderDriver } from "../../providers"
 import { createResponseFraming } from "../usage/response-framing"
 import type { SilentHold } from "./silent-hold"
 import { classifyPayload, isPreamble, WALL_STATUS } from "./success-wall-classify"
+import { createFrameMeter } from "./success-wall-meter"
 import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
 
 /**
@@ -125,8 +126,8 @@ export async function peekSuccess(
   const held: Uint8Array[] = []
   let verdict: Verdict | undefined
   let read = 0
-  /** Bytes read through the chunk that ended the last preamble frame: not the deciding event's. */
-  let preamble = 0
+  /** Charges preamble frames to their own bound by frame boundary, not by chunk. */
+  const meter = input.preambleMaxBytes === undefined ? undefined : createFrameMeter(input.dialect)
   const framing = createResponseFraming({
     contentType: response.headers.get("content-type"),
     maximumBytes: input.maxBytes,
@@ -135,7 +136,6 @@ export async function peekSuccess(
       const wall = classifyPayload(input, response.headers, payload, event)
       if (wall !== null) verdict = { payload, wall }
       else if (!isPreamble(input.dialect, payload, event)) verdict = { commit: "event" }
-      else if (input.preambleMaxBytes !== undefined) preamble = read
     },
     done() {
       verdict ??= { commit: "ended" }
@@ -189,6 +189,7 @@ export async function peekSuccess(
       }
       held.push(next.value)
       read += next.value.byteLength
+      meter?.observe(next.value)
       framing.observe(next.value)
       // A keepalive comment (`: OPENROUTER PROCESSING`) is what a client's idle timer runs on.
       // Only a whole line counts: a chunk can split a data line anywhere, colons included.
@@ -197,7 +198,7 @@ export async function peekSuccess(
         partial = lines.pop() ?? ""
         if (lines.some((line) => line.startsWith(":"))) verdict = { commit: "comment" }
       }
-      verdict ??= overCap(input, read, preamble)
+      verdict ??= overCap(input, read, meter?.preambleBytes() ?? 0)
       if (silentSince !== undefined) verdict ??= { commit: "hold" }
     }
   } catch (error) {

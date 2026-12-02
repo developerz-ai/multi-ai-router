@@ -63,5 +63,10 @@ export function isPreamble(dialect: Dialect, payload: unknown, event: string | u
     typeof payload === "object" && payload !== null && "type" in payload
       ? (payload as { readonly type: unknown }).type
       : event
-  return typeof type === "string" && PREAMBLE[dialect].includes(type)
+  return typeof type === "string" && isPreambleName(dialect, type)
+}
+
+/** A frame named as one that opens a response and carries no output (`PREAMBLE`). */
+export function isPreambleName(dialect: Dialect, name: string): boolean {
+  return PREAMBLE[dialect].includes(name)
 }

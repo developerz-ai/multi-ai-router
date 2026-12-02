@@ -238,21 +238,23 @@ export function decodeSlotKey(raw: readonly number[]): string | null {
 const USAGE_SLOTS: readonly string[] = ["usage", "message.usage", "response.usage"]
 
 /**
- * The usage a frame the scanner refused had already stated (prod v2.83.1: 7.4% of one Codex
- * account's successes lost a `usage` they carried, to a malformation after it). Only whole captured
- * values, under their parents, with the root `type` the reader keys on; null when none parsed. Read
- * for usage alone: nothing else in a refused frame is trusted, its terminal least of all.
+ * The usage a refused frame had already stated whole (prod v2.83.1: 7.4% of one Codex account's
+ * successes lost it), with the root `type` the reader keys on. Each slot parses on its own: a bad
+ * `type` falls back to the SSE event name (#632). Null when none parsed. Usage alone is trusted.
  */
 export function rebuildUsage(
   captured: ReadonlyMap<string, readonly number[]>,
   decoder: TextDecoder,
 ): Record<string, unknown> | null {
-  const kept = new Map([...captured].filter(([path]) => USAGE_SLOTS.includes(path)))
-  if (kept.size === 0) return null
-  const type = captured.get("type")
-  if (type !== undefined) kept.set("type", type)
-  const rebuilt = rebuildSalvage(kept, false, decoder)
-  if (rebuilt !== null && typeof rebuilt.type !== "string") delete rebuilt.type
+  const slot = (path: string) => {
+    const bytes = captured.get(path)
+    return bytes === undefined ? null : rebuildSalvage(new Map([[path, bytes]]), false, decoder)
+  }
+  let rebuilt: Record<string, unknown> | null = null
+  for (const one of USAGE_SLOTS.map(slot))
+    if (one !== null) rebuilt = { ...(rebuilt ?? {}), ...one }
+  const type = slot("type")?.type
+  if (rebuilt !== null && typeof type === "string") rebuilt.type = type
   return rebuilt
 }
 

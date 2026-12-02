@@ -169,7 +169,8 @@ export class UpstreamOverloadedError extends RetryableRouterError {
 
 /**
  * Every attempt the chain made failed with no answer worth relaying: the connection was reset or
- * refused, the upstream timed out, or the router could not read what came back, and the one retry
+ * refused, or the router could not read what came back (a deadline is held as
+ * {@link UpstreamTimeoutError} instead), and the one retry
  * a reset earns was spent. An upstream fault, kept apart from {@link NoHealthyAccountError}, which
  * says the pool had no account to ask: prod v2.83.1 answered a single reset on a one-account pool as
  * `no_healthy_account`, filing a provider's dropped socket under the operator's capacity. `503`, with
