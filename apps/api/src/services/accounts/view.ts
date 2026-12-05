@@ -8,6 +8,7 @@ import type {
 } from "@multi-ai-router/core"
 import type { AccountRow, ModelAliasMap, SupportedModelList } from "@multi-ai-router/db"
 import type { AccountAvailability } from "./availability"
+import type { AccountBalanceView } from "./balance-view"
 
 /**
  * What the admin plane is allowed to say about an account.
@@ -88,6 +89,11 @@ export interface AccountView {
    * no such directory, absent on a write. Frozen contract — the console renders it as-is.
    */
   readonly credential?: AccountCredentialView | null
+  /**
+   * The provider-stated prepaid balance, from the last `balance_read` snapshot. Added by the
+   * `withBalance` decorator on reads, absent on a write.
+   */
+  readonly balance?: AccountBalanceView
 }
 
 export interface AccountCredentialView {

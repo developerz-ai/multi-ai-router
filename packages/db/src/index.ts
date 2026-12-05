@@ -29,6 +29,7 @@ export {
   runMigrations,
 } from "./migrate"
 export type { PoolSample } from "./pool-metrics"
+export * from "./repositories/account-balance-repository"
 export type {
   AccountBreakerRepository,
   BreakerObservation,
@@ -249,8 +250,7 @@ export type {
 export { apiKeyAccounts, apiKeyPools } from "./schema/api-key-scope"
 export type { ApiKeyTombstoneRow } from "./schema/api-key-tombstones"
 export { apiKeyTombstones } from "./schema/api-key-tombstones"
-export type { ApiKeyRow, NewApiKeyRow } from "./schema/api-keys"
-export { apiKeys } from "./schema/api-keys"
+export { type ApiKeyRow, apiKeys, type NewApiKeyRow } from "./schema/api-keys"
 export type {
   AuditActorKind,
   AuditDetail,

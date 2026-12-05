@@ -84,6 +84,28 @@ async function folderThrough50(): Promise<string> {
 }
 
 describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
+  test("0062 replayed over a stored balance and a balance_read run keeps both", async () => {
+    const handle = fresh.get()
+    const [account] = await handle.sql<{ id: string }[]>`
+      insert into accounts (label, provider) values ('replay-0062', 'deepseek') returning id`
+    if (account === undefined) throw new Error("no account")
+    await handle.sql`
+      insert into account_balances (account_id, currency, available, fetched_at)
+      values (${account.id}, 'USD', 4.5, ${startedAt.toISOString()})`
+    const run = await createScheduledTaskRepository(handle.db).begin("balance_read", startedAt)
+    const sql = await Bun.file(
+      new URL("../../migrations/0062_account_balances.sql", import.meta.url),
+    ).text()
+    await handle.sql.unsafe(sql)
+    await handle.sql.unsafe(sql)
+    const balances = await handle.sql`select currency, available from account_balances
+      where account_id = ${account.id}`
+    expect(balances.map((row) => ({ ...row }))).toEqual([{ currency: "USD", available: 4.5 }])
+    const runs = await handle.sql`select id, task from scheduled_task_runs where id = ${run}`
+    expect(runs.map((row) => ({ ...row }))).toEqual([{ id: run, task: "balance_read" }])
+    await handle.sql`delete from accounts where id = ${account.id}`
+  }, 60_000)
+
   test("fresh migration, every task/outcome round-trip, and replay preserve rows", async () => {
     expect(await enumValues(fresh.get())).toEqual(scheduledTask.enumValues)
     await roundTrip(fresh.get())
@@ -105,10 +127,9 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
       await runMigrations({ url, migrationsFolder: beforeFolder })
       const handle = createDatabase({ url, maxConnections: 1 })
       try {
-        // The values the schema had at 0050: everything but the two added since.
-        const oldNames = scheduledTask.enumValues.filter(
-          (task) => task !== "pool_roster_check" && task !== "egress_proxy_check",
-        )
+        // The values the schema had at 0050: everything but the ones added since.
+        const added = new Set(["pool_roster_check", "egress_proxy_check", "balance_read"])
+        const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)
         const repository = createScheduledTaskRepository(handle.db)
         for (const task of oldNames) {

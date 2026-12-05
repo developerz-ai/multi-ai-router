@@ -520,11 +520,53 @@ and neither the service nor the task names a provider.
 - **`status: rate-limited`** reads as utilization 1, whatever percentage came beside it.
 - **`403`** (`EntitlementError`, a key with no Go plan) is a skip at info level, every tick.
 - **Any other failed read** is a warning and nothing else: no breaker strike, no status change.
-- **Not asked:** `disabled` and `needs_reauth` accounts, and an Account with a `baseUrl` override.
-  The usage URL is pinned, so a key pointed elsewhere is never sent there.
+- **Not asked:** `disabled` and `needs_reauth` accounts, and an Account whose `baseUrl` override is on
+  another origin. The usage URL is pinned, so a key pointed elsewhere is never sent there. An
+  override on the endpoint's own origin is read (`pinnedReadUrl`, `providers/quota-read.ts`): through
+  2.84.x any override at all dropped the read, so a z.ai Account carrying the base z.ai's own setup
+  guide exports (`https://api.z.ai/api/anthropic`) never showed its plan gauge.
 - **Unverified:** only `percent: 0` has been seen live, so a 0..100 scale is read from the name, and
   the `resetsAt` format is assumed to be a parseable date. An unparseable reset costs the countdown,
   not the percentage. Check the first non-zero reading against this.
+
+### Prepaid balance, read off the request path
+
+A provider that states an account's prepaid balance on an endpoint of its own declares a
+`balanceRead` on its driver (`ProviderBalanceRead`, `providers/balance-read.ts`: the URL and a Zod
+reader, in a sibling file). The `balance_read` task asks it: in-process, jittered, under its advisory
+lock, every `BALANCE_READ_INTERVAL_MINUTES` (30), at most `BALANCE_READ_BATCH_SIZE` (25) accounts per
+tick, longest-unread first, last run in `scheduled_task_runs`. `services/models/balance-read.ts` does
+the fetch through `runAttempt`, so the credential travels exactly as a request's does and a failure
+reason is a classification signal or a fixed `balance:*` code, never a body or an exception's text.
+Each account is re-read from the warm catalog just before its call, so one disabled, deleted or left
+without a key during an earlier read is not asked, and a rotated key is the one presented. The
+reading replaces the account's rows in `account_balances` (migration 0062: one row per currency,
+`available`, `fetched_at`), stamped when its request started, so a slow answer never outranks a
+later request's; an older stamp never overwrites a newer one, checked under the account row lock.
+An aborted sweep writes nothing, and a failed read writes nothing, so the last snapshot ages. A
+currency must be ISO 4217-shaped (`^[A-Z]{3}$`) and each stated once, and an amount finite, or the
+whole answer is unreadable: whatever passes is stored and shown, so an echoed credential must not.
+Due accounts beyond one batch are a reported `backlog`, not a `partial` run.
+
+**Display only.** Nothing on the data plane reads `account_balances`; an account leaves rotation on
+the upstream's own refusal (`credits-exhausted`), never on a number this read saw. The admin plane
+adds `balance` to each account view (`withBalance`, one indexed query per list): `unsupported` for a
+provider with no balance API, `unknown` for one that has not answered this account yet, else `read`
+with every currency, `fetchedAt`, and `stale` past two read intervals. The console prints "unknown"
+for the first two, never a zero.
+
+| Provider | Endpoint | Source |
+|---|---|---|
+| `deepseek` | `GET https://api.deepseek.com/user/balance`: `balance_infos[].total_balance` (decimal string) per `currency` (`CNY` or `USD`) | api-docs.deepseek.com/api/get-user-balance, read 2026-12-05 |
+
+No balance read, and why: `openrouter` (above: management key only); `zai` (the coding plan's
+percentage and reset are the `plan_quota_read` windows; z.ai documents no API-key balance endpoint);
+`anthropic-api` and `openai-api` (no documented balance endpoint for an API key; Anthropic's cost
+reports need an Admin key); `kilo` (its usage-and-billing page sends the operator to the web app);
+`kimi` (its key is a Kimi Code plan key, read by `plan_quota_read`; Moonshot's
+balance endpoint (platform.kimi.ai/docs/api/balance) belongs to the Moonshot platform, which no driver here targets). The rest
+of the fleet documents none that this build found. Same origin rule as the plan read
+(`pinnedReadUrl`).
 
 ### MiniMax, z.ai and Kimi plans — the same read
 
@@ -640,11 +682,15 @@ either. Reducing the unit cost of the same traffic is the lever that applies her
 advisory `spend_limit` window: utilization `1 − limit_remaining/limit`, reset at the next documented
 boundary — daily the next 00:00 UTC, weekly the next Monday 00:00 UTC, monthly the 1st of the next
 month 00:00 UTC — labeled `provider-reported`, and no reset at all for `limit_reset: null`. An
-uncapped key (`limit: null`) is `quota:no-plan`. Not read for an account with a base-URL override.
+uncapped key (`limit: null`) is `quota:no-plan`. Not read for an account whose base-URL override is on another origin.
 The window also carries the cap itself as `limitUsd`, so the console's account card leads with what
 is left of it in dollars ("$12.40 left of the $30.00 key limit · resets …", or "· never resets").
-The account's own balance is not read: `GET /api/v1/credits` accepts only a management key, and the
-router holds the inference key (openrouter.ai/docs/api-reference/get-credits, read 2026-12-01).
+The account's own balance is not read: `GET /api/v1/credits` accepts only a management key, which
+"cannot be used to make API calls to OpenRouter's completion endpoints", and the router holds the
+inference key (openrouter.ai/docs/api-reference/get-credits and
+openrouter.ai/docs/guides/overview/auth/management-api-keys, read 2026-12-05). Showing it needs a
+second, management credential per Account: a stored-shape decision, not taken yet. The console's
+balance line reads `unknown` for OpenRouter ([Prepaid balance](#prepaid-balance-read-off-the-request-path)).
 
 A key past its cap answers `402` or `403 Key limit exceeded`, `credits-exhausted`. Through 2.59.0
 that parked the account `exhausted` whatever the cap's reset (prod: `openrouter-glm53-fallback`,

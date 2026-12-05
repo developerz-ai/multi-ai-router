@@ -1,5 +1,7 @@
 import { createHttpDriver } from "../driver"
 import { messageRule } from "../failure/classify"
+import type { ProviderDriver } from "../types"
+import { deepSeekBalanceRead } from "./deepseek-balance"
 
 /**
  * `deepseek` — DeepSeek's OpenAI-compatible surface. Own model ids (`deepseek-chat`,
@@ -36,12 +38,16 @@ const BASE_URL = "https://api.deepseek.com"
  */
 const INSUFFICIENT_BALANCE = /^insufficient balance/i
 
-export const deepSeekDriver = createHttpDriver({
-  id: "deepseek",
-  surfaces: [{ dialect: "openai-chat", baseUrl: BASE_URL }],
-  rules: [
-    messageRule("credits-exhausted", "deepseek:insufficient-balance", INSUFFICIENT_BALANCE, {
-      statuses: [402, 400],
-    }),
-  ],
-})
+export const deepSeekDriver: ProviderDriver = {
+  ...createHttpDriver({
+    id: "deepseek",
+    surfaces: [{ dialect: "openai-chat", baseUrl: BASE_URL }],
+    rules: [
+      messageRule("credits-exhausted", "deepseek:insufficient-balance", INSUFFICIENT_BALANCE, {
+        statuses: [402, 400],
+      }),
+    ],
+  }),
+  // The account's balance per currency (`deepseek-balance.ts`).
+  balanceRead: deepSeekBalanceRead,
+}

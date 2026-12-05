@@ -1,6 +1,6 @@
 import type { QuotaWindowKind, QuotaWindowState } from "@multi-ai-router/core"
 import { z } from "zod"
-import { advisoryWindow, epochMillis, type ProviderQuotaRead } from "../quota-read"
+import { advisoryWindow, epochMillis, type ProviderQuotaRead, pinnedReadUrl } from "../quota-read"
 import type { RateLimitWindow } from "../types"
 
 /**
@@ -54,7 +54,7 @@ const QuotaLimit = z.object({
 })
 
 export const zaiQuotaRead: ProviderQuotaRead = {
-  url: (account) => ((account.baseUrl ?? null) === null ? new URL(QUOTA_URL) : null),
+  url: (account) => pinnedReadUrl(account, QUOTA_URL),
   // Unobserved: what a key with no Coding Plan answers here.
   noPlanStatuses: new Set(),
   // A well-formed answer with no token window at all — `limits: []`, or only the MCP `TIME_LIMIT` —

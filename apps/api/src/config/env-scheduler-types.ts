@@ -29,6 +29,10 @@ export interface SchedulerConfig {
   readonly planQuotaReadIntervalMinutes: number
   /** Accounts read per `plan_quota_read` tick, longest-unread first. Each is one free GET. */
   readonly planQuotaReadBatchSize: number
+  /** `balance_read` cadence: how often a provider's prepaid-balance endpoint is read, per account. */
+  readonly balanceReadIntervalMinutes: number
+  /** Accounts read per `balance_read` tick, longest-unread first. Each is one free GET. */
+  readonly balanceReadBatchSize: number
   /** Orphaned `CLAUDE_CONFIG_DIR` reap interval, in minutes. The window itself is `retention`. */
   readonly configDirReapIntervalMinutes: number
   /** Agent-SDK transcript sweep interval, in minutes. The window itself is `retention`. */

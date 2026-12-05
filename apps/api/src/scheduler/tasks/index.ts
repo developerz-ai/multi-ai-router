@@ -1,6 +1,7 @@
 import { worstCaseTickMs } from "../../services/routing/exhausted-retest"
 import type { ScheduledTask } from "../types"
 import { createAdminSessionPurgeTask } from "./admin-session-purge"
+import { createBalanceReadTasks } from "./balance-read"
 import { createConfigDirReapTask } from "./config-dir-reap"
 import { createCooldownRecheckTasks } from "./cooldown-recheck"
 import { createCredentialTasks } from "./credential-tasks"
@@ -184,6 +185,11 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
       intervalMs: poolRosterCheckIntervalMs(env),
     }),
     ...createEgressProxyCheckTasks(deps.egressProxyCheck),
+    // Free plain GETs like the plan read, with their own cadence and batch.
+    ...createBalanceReadTasks(deps.balanceRead, {
+      intervalMs: intervals.balance_read,
+      batchSize: env.scheduler.balanceReadBatchSize,
+    }),
   ]
 }
 

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { advisoryWindow, type ProviderQuotaRead } from "../quota-read"
+import { advisoryWindow, type ProviderQuotaRead, pinnedReadUrl } from "../quota-read"
 
 /**
  * An OpenRouter key's own spend cap, off `GET /api/v1/key`. Sibling of `openrouter.ts`.
@@ -50,7 +50,7 @@ export function nextKeyLimitReset(reset: LimitReset, at: Date): Date {
 }
 
 export const openRouterKeyRead: ProviderQuotaRead = {
-  url: (account) => ((account.baseUrl ?? null) === null ? new URL(KEY_URL) : null),
+  url: (account) => pinnedReadUrl(account, KEY_URL),
   // Unobserved: a key the endpoint refuses is the request path's to hear about.
   noPlanStatuses: new Set(),
   // An uncapped key is the normal case for a pay-as-you-go balance: nothing to read, not a failure.

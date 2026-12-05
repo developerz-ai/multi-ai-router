@@ -137,6 +137,7 @@ describe("documented enum values", () => {
       "pool_reap",
       "pool_roster_check",
       "egress_proxy_check",
+      "balance_read",
     ])
     expect(scheduledTaskOutcome.enumValues).toEqual(["success", "failed", "partial"])
   })

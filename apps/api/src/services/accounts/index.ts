@@ -7,6 +7,8 @@ export type { AutoAddInput, ModelAutoAdder } from "./auto-add-models"
 export { createModelAutoAdder, planAutoAdd } from "./auto-add-models"
 export type { AccountAvailability, AvailabilityDeps, QuotaWindowView } from "./availability"
 export { withAvailability } from "./availability"
+export type { AccountBalanceView, BalanceViewDeps } from "./balance-view"
+export { toBalanceView, withBalance } from "./balance-view"
 export type {
   AuthorizedCode,
   ClaudeCliFromEnvDeps,

@@ -77,6 +77,7 @@ export const INTERVALS: Readonly<Record<Exclude<ScheduledTaskName, "pool_roster_
     plan_quota_read: 15 * MINUTE_MS,
     pool_reap: 60 * MINUTE_MS,
     egress_proxy_check: 5 * 60_000,
+    balance_read: 30 * MINUTE_MS,
   }
 
 export interface MemoryPrices {

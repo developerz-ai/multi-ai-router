@@ -435,6 +435,13 @@
       "when": 1796111651392,
       "tag": "0061_quota_window_limit_usd",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796482471933,
+      "tag": "0062_account_balances",
+      "breakpoints": true
     }
   ]
 }

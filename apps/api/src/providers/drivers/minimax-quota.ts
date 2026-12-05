@@ -1,6 +1,6 @@
 import type { QuotaWindowState } from "@multi-ai-router/core"
 import { z } from "zod"
-import { advisoryWindow, epochMillis, type ProviderQuotaRead } from "../quota-read"
+import { advisoryWindow, epochMillis, type ProviderQuotaRead, pinnedReadUrl } from "../quota-read"
 
 /**
  * The Token Plan's usage reading, off `GET /v1/token_plan/remains`. Sibling of `minimax.ts`, as
@@ -55,7 +55,7 @@ function utilization(status: number | undefined, remainingPercent: number): numb
 }
 
 export const miniMaxQuotaRead: ProviderQuotaRead = {
-  url: (account) => ((account.baseUrl ?? null) === null ? new URL(REMAINS_URL) : null),
+  url: (account) => pinnedReadUrl(account, REMAINS_URL),
   // Unobserved: what a pay-as-you-go key answers here. A refusal of it lands as a logged failure.
   noPlanStatuses: new Set(),
   read: (body, at) => {

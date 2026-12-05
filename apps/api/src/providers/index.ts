@@ -5,6 +5,7 @@
 
 export type { AnthropicAuthForm } from "./auth-headers"
 export { ANTHROPIC_OAUTH_BETA, ANTHROPIC_VERSION } from "./auth-headers"
+export type { BalanceAmount, ProviderBalanceRead } from "./balance-read"
 export { isPermittedTool, PERMITTED_TOOLS, toolDenial } from "./claude-sdk/allowlist"
 export type { CliProbeOptions } from "./claude-sdk/cli-probe"
 export { createCliProbe } from "./claude-sdk/cli-probe"

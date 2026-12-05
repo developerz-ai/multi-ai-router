@@ -145,6 +145,7 @@ describe("the tasks read", () => {
       "plan_quota_read",
       "pool_reap",
       "egress_proxy_check",
+      "balance_read",
     ])
 
     const janitor = result.value.tasks[0]

@@ -3,6 +3,7 @@
  * client is typed against is re-exported here — one file per domain concern.
  */
 
+export * from "./account-balances"
 export * from "./account-breakers"
 export * from "./account-egress-health"
 export * from "./account-exhausted-watches"
