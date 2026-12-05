@@ -537,9 +537,16 @@ reader, in a sibling file). The `balance_read` task asks it: in-process, jittere
 lock, every `BALANCE_READ_INTERVAL_MINUTES` (30), at most `BALANCE_READ_BATCH_SIZE` (25) accounts per
 tick, longest-unread first, last run in `scheduled_task_runs`. `services/models/balance-read.ts` does
 the fetch through `runAttempt`, so the credential travels exactly as a request's does and a failure
-reason is a classification signal, never a body. The reading replaces the account's rows in
-`account_balances` (migration 0062: one row per currency, `available`, `fetched_at`); an older
-reading never overwrites a newer one. A failed read writes nothing, so the last snapshot ages.
+reason is a classification signal or a fixed `balance:*` code, never a body or an exception's text.
+Each account is re-read from the warm catalog just before its call, so one disabled, deleted or left
+without a key during an earlier read is not asked, and a rotated key is the one presented. The
+reading replaces the account's rows in `account_balances` (migration 0062: one row per currency,
+`available`, `fetched_at`), stamped when its request started, so a slow answer never outranks a
+later request's; an older stamp never overwrites a newer one, checked under the account row lock.
+An aborted sweep writes nothing, and a failed read writes nothing, so the last snapshot ages. A
+currency must be ISO 4217-shaped (`^[A-Z]{3}$`) and each stated once, and an amount finite, or the
+whole answer is unreadable: whatever passes is stored and shown, so an echoed credential must not.
+Due accounts beyond one batch are a reported `backlog`, not a `partial` run.
 
 **Display only.** Nothing on the data plane reads `account_balances`; an account leaves rotation on
 the upstream's own refusal (`credits-exhausted`), never on a number this read saw. The admin plane

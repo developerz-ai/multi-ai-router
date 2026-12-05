@@ -22,7 +22,7 @@ const ids: string[] = []
 beforeAll(async () => {
   if (!url) return
   await runMigrations({ url, migrationsFolder: defaultMigrationsFolder() })
-  handle = createDatabase({ url, maxConnections: 2 })
+  handle = createDatabase({ url, maxConnections: 3 })
   repo = createAccountBalanceRepository(handle.db)
   accountRepo = createAccountRepository(handle.db)
 })
@@ -47,6 +47,40 @@ describe.skipIf(!url)("account balance snapshots, failures first", () => {
     expect(await repo.replaceSnapshot(id, [{ currency: "USD", available: 9 }], T1)).toBe(false)
     const [held] = await repo.listForAccounts([id])
     expect(held?.available).toBe(5)
+  })
+
+  test("an older write that starts while a newer one is uncommitted is refused", async () => {
+    const id = await seed()
+    const db = handle?.db
+    if (db === undefined) throw new Error("no database")
+    let older: Promise<boolean> | undefined
+    let olderSettledEarly = false
+    await db.transaction(async (tx) => {
+      expect(
+        await createAccountBalanceRepository(tx).replaceSnapshot(
+          id,
+          [{ currency: "USD", available: 5 }],
+          T2,
+        ),
+      ).toBe(true)
+      // The newer reading is written and still uncommitted: the older writer must wait for it.
+      older = repo.replaceSnapshot(id, [{ currency: "USD", available: 9 }], T1)
+      void older.then(() => {
+        olderSettledEarly = true
+      })
+      await Bun.sleep(300)
+    })
+    expect(olderSettledEarly).toBe(false)
+    expect(await older).toBe(false)
+    const rows = await repo.listForAccounts([id])
+    expect(rows.map((row) => row.available)).toEqual([5])
+  })
+
+  test("the sweep's stamps are one per read account, latest first wins", async () => {
+    const id = await seed()
+    await repo.replaceSnapshot(id, [{ currency: "USD", available: 1 }], T2)
+    const stamps = await repo.lastFetchedAt()
+    expect(stamps.get(id)).toEqual(T2)
   })
 
   test("an account deleted before the write takes no row and no error", async () => {

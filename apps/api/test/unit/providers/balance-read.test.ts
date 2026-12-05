@@ -54,6 +54,35 @@ describe("the DeepSeek balance", () => {
     ).toBeNull()
   })
 
+  test("a currency that is not an ISO 4217 code is unreadable: an echoed key is never stored", () => {
+    const echoed = "Bearer sk-test-echoed-credential"
+    expect(
+      deepSeekBalanceRead.read({ balance_infos: [{ currency: echoed, total_balance: "1.00" }] }),
+    ).toBeNull()
+    expect(
+      deepSeekBalanceRead.read({ balance_infos: [{ currency: "usd", total_balance: "1.00" }] }),
+    ).toBeNull()
+  })
+
+  test("a balance too large for a finite number is unreadable, never Infinity", () => {
+    expect(
+      deepSeekBalanceRead.read({
+        balance_infos: [{ currency: "USD", total_balance: "9".repeat(309) }],
+      }),
+    ).toBeNull()
+  })
+
+  test("a currency stated twice is unreadable, not a key collision in the store", () => {
+    expect(
+      deepSeekBalanceRead.read({
+        balance_infos: [
+          { currency: "USD", total_balance: "1.00" },
+          { currency: "USD", total_balance: "2.00" },
+        ],
+      }),
+    ).toBeNull()
+  })
+
   test("the documented example reads one amount per currency", () => {
     expect(
       deepSeekBalanceRead.read({

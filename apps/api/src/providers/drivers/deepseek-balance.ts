@@ -21,9 +21,19 @@ const Decimal = z
   .string()
   .regex(/^-?\d+(\.\d+)?$/)
   .transform(Number)
+  .refine(Number.isFinite)
+
+/**
+ * ISO 4217-shaped, not merely non-empty: whatever passes here is stored and shown to the operator,
+ * so an upstream that echoed the bearer credential into this field must be refused, not kept.
+ */
+const Currency = z.string().regex(/^[A-Z]{3}$/)
 
 const Balance = z.object({
-  balance_infos: z.array(z.looseObject({ currency: z.string().min(1), total_balance: Decimal })),
+  balance_infos: z
+    .array(z.looseObject({ currency: Currency, total_balance: Decimal }))
+    // One snapshot row per currency: a currency stated twice is a shape this build cannot read.
+    .refine((infos) => new Set(infos.map((info) => info.currency)).size === infos.length),
 })
 
 export const deepSeekBalanceRead: ProviderBalanceRead = {

@@ -1,4 +1,3 @@
-import { describeError } from "@multi-ai-router/core"
 import type { AccountBalanceRepository } from "@multi-ai-router/db"
 import { httpDriver } from "../../providers"
 import type { CredentialCipher } from "../crypto/cipher"
@@ -37,23 +36,32 @@ export interface BalanceReadDeps {
 /**
  * Whether the sweep asks this Account at all: a provider with a balance endpoint this Account's
  * credential may be sent to. `disabled` is the operator's own switch and a `needs_reauth` key is
- * known dead. `exhausted` is asked: its balance is exactly what the operator wants to see.
+ * known dead, and an Account holding no credential has nothing to present. `exhausted` is asked:
+ * its balance is exactly what the operator wants to see.
  */
 export function isBalanceReadable(account: RoutableAccount): boolean {
   const { status } = account.snapshot
-  if (status === "disabled" || status === "needs_reauth") return false
+  if (status === "disabled" || status === "needs_reauth" || account.authMaterial === null)
+    return false
   return (httpDriver(account.snapshot.provider)?.balanceRead?.url(account.driver) ?? null) !== null
 }
 
+/**
+ * `signal` is the sweep's: an aborted sweep releases the upstream call and writes nothing. The
+ * snapshot is stamped when the request starts, so a slow answer never outranks a reading a later
+ * request already stored (`replaceSnapshot` keeps the newer stamp).
+ */
 export async function readBalance(
   deps: BalanceReadDeps,
   account: RoutableAccount,
+  signal?: AbortSignal,
 ): Promise<BalanceReadOutcome> {
   const driver = httpDriver(account.snapshot.provider)
   const url = driver?.balanceRead?.url(account.driver) ?? null
   if (driver === null || driver.balanceRead === undefined || url === null)
     return { kind: "skipped", reason: "balance:no-endpoint" }
 
+  const startedAt = deps.now()
   try {
     const outcome = await runAttempt({
       plan: {
@@ -70,6 +78,7 @@ export async function readBalance(
       fetch: deps.fetch,
       cipher: deps.cipher,
       timeoutMs: deps.timeoutMs,
+      ...(signal === undefined ? {} : { signal }),
     })
 
     if (outcome.kind === "admission-refused")
@@ -89,10 +98,12 @@ export async function readBalance(
     if (amounts === null) return { kind: "failed", reason: "balance:unreadable" }
     // A well-formed answer naming no currency at all states no balance: nothing to store.
     if (amounts.length === 0) return { kind: "skipped", reason: "balance:none-stated" }
-    await deps.balances.replaceSnapshot(account.id, amounts, deps.now())
+    if (signal?.aborted === true) return { kind: "skipped", reason: "balance:aborted" }
+    await deps.balances.replaceSnapshot(account.id, amounts, startedAt)
     return { kind: "read" }
-  } catch (error) {
-    // A credential that will not decrypt, chiefly. One account's fault must not end the sweep.
-    return { kind: "failed", reason: describeError(error, Number.POSITIVE_INFINITY) }
+  } catch {
+    // A credential that will not decrypt, a store error. One account's fault must not end the
+    // sweep, and an exception's text (a driver's bound parameters, say) must never reach a log.
+    return { kind: "failed", reason: "balance:read-error" }
   }
 }

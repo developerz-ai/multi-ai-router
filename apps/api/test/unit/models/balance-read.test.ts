@@ -90,6 +90,43 @@ describe("reading a balance, failures first", () => {
     expect(JSON.stringify(outcome)).not.toContain(KEY)
   })
 
+  test("a store that throws is one fixed reason code, never the exception's text", async () => {
+    const MARKER = "synthetic-marker-7f3a"
+    const { deps } = harness(async () => json(BALANCE))
+    const throwing: BalanceReadDeps = {
+      ...deps,
+      balances: {
+        replaceSnapshot: async () => {
+          throw new Error(`insert failed: params ${MARKER} ${KEY}`)
+        },
+      },
+    }
+    const outcome = await readBalance(throwing, routable())
+    expect(outcome).toEqual({ kind: "failed", reason: "balance:read-error" })
+    expect(JSON.stringify(outcome)).not.toContain(MARKER)
+  })
+
+  test("a read whose sweep was aborted mid-flight writes nothing", async () => {
+    const controller = new AbortController()
+    const { deps, written } = harness(async () => {
+      controller.abort()
+      return json(BALANCE)
+    })
+    const outcome = await readBalance(deps, routable(), controller.signal)
+    expect(outcome.kind).not.toBe("read")
+    expect(written).toEqual([])
+  })
+
+  test("the snapshot is stamped when the request starts, not when the answer lands", async () => {
+    let clock = NOW.getTime()
+    const { deps, written } = harness(async () => {
+      clock += 60_000
+      return json(BALANCE)
+    })
+    await readBalance({ ...deps, now: () => new Date(clock) }, routable())
+    expect(written[0]?.at).toEqual(NOW)
+  })
+
   test("a transport failure is a failed read, never a throw", async () => {
     const { deps } = harness(async () => {
       throw new Error("connect ECONNREFUSED")
@@ -113,6 +150,10 @@ describe("reading a balance, failures first", () => {
       "skipped",
     )
     expect(seen).toHaveLength(0)
+  })
+
+  test("an account holding no credential is not read", () => {
+    expect(isBalanceReadable(routable({ authMaterial: null }))).toBe(false)
   })
 
   test("a disabled or dead-key account is not read; an exhausted one is", () => {

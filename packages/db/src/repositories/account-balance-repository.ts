@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray } from "drizzle-orm"
+import { and, eq, gt, inArray, max } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { type AccountBalanceRow, accountBalances } from "../schema/account-balances"
 import { accounts } from "../schema/accounts"
@@ -17,6 +17,11 @@ export interface AccountBalanceAmount {
  */
 export interface AccountBalanceRepository {
   listForAccounts(ids: readonly string[]): Promise<AccountBalanceRow[]>
+  /**
+   * Each read account's last `fetched_at`, one entry per account: what `balance_read` orders its
+   * batch by. Takes no id list, so no fleet size can push it past a bind-parameter limit.
+   */
+  lastFetchedAt(): Promise<ReadonlyMap<string, Date>>
   /**
    * Replaces one account's snapshot with the reading taken at `fetchedAt`: every currency it names
    * is written, every currency it does not is dropped, so a currency the provider stopped stating
@@ -39,6 +44,16 @@ export function createAccountBalanceRepository(db: DatabaseExecutor): AccountBal
         .from(accountBalances)
         .where(inArray(accountBalances.accountId, [...new Set(ids)]))
         .orderBy(accountBalances.accountId, accountBalances.currency)
+    },
+
+    lastFetchedAt: async () => {
+      const rows = await db
+        .select({ accountId: accountBalances.accountId, fetchedAt: max(accountBalances.fetchedAt) })
+        .from(accountBalances)
+        .groupBy(accountBalances.accountId)
+      return new Map(
+        rows.flatMap((row) => (row.fetchedAt === null ? [] : [[row.accountId, row.fetchedAt]])),
+      )
     },
 
     replaceSnapshot: async (accountId, amounts, fetchedAt) =>

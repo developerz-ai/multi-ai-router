@@ -152,7 +152,8 @@ export function createRuntimeScheduler(
     balanceRead: {
       accounts: () => catalog.accounts(),
       balances,
-      read: (account) => readBalance({ ...catalogRefreshDeps, balances, now }, account),
+      read: (account, signal) =>
+        readBalance({ ...catalogRefreshDeps, balances, now }, account, signal),
     },
     egressProxyCheck: {
       // Accounts a request found unanswered through their proxy are checked first (`nudge.ts`).
