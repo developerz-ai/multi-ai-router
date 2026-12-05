@@ -181,6 +181,8 @@ export const ENV_FIELDS = {
   EXHAUSTED_RECHECK_MAX_MINUTES: atLeastOne.optional(),
   PLAN_QUOTA_READ_INTERVAL_MINUTES: atLeastOne.optional(),
   PLAN_QUOTA_READ_BATCH_SIZE: atLeastOne.optional(),
+  BALANCE_READ_INTERVAL_MINUTES: atLeastOne.optional(),
+  BALANCE_READ_BATCH_SIZE: atLeastOne.optional(),
   CONFIG_DIR_REAP_INTERVAL_MINUTES: atLeastOne.optional(),
   SDK_TRANSCRIPT_SWEEP_INTERVAL_MINUTES: atLeastOne.optional(),
   POOL_REAP_INTERVAL_MINUTES: atLeastOne.optional(),

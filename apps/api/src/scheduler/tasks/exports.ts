@@ -5,6 +5,8 @@
 
 export type { AdminSessionPurgeDeps, AdminSessionStoreForPurge } from "./admin-session-purge"
 export { createAdminSessionPurgeTask } from "./admin-session-purge"
+export type { BalanceReadDeps, BalanceReadPorts } from "./balance-read"
+export { createBalanceReadTask } from "./balance-read"
 export type { ConfigDirReapDeps, OrphanConfigDir, ReapPlan, ReapPlanInput } from "./config-dir-reap"
 export { createConfigDirReapTask, planConfigDirReap } from "./config-dir-reap"
 export type { EgressProxyCheckPorts, EgressSweepReport } from "./egress-proxy-check"

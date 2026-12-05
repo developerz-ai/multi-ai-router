@@ -4,7 +4,7 @@ import { IDLE_PROBE_MODELS, schedulerFromEnv } from "../scheduler"
 import { createModelAutoAdder, type SupportedModelsWriter } from "../services/accounts"
 import { createLastLoginLookup } from "../services/accounts/last-login"
 import { describeProvider } from "../services/accounts/providers"
-import { readPlanQuota, refreshAccountCatalog } from "../services/models"
+import { readBalance, readPlanQuota, refreshAccountCatalog } from "../services/models"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
 import type { AdminServices } from "../types"
 import type { createCliResources } from "./cli-resources"
@@ -38,6 +38,7 @@ export function createRuntimeScheduler(
     scheduledTasks,
     modelCatalog,
     schedulerLock,
+    balances,
   } = repositories
   const { health, catalog, recoveryComponents } = warm
   const { configDirs, transcripts, credentialFreshness, credentialReader } = cli
@@ -146,6 +147,12 @@ export function createRuntimeScheduler(
     planQuotaRead: {
       accounts: () => catalog.accounts(),
       read: (account) => readPlanQuota({ ...catalogRefreshDeps, health, now }, account),
+    },
+    // One free GET per account, the same seams again; its snapshot is a display fact only.
+    balanceRead: {
+      accounts: () => catalog.accounts(),
+      balances,
+      read: (account) => readBalance({ ...catalogRefreshDeps, balances, now }, account),
     },
     egressProxyCheck: {
       // Accounts a request found unanswered through their proxy are checked first (`nudge.ts`).

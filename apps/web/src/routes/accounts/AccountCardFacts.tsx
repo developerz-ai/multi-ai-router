@@ -1,4 +1,5 @@
 import { Show } from "solid-js"
+import { describeBalance } from "../../lib/account-balance"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { billingConsequence } from "../../lib/billing"
 import { formatDate, formatRelative, formatTimestamp } from "../../lib/format"
@@ -14,11 +15,12 @@ export interface AccountCardFactsProps {
 }
 
 /**
- * The quieter facts the table gave a column each: which models it serves, how it is billed, a
- * pinned dialect, the egress proxy it dials through, and its lifecycle. Optional ones render only
+ * The quieter facts the table gave a column each: which models it serves, the provider-stated
+ * balance, how it is billed, a pinned dialect, the egress proxy it dials through, and its lifecycle. Optional ones render only
  * when set — an unpinned dialect has nothing to add to its provider's default.
  */
 export function AccountCardFacts(props: AccountCardFactsProps) {
+  const balance = () => describeBalance(props.account.balance, props.nowMs)
   return (
     <dl class={styles.facts}>
       <div class={styles.fact}>
@@ -32,6 +34,12 @@ export function AccountCardFacts(props: AccountCardFactsProps) {
             onDiscover={props.onDiscoverModels}
             transport={props.provider?.transport}
           />
+        </dd>
+      </div>
+      <div class={styles.fact}>
+        <dt>Balance</dt>
+        <dd data-balance data-stale={balance().stale ? "true" : undefined} title={balance().title}>
+          {balance().text}
         </dd>
       </div>
       {/* Only the subscription case is stated: it changes how every cost figure on the card

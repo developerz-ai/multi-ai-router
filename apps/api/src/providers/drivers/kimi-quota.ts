@@ -1,6 +1,6 @@
 import type { QuotaWindowState } from "@multi-ai-router/core"
 import { z } from "zod"
-import { advisoryWindow, type ProviderQuotaRead } from "../quota-read"
+import { advisoryWindow, type ProviderQuotaRead, pinnedReadUrl } from "../quota-read"
 
 /**
  * The Kimi coding plan's usage reading, off `GET /coding/v1/usages`. Sibling of `kimi.ts`. The
@@ -43,7 +43,7 @@ const Usages = z.object({
 })
 
 export const kimiQuotaRead: ProviderQuotaRead = {
-  url: (account) => ((account.baseUrl ?? null) === null ? new URL(USAGES_URL) : null),
+  url: (account) => pinnedReadUrl(account, USAGES_URL),
   // Unobserved: what a key with no coding plan answers here.
   noPlanStatuses: new Set(),
   read: (body, at) => {

@@ -9,6 +9,7 @@ import type {
 import type { ModelAliasMap } from "@multi-ai-router/db"
 import type { ModelFamily } from "../services/routing/model-family"
 import type { ResponsesEgressRules } from "../services/translate/shared/responses-egress"
+import type { ProviderBalanceRead } from "./balance-read"
 import type {
   FailureClassification,
   RateLimitSignal,
@@ -122,6 +123,8 @@ export interface ProviderDriver {
   readonly modelListing?: ProviderModelListing
   /** A plan-usage endpoint read off the request path (`quota-read.ts`). Absent: nothing to read. */
   readonly quotaRead?: ProviderQuotaRead
+  /** A prepaid-balance endpoint read off the request path (`balance-read.ts`). Absent: none. */
+  readonly balanceRead?: ProviderBalanceRead
   /**
    * The names an Account of this provider serves when its operator declared no `supportedModels`
    * (`services/routing/model-family.ts`). Only a single-vendor upstream — a subscription — declares

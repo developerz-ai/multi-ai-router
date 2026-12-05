@@ -1,6 +1,7 @@
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { Badge } from "../../components/Badge"
 import { Button } from "../../components/Button"
+import { describeBalance } from "../../lib/account-balance"
 import { bindingReset, describeHero } from "../../lib/account-card"
 import { formatModelAliases } from "../../lib/account-models"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
@@ -85,6 +86,7 @@ export function AccountDetail(props: AccountDetailProps) {
   onCleanup(() => document.removeEventListener("keydown", onKeyDown))
 
   const account = () => props.account
+  const balance = () => describeBalance(account().balance, props.nowMs)
   const hero = () => describeHero({ account: account(), loginLost: props.loginLost }, props.nowMs)
   const login = () => describeLoginExpiry(account(), props.nowMs)
   const needsReconnect = () => props.loginLost || login().kind === "expired"
@@ -204,6 +206,12 @@ export function AccountDetail(props: AccountDetailProps) {
                 <dd>{formatCount(props.usage.errors)}</dd>
               </dl>
             </Show>
+            <dl class={styles.facts}>
+              <dt>Balance</dt>
+              <dd data-balance title={balance().title}>
+                {balance().text}
+              </dd>
+            </dl>
           </section>
 
           <section class={styles.section}>

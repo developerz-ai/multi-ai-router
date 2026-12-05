@@ -1,6 +1,6 @@
 import type { QuotaWindowKind, QuotaWindowState } from "@multi-ai-router/core"
 import { z } from "zod"
-import { advisoryWindow, type ProviderQuotaRead } from "../quota-read"
+import { advisoryWindow, type ProviderQuotaRead, pinnedReadUrl } from "../quota-read"
 import type { RateLimitWindow } from "../types"
 
 /**
@@ -74,7 +74,7 @@ function namedWindow(window: QuotaWindowKind, reading: Reading, at: Date): Quota
 }
 
 export const opencodeGoQuotaRead: ProviderQuotaRead = {
-  url: (account) => ((account.baseUrl ?? null) === null ? new URL(USAGE_URL) : null),
+  url: (account) => pinnedReadUrl(account, USAGE_URL),
   noPlanStatuses: new Set([403]),
   read: (body, at) => {
     const parsed = Usage.safeParse(body)

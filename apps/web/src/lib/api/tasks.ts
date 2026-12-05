@@ -42,6 +42,7 @@ const TASK_LABELS: Readonly<Record<string, string>> = {
   oauth_state_purge: "OAuth state purge",
   quota_floor_refresh: "Quota floor refresh",
   plan_quota_read: "Plan quota read",
+  balance_read: "Provider balance read",
   config_dir_reap: "Orphaned config directory reap",
   pool_reap: "Empty pool reap",
   admin_session_purge: "Admin session purge",

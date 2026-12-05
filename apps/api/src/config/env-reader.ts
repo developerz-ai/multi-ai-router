@@ -19,6 +19,7 @@ import { readAdminOidcEnv } from "./env-oidc"
 import type { ParsedEnv } from "./env-schema"
 import type { Env } from "./env-types"
 import { readMetricInventoryEnv } from "./metric-inventory"
+import { readProviderReadsEnv } from "./provider-reads"
 import { readRecoveryEnv } from "./recovery"
 import { readRelayLifetimesEnv } from "./relay-lifetimes"
 import { readRetentionEnv } from "./retention"
@@ -242,9 +243,7 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
       cooldownRecheckIntervalMinutes,
       exhaustedRecheckFirstMinutes,
       exhaustedRecheckMaxMinutes,
-      // A quarter hour: a five-hour window moves little in that, and each read is one free GET.
-      planQuotaReadIntervalMinutes: raw.PLAN_QUOTA_READ_INTERVAL_MINUTES ?? 15,
-      planQuotaReadBatchSize: raw.PLAN_QUOTA_READ_BATCH_SIZE ?? 25,
+      ...readProviderReadsEnv(raw),
       // Hours, not minutes: an orphan is a crash artifact, so a router that never crashes sweeps
       // an empty root forever and one that did leaves a directory nobody is racing to reclaim.
       configDirReapIntervalMinutes: raw.CONFIG_DIR_REAP_INTERVAL_MINUTES ?? 360,

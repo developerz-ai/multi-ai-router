@@ -105,10 +105,9 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
       await runMigrations({ url, migrationsFolder: beforeFolder })
       const handle = createDatabase({ url, maxConnections: 1 })
       try {
-        // The values the schema had at 0050: everything but the two added since.
-        const oldNames = scheduledTask.enumValues.filter(
-          (task) => task !== "pool_roster_check" && task !== "egress_proxy_check",
-        )
+        // The values the schema had at 0050: everything but the ones added since.
+        const added = new Set(["pool_roster_check", "egress_proxy_check", "balance_read"])
+        const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)
         const repository = createScheduledTaskRepository(handle.db)
         for (const task of oldNames) {

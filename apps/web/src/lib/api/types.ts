@@ -10,6 +10,7 @@ import type {
   ResetSource,
   UtilizationSource,
 } from "@multi-ai-router/core"
+import type { AccountBalanceView } from "./balance"
 import type { FreePreset, ProviderFreeTier } from "./free-tier"
 
 // The wire shapes of `/api/admin/**`, declared **here** rather than imported
@@ -81,6 +82,8 @@ export interface AccountView {
    * observation of it — so every consumer must treat it as optional.
    */
   readonly availability?: AccountAvailability
+  /** The provider-stated prepaid balance (`balance.ts`). Absent on a write and on an older API. */
+  readonly balance?: AccountBalanceView
 }
 
 /**

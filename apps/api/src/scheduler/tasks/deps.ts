@@ -17,6 +17,7 @@ import type { SdkTranscripts } from "../../providers/claude-sdk/transcripts"
 import type { HealthStore } from "../../services/dataplane"
 import type { AccountAuthProbe } from "../../services/health/claudeAuthProbe"
 import type { AdminSessionStoreForPurge } from "./admin-session-purge"
+import type { BalanceReadPorts } from "./balance-read"
 import type { CooldownRecheckPorts } from "./cooldown-recheck"
 import type { CredentialTaskDeps } from "./credential-tasks"
 import type { EgressProxyCheckPorts } from "./egress-proxy-check"
@@ -125,6 +126,8 @@ export interface ScheduledTaskDeps
   readonly cooldownRecheck?: CooldownRecheckPorts
   /** The background read of plans that report usage on their own endpoint. Absent: no task. */
   readonly planQuotaRead?: PlanQuotaReadPorts
+  /** The background read of prepaid balances on a provider's own endpoint. Absent: no task. */
+  readonly balanceRead?: BalanceReadPorts
   /** The empty-pool reap's candidate read and the reaper it hands each one. Absent: no task. */
   readonly poolReap?: PoolReapPorts
   /**

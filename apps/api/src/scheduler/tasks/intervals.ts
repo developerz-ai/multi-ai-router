@@ -40,6 +40,7 @@ export function scheduledTaskIntervals(
     cooldown_recheck: env.scheduler.cooldownRecheckIntervalMinutes * MINUTE_MS,
     plan_quota_read: env.scheduler.planQuotaReadIntervalMinutes * MINUTE_MS,
     pool_reap: env.scheduler.poolReapIntervalMinutes * MINUTE_MS,
+    balance_read: env.scheduler.balanceReadIntervalMinutes * MINUTE_MS,
   }
 }
 

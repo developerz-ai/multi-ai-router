@@ -1842,6 +1842,7 @@ interval reads `stale`, which is what a wedged task looks like from the outside.
 | Weekly usage report (`usage_weekly_report`) | `USAGE_REPORT_INTERVAL_MINUTES` (hourly check); one report per UTC week once its anchor has passed — see [Weekly usage report](#weekly-usage-report) |
 | Cooldown recheck (`cooldown_recheck`) | `COOLDOWN_RECHECK_INTERVAL_MINUTES` (hourly) |
 | Plan quota read (`plan_quota_read`) | `PLAN_QUOTA_READ_INTERVAL_MINUTES` (15) |
+| Balance read (`balance_read`) | `BALANCE_READ_INTERVAL_MINUTES` (30); `skipped` lines at info, a failed read at warn, never an alert |
 | Empty pool reap (`pool_reap`) | `POOL_REAP_INTERVAL_MINUTES` (hourly); deletes Pools memberless past `RETENTION_EMPTY_POOL_DAYS`. Two `warn` alert lines: `empty pool reaped` (`poolId`, `poolName`, `emptySince`, `revokedKeyIds`, `detachedKeyIds`) per Pool, and `key revoked: every pool it was scoped to was reaped` (`keyId`, `poolId`) per revoked key — a client holding that key starts failing `401` |
 | Egress proxy check (`egress_proxy_check`) | `EGRESS_PROXY_CHECK_INTERVAL_MINUTES`; built only when the proxy sweep is wired. `itemsProcessed` is accounts checked; `partial` when the batch overflowed, a vendor was unavailable for an `on-failure` account, or shutdown interrupted it |
 | Roster drift check (`pool_roster_check`) | `POOL_ROSTER_CHECK_INTERVAL_MINUTES` (15); **constructed only when `POOL_ROSTER_PATH` is set**, read-only, never reconciles — see [Pool roster drift](#pool-roster-drift) |

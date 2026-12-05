@@ -2,37 +2,31 @@ import {
   createAdminMutationRepository,
   createPendingClaudeLoginRepository,
   createUsageHistoryRepository,
-  createUsageReadRepository,
   createUsageRecentRepository,
   createUsageReportRepository,
 } from "@multi-ai-router/db"
 import { usageSnapshotStatementTimeoutMs } from "../config/usage-snapshot"
-import { createCredentialMetadataReader, createSdkTestProbe } from "../providers"
+import { createSdkTestProbe } from "../providers"
 import {
   claudeCliFromEnv,
   connectFromEnv,
   createAccountsService,
-  createCredentialPark,
   createEgressProxyService,
   createRecheckService,
   createTestNowService,
   liveHealthCheck,
   refreshErrorLogger,
   refresherFromEnv,
-  withAvailability,
-  withCredentialMetadata,
 } from "../services/accounts"
-import { createLastLoginLookup } from "../services/accounts/last-login"
-import { loginLifetimePolicy } from "../services/accounts/login-lifetime"
 import { createAuditRecorder, keyMutationCommitted } from "../services/admin"
 import { createKeysService, type KeysServiceDeps } from "../services/keys"
 import { createPoolReaper, createPoolsService } from "../services/pools"
 import { createSettingsService } from "../services/settings"
 import { accountProviders, catalogLabels, createUsageService } from "../services/usage-read"
 import { createAccountModelPlane } from "./account-models"
+import { decorateAccountReads } from "./account-reads"
 import { createAdminAuth } from "./admin-auth"
 import type { AdminPlane, AdminPlaneDeps } from "./admin-types"
-import { ownedCredentialMetadataReader } from "./credential-ownership"
 import { taskHealthIntervals } from "./task-health-intervals"
 import { createUsageReportDelivery, createUsageReports } from "./usage-reports"
 
@@ -185,35 +179,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   })
   // Decorated once, and shared: "Discover models" writes through the same service the route does,
   // so its write refreshes the warm catalog exactly like an operator's edit would.
-  const availableAccounts = withAvailability(accountsService, {
-    catalog,
-    health,
-    now,
-    // Reads how many tokens the router itself recorded inside each configured window's span, so
-    // the console can draw a bar where the provider reports no utilization. One query, and only
-    // for accounts whose operator set a ceiling.
-    usage: createUsageReadRepository(deps.database),
-  })
-  // Outermost, so a dead login it parks is the status the read returns, not the warm catalog's
-  // stale `active`.
-  const decoratedAccounts = withCredentialMetadata(availableAccounts, {
-    accounts,
-    reader: ownedCredentialMetadataReader(
-      createCredentialMetadataReader(),
-      deps.ownership.manager,
-      configDirs.root,
-    ),
-    configDirs,
-    ttlMs: env.adminCredentialMetadataTtlSeconds * 1_000,
-    now,
-    park: createCredentialPark({ accounts, audit, refreshCatalog: deps.coherence.refreshCatalog }),
-    logger,
-    lifetime: {
-      lastLogins: createLastLoginLookup(deps.auditEvents),
-      policy: loginLifetimePolicy(env.claudeLogin),
-      warnDays: env.claudeLogin.renewalWarnDays,
-    },
-  })
+  const decoratedAccounts = decorateAccountReads(accountsService, deps, audit)
 
   const onCommitted: KeysServiceDeps["onCommitted"] = (id, kind) =>
     keyMutationCommitted(deps.coherence, id, kind)

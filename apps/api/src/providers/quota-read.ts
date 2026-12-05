@@ -36,6 +36,26 @@ export interface ProviderQuotaRead {
 }
 
 /**
+ * The pinned read endpoint, or `null` for an Account whose credential must not be sent there.
+ *
+ * An Account with no override, or one whose override is on the endpoint's own origin, holds a key
+ * that provider issued: the key already goes to that host on every request. An operator who pasted
+ * the provider's documented base (`https://api.z.ai/api/anthropic`, the value z.ai's own setup
+ * guides tell Claude Code users to export) used to lose the read entirely, because any override at
+ * all returned `null`. Any other origin is a proxy or a different vendor, and stays `null`.
+ */
+export function pinnedReadUrl(account: DriverAccount, endpoint: string): URL | null {
+  const url = new URL(endpoint)
+  const override = account.baseUrl?.trim() ?? ""
+  if (override === "") return url
+  try {
+    return new URL(override).origin === url.origin ? url : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * One named window as every plan reader reports it: a continuous reading, advisory, its reset the
  * provider's own or unknown. Advisory because a background read is not a verdict — the upstream's
  * own `429` is what takes an Account out of rotation; this reading only says how long that lasts

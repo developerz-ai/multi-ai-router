@@ -127,6 +127,32 @@ describe("account detail pane", () => {
     }
   })
 
+  test("states the provider balance, and unknown where the provider exposes none", () => {
+    const read = mount(
+      account({
+        provider: "deepseek",
+        balance: {
+          kind: "read",
+          amounts: [{ currency: "USD", available: 74.75 }],
+          fetchedAt: "2026-07-25T23:55:00.000Z",
+          stale: false,
+        },
+      }),
+    )
+    const unsupported = mount(account({ balance: { kind: "unsupported" } }))
+    try {
+      expect(read.container.querySelector("[data-balance]")?.textContent).toBe(
+        "$74.75 left · 5m ago",
+      )
+      expect(unsupported.container.querySelector("[data-balance]")?.textContent).toBe("unknown")
+    } finally {
+      for (const mounted of [read, unsupported]) {
+        mounted.dispose()
+        mounted.container.remove()
+      }
+    }
+  })
+
   test("exhausted shows no countdown anywhere in the pane", () => {
     const { container, dispose } = mount(
       account({

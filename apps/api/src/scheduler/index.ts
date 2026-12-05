@@ -29,7 +29,10 @@ export type {
   UsageRollupDeps,
 } from "./tasks"
 export {
+  type BalanceReadDeps,
+  type BalanceReadPorts,
   createAdminSessionPurgeTask,
+  createBalanceReadTask,
   createConfigDirReapTask,
   createIdleAccountProbeTask,
   createJanitorTask,

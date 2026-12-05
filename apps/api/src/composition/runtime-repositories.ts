@@ -1,4 +1,5 @@
 import {
+  createAccountBalanceRepository,
   createAccountRepository,
   createAdminCredentialRepository,
   createApiKeyRepository,
@@ -38,6 +39,8 @@ export interface RuntimeRepositories {
   readonly usageReports: ReturnType<typeof createUsageReportRepository>
   readonly scheduledTasks: ReturnType<typeof createScheduledTaskRepository>
   readonly modelCatalog: ReturnType<typeof createModelCatalogRepository>
+  /** Prepaid balance snapshots: written by `balance_read`, read by the admin plane. */
+  readonly balances: ReturnType<typeof createAccountBalanceRepository>
 }
 
 export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositories {
@@ -93,6 +96,7 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
   // writes it and nothing in selection reads it, which is what lets it be replaced on a timer;
   // `accounts.supported_models` is only ever added to by that timer, never replaced.
   const modelCatalog = createModelCatalogRepository(database)
+  const balances = createAccountBalanceRepository(database)
 
   return {
     refreshLock,
@@ -112,5 +116,6 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
     usageReports,
     scheduledTasks,
     modelCatalog,
+    balances,
   }
 }
