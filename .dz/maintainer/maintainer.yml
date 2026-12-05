@@ -69,8 +69,8 @@ release:
   channels: []
 
 escalate:
-  # A human decides a breaking change. The platform's hardcoded asks (security, license, CLA) stay.
-  ask_before_acting: [breaking_change]
+  # Owner ruling 2026-12-05: no category asks a human; the platform's hardcoded asks (security, license, CLA) stay.
+  ask_before_acting: []
 
 schedules:
   # Weekly and judged, so a merge never cuts a release. Monday, the only release slot (owner,
