@@ -13,11 +13,12 @@ import type { AccountBilling } from "@multi-ai-router/core"
 export const BILLING_OPTIONS: readonly { value: AccountBilling; label: string }[] = [
   { value: "metered", label: "Metered — billed per token" },
   { value: "subscription", label: "Subscription — flat fee for the period" },
+  { value: "free", label: "Free — costs nothing per token" },
 ]
 
 /** One word for a dense table cell. */
 export function billingLabel(billing: AccountBilling): string {
-  return billing === "subscription" ? "subscription" : "metered"
+  return billing
 }
 
 /**
@@ -26,7 +27,12 @@ export function billingLabel(billing: AccountBilling): string {
  * who knows which column it moves.
  */
 export function billingConsequence(billing: AccountBilling): string {
-  return billing === "subscription"
-    ? "A flat fee has no per-request charge, so this account's usage is valued at the vendor's public API rate and reported as notional — an attribution, shown apart from metered spend and never summed with it."
-    : "Priced per token at the vendor's published rate and reported as real spend."
+  switch (billing) {
+    case "subscription":
+      return "A flat fee has no per-request charge, so this account's usage is valued at the vendor's public API rate and reported as notional — an attribution, shown apart from metered spend and never summed with it."
+    case "free":
+      return "Every request books a measured $0 as real spend. In a cost-tier pool it is tried last, and serves a named model only when the pool's free tail is on."
+    case "metered":
+      return "Priced per token at the vendor's published rate and reported as real spend."
+  }
 }

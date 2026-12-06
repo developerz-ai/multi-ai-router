@@ -30,6 +30,7 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
             name: body.name,
             ...(body.policy === undefined ? {} : { policy: body.policy }),
             overflowAccountId: body.overflowAccountId ?? null,
+            ...(body.freeTail === undefined ? {} : { freeTail: body.freeTail }),
           })
           const members = await tx.pools.replaceMembers(
             pool.id,
@@ -45,6 +46,7 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
               memberCount: members.length,
               members: namedAccounts([...idsOf(members)], labelsOf(accounts.values())),
               hasOverflow: pool.overflowAccountId !== null,
+              freeTail: pool.freeTail,
             },
           })
           return ok({ pool, members, accounts })
@@ -94,6 +96,7 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
                 ...(body.overflowAccountId === undefined
                   ? {}
                   : { overflowAccountId: body.overflowAccountId }),
+                ...(body.freeTail === undefined ? {} : { freeTail: body.freeTail }),
               },
               deps.now(),
             )
@@ -114,6 +117,9 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
                   .sort(),
                 policyBefore: current.policy,
                 policyAfter: pool.policy,
+                ...(pool.freeTail === current.freeTail
+                  ? {}
+                  : { freeTailBefore: current.freeTail, freeTailAfter: pool.freeTail }),
                 ...(body.members === undefined
                   ? {}
                   : membershipChange(

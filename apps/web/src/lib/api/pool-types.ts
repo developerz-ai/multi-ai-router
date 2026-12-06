@@ -17,6 +17,11 @@ export interface PoolView {
   readonly name: string
   readonly policy: RoutingPolicy
   readonly overflowAccountId: string | null
+  /**
+   * `cost-tier` only: free-billed members serve a named model, last. Optional only so hand-built
+   * fixtures predating it still type; the API always sends it.
+   */
+  readonly freeTail?: boolean
   readonly members: readonly PoolMemberView[]
   readonly createdAt: string
   readonly updatedAt: string

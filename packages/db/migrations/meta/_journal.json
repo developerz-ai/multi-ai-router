@@ -442,6 +442,13 @@
       "when": 1796482471933,
       "tag": "0062_account_balances",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796582278270,
+      "tag": "0063_cost_tier",
+      "breakpoints": true
     }
   ]
 }

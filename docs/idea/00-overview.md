@@ -110,6 +110,6 @@ Full field tables, relations, and lifecycles: [02-domain-model.md](02-domain-mod
 | [03-providers.md](03-providers.md) | Provider registry, driver interface, per-provider constants and OAuth flows |
 | [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) | Claude subscriptions via the Claude Agent SDK: per-account config dirs, quota events, costs |
 | [13-admin-oidc.md](13-admin-oidc.md) | Generic admin OIDC: client registration, principal pinning, callback security, break-glass access |
-| [05-routing-and-failover.md](05-routing-and-failover.md) | Filter → policy → failover chain, the six policies, circuit breaker |
+| [05-routing-and-failover.md](05-routing-and-failover.md) | Filter → policy → failover chain, the seven policies, circuit breaker |
 | [06-protocol-translation.md](06-protocol-translation.md) | Ingress × egress matrix, passthrough, documented lossy edges |
 | [07-security.md](07-security.md) | Encryption at rest, retrievable router keys, redaction, rate limits, framing |

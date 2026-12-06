@@ -83,9 +83,11 @@ export {
   type FilterResult,
   filterCandidates,
 } from "./filter"
+export { servesNamedModel } from "./free-tail"
 export { rendezvousRank, rendezvousScore, scoreWithSeed, sessionSeed } from "./hash"
 export {
   advertisedModels,
+  type ModelRefusal,
   type ModelRemoval,
   type ModelResolution,
   resolveModel,
@@ -154,7 +156,6 @@ export type {
   KeyScopeSnapshot,
   LeastUsedMeasure,
   LimiterReading,
-  ModelRefusal,
   PoolMembership,
   PoolSnapshot,
   RecoverySnapshot,

@@ -47,7 +47,7 @@ export const accountStatus = pgEnumFrom("account_status", AccountStatus.options)
  */
 export const accountBilling = pgEnumFrom("account_billing", AccountBilling.options)
 
-/** The six pool policies. `sticky` is the default — see `DEFAULT_ROUTING_POLICY` in core. */
+/** The pool policies. `sticky` is the default — see `DEFAULT_ROUTING_POLICY` in core. */
 export const routingPolicy = pgEnumFrom("routing_policy", RoutingPolicy.options)
 
 /** `all` | `pools` | `accounts`. Enforced as an intersection, never widened. */

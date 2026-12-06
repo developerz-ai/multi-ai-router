@@ -111,6 +111,7 @@ export async function loadCatalog(
       policy: pool.policy,
       members: membersByPool.get(pool.id) ?? [],
       ...(pool.overflowAccountId === null ? {} : { overflowAccountId: pool.overflowAccountId }),
+      ...(pool.freeTail ? { freeTail: true } : {}),
     })),
   }
 }
@@ -151,6 +152,7 @@ function toRoutableAccount(
       status: row.status,
       weight: row.weight,
       priority: row.priority,
+      billing: row.billing,
       health: { consecutiveFailures: 0, inFlight: 0, recentTokens: 0 },
       ...(row.modelAliases === null ? {} : { modelAliases: row.modelAliases }),
       // An empty list is dropped rather than carried: routing reads absent as *unknown* and acts

@@ -54,7 +54,7 @@ export function selectFree(
             gives(row, account, id) ? account : withheld(account),
           ),
         },
-        { ...request, model: id },
+        { ...request, model: id, freeWalk: true },
         options,
       )
       if (result.ok) {

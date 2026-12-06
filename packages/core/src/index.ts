@@ -10,6 +10,7 @@ export { describeError } from "./describe-error"
 export {
   AccountBilling,
   AccountStatus,
+  BILLING_SPEND_ORDER,
   DEFAULT_ACCOUNT_BILLING,
   isStandingBlock,
   QUOTA_WINDOW_SPAN_MS,

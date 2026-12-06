@@ -8,6 +8,7 @@
  */
 
 import type {
+  AccountBilling,
   AccountStatus,
   KeyScope,
   ProviderId,
@@ -17,7 +18,7 @@ import type {
   UtilizationSource,
 } from "@multi-ai-router/core"
 import type { CooldownReason } from "./breaker"
-import type { ModelRemoval } from "./model"
+import type { ModelRefusal, ModelRemoval } from "./model"
 import type { ModelFamily } from "./model-family"
 
 /**
@@ -92,6 +93,8 @@ export interface AccountSnapshot {
   readonly weight: number
   /** Account-level order for `priority-failover`, lower first; a membership may override it. */
   readonly priority: number
+  /** Read by `cost-tier` alone (`policies/cost-tier.ts`, `free-tail.ts`). Absent reads `metered`. */
+  readonly billing?: AccountBilling
   /**
    * The models this account accepts, after alias mapping. Absent or empty defers to
    * {@link modelFamily}, and with no family either it supports everything: unknown is
@@ -167,6 +170,8 @@ export interface PoolSnapshot {
   readonly overflowAccountId?: string
   /** Per-pool request counter owned by the caller. Drives `round-robin` and `weighted` rotation. */
   readonly rotationCounter?: number
+  /** `cost-tier` only: free members serve a named model, last (`free-tail.ts`). Off by default. */
+  readonly freeTail?: boolean
 }
 
 /** The presenting key's scope. Applied first, as an intersection, never widened. */
@@ -196,6 +201,8 @@ export interface SelectionRequest {
   readonly binding?: SessionBinding
   /** Fallback rotation counter for scopes that resolve outside any pool. */
   readonly rotationCounter?: number
+  /** A leg of the `free` walk (`dataplane/free-select.ts`): free members serve it, tail or not. */
+  readonly freeWalk?: boolean
 }
 
 export interface RoutingSnapshot {
@@ -283,18 +290,6 @@ export interface ScopeGroup {
   readonly members: readonly ScopedAccount[]
   /** In-scope overflow member, or null. Invisible to the policy until the group filters empty. */
   readonly overflow: ScopedAccount | null
-}
-
-/**
- * One model held off one account until `until`: `unsupported` (the provider does not serve the name)
- * or `rate-limited` (`strikes`, `pace`, `servedAt` outlive `until`; `dataplane/health-model-holds.ts`).
- */
-export interface ModelRefusal {
-  readonly until: Date
-  readonly reason: "unsupported" | "rate-limited"
-  readonly resetSource?: ResetSource
-  readonly strikes?: number
-  readonly served?: number // successes in a row; a full run steps `strikes` down one
-  readonly servedAt?: readonly number[]
-  readonly pace?: number
+  /** The pool's {@link PoolSnapshot.freeTail}; false outside a pool. */
+  readonly freeTail: boolean
 }

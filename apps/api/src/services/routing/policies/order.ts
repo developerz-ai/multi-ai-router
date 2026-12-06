@@ -1,5 +1,5 @@
 /**
- * Shared ordering primitives for the six policies.
+ * Shared ordering primitives for the policies.
  *
  * Every policy produces a **total** order over the same candidates: no policy may leave two
  * accounts in an engine-dependent order, or the same snapshot would route differently on two

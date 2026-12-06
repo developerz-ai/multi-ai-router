@@ -32,7 +32,8 @@ export function isStandingBlock(status: AccountStatus): boolean {
 }
 
 /**
- * How an Account is *billed* — which decides how its usage is priced, and nothing else.
+ * How an Account is *billed* — which decides how its usage is priced and, under the `cost-tier`
+ * pool policy alone, the order it is spent in. No other policy and no filter reads it.
  *
  * An **account** property rather than a provider one, because the same provider sells both. z.ai,
  * Kimi and MiniMax all sell a flat-fee coding plan alongside their pay-per-token API, under the
@@ -45,6 +46,8 @@ export function isStandingBlock(status: AccountStatus): boolean {
  * - `subscription` — a flat fee for the period. There is no per-request charge at all, so priced
  *   usage is an *attribution* ("what these tokens would have cost on the API"), reported as
  *   `notional` and never summed with metered spend.
+ * - `free` — costs nothing per token (a free tier, a gift, a self-hosted model). Usage books a
+ *   measured `$0` as `metered` spend, never `unknown`: zero is what it cost, not a missing price.
  *
  * The default comes from the provider's driver: a provider sold *only* as a subscription
  * (`anthropic-oauth`, `openai-oauth`) is always `subscription` and the operator cannot say
@@ -53,8 +56,14 @@ export function isStandingBlock(status: AccountStatus): boolean {
  *
  * docs/idea/08-observability.md#cost-estimation.
  */
-export const AccountBilling = z.enum(["metered", "subscription"])
+export const AccountBilling = z.enum(["metered", "subscription", "free"])
 export type AccountBilling = z.infer<typeof AccountBilling>
+
+/**
+ * The order `cost-tier` spends the classes in, cheapest commitment first: what is already paid for,
+ * then pay-per-token, then free. Also the order `GET /v1/models` picks a model's `billing_class` by.
+ */
+export const BILLING_SPEND_ORDER: readonly AccountBilling[] = ["subscription", "metered", "free"]
 
 /** What an Account is unless its provider forces otherwise, and what a migration backfills. */
 export const DEFAULT_ACCOUNT_BILLING: AccountBilling = "metered"

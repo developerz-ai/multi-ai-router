@@ -32,8 +32,9 @@ export interface RoutableAccount {
   /** The provider view: base URL override, chosen surface, alias map. Never the credential. */
   readonly driver: DriverAccount
   /**
-   * Per-token bill or flat fee. Read only when a `UsageRecord` is priced, and never by routing —
-   * how an account is paid for decides nothing about whether it may serve a request.
+   * Per-token bill, flat fee, or free. Prices a `UsageRecord` and names `/v1/models`' `billing_class`.
+   * Routing reads the same column off {@link snapshot} (`cost-tier` alone): how an account is paid
+   * for decides nothing about whether it may serve a request, only `cost-tier`'s order.
    */
   readonly billing: AccountBilling
   /** AES-256-GCM envelope. Null for Claude subscription accounts, which hold a config dir. */

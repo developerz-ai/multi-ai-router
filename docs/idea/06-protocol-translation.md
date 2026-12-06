@@ -160,6 +160,13 @@ otherwise, the first in-scope account's answer where several agree. A concrete i
 field (absent, not null), so a strict client sees exactly the documented shape. OpenAI shape:
 `{ "id": "sonnet", "object": "model", "created": …, "owned_by": "anthropic-oauth", "context_length": 1000000, "max_completion_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`;
 Anthropic shape: `{ "type": "model", "id": "sonnet", "display_name": "sonnet", "max_input_tokens": 1000000, "max_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`.
+**Every row carries `billing_class`.** `subscription` | `metered` | `free`: the cheapest way this key
+is served the model right now, in that order. Cheapest among the accounts that would take a request
+for it at this instant (health, spent windows and per-model holds as routing judges them); when every
+one of them is cooling, the cheapest among those listing it. Always present, on both shapes and on
+`GET /v1/models/:id`, which reads it off the same selection a request would make. For a client that
+orders its own fallbacks by cost — developerz.ai's ladder — instead of guessing from the key.
+
 Both shapes are served on the one path, chosen by the credential style the client presented
 (`x-api-key` → Anthropic, bearer → OpenAI); `GET /v1/models/:id` resolves the same way. **Resolution
 is information, never a rename**: the request path sends the client's own string upstream unchanged

@@ -1753,6 +1753,39 @@ describe("GET /v1/models", () => {
     expect(body.data.map((model) => model.id)).toEqual(["gpt-5"])
   })
 
+  test("every row names the cheapest billing class serving it, in both shapes", async () => {
+    // The field a cost-ordering client reads (developerz.ai plan 101, 25-auto-model-routing G4).
+    const { app } = harness({
+      accounts: [
+        account("api", {
+          apiKey: "sk-api",
+          cipher: CRYPTOR,
+          billing: "metered",
+          snapshot: { supportedModels: ["glm-5", "glm-5-air"] },
+        }),
+        account("gift", {
+          apiKey: "sk-gift",
+          cipher: CRYPTOR,
+          billing: "free",
+          snapshot: { supportedModels: ["glm-5-air", "glm-5-flash"] },
+        }),
+      ],
+      responses: [() => jsonResponse(200, {})],
+    })
+
+    for (const headers of [bearer(), { "x-api-key": KEY }]) {
+      const res = await app.request("/v1/models", { headers })
+      const body = (await res.json()) as { data: { id: string; billing_class: string }[] }
+      expect(body.data.map((model) => [model.id, model.billing_class])).toEqual([
+        ["glm-5", "metered"],
+        ["glm-5-air", "metered"],
+        ["glm-5-flash", "free"],
+      ])
+    }
+    const one = await app.request("/v1/models/glm-5-flash", { headers: bearer() })
+    expect(((await one.json()) as { billing_class: string }).billing_class).toBe("free")
+  })
+
   test("requires a key like every other data-plane route", async () => {
     const { app } = harness({ responses: [() => jsonResponse(200, {})] })
     expect((await app.request("/v1/models")).status).toBe(401)
@@ -1794,6 +1827,7 @@ describe("GET /v1/models/:id", () => {
       id: string
       display_name: string
       max_input_tokens: number | null
+      billing_class: string
       max_tokens: number | null
     }
 
@@ -1805,6 +1839,7 @@ describe("GET /v1/models/:id", () => {
       display_name: "claude-opus-5",
       max_input_tokens: null,
       max_tokens: null,
+      billing_class: "metered",
     })
   })
 

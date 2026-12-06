@@ -130,7 +130,7 @@ approximated. See [00-overview.md](00-overview.md) for the product boundary and
 | admin | CRUD services for accounts, pools, keys, plus the shared result/parse/audit/coherence plumbing | `apps/api/src/services/{accounts,pools,keys,admin}/**` |
 | catalog | The warm accounts/pools snapshot the request path reads, and its refresh triggers | `apps/api/src/services/catalog/**` |
 | data plane | Body scanning, session resolution, egress decision, attempt chain, stream relay | `apps/api/src/services/dataplane/**` |
-| routing | Candidate filter, the six policies, failover order, circuit-breaker math | `apps/api/src/services/routing/**` |
+| routing | Candidate filter, the seven policies, failover order, circuit-breaker math | `apps/api/src/services/routing/**` |
 | providers (HTTP driver) | One driver per HTTP Provider: dialect, endpoints, headers, failure classification | `apps/api/src/providers/**` |
 | providers (SDK driver) | Claude subscriptions only: `claude-agent-sdk` subprocess per request, per-Account `CLAUDE_CONFIG_DIR`, SDK-event → wire-format re-synthesis, `rate_limit_event` quota signals — [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) | `apps/api/src/providers/claude-sdk/**` |
 | translation | Ingress ⇄ egress dialect conversion, streaming and non-streaming | `apps/api/src/services/translate/**` |

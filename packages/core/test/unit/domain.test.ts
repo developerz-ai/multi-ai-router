@@ -24,7 +24,15 @@ const enums = [
   {
     name: "RoutingPolicy",
     schema: RoutingPolicy,
-    valid: ["sticky", "round-robin", "weighted", "least-used", "priority-failover", "quota-aware"],
+    valid: [
+      "sticky",
+      "round-robin",
+      "weighted",
+      "least-used",
+      "priority-failover",
+      "quota-aware",
+      "cost-tier",
+    ],
     invalid: ["round_robin", "random", "least-loaded", "Sticky", "", "quota aware"],
   },
   {
@@ -131,8 +139,8 @@ describe("domain enums", () => {
 })
 
 describe("RoutingPolicy", () => {
-  test("has exactly six policies", () => {
-    expect(RoutingPolicy.options).toHaveLength(6)
+  test("has exactly seven policies", () => {
+    expect(RoutingPolicy.options).toHaveLength(7)
   })
 
   test("defaults to sticky", () => {
