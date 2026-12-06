@@ -9,11 +9,12 @@ import type { CreatePoolInput, UpdatePoolInput } from "../../lib/api/pools"
 import type { AccountView, PoolView } from "../../lib/api/types"
 import { readNumberInput } from "../../lib/number-input"
 import { isPoolRevisionConflict } from "../../lib/pool-actions"
+import { FreeTailField } from "./FreeTailField"
 import styles from "./PoolFormDialog.module.scss"
 import { TuningInput } from "./TuningInput"
 
 /**
- * Presentation order for the six policies, with the one line an operator needs
+ * Presentation order for the policies, with the one line an operator needs
  * to choose between them. The *vocabulary* is core's `RoutingPolicy`; this is
  * only how each one reads. `sticky` leads because it is the default and the only
  * one unconditionally safe on a pool holding Claude subscription accounts.
@@ -21,6 +22,7 @@ import { TuningInput } from "./TuningInput"
 const POLICIES: readonly (readonly [RoutingPolicy, string])[] = [
   ["sticky", "sticky — a session keeps its account (default)"],
   ["priority-failover", "priority-failover — strict order, lowest priority first"],
+  ["cost-tier", "cost-tier — subscriptions first, then metered, free last"],
   ["quota-aware", "quota-aware — prefers the account with the most window left"],
   ["least-used", "least-used — fewest in-flight requests"],
   ["round-robin", "round-robin — even rotation"],
@@ -40,6 +42,8 @@ const TUNING_HINT: Readonly<Record<RoutingPolicy, string>> = {
     "weighted reads weight: a member at 300 gets roughly three times the share of one at 100.",
   "priority-failover":
     "priority-failover reads priority: the lowest number absorbs everything until it filters out, then the next.",
+  "cost-tier":
+    "cost-tier reads each account's billing, not these numbers: subscriptions until they filter out, then metered, then free.",
 }
 
 /** The membership as the form holds it — both numbers always stated, never left to a default. */
@@ -72,6 +76,7 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
   const [policy, setPolicy] = createSignal<RoutingPolicy>("sticky")
   const [members, setMembers] = createSignal<readonly MemberDraft[]>([])
   const [overflow, setOverflow] = createSignal("")
+  const [freeTail, setFreeTail] = createSignal(false)
 
   const [revision, setRevision] = createSignal<string | undefined>(undefined)
   const [reloading, setReloading] = createSignal(false)
@@ -88,6 +93,7 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
         [],
     )
     setOverflow(pool?.overflowAccountId ?? "")
+    setFreeTail(pool?.freeTail ?? false)
     setRevision(pool?.revision)
     setReloadError(null)
   }
@@ -158,6 +164,7 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
       members: members(),
       // Explicitly `null` rather than absent: on an edit that is what clears a pool's overflow.
       overflowAccountId: overflowValue().length > 0 ? overflowValue() : null,
+      freeTail: freeTail(),
       ...(props.pool === null ? {} : { revision: revision() }),
     })
   }
@@ -248,6 +255,8 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
           </Show>
           <p class={styles.hint}>{TUNING_HINT[policy()]}</p>
         </fieldset>
+
+        <FreeTailField onChange={setFreeTail} shown={policy() === "cost-tier"} value={freeTail()} />
 
         <SelectField
           hint="One of the members above, held back from the policy until every other member filters out. A key scoped to this pool never reaches an account the pool does not hold, so the overflow cannot be one."

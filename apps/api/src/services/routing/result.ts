@@ -69,6 +69,11 @@ export interface RejectedCandidate {
    */
   readonly removedFromList?: { readonly model: string } & ModelRemoval
   /**
+   * `model-unsupported` only: a `free`-billed member of a `cost-tier` pool with no free tail, held
+   * back from a named model (`free-tail.ts`). The fix is the pool's flag or the `free` model name.
+   */
+  readonly freeTailOff?: true
+  /**
    * `cooling-down` on the requested model alone, the router's own throttle hold for this
    * (account, model) (`types.ts`, `ModelRefusal`): a request may wait it out
    * (`dataplane/recovery-wait.ts`, `awaitsModelHold`). Absent: the account's own state.

@@ -21,6 +21,7 @@ import type { RateCard, RateLookup } from "./rates"
  * | `metered` | A priced model on a pay-per-token account | Real spend |
  * | `notional` | A priced model on a **subscription** account — a flat fee has no per-request charge, so this is an attribution: "what this would have cost on the API" | A separate total, never summed with metered |
  * | `unknown` | No shipped rate for that provider + model, and no figure the upstream reported | NULL, never zero |
+ * | `metered` `$0` | Any attempt on a **free** account — zero is what it cost, measured | Real spend of nothing |
  *
  * A rate, when one is known, prices the attempt. Absent one, a figure the upstream itself reported
  * (`CostInput.reportedCost`) is booked as it stands. A provider that reports its price ships no table
@@ -58,7 +59,17 @@ const PER_MTOK = 1_000_000
 const BASIS: Readonly<Record<AccountBilling, CostBasis>> = {
   metered: "metered",
   subscription: "notional",
+  // Only ever `$0` (`FREE_COST`): a measured zero is real spend, and summing it changes nothing.
+  free: "metered",
 }
+
+/**
+ * What an attempt on a `free` account cost: nothing, measured. Not `unknown` — the price is known to
+ * be zero, and an unknown would read as "unpriced" to everything ranking or totalling spend (prod:
+ * kilo, nvidia and ollama attempts booked NULL). Neither a shipped rate nor an upstream's figure
+ * overrides the operator's word that this account costs nothing.
+ */
+const FREE_COST: CostEstimate = { costEstimate: (0).toFixed(COST_SCALE), costBasis: BASIS.free }
 
 export interface CostInput {
   readonly accountId?: string
@@ -87,6 +98,7 @@ export interface CostInput {
 export function estimateCost(input: CostInput): CostEstimate {
   const { provider, tokens } = input
   if (provider === null) return UNKNOWN_COST
+  if (input.billing === "free") return FREE_COST
   const rates = (input.prices ?? lookupRates)(provider, input.model, {
     accountId: input.accountId,
     billing: input.billing ?? DEFAULT_ACCOUNT_BILLING,

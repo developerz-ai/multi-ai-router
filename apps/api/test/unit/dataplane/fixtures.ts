@@ -132,6 +132,8 @@ export function account(id: string, options: AccountOptions = {}): RoutableAccou
         ...(options.modelAliases === undefined ? {} : { modelAliases: options.modelAliases }),
         // As `catalog/load.ts` sets it: from the registry's transport, never a provider literal.
         ...(providerCarriesSession(provider) ? { carriesSession: true } : {}),
+        // As `catalog/load.ts` sets it: the one `billing` column on both halves.
+        billing: options.billing ?? "metered",
         ...options.snapshot,
       },
     ),

@@ -5,7 +5,7 @@ import { NO_NUL, noNul } from "../admin/parse"
 /**
  * The pool write contract.
  *
- * `policy` is core's `RoutingPolicy` schema itself, never a restated list of six
+ * `policy` is core's `RoutingPolicy` schema itself, never a restated list of
  * strings: the Postgres enum is built from the same `.options` array, so the
  * validated value and the column can only ever agree (docs/reusable-code.md,
  * "Things that must never be duplicated").
@@ -45,6 +45,11 @@ export const createPoolBody = z
      * filters empty. `null` is the same as absent: no overflow.
      */
     overflowAccountId: z.uuid().nullable().optional(),
+    /**
+     * `cost-tier` only: `free`-billed members serve a named model, as the last tier. Absent is off,
+     * and nothing turns it on but this field (`services/routing/free-tail.ts`).
+     */
+    freeTail: z.boolean().optional(),
   })
   .strict()
 
@@ -57,6 +62,8 @@ export const updatePoolBody = z
     members: z.array(poolMemberInput).max(POOL_MEMBER_LIMIT).optional(),
     /** `null` clears the overflow account; an absent key leaves it alone. */
     overflowAccountId: z.uuid().nullable().optional(),
+    /** `cost-tier` only; absent leaves it as it is. */
+    freeTail: z.boolean().optional(),
     /**
      * The `revision` the write was built from. A mismatch is a `409 pool_revision_conflict`;
      * absent skips the check, for a caller that is not editing a snapshot.

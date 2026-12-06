@@ -1,7 +1,7 @@
 # Routing and Failover
 
 Status: **implemented** in `apps/api/src/services/routing/` — scope intersection, the candidate
-filter, all six policies, overflow, bounded failover, and the circuit breaker, all as pure functions
+filter, all seven policies, overflow, bounded failover, and the circuit breaker, all as pure functions
 over an injected snapshot. Also built: persisted quota-window state (`packages/db/src/schema/quota-windows.ts`,
 kept fresh by the `quota-floor` scheduled task), the half-open recovery probe (manual **Re-check now**,
 `services/accounts/recheck.ts`, sharing its one code path with the automatic transition), and the
@@ -358,10 +358,10 @@ The one name the router resolves to several models, and only because the client 
 - **On the record.** Every attempt's row has `model: "free"` and the id tried in `upstream_model`.
 - **An operator's alias wins.** If an account in the snapshot aliases `free`, the name is theirs and routes as any alias.
 
-## The six load-balancing policies
+## The seven load-balancing policies
 
 **This is the centerpiece.** A Pool exists so that N accounts of the same kind behave like one
-larger, more reliable account, and the policy is the mechanism that makes that true. Six of them,
+larger, more reliable account, and the policy is the mechanism that makes that true. Seven of them,
 each a different answer to "spread the load how?" — and the default answer is *not* "evenly",
 because on Claude subscription pools even spreading is not merely wasteful, it is **incorrect**:
 an Agent-SDK session is resumable only on the Account that created it.
@@ -607,6 +607,28 @@ TTLs, and last-good-snapshot behavior are in
 |---|---|
 | A pool of several subscriptions of the same kind, where the goal is to keep all of them usable rather than drain one — **and** a continuous quota signal is available for them. | Only as good as the provider's signal, and *only* a continuous one counts. Accounts whose provider exposes nothing continuous rank as unknown-headroom and fall back to round-robin among themselves (on the same per-pool counter). Signals are cached on a short TTL, so the view can be seconds stale. Headroom ranking never moves a bound Session — the binding is pinned ahead of it — it decides where the next one starts. |
 
+### `cost-tier`
+
+Spends what is already paid for first, by each **Account's** `billing`: every `subscription` member,
+then every `metered` one, then `free` ones last (`BILLING_SPEND_ORDER`, `routing/policies/cost-tier.ts`).
+A subscription's fee is sunk, so it takes everything until it filters out — a spent window, a
+cooldown — and only then does pay-per-token spend begin. Within one tier the order is `sticky`'s, so
+a session keeps its account and a fleet of new sessions spreads across the tier instead of queueing
+on the first one the way `priority-failover` does. The only policy that reads `billing`; every other
+policy and the filter ignore it.
+
+**The free tail is opt-in.** In a `cost-tier` pool a `free` member serves a **named** model only when
+the pool's `free_tail` is on, and then last. Off — the default, and the setting for any client that
+walks its own paid fallbacks before asking for free (developerz.ai) — free members serve only the
+`free` model name, and a named request that only they could serve is a `404` whose message names the
+free tail as the cause (`routing/free-tail.ts`). `GET /v1/models` agrees: a model only a withheld
+free member serves is not listed for that key. A designated overflow is its own opt-in and is never
+withheld. Other policies are unaffected by the flag.
+
+| When to use | Trade-off |
+|---|---|
+| A pool mixing subscriptions, pay-per-token keys and free endpoints, where cost decides the order: "subscriptions until their window is spent, then the API, never free unless asked". | Concentrates on the cheapest tier. A tier is only as good as the operator's `billing` on each account — an account left at the `metered` default ranks as metered. |
+
 ### Comparison
 
 | Policy | Session affinity | Spreads load | Safe on a Claude subscription pool? | Best for |
@@ -617,6 +639,7 @@ TTLs, and last-good-snapshot behavior are in
 | `least-used` | via the binding | reactively, fewest in flight | **Yes** — same mechanism; a load blip only moves where the *next* session starts | bursty, uneven request sizes |
 | `priority-failover` | incidental | **no — concentrates** | Yes — it holds a Session on the top account until that account is filtered out. **Not for a fleet**: every new agent lands on the top account and queues at its per-account concurrency gate | burn the subscription first, pay per token last |
 | `quota-aware` | via the binding | by remaining headroom | **Yes** — and only useful with a continuous quota signal | keeping several subscriptions alive together |
+| `cost-tier` | yes, within a tier (`sticky`) | within a tier, per session | **Yes** — same mechanism | subscriptions first, then metered, free only with a free tail |
 
 "Safe" means exactly one thing here: an existing Session → Account binding is decided before the
 policy runs and pinned ahead of whatever it ordered, so no policy ever moves a bound Session. The

@@ -1,3 +1,4 @@
+import { BILLING_SPEND_ORDER, DEFAULT_ACCOUNT_BILLING } from "@multi-ai-router/core"
 import { isRoutableNow } from "./account-status"
 import type { AccountView, PoolMemberView, PoolView, QuotaWindowView } from "./api/types"
 import { parseInstant } from "./quota-windows"
@@ -6,7 +7,7 @@ import { parseInstant } from "./quota-windows"
 // accounts (by id) and a clock in.
 //
 // The mirror of `apps/api/src/services/routing/policies/*`, as far as a static view can be one.
-// `priority-failover`, `weighted` and `quota-aware` have a stable rank the console can draw; the
+// `priority-failover`, `weighted`, `quota-aware` and `cost-tier` (by billing tier) have a stable rank the console can draw; the
 // rotating policies (`sticky`, `round-robin`, `least-used`) pick their head per session or per
 // in-flight count, so they have no fixed order: they keep the declared order and claim no rank.
 //
@@ -34,7 +35,7 @@ interface Ranked {
 }
 
 export function poolLayout(
-  pool: Pick<PoolView, "policy" | "members" | "overflowAccountId">,
+  pool: Pick<PoolView, "policy" | "members" | "overflowAccountId" | "freeTail">,
   accounts: ReadonlyMap<string, AccountView>,
   nowMs: number,
 ): PoolLayout {
@@ -80,11 +81,43 @@ export function poolLayout(
           ...unavailable.map(({ member }) => ({ member, marker: null })),
         ],
       }
+    case "cost-tier":
+      return {
+        parked,
+        ordered: [
+          ...byTier(eligible, accounts, pool.freeTail === true),
+          ...unavailable.map(({ member }) => ({ member, marker: null })),
+        ],
+      }
     case "sticky":
     case "round-robin":
     case "least-used":
       return { parked, ordered: primary.map(({ member }) => ({ member, marker: null })) }
   }
+}
+
+/**
+ * Subscription, metered, free — the tier is the rank; within one, sessions spread (`sticky`), so a
+ * member carries its tier rather than a position. A free member with no free tail serves only the
+ * `free` model, and says so.
+ */
+function byTier(
+  eligible: readonly Ranked[],
+  accounts: ReadonlyMap<string, AccountView>,
+  freeTail: boolean,
+): readonly OrderedMember[] {
+  const billingOf = (member: PoolMemberView) =>
+    accounts.get(member.accountId)?.billing ?? DEFAULT_ACCOUNT_BILLING
+  const tier = (entry: Ranked) => BILLING_SPEND_ORDER.indexOf(billingOf(entry.member))
+  return [...eligible]
+    .sort((a, b) => tier(a) - tier(b) || a.declared - b.declared)
+    .map(({ member }) => {
+      const billing = billingOf(member)
+      return {
+        member,
+        marker: billing === "free" && !freeTail ? 'free · "free" only' : billing,
+      }
+    })
 }
 
 /** Most headroom first; members with no continuous reading follow in declared order. */

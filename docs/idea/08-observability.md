@@ -228,6 +228,10 @@ Three bases, and the third is a feature.
 | `notional` | A priced model on a **subscription** account. A flat fee has no per-request charge, so the figure is an attribution — "what these tokens would have cost on that vendor's API" | A separate total, **never summed with metered** |
 | `unknown` | No rate for that provider + model and no figure the upstream reported, or no provider at all, or a completion whose upstream never stated usage the router could read | NULL, never zero |
 
+An attempt on a **`free`** account books `0.000000` under `metered`: a measured zero, not a missing
+price, so nothing ranking or totalling spend drops it as unpriced. Neither a shipped rate nor an
+upstream's reported figure overrides the operator's word that the account costs nothing.
+
 **Usage nobody stated is unknown, not free.** Zero token columns mean one of two things: a measured
 zero, or no measurement at all. Only the first is a free completion. A successful completion whose
 response observation read **no usage sample** (`usage/usage-unread.ts`) records its token columns as
@@ -302,8 +306,8 @@ line names it from the release that carries this.
 These rows used to be priced `0.000000`. Prod, 2026-11-10/11: 1,644
 ChatGPT/Codex attempts translated from `/v1/chat/completions` read as free completions.
 
-**The basis comes from the Account, not from the provider.** `accounts.billing` is either `metered`
-or `subscription` ([02-domain-model.md](02-domain-model.md#account)), because the same provider sells
+**The basis comes from the Account, not from the provider.** `accounts.billing` is `metered`,
+`subscription` or `free` ([02-domain-model.md](02-domain-model.md#account)), because the same provider sells
 both: z.ai, Kimi and MiniMax each sell a flat-fee coding plan behind the same endpoint and the same
 key shape as their metered API, and nothing on the wire tells them apart. Only the operator can say
 which they bought. The two providers sold *only* as a subscription (`anthropic-oauth`,

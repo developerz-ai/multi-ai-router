@@ -3,7 +3,16 @@ import {
   DEFAULT_ACCOUNT_WEIGHT,
   DEFAULT_ROUTING_POLICY,
 } from "@multi-ai-router/core"
-import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core"
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core"
 import { accounts } from "./accounts"
 import { routingPolicy } from "./enums"
 
@@ -34,6 +43,13 @@ export const pools = pgTable(
     overflowAccountId: uuid("overflow_account_id").references(() => accounts.id, {
       onDelete: "set null",
     }),
+
+    /**
+     * `cost-tier` only: whether the pool's `free`-billed members serve a named model, as its last
+     * tier. Off by default — a client ordering its own fallbacks by cost must never be handed a free
+     * model ahead of a paid one it has not tried (apps/api/src/services/routing/free-tail.ts).
+     */
+    freeTail: boolean("free_tail").notNull().default(false),
 
     /**
      * When the pool last became memberless; `NULL` while it has a member. The `pool_reap` task

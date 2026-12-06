@@ -80,7 +80,7 @@ describe("documented enum values", () => {
     expect(accountStatus.enumValues).toContain("cooling_down")
   })
 
-  test("routing policy is exactly the six pool policies, sticky first", () => {
+  test("routing policy is exactly the seven pool policies, sticky first", () => {
     expect(routingPolicy.enumValues).toEqual([
       "sticky",
       "round-robin",
@@ -88,6 +88,7 @@ describe("documented enum values", () => {
       "least-used",
       "priority-failover",
       "quota-aware",
+      "cost-tier",
     ])
   })
 

@@ -14,6 +14,7 @@
 
 import { carryBlockedBinding, decideBinding } from "./binding"
 import { evaluateCandidate, filterCandidates } from "./filter"
+import { splitFreeTail } from "./free-tail"
 import { noCandidatesError } from "./no-candidates"
 import { runPolicy } from "./policies"
 import { nativeFirst } from "./policies/order"
@@ -136,7 +137,9 @@ function resolveGroup(
   snapshot: RoutingSnapshot,
   options: SelectionOptions,
 ): ResolvedGroup {
-  const filtered = filterCandidates(group.members, request.model, snapshot.now, options)
+  const { admitted, withheld } = splitFreeTail(group, request)
+  const screened = filterCandidates(admitted, request.model, snapshot.now, options)
+  const filtered = { ...screened, rejected: [...withheld, ...screened.rejected] }
   const boundOverflow = group.overflow?.account.id === request.binding?.accountId
   if ((filtered.eligible.length > 0 && !boundOverflow) || group.overflow === null) {
     return { ...filtered, notes: [], usedOverflow: false }

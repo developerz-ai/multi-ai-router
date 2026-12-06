@@ -1,4 +1,4 @@
-import type { ModelReasoning } from "@multi-ai-router/core"
+import type { AccountBilling, ModelReasoning } from "@multi-ai-router/core"
 import type { Context } from "hono"
 import type { RouterKeyEnv } from "../../middleware/routerKeyAuth"
 import { credentialStyle, type ReachableModel } from "../../services/dataplane"
@@ -34,6 +34,10 @@ import { credentialStyle, type ReachableModel } from "../../services/dataplane"
  *
  * Both carry `reasoning` as `resolved_model` rides: an extra field neither ecosystem defines, the
  * upstream listing's own `{supported, toggle?, effort?}`, absent when unstated. Information only.
+ *
+ * Both carry `billing_class`, always: `subscription` | `metered` | `free`, the cheapest way this key
+ * is served the model right now (`ReachableModel.billingClass`). Another extra field, for a client
+ * that orders its own fallbacks by cost.
  */
 interface AnthropicModel {
   readonly type: "model"
@@ -43,6 +47,7 @@ interface AnthropicModel {
   readonly max_tokens: number | null
   readonly resolved_model?: string
   readonly reasoning?: ModelReasoning
+  readonly billing_class: AccountBilling
 }
 
 interface OpenAiModel {
@@ -54,6 +59,7 @@ interface OpenAiModel {
   readonly max_completion_tokens?: number
   readonly resolved_model?: string
   readonly reasoning?: ModelReasoning
+  readonly billing_class: AccountBilling
 }
 
 export function renderModels(
@@ -84,6 +90,7 @@ function anthropicModel(model: ReachableModel): AnthropicModel {
     max_tokens: model.maxOutputTokens,
     ...resolution(model),
     ...reasoning(model),
+    billing_class: model.billingClass,
   }
 }
 
@@ -97,6 +104,7 @@ function openAiModel(model: ReachableModel, created: number): OpenAiModel {
     ...(model.maxOutputTokens === null ? {} : { max_completion_tokens: model.maxOutputTokens }),
     ...resolution(model),
     ...reasoning(model),
+    billing_class: model.billingClass,
   }
 }
 

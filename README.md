@@ -199,7 +199,7 @@ one) is named explicitly rather than silently approximated.
 | Data plane, **same-dialect passthrough**: `/v1/messages`, `/v1/chat/completions`, `/v1/responses`, `/v1/models` | ✅ |
 | `POST /v1/messages/count_tokens` — routed, scoped and failed over like any request | ✅ passthrough to an Anthropic-dialect account, or a `503` naming why none can count; a **subscription-only** scope is answered with a **labelled local estimate** (`estimated: true`), never an unlabelled one |
 | `POST /v1/embeddings` — routed, scoped and failed over like any request | ✅ passthrough to an OpenAI-dialect account (either surface), or a `503` naming why none can embed; never another model's vectors |
-| Routing: scope intersection, the six policies, overflow, bounded failover, circuit breaker | ✅ |
+| Routing: scope intersection, the seven policies, overflow, bounded failover, circuit breaker | ✅ |
 | Warm routing catalog + off-path batched `UsageRecord` writer | ✅ |
 | HTTP provider drivers: Anthropic API, OpenAI API, ChatGPT/Codex OAuth, OpenRouter, z.ai, Kimi, MiniMax, Gemini, Groq, DeepSeek, xAI, Mistral, Together, Cerebras, Kilo, NVIDIA NIM, OpenCode Go, OpenCode Console login, and the two compatible escape hatches | ✅ |
 | **Cross-dialect translation** — every crossing between `anthropic`, `openai-chat`, `openai-responses`, request/response/streaming, tool calls included | ✅ an untranslatable request is refused with a `400` naming the reason |

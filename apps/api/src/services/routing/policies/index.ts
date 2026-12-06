@@ -31,6 +31,7 @@
 import type { RoutingPolicy } from "@multi-ai-router/core"
 import type { BindingDecision, PolicyNote } from "../result"
 import type { Candidate } from "../types"
+import { costTier } from "./cost-tier"
 import { leastUsed } from "./least-used"
 import { accountIds, nativeFirst, type Policy, type PolicyInput, type PolicyOutput } from "./order"
 import { priorityFailover } from "./priority-failover"
@@ -46,6 +47,7 @@ export const POLICIES: Readonly<Record<RoutingPolicy, Policy>> = {
   "least-used": leastUsed,
   "priority-failover": priorityFailover,
   "quota-aware": quotaAware,
+  "cost-tier": costTier,
 }
 
 export function runPolicy(

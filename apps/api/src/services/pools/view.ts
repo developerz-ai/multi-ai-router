@@ -26,6 +26,8 @@ export interface PoolView {
   readonly name: string
   readonly policy: RoutingPolicy
   readonly overflowAccountId: string | null
+  /** `cost-tier` only: free-billed members serve a named model, last. Off unless turned on. */
+  readonly freeTail: boolean
   readonly members: readonly PoolMemberView[]
   readonly createdAt: string
   readonly updatedAt: string
@@ -43,6 +45,7 @@ export function toPoolView(
     name: pool.name,
     policy: pool.policy,
     overflowAccountId: pool.overflowAccountId,
+    freeTail: pool.freeTail,
     members: members.flatMap((member) =>
       member.poolId === pool.id ? toMemberView(member, accounts.get(member.accountId)) : [],
     ),

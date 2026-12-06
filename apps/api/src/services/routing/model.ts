@@ -25,10 +25,24 @@
  * because the suffix means something there.
  */
 
-import { ownEntry } from "@multi-ai-router/core"
+import { ownEntry, type ResetSource } from "@multi-ai-router/core"
 import { splitContextTag } from "./context-tag"
 import { inModelFamily } from "./model-family"
 import type { AccountSnapshot } from "./types"
+
+/**
+ * One model held off one account until `until`: `unsupported` (the provider does not serve the name)
+ * or `rate-limited` (`strikes`, `pace`, `servedAt` outlive `until`; `dataplane/health-model-holds.ts`).
+ */
+export interface ModelRefusal {
+  readonly until: Date
+  readonly reason: "unsupported" | "rate-limited"
+  readonly resetSource?: ResetSource
+  readonly strikes?: number
+  readonly served?: number // successes in a row; a full run steps `strikes` down one
+  readonly servedAt?: readonly number[]
+  readonly pace?: number
+}
 
 /** One id an operator or a discovery took off an account's list, and by whom (`removedModels`). */
 export interface ModelRemoval {

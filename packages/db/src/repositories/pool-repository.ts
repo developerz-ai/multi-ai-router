@@ -76,6 +76,8 @@ export interface CreatePoolInput {
   readonly name: string
   readonly policy?: RoutingPolicy
   readonly overflowAccountId?: string | null
+  /** Absent takes the column default: off. */
+  readonly freeTail?: boolean
 }
 
 export interface UpdatePoolInput {
@@ -83,6 +85,7 @@ export interface UpdatePoolInput {
   readonly policy?: RoutingPolicy
   /** `null` clears the overflow account; `undefined` leaves it as it is. */
   readonly overflowAccountId?: string | null
+  readonly freeTail?: boolean
 }
 
 export interface PoolMemberInput {
@@ -118,6 +121,7 @@ export function createPoolRepository(db: DatabaseExecutor): PoolRepository {
           name: input.name,
           ...(input.policy === undefined ? {} : { policy: input.policy }),
           overflowAccountId: input.overflowAccountId ?? null,
+          ...(input.freeTail === undefined ? {} : { freeTail: input.freeTail }),
         })
         .returning()
       return required(rows[0], "create")
@@ -152,6 +156,7 @@ export function createPoolRepository(db: DatabaseExecutor): PoolRepository {
           ...(patch.overflowAccountId === undefined
             ? {}
             : { overflowAccountId: patch.overflowAccountId }),
+          ...(patch.freeTail === undefined ? {} : { freeTail: patch.freeTail }),
           updatedAt: nextRevision(now),
         })
         .where(eq(pools.id, id))

@@ -104,6 +104,7 @@ function flatGroup(
     rotationCounter,
     members: accounts.map((account, order) => scoped(account, null, order)),
     overflow: null,
+    freeTail: false,
   }
 }
 
@@ -137,6 +138,7 @@ function poolGroup(
     rotationCounter: pool.rotationCounter ?? fallbackRotation,
     members,
     overflow: resolveOverflow(pool, overflowMembership, accounts, members.length, unresolved),
+    freeTail: pool.freeTail === true,
   }
 }
 

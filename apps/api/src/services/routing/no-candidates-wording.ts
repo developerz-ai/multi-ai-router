@@ -127,6 +127,13 @@ export function accountWord(count: number): string {
  * refused for 19 h while the error told every caller to change its model).
  */
 export function unsupportedCause(entries: readonly RejectedCandidate[]): string {
+  const free = entries.filter((entry) => entry.freeTailOff === true)
+  const freeCause =
+    free.length === 0
+      ? []
+      : [
+          `${labels(free)} ${free.length === 1 ? "is" : "are"} billed free and this cost-tier pool has no free tail (ask for the "free" model, or turn the pool's free tail on)`,
+        ]
   const removals = entries.flatMap((entry) =>
     entry.removedFromList === undefined
       ? []
@@ -134,5 +141,6 @@ export function unsupportedCause(entries: readonly RejectedCandidate[]): string 
           `"${entry.removedFromList.model}" was removed from ${entry.label}'s supported models at ${entry.removedFromList.at.toISOString()} by ${entry.removedFromList.by}`,
         ],
   )
-  return removals.length === 0 ? "a client change" : removals.join("; ")
+  const causes = [...freeCause, ...removals]
+  return causes.length === 0 ? "a client change" : causes.join("; ")
 }

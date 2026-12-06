@@ -23,6 +23,8 @@ export interface CreatePoolInput {
   readonly members?: readonly PoolMemberInput[]
   /** Must be one of `members`. `null` is the same as absent: no overflow. */
   readonly overflowAccountId?: string | null
+  /** `cost-tier` only. Absent is off. */
+  readonly freeTail?: boolean
 }
 
 export interface UpdatePoolInput {
@@ -32,6 +34,7 @@ export interface UpdatePoolInput {
   readonly members?: readonly PoolMemberInput[]
   /** `null` clears the overflow account. */
   readonly overflowAccountId?: string | null
+  readonly freeTail?: boolean
   /** The `PoolView.revision` this edit was built from. */
   readonly revision?: string
 }
