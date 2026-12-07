@@ -16,7 +16,15 @@ const factories: Record<string, Factory> = {
     const store = createRoutingCatalog({
       load: async () => ({
         accounts: [],
-        pools: [{ id: "pool", name: String(await load()), policy: "sticky", members: [] }],
+        pools: [
+          {
+            id: "pool",
+            name: String(await load()),
+            policy: "sticky",
+            kind: "inference",
+            members: [],
+          },
+        ],
       }),
       now,
       refreshIntervalMs: 60_000,

@@ -35,6 +35,7 @@ const pool = (...accountIds: readonly string[]): PoolSnapshot => ({
   id: "free",
   name: "free",
   policy: "priority-failover",
+  kind: "inference",
   members: accountIds.map((accountId, priority) => ({ accountId, priority })),
 })
 

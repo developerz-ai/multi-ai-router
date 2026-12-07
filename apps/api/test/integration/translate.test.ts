@@ -467,6 +467,7 @@ describe("the openai-chat output ceiling (translate egress)", () => {
     id: CEILING_POOL_ID,
     name: "ceiling",
     policy: "priority-failover",
+    kind: "inference",
     members: [
       { accountId: "oa", priority: 0 },
       { accountId: "or-1", priority: 1 },

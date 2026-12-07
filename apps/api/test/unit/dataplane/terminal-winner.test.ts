@@ -23,6 +23,7 @@ for (const statuses of [
             name: "pool",
             policy: "round-robin",
             members: [{ accountId: "a" }, { accountId: "b" }],
+            kind: "inference",
           },
         ],
       ),

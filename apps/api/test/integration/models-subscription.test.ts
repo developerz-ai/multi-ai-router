@@ -47,6 +47,7 @@ const pool = (): PoolSnapshot => ({
   id: POOL_ID,
   name: "subscriptions",
   policy: "sticky",
+  kind: "inference",
   members: [{ accountId: "sub-a" }, { accountId: "sub-b" }],
 })
 

@@ -120,6 +120,7 @@ export async function loadCatalog(
       id: pool.id,
       name: pool.name,
       policy: pool.policy,
+      kind: pool.kind as "inference" | "vend",
       members: membersByPool.get(pool.id) ?? [],
       ...(pool.overflowAccountId === null || vendIds.has(pool.overflowAccountId)
         ? {}

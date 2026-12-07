@@ -29,6 +29,7 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
           const pool = await tx.pools.create({
             name: body.name,
             ...(body.policy === undefined ? {} : { policy: body.policy }),
+            ...(body.kind === undefined ? {} : { kind: body.kind }),
             overflowAccountId: body.overflowAccountId ?? null,
             ...(body.freeTail === undefined ? {} : { freeTail: body.freeTail }),
           })
@@ -93,6 +94,7 @@ export function createPoolMutations(deps: PoolsServiceDeps): Pick<PoolsService, 
               {
                 ...(body.name === undefined ? {} : { name: body.name }),
                 ...(body.policy === undefined ? {} : { policy: body.policy }),
+                ...(body.kind === undefined ? {} : { kind: body.kind }),
                 ...(body.overflowAccountId === undefined
                   ? {}
                   : { overflowAccountId: body.overflowAccountId }),

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { PoolMemberRow, PoolRow } from "@multi-ai-router/db"
+import { createInventoryMetrics } from "../../../src/observability/inventory"
+import { createRegistry } from "../../../src/observability/registry"
 import { loadCatalog } from "../../../src/services/catalog"
 import { selectAccounts } from "../../../src/services/routing"
 import { accountRow } from "../../support/account-row"
@@ -19,6 +21,7 @@ const pool: PoolRow = {
   id: POOL,
   name: "mixed",
   policy: "round-robin",
+  kind: "vend",
   overflowAccountId: VEND,
   freeTail: false,
   emptySince: null,
@@ -86,6 +89,46 @@ describe("vend accounts never reach inference routing", () => {
     const catalog = await mixedCatalog()
     expect(catalog.accounts.map((account) => account.id)).toEqual([LLM])
     expect(catalog.pools[0]?.members.map((entry) => entry.accountId)).toEqual([LLM])
+    expect(catalog.pools[0]?.kind).toBe("vend")
     expect(catalog.pools[0]?.overflowAccountId).toBeUndefined()
+  })
+
+  test("a vend-only pool is labelled vend and counts no inference serving members", async () => {
+    const catalog = await loadCatalog({
+      read: async () => ({
+        accounts: [
+          accountRow({
+            id: VEND,
+            label: "kubeez-1",
+            provider: "generic-key",
+            billing: "metered",
+            authMaterial: "sealed",
+            baseUrl: "https://api.kubeez.com",
+            vendProfile: { service: "kubeez", authHeader: "X-API-Key", authScheme: "raw" },
+          }),
+          accountRow({ id: LLM, label: "zai", provider: "zai", billing: "metered" }),
+        ],
+        pools: [pool],
+        members: [member(VEND, 0)],
+        windows: [],
+        recoveries: [],
+      }),
+    })
+    const registry = createRegistry()
+    const metrics = createInventoryMetrics(registry, {})
+    metrics.collect({
+      accounts: catalog.accounts.map((account) => account.snapshot),
+      pools: catalog.pools.map((entry) => ({ ...entry, members: [] })),
+      now: AT,
+    })
+
+    // The gauge consumes the vend-filtered warm catalog: the vend account and its membership
+    // are absent, so the vend-labelled pool has no inference serving members.
+    expect(registry.expose()).toContain(
+      `router_pool_serving_members{pool_id="${POOL}",kind="vend"} 0`,
+    )
+    expect(registry.expose()).not.toContain(
+      `router_pool_serving_members{pool_id="${POOL}",kind="inference"}`,
+    )
   })
 })
