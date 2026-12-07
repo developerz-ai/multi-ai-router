@@ -27,12 +27,16 @@ import type { ScheduledTask } from "../types"
 export interface VendRefillPorts {
   readonly vendAccounts: Pick<VendAccountRepository, "listAll">
   readonly probe: (row: AccountRow, signal: AbortSignal) => Promise<BalanceProbe>
+  /** Each account's last stored balance reading (`account_balances.fetched_at`). */
+  readonly lastReadAt: () => Promise<ReadonlyMap<string, Date>>
   /** `exhausted` → `active`, announced. `false`: nothing moved (an operator got there first). */
   readonly markReady: (accountId: string, cause: "refill" | "retest") => Promise<boolean>
 }
 
 export interface VendRefillDeps extends VendRefillPorts {
   readonly intervalMs: number
+  /** `VEND_REFILL_BATCH_SIZE`: balance GETs per tick; the rest wait, longest-unprobed first. */
+  readonly batchSize: number
   /** `VEND_REFILL_MIN_BALANCE`: strictly above this is refilled. */
   readonly minBalance: number
   readonly schedule: ExhaustedRetestSchedule
@@ -47,6 +51,8 @@ export function createVendRefillTasks(
 
 export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
   const watches = new Map<string, ExhaustedWatch>()
+  // A failed probe stores no reading, so this process remembers its own looks too.
+  const lastLookAt = new Map<string, number>()
 
   return {
     name: "vend_refill",
@@ -55,7 +61,11 @@ export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
       const rows = await deps.vendAccounts.listAll()
       const known = new Set(rows.map((row) => row.id))
       for (const id of watches.keys()) if (!known.has(id)) watches.delete(id)
-      const tally = { refilled: 0, retested: 0, low: 0, failed: 0 }
+      for (const id of lastLookAt.keys()) if (!known.has(id)) lastLookAt.delete(id)
+      const tally = { refilled: 0, retested: 0, low: 0, failed: 0, backlog: 0 }
+      const due = await dueForProbe(rows, lastLookAt, deps)
+      tally.backlog = Math.max(due.length - deps.batchSize, 0)
+      const batch = new Set(due.slice(0, deps.batchSize))
 
       for (const row of rows) {
         if (signal.aborted) return { outcome: "partial", itemsProcessed: tally.refilled }
@@ -85,7 +95,8 @@ export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
         }
 
         watches.delete(row.id)
-        if (!exhausted) continue
+        if (!batch.has(row.id)) continue
+        lastLookAt.set(row.id, now.getTime())
         const probe = await deps.probe(row, signal)
         if (probe.kind !== "read") {
           tally.failed += 1
@@ -113,4 +124,26 @@ export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
       }
     },
   }
+}
+
+/** Exhausted accounts with a balance profile, never-probed first, then the longest unprobed. */
+async function dueForProbe(
+  rows: readonly AccountRow[],
+  lastLookAt: ReadonlyMap<string, number>,
+  deps: Pick<VendRefillPorts, "lastReadAt">,
+): Promise<string[]> {
+  const probeable = rows.filter(
+    (row) => row.status === "exhausted" && row.vendProfile?.balance !== undefined,
+  )
+  if (probeable.length === 0) return []
+  const read = await deps.lastReadAt()
+  const lookedAt = (id: string): number =>
+    Math.max(
+      lastLookAt.get(id) ?? Number.NEGATIVE_INFINITY,
+      read.get(id)?.getTime() ?? Number.NEGATIVE_INFINITY,
+    )
+  return probeable
+    .map((row) => ({ id: row.id, at: lookedAt(row.id) }))
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    .map((entry) => entry.id)
 }

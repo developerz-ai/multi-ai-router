@@ -450,14 +450,14 @@ a stale `startedAt` instead of failing silently. Contract and rationale:
 | Field | Type | Notes |
 |---|---|---|
 | `id` | id | |
-| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (14 today: janitor sweep, usage rollup, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read) |
+| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (20 today: janitor sweep, usage rollup, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read, pool reap, pool roster check, egress proxy check, balance read, lease sweep, vend refill) |
 | `startedAt` | timestamp | Set when the advisory lock is acquired. A replica that fails the lock writes nothing |
 | `finishedAt` | timestamp, optional | Null while running — and still null long after, on a run that was killed halfway |
 | `outcome` | enum | `success` \| `failed` \| `partial` (batch limit reached, more work remains for the next run) |
 | `itemsProcessed` | number | Rows deleted or aggregated, per the task's own unit. What the one-line summary log reports |
 | `error` | string, optional | Message only, redacted. Never credential material |
 
-Append-only, and swept by the janitor on `RETENTION_TASK_RUNS_DAYS` (30 days) — fourteen tasks on
+Append-only, and swept by the janitor on `RETENTION_TASK_RUNS_DAYS` (30 days) — twenty tasks on
 cadences from a few minutes to a week write a few thousand rows a day between them. "Is a run of
 this task still open?" (asked before every tick) rides a partial index on the open rows
 (`scheduled_task_runs_open_idx`, 0044), and the tasks screen reads every task's last run and last

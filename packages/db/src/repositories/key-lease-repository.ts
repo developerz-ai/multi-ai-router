@@ -1,5 +1,5 @@
 import type { LeaseReportState } from "@multi-ai-router/core"
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm"
+import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accounts } from "../schema/accounts"
 import { apiKeys } from "../schema/api-keys"
@@ -34,8 +34,22 @@ export interface LeaseHolder {
  * a table. A lease is *active* while `released_at IS NULL AND expires_at > now`, and every write
  * that needs an active lease says so in its `WHERE`, so two racing calls cannot both win.
  */
+/** What one pool-exclusive issue may do while it holds the pool's lock (`issueExclusive`). */
+export interface ExclusiveIssueScope {
+  activeCounts(accountIds: readonly string[], now: Date): Promise<ReadonlyMap<string, number>>
+  issue(input: IssueLeaseInput): Promise<KeyLeaseRow>
+}
+
 export interface KeyLeaseRepository {
   issue(input: IssueLeaseInput): Promise<KeyLeaseRow>
+  /**
+   * Runs `run` in one transaction holding a per-pool advisory lock, so two concurrent issues on
+   * one pool read the lease counts and insert one after the other — never both onto the account
+   * that looked least busy. Only `scope` statements run inside; read anything else first.
+   */
+  issueExclusive<T>(poolId: string, run: (scope: ExclusiveIssueScope) => Promise<T>): Promise<T>
+  /** Whether this router key held a lease on this account issued at or after `since`. */
+  heldSince(routerKeyId: string, accountId: string, since: Date): Promise<boolean>
   /** Fenced to the key: another key's lease reads as absent. */
   findForKey(id: string, routerKeyId: string): Promise<KeyLeaseRow | undefined>
   /** Moves an active lease's expiry. `undefined`: no such active lease for this key. */
@@ -58,17 +72,57 @@ export interface KeyLeaseRepository {
   deleteEndedBefore(cutoff: Date, limit: number): Promise<number>
 }
 
+const active = (now: Date) => and(isNull(keyLeases.releasedAt), gt(keyLeases.expiresAt, now))
+
+function issueWith(executor: DatabaseExecutor) {
+  return async (input: IssueLeaseInput): Promise<KeyLeaseRow> => {
+    const rows = await executor.insert(keyLeases).values(input).returning()
+    const row = rows[0]
+    if (row === undefined) throw new Error("key_leases insert returned no row")
+    return row
+  }
+}
+
+function activeCountsWith(executor: DatabaseExecutor) {
+  return async (accountIds: readonly string[], now: Date): Promise<Map<string, number>> => {
+    if (accountIds.length === 0) return new Map()
+    const rows = await executor
+      .select({ accountId: keyLeases.accountId, leases: count() })
+      .from(keyLeases)
+      .where(and(inArray(keyLeases.accountId, [...new Set(accountIds)]), active(now)))
+      .groupBy(keyLeases.accountId)
+    return new Map(rows.map((row) => [row.accountId, row.leases]))
+  }
+}
+
 export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseRepository {
-  const active = (now: Date) => and(isNull(keyLeases.releasedAt), gt(keyLeases.expiresAt, now))
   const held = (holder: LeaseHolder) =>
     and(eq(keyLeases.id, holder.id), eq(keyLeases.routerKeyId, holder.routerKeyId))
 
   return {
-    issue: async (input) => {
-      const rows = await db.insert(keyLeases).values(input).returning()
-      const row = rows[0]
-      if (row === undefined) throw new Error("key_leases insert returned no row")
-      return row
+    issue: issueWith(db),
+
+    issueExclusive: (poolId, run) =>
+      db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`key_leases:${poolId}`}, 0))`,
+        )
+        return run({ activeCounts: activeCountsWith(tx), issue: issueWith(tx) })
+      }),
+
+    heldSince: async (routerKeyId, accountId, since) => {
+      const rows = await db
+        .select({ id: keyLeases.id })
+        .from(keyLeases)
+        .where(
+          and(
+            eq(keyLeases.routerKeyId, routerKeyId),
+            eq(keyLeases.accountId, accountId),
+            gte(keyLeases.issuedAt, since),
+          ),
+        )
+        .limit(1)
+      return rows.length > 0
     },
 
     findForKey: async (id, routerKeyId) => {
@@ -108,15 +162,7 @@ export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseReposito
       return rows[0]
     },
 
-    activeCounts: async (accountIds, now) => {
-      if (accountIds.length === 0) return new Map()
-      const rows = await db
-        .select({ accountId: keyLeases.accountId, leases: count() })
-        .from(keyLeases)
-        .where(and(inArray(keyLeases.accountId, [...new Set(accountIds)]), active(now)))
-        .groupBy(keyLeases.accountId)
-      return new Map(rows.map((row) => [row.accountId, row.leases]))
-    },
+    activeCounts: activeCountsWith(db),
 
     listForPool: (poolId, limit) =>
       db

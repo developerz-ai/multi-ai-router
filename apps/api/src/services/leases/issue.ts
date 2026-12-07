@@ -12,8 +12,8 @@ import { recordLeaseAudit } from "./audit"
 import { scopedPool } from "./pool-access"
 import type { IssueLeaseBody } from "./schemas"
 import { selectLeaseAccount } from "./select"
-import { toCandidates, type VendMember, vendMembers } from "./snapshot"
-import { leaseExpiry, secondsUntil } from "./state"
+import { membersOf, toCandidates, type VendMember, type VendRows, vendRows } from "./snapshot"
+import { leaseExpiry, secondsUntil, vendStateOf } from "./state"
 import type { LeaseGrant, LeaseServiceDeps } from "./types"
 
 /**
@@ -28,28 +28,43 @@ export async function issueLease(
 ): Promise<LeaseGrant> {
   const pool = await scopedPool(deps, key, body.pool)
   const now = deps.now()
-  const members = await vendMembers(deps, pool, now)
-  const chosen =
-    body.accountId === undefined
-      ? rotate(deps, pool, members, now)
-      : pinned(pool, members, body.accountId)
+  // Read outside the pool lock: the lock's transaction holds one connection and must not wait on
+  // another. Only the lease counts and the insert are inside it.
+  const rows = await vendRows(deps, pool)
+  if (body.accountId !== undefined) await fencePin(deps, key, pool, rows, body.accountId, now)
 
-  const { row } = chosen
-  const profile = row.vendProfile
-  if (profile === null || row.baseUrl === null || row.authMaterial === null)
-    throw new NoHealthyAccountError(
-      `vend account "${row.label}" has no profile, base URL or key; an operator must complete it`,
-      { wall: "human" },
-    )
-  const credential = deps.cipher.decrypt(row.authMaterial)
+  const { lease, row, profile, baseUrl, authMaterial } = await deps.leases.issueExclusive(
+    pool.id,
+    async (scope) => {
+      const members = await membersOf(deps, rows, scope, now)
+      const chosen =
+        body.accountId === undefined
+          ? rotate(deps, pool, members, now)
+          : pinned(pool, members, body.accountId)
+      const { row } = chosen
+      if (row.vendProfile === null || row.baseUrl === null || row.authMaterial === null)
+        throw new NoHealthyAccountError(
+          `vend account "${row.label}" has no profile, base URL or key; an operator must complete it`,
+          { wall: "human" },
+        )
+      const lease = await scope.issue({
+        poolId: pool.id,
+        accountId: row.id,
+        routerKeyId: key.id,
+        issuedAt: now,
+        expiresAt: leaseExpiry(now, body.ttlSeconds, deps.config),
+      })
+      return {
+        lease,
+        row,
+        profile: row.vendProfile,
+        baseUrl: row.baseUrl,
+        authMaterial: row.authMaterial,
+      }
+    },
+  )
+  const credential = deps.cipher.decrypt(authMaterial)
 
-  const lease = await deps.leases.issue({
-    poolId: pool.id,
-    accountId: row.id,
-    routerKeyId: key.id,
-    issuedAt: now,
-    expiresAt: leaseExpiry(now, body.ttlSeconds, deps.config),
-  })
   await recordLeaseAudit(deps, key, {
     kind: AUDIT_KINDS.leaseIssued,
     subjectType: AUDIT_SUBJECTS.lease,
@@ -77,13 +92,45 @@ export async function issueLease(
     accountId: row.id,
     accountLabel: row.label,
     service: profile.service,
-    baseUrl: row.baseUrl,
+    baseUrl,
     credential,
     authHeader: profile.authHeader,
     authScheme: profile.authScheme,
     issuedAt: lease.issuedAt.toISOString(),
     expiresAt: lease.expiresAt.toISOString(),
   }
+}
+
+/**
+ * A pin on an account that is not `ready` hands out a key nobody may otherwise lease — so only to
+ * the router key that plausibly started the job it is polling: one that held a lease on that
+ * account within `VEND_LEASE_RETENTION_DAYS`. A `ready` account is pinnable by any in-scope key.
+ */
+async function fencePin(
+  deps: Pick<LeaseServiceDeps, "cooling" | "leases" | "config">,
+  key: VerifiedKey,
+  pool: PoolRow,
+  rows: VendRows,
+  accountId: string,
+  now: Date,
+): Promise<void> {
+  const row = rows.rows.find((candidate) => candidate.id === accountId)
+  if (row === undefined) return // `pinned` refuses it, with the pool's name.
+  const coolingUntil = deps.cooling.until(row.id, now)
+  const state = vendStateOf(
+    {
+      status: row.status,
+      hasCredential: row.authMaterial !== null,
+      ...(coolingUntil === undefined ? {} : { coolingUntil }),
+    },
+    now,
+  )
+  if (state !== "cooling_down" && state !== "exhausted") return
+  const since = new Date(now.getTime() - deps.config.leaseRetentionDays * 86_400_000)
+  if (await deps.leases.heldSince(key.id, row.id, since)) return
+  throw new ScopeViolationError(
+    `vend account "${row.label}" of pool "${pool.name}" is ${state}; only a router key that leased it in the last ${deps.config.leaseRetentionDays} days may pin it`,
+  )
 }
 
 /** The rotation's pick, or the specific refusal for why nothing is ready. */

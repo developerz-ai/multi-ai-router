@@ -10,6 +10,7 @@ export const VEND_ENV_FIELDS = {
   VEND_LEASE_MAX_TTL_SECONDS: atLeastOne.optional(),
   VEND_RATE_LIMIT_COOLDOWN_SECONDS: atLeastOne.optional(),
   VEND_REFILL_INTERVAL_MINUTES: atLeastOne.optional(),
+  VEND_REFILL_BATCH_SIZE: atLeastOne.optional(),
   // Zero is a setting: ready again as soon as the balance is above zero.
   VEND_REFILL_MIN_BALANCE: wholeNumber.optional(),
   VEND_LEASE_RETENTION_DAYS: atLeastOne.optional(),
@@ -31,6 +32,8 @@ export function readVendEnv(raw: VendEnv) {
       leaseMaxTtlSeconds,
       rateLimitCooldownSeconds: raw.VEND_RATE_LIMIT_COOLDOWN_SECONDS ?? 60,
       refillIntervalMinutes: raw.VEND_REFILL_INTERVAL_MINUTES ?? 15,
+      // Balance GETs per tick, longest-unprobed first — the same bound `balance_read` keeps.
+      refillBatchSize: raw.VEND_REFILL_BATCH_SIZE ?? 25,
       refillMinBalance: raw.VEND_REFILL_MIN_BALANCE ?? 0,
       leaseRetentionDays: raw.VEND_LEASE_RETENTION_DAYS ?? 30,
       eventsKeepaliveSeconds: raw.VEND_EVENTS_KEEPALIVE_SECONDS ?? 20,

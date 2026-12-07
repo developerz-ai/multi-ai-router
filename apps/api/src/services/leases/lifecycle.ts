@@ -1,4 +1,5 @@
 import { LeaseExpiredError, LeaseNotFoundError } from "@multi-ai-router/core"
+import type { AccountRow } from "@multi-ai-router/db"
 import { redactValue } from "../../logging/redact"
 import { AUDIT_KINDS, AUDIT_SUBJECTS } from "../admin/audit"
 import type { VerifiedKey } from "../dataplane"
@@ -44,7 +45,12 @@ export async function releaseLease(
   await deps.leases.release({ id: leaseId, routerKeyId: key.id, now: deps.now() })
 }
 
-/** The app's word on the key: recorded, the lease ended, and the account moved. */
+/**
+ * The app's word on the key: the account is parked **first** — durably and in process — and only
+ * then is the lease ended with the report on it, so no issue racing this call can hand out the key
+ * between the two. A lease that ran out between the check and the write still parked its account:
+ * the report was made in time.
+ */
 export async function reportLease(
   deps: LeaseServiceDeps,
   key: VerifiedKey,
@@ -52,17 +58,10 @@ export async function reportLease(
   body: ReportLeaseBody,
 ): Promise<ReportOutcome> {
   const now = deps.now()
-  const detail = body.detail === undefined ? null : redactValue(body.detail)
-  const reported = await deps.leases.report(
-    { id: leaseId, routerKeyId: key.id, now },
-    body.state,
-    detail,
-  )
-  if (reported === undefined) {
-    await requireLease(deps, key, leaseId)
+  const lease = await requireLease(deps, key, leaseId)
+  if (lease.releasedAt !== null || lease.expiresAt.getTime() <= now.getTime())
     throw new LeaseExpiredError(`lease ${leaseId} has expired or was released; take a new one`)
-  }
-  const account = await deps.accounts.findById(reported.accountId)
+  const account = await deps.accounts.findById(lease.accountId)
   if (account === undefined) throw new LeaseNotFoundError(`lease ${leaseId}'s account is gone`)
 
   const verdict = reportVerdict(
@@ -72,6 +71,11 @@ export async function reportLease(
     now,
   )
   const after = await applyReport(deps, account, verdict)
+  await deps.leases.report(
+    { id: leaseId, routerKeyId: key.id, now },
+    body.state,
+    body.detail === undefined ? null : scrubDetail(deps, account, body.detail),
+  )
 
   await recordLeaseAudit(deps, key, {
     kind: AUDIT_KINDS.leaseReported,
@@ -95,4 +99,18 @@ export async function reportLease(
     state: after.state,
     ...(after.resetAt === undefined ? {} : { resetAt: after.resetAt.toISOString() }),
   }
+}
+
+/**
+ * An app's free text is shown in the console's lease list, and an app quoting the platform's error
+ * may quote the key back. The account's own key is cut out by exact match first — it has no shape
+ * a pattern could know — then every log-redactor value pattern runs over what is left.
+ */
+function scrubDetail(
+  deps: Pick<LeaseServiceDeps, "cipher">,
+  account: AccountRow,
+  detail: string,
+): string {
+  const own = account.authMaterial === null ? "" : deps.cipher.decrypt(account.authMaterial)
+  return redactValue(own === "" ? detail : detail.replaceAll(own, "[redacted]"))
 }

@@ -1,8 +1,3 @@
-import {
-  createKeyLeaseRepository,
-  createVendAccountRepository,
-  type Database,
-} from "@multi-ai-router/db"
 import type { Env } from "../config/env"
 import type { Logger } from "../logging/logger"
 import type { LeaseSweepPorts } from "../scheduler/tasks/lease-sweep"
@@ -44,10 +39,9 @@ export interface VendPlaneDeps {
   readonly env: Pick<Env, "vend" | "modelListingMaxBytes"> & {
     readonly failover: Pick<Env["failover"], "upstreamTimeoutMs">
   }
-  readonly database: Database
   readonly repositories: Pick<
     ReturnType<typeof createRuntimeRepositories>,
-    "accounts" | "pools" | "balances" | "auditEvents"
+    "accounts" | "pools" | "balances" | "auditEvents" | "keyLeases" | "vendAccounts"
   >
   readonly cipher: Pick<CredentialCipher, "decrypt">
   readonly logger: Logger
@@ -59,8 +53,7 @@ export interface VendPlaneDeps {
 export function createVendPlane(deps: VendPlaneDeps): VendPlane {
   const { env, repositories, logger, now } = deps
   const log = logger.child({ component: "key-vending" })
-  const leases = createKeyLeaseRepository(deps.database)
-  const vendAccounts = createVendAccountRepository(deps.database)
+  const { keyLeases: leases, vendAccounts } = repositories
   const events = createVendEventHub((error) =>
     log.error("vend event listener threw", { error: String(error) }),
   )
@@ -99,6 +92,7 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
     leaseSweep: { leases },
     vendRefill: {
       vendAccounts,
+      lastReadAt: () => repositories.balances.lastFetchedAt(),
       probe: (row, signal) =>
         probeVendBalance(
           {

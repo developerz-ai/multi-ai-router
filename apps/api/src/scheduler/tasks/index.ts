@@ -200,6 +200,7 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
     }),
     ...createVendRefillTasks(deps.vendRefill, {
       intervalMs: intervals.vend_refill,
+      batchSize: env.vend.refillBatchSize,
       minBalance: env.vend.refillMinBalance,
       schedule: {
         firstMs: env.scheduler.exhaustedRecheckFirstMinutes * 60_000,

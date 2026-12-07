@@ -31,7 +31,10 @@ export interface LeaseServiceDeps {
   readonly now: () => Date
   readonly config: Pick<
     VendConfig,
-    "leaseDefaultTtlSeconds" | "leaseMaxTtlSeconds" | "rateLimitCooldownSeconds"
+    | "leaseDefaultTtlSeconds"
+    | "leaseMaxTtlSeconds"
+    | "rateLimitCooldownSeconds"
+    | "leaseRetentionDays"
   >
 }
 

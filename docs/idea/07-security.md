@@ -433,9 +433,9 @@ scope is `pools` and contains that pool. Spec: [14-key-vending.md](14-key-vendin
 | Boundary | Holds because |
 |---|---|
 | Only non-LLM keys vend | Only `generic-key` is vendable; it has no driver, vend accounts are left out of the warm routing catalog at load, and egress refuses `vend` besides. An LLM credential has no path to a lease, and a vend key no path into inference |
-| Only narrow keys lease | A key not scoped to `pools` is refused `403` before any lookup, so it cannot even learn whether a pool exists; then unknown pool `404`, then pool outside the scope `403`. The same order guards `status` and `events`. A pin (`accountId`) must name a vend account of that pool, else `403` |
+| Only narrow keys lease | A key not scoped to `pools` is refused `403` before any lookup, so it cannot even learn whether a pool exists; then unknown pool `404`, then pool outside the scope `403`. The same order guards `status` and `events`. A pin (`accountId`) must name a vend account of that pool, else `403`; a pin on a non-ready account needs a lease this same key held on it within `VEND_LEASE_RETENTION_DAYS`, else `403`, so a pin cannot be used to pull a parked key a key never had |
 | One place on the wire | The `201` body. Errors, logs, audit `detail`, admin routes (`/api/admin/pools/:id/leases`, `/vend-status`) and the console carry account ids and labels only. A test asserts a lease issuance logs no credential, and the redactor carries the platform's value shape |
-| Audit trail | `lease.issued` and `lease.reported` in `audit_events`, `actor` = the router key's name, `actorKind: "router_key"`: pool, account, lease id, and on a report the new `accountState`. Who held which key when is answerable after the fact |
+| Audit trail | `lease.issued` and `lease.reported` in `audit_events`, `actor` = the router key's name, `actorKind: "router_key"`: pool, account, lease id, and on a report the new `accountState`. A report's free-text `detail` is app input and may quote a platform error that echoes the key, so it is redacted before it is stored: the account's own credential first, then the redactor's value patterns. Who held which key when is answerable after the fact |
 
 Threat notes:
 

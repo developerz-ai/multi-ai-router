@@ -4,7 +4,9 @@ import {
   createAccountRepository,
   createApiKeyRepository,
   createAuditRepository,
+  createKeyLeaseRepository,
   createPoolRepository,
+  createVendAccountRepository,
   type DatabaseHandle,
 } from "@multi-ai-router/db"
 import { Hono, type MiddlewareHandler } from "hono"
@@ -18,7 +20,12 @@ import { adminPoolRoutes } from "../../src/routes/admin/pools"
 import { leaseRoutes } from "../../src/routes/v1/leases"
 import { createRouterKeyVerifier } from "../../src/services/dataplane"
 import { repositoryCandidateLoader } from "../../src/services/dataplane/auth/scope"
-import type { LeaseGrant, LeaseView, PoolVendStatus } from "../../src/services/leases"
+import type {
+  IssueLeaseBody,
+  LeaseGrant,
+  LeaseView,
+  PoolVendStatus,
+} from "../../src/services/leases"
 import type { PoolsService } from "../../src/services/pools"
 import type { AppEnv } from "../../src/types"
 import { cipher } from "../unit/dataplane/fixtures"
@@ -59,6 +66,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
   const keys = createApiKeyRepository(db)
   const balances = createAccountBalanceRepository(db)
   const auditEvents = createAuditRepository(db)
+  const leaseRepository = createKeyLeaseRepository(db)
   const platform = { balance: 0, status: 200, calls: [] as PlatformCall[] }
 
   const vend = createVendPlane({
@@ -68,6 +76,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
         leaseMaxTtlSeconds: 3_600,
         rateLimitCooldownSeconds: 60,
         refillIntervalMinutes: 15,
+        refillBatchSize: 25,
         refillMinBalance: 0,
         leaseRetentionDays: 30,
         eventsKeepaliveSeconds: 20,
@@ -76,8 +85,14 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
       failover: { upstreamTimeoutMs: 5_000 },
       modelListingMaxBytes: 1_048_576,
     },
-    database: db,
-    repositories: { accounts, pools, balances, auditEvents },
+    repositories: {
+      accounts,
+      pools,
+      balances,
+      auditEvents,
+      keyLeases: leaseRepository,
+      vendAccounts: createVendAccountRepository(db),
+    },
     cipher: crypt,
     logger,
     now,
@@ -121,6 +136,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
     pools,
     keys,
     auditEvents,
+    leaseRepository,
     /** A `generic-key` account holding `key`, member of `poolId`. */
     async vendAccount(poolIds: readonly string[], label: string, key: string, balance = true) {
       const row = await accounts.create({
@@ -160,7 +176,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
       return (await response.json()) as T
     },
     /** `POST /v1/leases`, typed. */
-    async issue(key: string, body: { pool: string; ttlSeconds?: number }): Promise<LeaseGrant> {
+    async issue(key: string, body: IssueLeaseBody): Promise<LeaseGrant> {
       const response = await this.call("POST", "/v1/leases", key, body)
       return (await response.json()) as LeaseGrant
     },

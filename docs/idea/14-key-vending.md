@@ -60,15 +60,18 @@ the last probed value of the profile's `balance.field`.
 
 An app that starts an async job with key A must poll that job with key A — the platform ties the
 job to the key. So `POST /v1/leases` takes an optional `accountId`: the lease goes to that account
-instead of the rotation. A pin is allowed while the account is `cooling_down` or `exhausted` (a
-poll usually spends nothing); `needs_reauth` or `disabled` → `409 lease_account_unavailable`; an
+instead of the rotation. A pin on a `ready` account is always allowed. A pin on a `cooling_down` or `exhausted` account (a
+poll usually spends nothing) is allowed only if the same router key held a lease on that account
+within `VEND_LEASE_RETENTION_DAYS` — the job it polls must be one it started — else
+`409 lease_account_unavailable`; `needs_reauth` or `disabled` → `409 lease_account_unavailable`; an
 account that is not a vend account of that pool → `403 scope_violation`. The `201` body is the same.
 
 ### Selection and errors
 
 Ready vend accounts in the pool, ordered by fewest active (unexpired, unreleased) leases, ties
-broken by the pool's round-robin counter. Checks run in this order, the same for leasing, `status`
-and `events`:
+broken by the pool's round-robin counter. For lease issuance, checks run in this order. `status`
+and `events` share only the scope checks (the first three rows, `403` / `404`) and otherwise always
+answer with the pool's state, however many keys are spent:
 
 | Condition | Code |
 |---|---|
@@ -79,6 +82,7 @@ and `events`:
 | None ready or cooling, some exhausted | `402 credits_exhausted` |
 | Every vend account `needs_reauth` or `disabled` | `503 no_healthy_account` — a human wall, no `Retry-After` |
 | Pinned account `needs_reauth` / `disabled` | `409 lease_account_unavailable` |
+| Pinned account non-ready (`cooling_down` / `exhausted`) with no lease by this key within `VEND_LEASE_RETENTION_DAYS` | `403 scope_violation` |
 | Unknown lease, another key's lease, non-uuid id | `404 lease_not_found` |
 | Renew or report on an expired or released lease | `410 lease_expired` |
 
@@ -104,7 +108,8 @@ status writer, which is fenced on inference observations.
 **Exits, every one named:**
 
 - **Refill probe.** With `balance` in the profile, `vend_refill` GETs `baseUrl + balance.path`
-  every `VEND_REFILL_INTERVAL_MINUTES` — a direct GET that ignores any egress proxy and never
+  every `VEND_REFILL_INTERVAL_MINUTES`, at most `VEND_REFILL_BATCH_SIZE` accounts a run, the
+  longest-unprobed first so none starves — a direct GET that ignores any egress proxy and never
   spends credit. The value lands in `account_balances` (`currency` = the profile's `balance.field`);
   a number above `VEND_REFILL_MIN_BALANCE` → `active`, `account.ready`, alert line.
 - **Bounded re-test, without a balance profile.** Rule 7's ladder (`stepExhaustedWatch`) runs
@@ -145,6 +150,7 @@ Credential-free, like the rest of the admin plane.
 | `VEND_LEASE_MAX_TTL_SECONDS` | `86400` | Ceiling every requested TTL is clamped to |
 | `VEND_RATE_LIMIT_COOLDOWN_SECONDS` | `60` | Cooldown for a `rate_limited` report with no `retryAfterSeconds` |
 | `VEND_REFILL_INTERVAL_MINUTES` | `15` | `vend_refill` cadence |
+| `VEND_REFILL_BATCH_SIZE` | `25` | Most accounts one `vend_refill` run probes, longest-unprobed first |
 | `VEND_REFILL_MIN_BALANCE` | `0` | Balance must be strictly above this to count as refilled (`0` is a valid setting) |
 | `VEND_LEASE_RETENTION_DAYS` | `30` | Lease row retention |
 | `VEND_EVENTS_KEEPALIVE_SECONDS` | `20` | SSE `: ping` interval |
@@ -157,6 +163,8 @@ All are whole numbers ≥ 1 except `VEND_REFILL_MIN_BALANCE` (≥ 0).
 `lease.issued` and `lease.reported` land in `audit_events` with `actor` = the router key's name and
 `actorKind: "router_key"`, plus pool, account and lease id — never the credential.
 `lease.reported` carries the new state as `accountState` (`state` is a redacted field name). The
+app's report `detail` is redacted before it is stored — the account's own credential, then the
+redactor's value patterns — since an app may paste a platform error that quotes the key. The
 console's pool view shows vend status and recent leases from the admin routes above.
 
 Leases are not `UsageRecord`s: the router never sees the platform call, so it cannot count it.

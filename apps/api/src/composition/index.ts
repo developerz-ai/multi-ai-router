@@ -24,7 +24,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   const telemetry = createRuntimeTelemetry(deps, repositories, warm, cli, now)
   const request = createRequestServices(deps, repositories, warm, cli, telemetry, cipher, now)
   // Key vending: its own service over the shared repositories, never the routing catalog.
-  const vend = createVendPlane({ env, database, repositories, cipher, logger, now })
+  const vend = createVendPlane({ env, repositories, cipher, logger, now })
   const {
     accounts,
     refreshLock,

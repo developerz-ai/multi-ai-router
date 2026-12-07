@@ -89,7 +89,10 @@ Decided by the backend slice; web and docs build to these.
 - **Addition: accountId pin.** `POST /v1/leases` takes optional `accountId` (uuid): the lease pins
   to that account instead of the rotation. Allowed while `cooling_down` or `exhausted`;
   `409 lease_account_unavailable` when `needs_reauth`/`disabled`; `403 scope_violation` when it is
-  not a vend account of that pool. 201 body unchanged.
+  not a vend account of that pool. 201 body unchanged. **Fence (review of #661):** a pin on an
+  account that is not `ready` (`cooling_down` or `exhausted`) is allowed only to a router key that
+  held a lease on that account within `VEND_LEASE_RETENTION_DAYS` (it plausibly started the job);
+  any other key gets `403 scope_violation`. A `ready` account is pinnable by any in-scope key.
 - **Error codes.** New: `pool_not_found` 404, `lease_not_found` 404, `lease_expired` 410,
   `lease_account_unavailable` 409. Reused: cooling → `quota_exhausted` 429 + `Retry-After`; all
   exhausted → `credits_exhausted` 402; out of scope / pool holds no vend account → `scope_violation`
@@ -98,7 +101,12 @@ Decided by the backend slice; web and docs build to these.
 - **Scope order.** A key not scoped to `pools` → 403 before any lookup; then unknown pool → 404;
   then pool not in the key's scope → 403. Same rule for `status` and `events`, not only leasing.
 - **Report.** Accepted only on an *active* lease (released/expired → 410). Body
-  `{ leaseId, accountId, label, state, resetAt? }`. `retryAfterSeconds` ≤ 604800.
+  `{ leaseId, accountId, label, state, resetAt? }`. `retryAfterSeconds` ≤ 604800. The account is
+  parked (durably and in process) **before** the lease is ended, so no concurrent issue can hand
+  out the reported key. `detail` is stored with the account's own key cut out (`[redacted]`) and
+  every log-redactor value pattern applied.
+- **Issue is atomic per pool.** Lease counts are read and the lease inserted in one transaction
+  under a per-pool `pg_advisory_xact_lock`, so concurrent issues cannot all pick the same account.
 - **Renew/release bodies** are optional (`{}` or empty). A non-uuid lease id → 404.
 - **Durable writes** for `exhausted`/`needs_reauth` go through the guarded
   `accounts.updateStatusWhen` (never overwrites `disabled`), synchronously, not the batched
@@ -107,6 +115,9 @@ Decided by the backend slice; web and docs build to these.
 - **Inference isolation.** `generic-key` accounts are left out of the warm routing catalog
   (accounts, pool memberships, overflow role) at load, so selection, `/v1/models`, probes and the
   exhausted re-test never see them; egress also refuses `vend`. `findIdle` excludes them too.
+- **Refill batch.** New `VEND_REFILL_BATCH_SIZE` (default 25): balance GETs per `vend_refill`
+  tick, longest-unprobed first (stored `fetched_at` or this process's last look, never-probed
+  first), the rest wait for the next tick — the same bound `balance_read` keeps.
 - **Exhausted without a balance profile.** The rule-7 ladder (`stepExhaustedWatch`) runs inside
   `vend_refill`, in process (not `account_exhausted_watches`, which `cooldown_recheck` prunes for
   accounts outside the catalog). A restart restarts it at the first, shortest wait.
@@ -128,5 +139,5 @@ Decided by the backend slice; web and docs build to these.
   `accountId, label, vendState, cause, pools, resetAt?` (`state` is a redacted field name);
   `lease.reported` audit detail uses `accountState`. Lease audit rows: `actor` = router key name,
   `actorKind: "router_key"` (new value).
-- **Env.** The eight `VEND_*`/`LEASE_SWEEP_*` variables are read; `.env.example` (outside the
+- **Env.** The nine `VEND_*`/`LEASE_SWEEP_*` variables are read; `.env.example` (outside the
   backend set) still needs them — `env-example-parity.test.ts` fails until it does.

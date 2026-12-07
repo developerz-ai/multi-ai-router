@@ -1,5 +1,5 @@
 import type { VendAccountState, VendProfile } from "@multi-ai-router/core"
-import type { AccountRow, PoolRow } from "@multi-ai-router/db"
+import type { AccountRow, KeyLeaseRepository, PoolRow } from "@multi-ai-router/db"
 import type { LeaseCandidate } from "./select"
 import { vendStateOf } from "./state"
 import type { LeaseServiceDeps, PoolVendStatus } from "./types"
@@ -17,17 +17,46 @@ export interface VendMember {
   readonly balance?: number
 }
 
+/** The pool's vend rows and their last balances: what `vendMembers` reads before any lock. */
+export interface VendRows {
+  readonly rows: readonly AccountRow[]
+  /** `accountId` → `currency` → available. */
+  readonly balances: ReadonlyMap<string, ReadonlyMap<string, number>>
+}
+
+export async function vendRows(
+  deps: Pick<LeaseServiceDeps, "vendAccounts" | "balances">,
+  pool: PoolRow,
+): Promise<VendRows> {
+  const rows = await deps.vendAccounts.listForPool(pool.id)
+  const balances = new Map<string, Map<string, number>>()
+  for (const entry of await deps.balances.listForAccounts(rows.map((row) => row.id))) {
+    const byCurrency = balances.get(entry.accountId) ?? new Map<string, number>()
+    byCurrency.set(entry.currency, entry.available)
+    balances.set(entry.accountId, byCurrency)
+  }
+  return { rows, balances }
+}
+
 export async function vendMembers(
   deps: Pick<LeaseServiceDeps, "vendAccounts" | "leases" | "cooling" | "balances">,
   pool: PoolRow,
   now: Date,
 ): Promise<VendMember[]> {
-  const rows = await deps.vendAccounts.listForPool(pool.id)
-  const ids = rows.map((row) => row.id)
-  const [counts, balances] = await Promise.all([
-    deps.leases.activeCounts(ids, now),
-    deps.balances.listForAccounts(ids),
-  ])
+  return membersOf(deps, await vendRows(deps, pool), deps.leases, now)
+}
+
+/** The rows joined with live lease counts — `counts` may be a locked transaction's. */
+export async function membersOf(
+  deps: Pick<LeaseServiceDeps, "cooling">,
+  { rows, balances }: VendRows,
+  counts: Pick<KeyLeaseRepository, "activeCounts">,
+  now: Date,
+): Promise<VendMember[]> {
+  const active = await counts.activeCounts(
+    rows.map((row) => row.id),
+    now,
+  )
   return rows.map((row) => {
     const coolingUntil = deps.cooling.until(row.id, now)
     const state = vendStateOf(
@@ -39,13 +68,13 @@ export async function vendMembers(
       now,
     )
     const field = balanceField(row.vendProfile)
-    const balance = balances.find((entry) => entry.accountId === row.id && entry.currency === field)
+    const balance = field === undefined ? undefined : balances.get(row.id)?.get(field)
     return {
       row,
       state,
       ...(state === "cooling_down" && coolingUntil !== undefined ? { resetAt: coolingUntil } : {}),
-      activeLeases: counts.get(row.id) ?? 0,
-      ...(balance === undefined ? {} : { balance: balance.available }),
+      activeLeases: active.get(row.id) ?? 0,
+      ...(balance === undefined ? {} : { balance }),
     }
   })
 }

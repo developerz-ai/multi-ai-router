@@ -3,14 +3,15 @@ import {
   ownDatabaseFixture,
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
-import type { LeaseGrant, LeaseView } from "../../src/services/leases"
+import type { LeaseGrant, LeaseView, PoolVendStatus } from "../../src/services/leases"
 import { plainKey, vendHarness } from "./key-vending-harness"
 
 /**
  * Key vending end to end (plan 101): lease issue, scope, selection, report → state, renew,
  * release, and the one place a vended key may appear — the `POST /v1/leases` 201 body.
  */
-const fixture = ownDatabaseFixture("key_vending")
+// Enough connections for the concurrent-issue race to be a real race.
+const fixture = ownDatabaseFixture("key_vending", 10)
 
 describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
   const h = () => vendHarness(fixture.get)
@@ -187,11 +188,13 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
     const pool = await harness.pools.create({ name: "kv-pin" })
     const elsewhere = await harness.pools.create({ name: "kv-pin-elsewhere" })
     const drained = await harness.vendAccount([pool.id], "kubeez-drained", plainKey())
+    const key = await harness.routerKey("kv-pin", "pools", [pool.id])
+    // This key started its job on the account while it was ready.
+    expect((await harness.issue(key, { pool: pool.id })).accountId).toBe(drained.id)
     const dead = await harness.vendAccount([pool.id], "kubeez-dead", plainKey())
     const outside = await harness.vendAccount([elsewhere.id], "kubeez-outside", plainKey())
     await harness.accounts.updateStatus(drained.id, "exhausted", new Date())
     await harness.accounts.updateStatus(dead.id, "needs_reauth", new Date())
-    const key = await harness.routerKey("kv-pin", "pools", [pool.id])
 
     const pinned = await harness.call("POST", "/v1/leases", key, {
       pool: pool.id,
@@ -212,5 +215,99 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
       accountId: outside.id,
     })
     expect(foreign.status).toBe(403)
+  })
+
+  test("a pin on a non-ready account is fenced to a key that leased it; a ready one is not", async () => {
+    const harness = h()
+    const pool = await harness.pools.create({ name: "kv-pin-fence" })
+    const drained = await harness.vendAccount([pool.id], "kubeez-fence-drained", plainKey())
+    const owner = await harness.routerKey("kv-fence-owner", "pools", [pool.id])
+    const other = await harness.routerKey("kv-fence-other", "pools", [pool.id])
+    expect((await harness.issue(owner, { pool: pool.id })).accountId).toBe(drained.id)
+    await harness.accounts.updateStatus(drained.id, "exhausted", new Date())
+
+    // Same scope, never leased it: no raw key of an account nobody may otherwise lease.
+    const stranger = await harness.call("POST", "/v1/leases", other, {
+      pool: pool.id,
+      accountId: drained.id,
+    })
+    expect(stranger.status).toBe(403)
+    expect(JSON.stringify(await stranger.json())).toContain("scope_violation")
+    const owned = await harness.call("POST", "/v1/leases", owner, {
+      pool: pool.id,
+      accountId: drained.id,
+    })
+    expect(owned.status).toBe(201)
+
+    const fresh = await harness.vendAccount([pool.id], "kubeez-fence-ready", plainKey())
+    const ready = await harness.call("POST", "/v1/leases", other, {
+      pool: pool.id,
+      accountId: fresh.id,
+    })
+    expect(ready.status).toBe(201)
+  })
+
+  test("a report's detail loses the account's own key and any key-shaped value", async () => {
+    const harness = h()
+    const pool = await harness.pools.create({ name: "kv-detail" })
+    const secret = plainKey()
+    await harness.vendAccount([pool.id], "kubeez-detail", secret)
+    const key = await harness.routerKey("kv-detail", "pools", [pool.id])
+    const lease = await harness.issue(key, { pool: pool.id })
+    const stripe = `sk_live_${"z".repeat(24)}`
+    await harness.call("POST", `/v1/leases/${lease.leaseId}/report`, key, {
+      state: "exhausted",
+      detail: `kubeez said 402 for key ${secret}; also saw ${stripe}`,
+    })
+    const rows = await harness.read<LeaseView[]>(
+      await harness.call("GET", `/api/admin/pools/${pool.id}/leases`, null),
+    )
+    const detail = rows[0]?.detail ?? ""
+    expect(detail).toStartWith("kubeez said 402 for key [redacted]; also saw ")
+    expect(detail).not.toContain(secret)
+    expect(detail).not.toContain(stripe)
+  })
+
+  test("concurrent issues on one pool see each other: select-and-insert is atomic per pool", async () => {
+    const harness = h()
+    const pool = await harness.pools.create({ name: "kv-race" })
+    const a = await harness.vendAccount([pool.id], "kubeez-race-a", plainKey())
+    const b = await harness.vendAccount([pool.id], "kubeez-race-b", plainKey())
+    const key = await harness.routerKey("kv-race", "pools", [pool.id])
+    // `b` starts three leases ahead, so every racer that reads before another commits picks `a`.
+    for (let i = 0; i < 3; i += 1) await harness.issue(key, { pool: pool.id, accountId: b.id })
+
+    await Promise.all(Array.from({ length: 6 }, () => harness.issue(key, { pool: pool.id })))
+
+    const status = await harness.read<PoolVendStatus>(
+      await harness.call("GET", `/v1/pools/${pool.id}/status`, key),
+    )
+    const held = (id: string) =>
+      status.accounts.find((account) => account.accountId === id)?.activeLeases ?? 0
+    expect(held(a.id) + held(b.id)).toBe(9)
+    // Serialized, the fewest-leases rule levels them; unserialized, all six land on `a` (6 vs 3).
+    expect(Math.abs(held(a.id) - held(b.id))).toBeLessThanOrEqual(1)
+  })
+
+  test("a report parks the account before it ends the lease", async () => {
+    const harness = h()
+    const pool = await harness.pools.create({ name: "kv-order" })
+    const account = await harness.vendAccount([pool.id], "kubeez-order", plainKey())
+    const key = await harness.routerKey("kv-order", "pools", [pool.id])
+    const lease = await harness.issue(key, { pool: pool.id })
+    const order: string[] = []
+    const updateStatusWhen = harness.accounts.updateStatusWhen
+    harness.accounts.updateStatusWhen = async (...args) => {
+      order.push("park")
+      return updateStatusWhen(...args)
+    }
+    const report = harness.leaseRepository.report
+    harness.leaseRepository.report = async (...args) => {
+      order.push("release")
+      return report(...args)
+    }
+    await harness.call("POST", `/v1/leases/${lease.leaseId}/report`, key, { state: "exhausted" })
+    expect(order).toEqual(["park", "release"])
+    expect((await harness.accounts.findById(account.id))?.status).toBe("exhausted")
   })
 })

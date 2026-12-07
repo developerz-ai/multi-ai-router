@@ -105,6 +105,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: status, events and exits", 
     const task = createVendRefillTask({
       ...harness.vend.vendRefill,
       intervalMs: 15 * 60_000,
+      batchSize: 25,
       minBalance: 0,
       schedule,
     })
@@ -137,6 +138,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: status, events and exits", 
     const task = createVendRefillTask({
       ...harness.vend.vendRefill,
       intervalMs: 15 * 60_000,
+      batchSize: 25,
       minBalance: 0,
       schedule,
     })
