@@ -57,7 +57,29 @@ const COMPATIBLE: ProviderDescriptor = {
 
 const OAUTH: ProviderDescriptor = { ...API_KEY, id: "openai-oauth", connectFlow: "oauth" }
 
-const PROVIDERS = [API_KEY, OPENCODE_GO, COMPATIBLE, OAUTH]
+const VEND: ProviderDescriptor = {
+  ...API_KEY,
+  id: "generic-key",
+  transport: "vend",
+  nativeDialect: null,
+  supportedDialects: [],
+  requiresBaseUrl: true,
+  vendPresets: [
+    {
+      id: "kubeez",
+      name: "Kubeez",
+      baseUrl: "https://api.kubeez.com",
+      profile: {
+        service: "kubeez",
+        authHeader: "X-API-Key",
+        authScheme: "raw",
+        balance: { path: "/v1/balance", field: "credits" },
+      },
+    },
+  ],
+}
+
+const PROVIDERS = [API_KEY, OPENCODE_GO, COMPATIBLE, OAUTH, VEND]
 
 interface Mounted {
   readonly submitted: CreateAccountInput[]
@@ -234,6 +256,54 @@ describe("AccountFormDialog for opencode-go", () => {
         (candidate) => candidate.value === "opencode-go",
       )
       expect(option?.textContent).toContain("OpenCode Go")
+    })
+  })
+})
+
+describe("AccountFormDialog for a vend provider", () => {
+  test("a preset fills the base URL and the whole profile, and every field stays editable", () => {
+    withMount(({ submitted }) => {
+      pickProvider("generic-key")
+      selectOption(control<HTMLSelectElement>("Platform"), "kubeez")
+      expect(control<HTMLInputElement>("Base URL").value).toBe("https://api.kubeez.com")
+      typeInto(control<HTMLInputElement>("Balance field"), "balance")
+      typeInto(control<HTMLInputElement>("Credential"), "sk_test_x")
+      submit()
+      expect(submitted[0]?.baseUrl).toBe("https://api.kubeez.com")
+      expect(submitted[0]?.credential).toBe("sk_test_x")
+      expect(submitted[0]?.vendProfile).toEqual({
+        service: "kubeez",
+        authHeader: "X-API-Key",
+        authScheme: "raw",
+        balance: { path: "/v1/balance", field: "balance" },
+      })
+    })
+  })
+
+  test("asks for no billing, no models and no dialect: the key is leased, never routed", () => {
+    withMount(({ submitted }) => {
+      pickProvider("generic-key")
+      expect(() => control("Billing")).toThrow()
+      expect(() => control("Models it serves")).toThrow()
+      expect(() => control("Dialect")).toThrow()
+      submit()
+      expect(submitted[0]?.billing).toBeUndefined()
+      expect(submitted[0]?.supportedModels).toBeUndefined()
+    })
+  })
+
+  test("Custom clears a preset, and the profile never follows a provider change", () => {
+    withMount(({ submitted }) => {
+      pickProvider("generic-key")
+      selectOption(control<HTMLSelectElement>("Platform"), "kubeez")
+      selectOption(control<HTMLSelectElement>("Platform"), "")
+      expect(control<HTMLInputElement>("Base URL").value).toBe("")
+      expect(control<HTMLInputElement>("Service").value).toBe("")
+      selectOption(control<HTMLSelectElement>("Platform"), "kubeez")
+      pickProvider("zai")
+      submit()
+      expect(submitted[0]?.vendProfile).toBeUndefined()
+      expect(submitted[0]?.baseUrl).toBeUndefined()
     })
   })
 })

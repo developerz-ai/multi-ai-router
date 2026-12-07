@@ -4,6 +4,7 @@ import { StatusDot } from "../../components/StatusDot"
 import type { AccountView, PoolMemberView } from "../../lib/api/types"
 import { formatAbsolute } from "../../lib/format"
 import { chipSummary } from "../../lib/pool-capacity"
+import { isVendAccount } from "../../lib/vend-status"
 import styles from "./MemberChip.module.scss"
 import { MemberPopover } from "./MemberPopover"
 
@@ -140,11 +141,16 @@ export function MemberChip(props: MemberChipProps) {
       </div>
       <Menu
         items={[
-          {
-            id: "test",
-            label: "Test now",
-            onSelect: () => props.actions.onTest(props.member.accountId),
-          },
+          // A vend key serves no inference, so there is no request to test it with.
+          ...(isVendAccount(props.member)
+            ? []
+            : [
+                {
+                  id: "test",
+                  label: "Test now",
+                  onSelect: () => props.actions.onTest(props.member.accountId),
+                },
+              ]),
           {
             id: "edit",
             label: "Edit",

@@ -66,3 +66,23 @@ describe("primaryAction", () => {
     })
   })
 })
+
+describe("a vend account", () => {
+  const vend = (status: AccountView["status"]) =>
+    ({ ...sub(status), provider: "generic-key", hasCredential: true }) as unknown as AccountView
+  const HTTP = { connectFlow: null, transport: "vend" } as unknown as ProviderDescriptor
+
+  test("is never offered an inference test or a model discovery", () => {
+    expect(primaryAction(vend("active"), HTTP, false)).toEqual({ id: "edit", label: "Edit" })
+    const ids = overflowActions(vend("active"), HTTP, "edit").map((action) => action.id)
+    expect(ids).not.toContain("test")
+    expect(ids).not.toContain("discover")
+  })
+
+  test("an exhausted key still leads with Top up", () => {
+    expect(primaryAction(vend("exhausted"), HTTP, false)).toEqual({
+      id: "recheck",
+      label: "Top up",
+    })
+  })
+})

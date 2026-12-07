@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { UpdateAccountInput } from "../../src/lib/api/accounts"
+import type { ProviderDescriptor } from "../../src/lib/api/types"
 import {
   account,
   aliasBox,
   base,
   fieldByLabel,
+  HTTP_PROVIDER,
   hasFieldLabelled,
   SUBSCRIPTION,
   submitForm,
@@ -178,5 +180,63 @@ describe("AccountEditDialog submission", () => {
       submitForm()
       expect(patch?.modelAliases).toEqual({ "gpt-5": "glm-4.7", "claude-opus-4-1": "glm-4.6" })
     })
+  })
+})
+
+describe("AccountEditDialog for a leased vend key", () => {
+  const VEND: ProviderDescriptor = {
+    ...HTTP_PROVIDER,
+    id: "generic-key",
+    transport: "vend",
+    nativeDialect: null,
+    supportedDialects: [],
+    requiresBaseUrl: true,
+  }
+  const vendAccount = account({
+    provider: "generic-key",
+    baseUrl: "https://api.kubeez.com",
+    modelAliases: null,
+    supportedModels: null,
+    vendProfile: {
+      service: "kubeez",
+      authHeader: "X-API-Key",
+      authScheme: "raw",
+      balance: { path: "/v1/balance", field: "credits" },
+    },
+  })
+
+  test("seeds the stored profile and hides every inference-only field", () => {
+    withMount(base({ provider: VEND, account: vendAccount }), () => {
+      expect(fieldByLabel("Service").value).toBe("kubeez")
+      expect(fieldByLabel("Auth header").value).toBe("X-API-Key")
+      expect(fieldByLabel("Balance path").value).toBe("/v1/balance")
+      expect(fieldByLabel("Rotate credential").value).toBe("")
+      for (const label of ["Models it serves", "Weight", "Priority", "Dialect"]) {
+        expect(hasFieldLabelled(label)).toBe(false)
+      }
+    })
+  })
+
+  test("saves label, base URL, profile and a rotated key, and nothing inference reads", () => {
+    let patch: UpdateAccountInput | undefined
+    withMount(
+      base({ provider: VEND, account: vendAccount, onSubmit: (next) => (patch = next) }),
+      () => {
+        typeInto(fieldByLabel("Balance field"), "balance")
+        typeInto(fieldByLabel("Rotate credential"), "sk_live_new")
+        submitForm()
+        expect(patch).toEqual({
+          label: "zai-primary",
+          credential: "sk_live_new",
+          baseUrl: "https://api.kubeez.com",
+          vendProfile: {
+            service: "kubeez",
+            authHeader: "X-API-Key",
+            authScheme: "raw",
+            balance: { path: "/v1/balance", field: "balance" },
+          },
+        })
+      },
+    )
   })
 })

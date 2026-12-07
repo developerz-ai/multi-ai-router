@@ -324,3 +324,44 @@ describe("account detail pane", () => {
     }
   })
 })
+
+describe("account detail pane for a leased vend key", () => {
+  const VEND_PROVIDER: ProviderDescriptor = {
+    ...PROVIDER,
+    id: "generic-key",
+    transport: "vend",
+    nativeDialect: null,
+    supportedDialects: [],
+    requiresBaseUrl: true,
+  }
+
+  test("shows the profile, never the key, and none of the inference-only sections", () => {
+    const { container, dispose } = mount(
+      account({
+        provider: "generic-key",
+        baseUrl: "https://api.kubeez.com",
+        dialect: null,
+        vendProfile: {
+          service: "kubeez",
+          authHeader: "X-API-Key",
+          authScheme: "raw",
+          balance: { path: "/v1/balance", field: "credits" },
+        },
+      }),
+      { provider: VEND_PROVIDER },
+    )
+    try {
+      const vend = container.querySelector("[data-vend-detail]")?.textContent ?? ""
+      expect(vend).toContain("kubeez")
+      expect(vend).toContain("X-API-Key: <key>")
+      expect(vend).toContain("GET /v1/balance → credits")
+      expect(vend).toContain("https://api.kubeez.com")
+      const headings = [...container.querySelectorAll("h3")].map((h) => h.textContent)
+      expect(headings).toEqual(["Key vending"])
+      expect(container.textContent).not.toContain("Test now")
+      expect(container.textContent).toContain("Re-check now")
+    } finally {
+      dispose()
+    }
+  })
+})

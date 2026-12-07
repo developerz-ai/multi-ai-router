@@ -5,8 +5,10 @@ import { Menu } from "../../components/Menu"
 import { isRoutableNow } from "../../lib/account-status"
 import type { AccountView, PoolView } from "../../lib/api/types"
 import { type OrderedMember, poolLayout } from "../../lib/pool-order"
+import { isVendAccount, isVendPool } from "../../lib/vend-status"
 import { type MemberActions, MemberChip } from "./MemberChip"
 import styles from "./PoolCard.module.scss"
+import { VendSection } from "./VendSection"
 
 export interface PoolCardProps {
   readonly pool: PoolView
@@ -24,16 +26,19 @@ export interface PoolCardProps {
  */
 export function PoolCard(props: PoolCardProps) {
   const layout = createMemo(() => poolLayout(props.pool, props.accounts, props.nowMs))
+  // A vend member is leased, never routed: it counts in the Key vending section, not here.
+  const inference = createMemo(() => props.pool.members.filter((member) => !isVendAccount(member)))
+  const vend = createMemo(() => isVendPool(props.pool))
   const routable = createMemo(
     () =>
-      props.pool.members.filter((member) =>
+      inference().filter((member) =>
         isRoutableNow(
           member.status,
           props.accounts.get(member.accountId)?.availability?.quotaWindows,
         ),
       ).length,
   )
-  const down = () => routable() === 0 && props.pool.members.length > 0
+  const down = () => routable() === 0 && inference().length > 0
   const accountFor = (id: string) => props.accounts.get(id)
 
   // Chips are keyed by account id, so a poll that reorders or replaces the member objects moves a
@@ -55,9 +60,11 @@ export function PoolCard(props: PoolCardProps) {
           {props.pool.name}
         </h2>
         <Badge tone="accent">{props.pool.policy}</Badge>
-        <span class={down() ? styles.noneRoutable : styles.routable}>
-          {`${routable()} of ${props.pool.members.length} routable`}
-        </span>
+        <Show when={!vend() || inference().length > 0}>
+          <span class={down() ? styles.noneRoutable : styles.routable}>
+            {`${routable()} of ${inference().length} routable`}
+          </span>
+        </Show>
         <div class={styles.actions}>
           <Button onClick={() => props.onEdit(props.pool.id)} size="sm" tone="neutral">
             Edit
@@ -114,6 +121,10 @@ export function PoolCard(props: PoolCardProps) {
             </section>
           )}
         </Show>
+      </Show>
+
+      <Show when={vend()}>
+        <VendSection nowMs={props.nowMs} poolId={props.pool.id} />
       </Show>
     </article>
   )

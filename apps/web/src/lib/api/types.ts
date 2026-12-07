@@ -12,6 +12,7 @@ import type {
 } from "@multi-ai-router/core"
 import type { AccountBalanceView } from "./balance"
 import type { FreePreset, ProviderFreeTier } from "./free-tier"
+import type { VendPreset, VendProfile } from "./vend"
 
 // The wire shapes of `/api/admin/**`, declared **here** rather than imported
 // from `apps/api`. The SPA is a separate deployable that talks HTTP; importing
@@ -84,6 +85,7 @@ export interface AccountView {
   readonly availability?: AccountAvailability
   /** The provider-stated prepaid balance (`balance.ts`). Absent on a write and on an older API. */
   readonly balance?: AccountBalanceView
+  readonly vendProfile?: VendProfile | null // `generic-key` only; absent: an older API
 }
 
 /**
@@ -233,7 +235,8 @@ export interface RevealedKey {
 /** The mint returns the view *and* the value in one body. */
 export type MintedKey = ApiKeyView & { readonly value: string }
 
-export type ProviderTransport = "http" | "agent-sdk" | "unimplemented"
+/** `vend`: a leased key for a non-LLM platform, never an inference candidate. */
+export type ProviderTransport = "http" | "agent-sdk" | "vend" | "unimplemented"
 
 /**
  * How an account of this provider is logged in. `claude-cli` drives the `claude` binary,
@@ -268,6 +271,7 @@ export interface ProviderDescriptor {
   readonly providerPreferences?: boolean // takes `providerPreferences`; absent: an older API, false
   readonly freeTier?: ProviderFreeTier | null // absent: an older API
   readonly freePresets?: readonly FreePreset[] // absent: an older API
+  readonly vendPresets?: readonly VendPreset[] // `vend` transport only; absent: an older API
   readonly creatable: boolean
   readonly reason: string | null
 }

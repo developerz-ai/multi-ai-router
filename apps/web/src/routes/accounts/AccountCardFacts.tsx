@@ -3,6 +3,7 @@ import { describeBalance } from "../../lib/account-balance"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { billingConsequence } from "../../lib/billing"
 import { formatDate, formatRelative, formatTimestamp } from "../../lib/format"
+import { isVendAccount } from "../../lib/vend-status"
 import styles from "./AccountCard.module.scss"
 import { AccountModels } from "./AccountModels"
 
@@ -23,19 +24,29 @@ export function AccountCardFacts(props: AccountCardFactsProps) {
   const balance = () => describeBalance(props.account.balance, props.nowMs)
   return (
     <dl class={styles.facts}>
-      <div class={styles.fact}>
-        <dt>Models</dt>
-        <dd>
-          <AccountModels
-            accountId={props.account.id}
-            busy={props.discovering}
-            discover={false}
-            models={props.account.supportedModels}
-            onDiscover={props.onDiscoverModels}
-            transport={props.provider?.transport}
-          />
-        </dd>
-      </div>
+      <Show
+        fallback={
+          <div class={styles.fact}>
+            <dt>Service</dt>
+            <dd>{props.account.vendProfile?.service ?? "—"}</dd>
+          </div>
+        }
+        when={!isVendAccount(props.account)}
+      >
+        <div class={styles.fact}>
+          <dt>Models</dt>
+          <dd>
+            <AccountModels
+              accountId={props.account.id}
+              busy={props.discovering}
+              discover={false}
+              models={props.account.supportedModels}
+              onDiscover={props.onDiscoverModels}
+              transport={props.provider?.transport}
+            />
+          </dd>
+        </div>
+      </Show>
       <div class={styles.fact}>
         <dt>Balance</dt>
         <dd data-balance data-stale={balance().stale ? "true" : undefined} title={balance().title}>

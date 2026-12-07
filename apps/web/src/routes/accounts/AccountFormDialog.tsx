@@ -9,11 +9,14 @@ import { errorMessage } from "../../lib/api/errors"
 import type { FreePreset } from "../../lib/api/free-tier"
 import { findProvider } from "../../lib/api/providers"
 import type { ProviderDescriptor } from "../../lib/api/types"
+import type { VendPreset } from "../../lib/api/vend"
 import { BILLING_OPTIONS, billingConsequence } from "../../lib/billing"
-import { DIALECT_HINT, dialectChoices, providerDisplayName } from "../../lib/provider-display"
+import { DIALECT_HINT, dialectChoices, providerOptionLabel } from "../../lib/provider-display"
+import { EMPTY_VEND_DRAFT, profileFromDraft } from "../../lib/vend-profile"
 import styles from "./AccountFormDialog.module.scss"
 import { FreePresetField } from "./FreePresetField"
 import { ProviderNotes } from "./ProviderNotes"
+import { VendProfileFields } from "./VendProfileFields"
 
 export interface AccountFormDialogProps {
   readonly open: boolean
@@ -55,6 +58,9 @@ export interface AccountFormDialogProps {
  * two apart. Getting it wrong puts an invented per-token charge in a spend column,
  * so the operator states it once, at the moment they already know which they
  * bought. A provider sold only as a subscription answers for itself.
+ *
+ * **A `vend` provider is a key store, not an upstream.** Its key is leased to apps and never
+ * routed, so it takes a vend profile (preset-filled, editable) and no billing or model list.
  */
 export function AccountFormDialog(props: AccountFormDialogProps) {
   const [label, setLabel] = createSignal("")
@@ -64,6 +70,7 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
   const [dialect, setDialect] = createSignal("")
   const [supportedModels, setSupportedModels] = createSignal("")
   const [billing, setBilling] = createSignal<AccountBilling | "">("")
+  const [vendDraft, setVendDraft] = createSignal(EMPTY_VEND_DRAFT)
 
   const clearProviderFields = () => {
     setCredential("")
@@ -71,6 +78,7 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
     setDialect("")
     setBilling("")
     setSupportedModels("")
+    setVendDraft(EMPTY_VEND_DRAFT)
   }
 
   // A field the next provider hides still submits. A base URL typed for a compatible endpoint
@@ -95,6 +103,7 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
   )
 
   const selected = createMemo(() => findProvider(props.providers, providerId()))
+  const vend = createMemo(() => selected()?.transport === "vend")
   /** An upstream that authenticates nobody: the key is an option, not a requirement. */
   const credentialOptional = createMemo(() => selected()?.authKind === "none")
   /**
@@ -103,7 +112,7 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
    */
   const effectiveBilling = createMemo<AccountBilling | undefined>(() => {
     const provider = selected()
-    if (provider === undefined) return undefined
+    if (provider === undefined || vend()) return undefined
     if (provider.billingFixed) return provider.defaultBilling
     const chosen = billing()
     return chosen === "" ? provider.defaultBilling : chosen
@@ -138,11 +147,12 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
       ...(credential().length > 0 ? { credential: credential() } : {}),
       ...(baseUrl().length > 0 ? { baseUrl: baseUrl() } : {}),
       ...(dialect().length > 0 ? { dialect: dialect() as Dialect } : {}),
-      ...(models.length > 0 ? { supportedModels: models } : {}),
+      ...(models.length > 0 && !vend() ? { supportedModels: models } : {}),
+      ...(vend() ? { vendProfile: profileFromDraft(vendDraft()) } : {}),
       // Only sent when the operator overrode the provider's default. A subscription-only provider
       // is never sent at all — the API refuses a contradicting value, and agreeing with it is the
       // same write with an extra way to be wrong.
-      ...(provider.billingFixed || billing() === ""
+      ...(provider.billingFixed || billing() === "" || vend()
         ? {}
         : { billing: billing() as AccountBilling }),
     })
@@ -209,7 +219,16 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
           />
         </Show>
 
-        <Show when={selected()?.requiresBaseUrl === true}>
+        <Show when={vend()}>
+          <VendProfileFields
+            draft={vendDraft()}
+            onBaseUrl={setBaseUrl}
+            onDraft={setVendDraft}
+            presets={selected()?.vendPresets ?? NO_VEND_PRESETS}
+          />
+        </Show>
+
+        <Show when={selected()?.requiresBaseUrl === true || vend()}>
           <TextField
             hint="This provider has no pinned endpoint — supply the one this account should reach."
             label="Base URL"
@@ -232,7 +251,7 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
           />
         </Show>
 
-        <Show when={selected()?.billingFixed === false}>
+        <Show when={selected()?.billingFixed === false && !vend()}>
           <SelectField
             hint="How you pay for this account, which is the only thing that decides whether its usage reports as spend or as an attribution. The router cannot see this from the wire: a coding plan and a metered key use the same endpoint and the same key shape."
             label="Billing"
@@ -255,13 +274,15 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
           </div>
         </Show>
 
-        <TextField
-          hint="Optional, and comma-separated. Leave empty and this account accepts any model a client names — but it then contributes nothing to GET /v1/models, so a tool filling its picker from the router sees an empty list. Discover fills this in from the provider's own listing once the account exists."
-          label="Models it serves"
-          onInput={(event) => setSupportedModels(event.currentTarget.value)}
-          placeholder="glm-4.6, glm-4.7"
-          value={supportedModels()}
-        />
+        <Show when={!vend()}>
+          <TextField
+            hint="Optional, and comma-separated. Leave empty and this account accepts any model a client names — but it then contributes nothing to GET /v1/models, so a tool filling its picker from the router sees an empty list. Discover fills this in from the provider's own listing once the account exists."
+            label="Models it serves"
+            onInput={(event) => setSupportedModels(event.currentTarget.value)}
+            placeholder="glm-4.6, glm-4.7"
+            value={supportedModels()}
+          />
+        </Show>
 
         <Show when={props.error !== undefined && props.error !== null}>
           <p class={styles.error} role="alert">
@@ -273,18 +294,6 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
   )
 }
 
-/** One identity, or a provider change between two that have none would reset the field. */
+/** One identity each, or a provider change between two that have none would reset the field. */
 const NO_PRESETS: readonly FreePreset[] = []
-
-/**
- * Which providers take a login is read off the descriptor, never listed here — a provider that
- * grows an OAuth flow becomes connectable the day its driver file lands, with nothing to change
- * in this file (CLAUDE.md non-negotiable 12).
- */
-function providerOptionLabel(provider: ProviderDescriptor): string {
-  const name = `${providerDisplayName(provider.id)} (${provider.id})`
-  if (!provider.creatable) return `${name} — not implemented`
-  if (provider.connectFlow !== null) return `${name} — connect after adding`
-  const free = provider.freeTier?.access
-  return free === undefined ? name : `${name} — free${free === "keyless" ? ", no key" : " tier"}`
-}
+const NO_VEND_PRESETS: readonly VendPreset[] = []

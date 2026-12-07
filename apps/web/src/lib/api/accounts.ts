@@ -7,6 +7,7 @@ import type {
 } from "@multi-ai-router/core"
 import { request } from "./client"
 import type { AccountView, DeletedView } from "./types"
+import type { VendProfile } from "./vend"
 
 // `/api/admin/accounts`. Request shapes mirror `services/accounts/schemas.ts`.
 //
@@ -47,6 +48,8 @@ export interface CreateAccountInput {
    * is a fraction of. Not a provider fact; nothing in routing reads it.
    */
   readonly windowTokenLimits?: Readonly<Partial<Record<QuotaWindowKind, number>>>
+  /** `generic-key` only: how an app presents the leased key and where its balance is read. */
+  readonly vendProfile?: VendProfile
 }
 
 /** Only `active` and `disabled` are operator-settable — the rest are observations. */
@@ -76,6 +79,8 @@ export interface UpdateAccountInput {
   /** Not nullable: every account is billed one of the two ways, so there is nothing to clear. */
   readonly billing?: AccountBilling
   readonly status?: OperatorStatus
+  /** `generic-key` only. A replace of the whole profile, like the create body's. */
+  readonly vendProfile?: VendProfile
 }
 
 /** Durable recovery request progress; acceptance is not an upstream health verdict. */
