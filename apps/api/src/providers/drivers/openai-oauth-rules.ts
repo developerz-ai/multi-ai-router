@@ -20,6 +20,17 @@ import {
 
 const CODEX_MODEL_REFUSED = /model is not supported when using codex/i
 
+/**
+ * The token validator answering for itself, not for the token: a `401` whose body names the
+ * validator's own throttle or outage status. Provenance: prod 2026-12-07,
+ * `authentication failed (status=503): {"error":"Too many concurrent requests"}` on a ChatGPT
+ * account serving 200s on either side of it. Read as `auth`, it parked a healthy account
+ * `needs_reauth`; the refresh it earned succeeded and the revived credential is born spent, so the
+ * next one stuck until a human reconnected. Blast radius: if OpenAI rewords it, the `401` falls back
+ * to `auth` again — the old behaviour, a needless reconnect, never a lost credential.
+ */
+const CODEX_AUTH_BACKEND_THROTTLED = /^authentication failed \(status=(?:429|5\d\d)\)/i
+
 /** The two account-level types the CLI reads off a `429` (`codex-api/src/api_bridge.rs`). */
 const QUOTA_TYPES: readonly string[] = ["insufficient_quota", "usage_not_included"]
 
@@ -37,6 +48,9 @@ export const CODEX_HTTP_RULES: readonly ClassificationRule[] = [
   onStatus([503], codeRule("overloaded", "openai-oauth:overloaded", CODEX_OVERLOAD_CODES)),
   messageRule("overloaded", "openai-oauth:overloaded", CODEX_OVERLOADED_WORDING, {
     statuses: [503],
+  }),
+  messageRule("overloaded", "openai-oauth:auth-backend-throttled", CODEX_AUTH_BACKEND_THROTTLED, {
+    statuses: [401],
   }),
   // "The '<model>' model is not supported when using Codex with a ChatGPT account." (prod
   // 2026-10-04): the model is wrong, not the request, so fail over instead of `invalid-request`.
