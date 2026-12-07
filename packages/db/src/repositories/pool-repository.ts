@@ -79,7 +79,6 @@ export interface CreatePoolInput {
   readonly overflowAccountId?: string | null
   /** Absent takes the column default: off. */
   readonly freeTail?: boolean
-  readonly members?: readonly PoolMemberInput[]
 }
 
 export interface UpdatePoolInput {

@@ -16,12 +16,13 @@ test("router_pool_serving_members counts each pool's active members, every pool,
         account("a"),
         account("b", { status: "cooling_down" }),
         account("c", { status: "exhausted" }),
+        account("e", { status: "needs_reauth" }),
       ],
       [
         // Vend pools reach this gauge through the vend-filtered catalog: no inference members.
         vendPool("vend-pool", [VEND]),
         pool("team", [VEND, "a", "b"]),
-        pool("spent", ["b", "c"]),
+        inferencePool("spent", ["c", "e"]),
         // Inference-capable: the kubeez vend member is filtered out of the catalog roster,
         // leaving the LLM members here, so the pool is labelled inference, never vend.
         inferencePool("mixed-pool", [VEND, "a", "b"]),

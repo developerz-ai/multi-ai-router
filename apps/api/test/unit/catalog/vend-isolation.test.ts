@@ -89,8 +89,21 @@ describe("vend accounts never reach inference routing", () => {
     const catalog = await mixedCatalog()
     expect(catalog.accounts.map((account) => account.id)).toEqual([LLM])
     expect(catalog.pools[0]?.members.map((entry) => entry.accountId)).toEqual([LLM])
-    expect(catalog.pools[0]?.kind).toBe("vend")
+    expect(catalog.pools[0]?.kind).toBe("inference")
     expect(catalog.pools[0]?.overflowAccountId).toBeUndefined()
+  })
+
+  test("a mixed pool with an exhausted inference member exposes an inference outage", async () => {
+    const catalog = await mixedCatalog()
+    const registry = createRegistry()
+    createInventoryMetrics(registry, {}).collect({
+      accounts: catalog.accounts.map((account) => ({ ...account.snapshot, status: "exhausted" })),
+      pools: catalog.pools,
+      now: AT,
+    })
+    expect(registry.expose()).toContain(
+      `router_pool_serving_members{pool_id="${POOL}",kind="inference"} 0`,
+    )
   })
 
   test("a vend-only pool is labelled vend and counts no inference serving members", async () => {
@@ -118,7 +131,7 @@ describe("vend accounts never reach inference routing", () => {
     const metrics = createInventoryMetrics(registry, {})
     metrics.collect({
       accounts: catalog.accounts.map((account) => account.snapshot),
-      pools: catalog.pools.map((entry) => ({ ...entry, members: [] })),
+      pools: catalog.pools,
       now: AT,
     })
 
