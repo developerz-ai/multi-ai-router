@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **M1 through M8 are all done; M9 (key vending) is in progress.** The capability table in the [README](../../README.md#-status)
+Status: **M1 through M9 are all done.** The capability table in the [README](../../README.md#-status)
 is the authoritative statement of what runs today; this page is the order the work happened in, what
 has been [decided](#decided), and what remains genuinely open (see
 [Open questions](#open-questions) below — those are design uncertainties, not missing code).
@@ -15,7 +15,7 @@ Each shipped on its own.
 |---|---|
 | M1 Skeleton · M2 Accounts · M3 Data plane passthrough · M5 Pools & load balancing | done |
 | M4 Claude subscriptions via the Agent SDK · M4b ChatGPT/Codex · M6 Translation · M7 Admin UI · M8 Ops | done |
-| M9 Key vending — pooled non-LLM API keys leased to apps ([14-key-vending.md](14-key-vending.md)) | in progress |
+| M9 Key vending — pooled non-LLM API keys leased to apps ([14-key-vending.md](14-key-vending.md)) | done (#661, #663) |
 
 | Milestone | Scope | Done when |
 |---|---|---|
