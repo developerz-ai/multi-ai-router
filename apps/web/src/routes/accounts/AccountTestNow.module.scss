@@ -30,3 +30,19 @@
 .line[data-outcome="ok"] {
   color: var(--ok);
 }
+
+// The detail pane's layout: a line of its own, the model field and the button side by side.
+.root[data-layout="inline"] {
+  flex-basis: 100%;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  align-items: end;
+}
+
+.root[data-layout="inline"] .modelInput {
+  width: min(14rem, 100%);
+}
+
+.root[data-layout="inline"] .note {
+  grid-column: 1 / -1;
+}

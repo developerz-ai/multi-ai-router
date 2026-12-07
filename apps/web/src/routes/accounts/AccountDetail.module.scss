@@ -89,10 +89,13 @@ $mobile: 640px;
   overflow-wrap: anywhere;
 }
 
+// Buttons keep their own height (a stretched row made "Re-check now" a tall box beside the test
+// form); the test form takes its own line under them.
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px 8px;
+  align-items: flex-start;
   margin-bottom: 20px;
 }
 
