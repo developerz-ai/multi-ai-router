@@ -1,0 +1,108 @@
+@use "../../styles/mixins" as *;
+
+// Sits inside a pool card: a sunken tray, the same treatment as the parked overflow, so it reads
+// as part of the pool and not as a second card.
+.root {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-1);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+}
+
+.title {
+  @include eyebrow;
+
+  margin: 0;
+  color: var(--text);
+}
+
+.summary {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.accounts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// One line per key on a wide card, wrapping to a stack on a phone. Every cell may shrink, so
+// nothing paints past the card.
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.state {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 7.5rem;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-full);
+  background: var(--dot-color);
+}
+
+.hollow {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--dot-color);
+}
+
+.label {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reset {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+}
+
+// "Needs top-up" asks for a human with a credit card, not patience: danger, never a countdown.
+.topUp {
+  color: var(--danger);
+  font-weight: var(--weight-medium);
+}
+
+.absolute {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.figure {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+  white-space: nowrap;
+}

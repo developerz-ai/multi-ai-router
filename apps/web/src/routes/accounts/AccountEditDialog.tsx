@@ -1,7 +1,7 @@
-import type { AccountBilling, Dialect, QuotaWindowKind } from "@multi-ai-router/core"
+import type { AccountBilling, Dialect } from "@multi-ai-router/core"
 import { createEffect, createSignal, on, Show } from "solid-js"
 import { Button } from "../../components/Button"
-import { SelectField, TextField } from "../../components/Field"
+import { TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
 import {
   formatModelAliases,
@@ -14,26 +14,16 @@ import type { UpdateAccountInput } from "../../lib/api/accounts"
 import { errorMessage, isApiError } from "../../lib/api/errors"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { endpointMove } from "../../lib/endpoint-move"
-import { DIALECT_HINT, dialectChoices } from "../../lib/provider-display"
+import { draftFromProfile, profileFromDraft } from "../../lib/vend-profile"
 import styles from "./AccountEditDialog.module.scss"
-import { AutoAddModelsField } from "./AutoAddModelsField"
-import { BillingFields } from "./BillingFields"
 import { CredentialRotateField } from "./CredentialRotateField"
 import { EgressProxyPanel } from "./EgressProxyPanel"
+import { InferenceEditFields } from "./InferenceEditFields"
 import { LoginLifetimeSummary } from "./LoginLifetimeSummary"
-import { ModelAliasesField } from "./ModelAliasesField"
-import {
-  formatPreferences,
-  ProviderPreferencesField,
-  parsePreferences,
-} from "./ProviderPreferencesField"
-import {
-  type CeilingInputs,
-  parseCeilings,
-  QuotaCeilingFields,
-  seedCeilings,
-} from "./QuotaCeilingFields"
-import { numeric, RoutingNumberFields } from "./RoutingNumberFields"
+import { formatPreferences, parsePreferences } from "./ProviderPreferencesField"
+import { type CeilingInputs, parseCeilings, seedCeilings } from "./QuotaCeilingFields"
+import { numeric } from "./RoutingNumberFields"
+import { VendProfileFields } from "./VendProfileFields"
 
 export interface AccountEditDialogProps {
   readonly open: boolean
@@ -67,6 +57,9 @@ const KEY_FOR_NEW_ENDPOINT = "credential_required_for_new_endpoint"
  * its own `CLAUDE_CONFIG_DIR` and the router must never hold one (CLAUDE.md non-negotiable 1), and
  * offering a paste box for an OAuth provider would invite an operator to hand-extract a token
  * instead of pressing Connect.
+ *
+ * **A `vend` account is a leased key, not an upstream.** It edits its label, base URL, vend profile
+ * and key, and nothing that only inference reads (`InferenceEditFields`).
  */
 export function AccountEditDialog(props: AccountEditDialogProps) {
   const [label, setLabel] = createSignal("")
@@ -81,6 +74,8 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
   const [ceilings, setCeilings] = createSignal<CeilingInputs>({})
   const [preferences, setPreferences] = createSignal("")
   const [autoAdd, setAutoAdd] = createSignal(true)
+  const [vendDraft, setVendDraft] = createSignal(draftFromProfile(null))
+  const vend = () => props.provider?.transport === "vend"
 
   // What the dialog opened on. `props.account` is a live row that follows every poll, so an edit
   // is diffed against this copy: an id discovered meanwhile is not one the operator removed.
@@ -118,6 +113,7 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
         setCeilings(seedCeilings(account?.windowTokenLimits))
         setPreferences(formatPreferences(account?.providerPreferences))
         setAutoAdd(account?.autoAddModels ?? true)
+        setVendDraft(draftFromProfile(account?.vendProfile))
       },
     ),
   )
@@ -149,13 +145,20 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
     setSubmitted({ baseUrl: baseUrl(), dialect: dialect() })
     const aliasMap = parsedAliases.aliases
 
-    props.onSubmit({
+    const common: UpdateAccountInput = {
       label: label().trim(),
       // Absent means "keep the stored one". Never sent empty — that would be a
       // rotation to nothing, which the API refuses and the operator did not ask for.
       ...(credential().length > 0 ? { credential: credential() } : {}),
       // `null` clears, so an emptied box returns the account to the provider default.
       baseUrl: baseUrl().trim().length > 0 ? baseUrl().trim() : null,
+    }
+    if (vend()) {
+      props.onSubmit({ ...common, vendProfile: profileFromDraft(vendDraft()) })
+      return
+    }
+    props.onSubmit({
+      ...common,
       dialect: dialect().length > 0 ? (dialect() as Dialect) : null,
       // Only when changed, with what it removes named (`supportedModelsPatch`).
       ...supportedModelsPatch(opened().models, parseModelList(supportedModels())),
@@ -234,58 +237,42 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
           value={baseUrl()}
         />
 
-        <Show when={(props.provider?.supportedDialects.length ?? 0) > 1}>
-          <SelectField
-            hint={DIALECT_HINT}
-            label="Dialect"
-            onChange={(event) => setDialect(event.currentTarget.value)}
-            options={dialectChoices(props.provider)}
-            value={dialect()}
+        <Show
+          fallback={
+            <VendProfileFields
+              draft={vendDraft()}
+              onBaseUrl={setBaseUrl}
+              onDraft={setVendDraft}
+              presets={props.provider?.vendPresets ?? []}
+            />
+          }
+          when={!vend()}
+        >
+          <InferenceEditFields
+            aliases={aliases()}
+            autoAdd={autoAdd()}
+            billing={billing()}
+            ceilings={ceilings()}
+            dialect={dialect()}
+            onAliases={setAliases}
+            onAutoAdd={setAutoAdd}
+            onBilling={setBilling}
+            onCeiling={(window, value) =>
+              setCeilings((current) => ({ ...current, [window]: value }))
+            }
+            onDialect={setDialect}
+            onPreferences={setPreferences}
+            onPriority={setPriority}
+            onSupportedModels={setSupportedModels}
+            onWeight={setWeight}
+            preferences={preferences()}
+            priority={priority()}
+            provider={props.provider}
+            storedBilling={props.account?.billing}
+            supportedModels={supportedModels()}
+            weight={weight()}
           />
         </Show>
-
-        <TextField
-          hint="Comma-separated, upstream-side. Empty means this account accepts any model a client names — and contributes nothing to GET /v1/models."
-          label="Models it serves"
-          onInput={(event) => setSupportedModels(event.currentTarget.value)}
-          placeholder="glm-4.6, glm-4.7"
-          value={supportedModels()}
-        />
-        <AutoAddModelsField
-          onChange={setAutoAdd}
-          shown={props.provider?.transport === "http"}
-          value={autoAdd()}
-        />
-
-        <BillingFields
-          onChange={setBilling}
-          provider={props.provider}
-          stored={props.account?.billing}
-          value={billing()}
-        />
-
-        <ModelAliasesField onInput={setAliases} value={aliases()} />
-
-        <ProviderPreferencesField
-          onInput={setPreferences}
-          shown={props.provider?.providerPreferences === true}
-          value={preferences()}
-        />
-
-        <RoutingNumberFields
-          onPriority={setPriority}
-          onWeight={setWeight}
-          priority={priority()}
-          weight={weight()}
-        />
-
-        <QuotaCeilingFields
-          onChange={(window: QuotaWindowKind, value: string) =>
-            setCeilings((current) => ({ ...current, [window]: value }))
-          }
-          transport={props.provider?.transport}
-          values={ceilings()}
-        />
 
         <Show when={props.error !== undefined && props.error !== null}>
           <p class={styles.error} role="alert">
@@ -294,7 +281,7 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
         </Show>
       </form>
       {/* Beside the form, not in it: Enter in a proxy field must save the proxy, not the account. */}
-      <EgressProxyPanel account={props.account} shown={rotatable()} />
+      <EgressProxyPanel account={props.account} shown={rotatable() && !vend()} />
     </Modal>
   )
 }

@@ -12,11 +12,13 @@ import {
   subscriptionBadge,
 } from "../../lib/subscription-login"
 import type { UsageRowSummary } from "../../lib/usage-index"
+import { isVendAccount } from "../../lib/vend-status"
 import styles from "./AccountDetail.module.scss"
 import { AccountModels } from "./AccountModels"
 import { AccountTestNow } from "./AccountTestNow"
 import { credentialHint, credentialLabel } from "./account-cells"
 import { PlanBadge } from "./PlanBadge"
+import { VendAccountFacts } from "./VendAccountFacts"
 import { WindowLanes } from "./WindowLanes"
 
 export interface AccountDetailProps {
@@ -152,137 +154,141 @@ export function AccountDetail(props: AccountDetailProps) {
             >
               Re-check now
             </Button>
-            <AccountTestNow
-              accountId={account().id}
-              accountLabel={account().label}
-              busy={props.testingIds.has(account().id)}
-              nowMs={props.nowMs}
-              onTest={props.onTest}
-              transport={props.provider?.transport}
-            />
-          </section>
-
-          <section class={styles.section}>
-            <h3>Quota windows</h3>
-            <Show
-              fallback={<p class={styles.empty}>No quota windows reported for this account.</p>}
-              when={(account().availability?.quotaWindows ?? []).length > 0}
-            >
-              <WindowLanes
-                owner={account().label}
-                status={account().status}
-                windows={account().availability?.quotaWindows ?? []}
+            <Show when={!isVendAccount(account())}>
+              <AccountTestNow
+                accountId={account().id}
+                accountLabel={account().label}
+                busy={props.testingIds.has(account().id)}
                 nowMs={props.nowMs}
+                onTest={props.onTest}
+                transport={props.provider?.transport}
               />
             </Show>
-            <Show when={hero().countdown && reset().atMs !== null}>
-              <p class={styles.countdown} data-countdown>
-                {hero().headline} · back at {formatAbsolute(reset().atMs ?? 0)}
-                <Show when={reset().source !== "provider-reported"}> ({reset().source})</Show>
-              </p>
-            </Show>
           </section>
 
-          <section class={styles.section}>
-            <h3>Traffic and spend</h3>
-            <Show fallback={<span class={styles.empty}>—</span>} when={!props.usageLoading}>
-              <dl class={styles.facts}>
-                <dt>Requests</dt>
-                <dd>
-                  {formatCount(props.usage.requests)} / {props.usageBucket}
-                </dd>
-                <dt>Metered spend</dt>
-                <dd data-geometry="detail-metered" title="Real money, from a priced model.">
-                  {formatCost(props.usage.costMetered)}
-                </dd>
-                <dt>Notional spend</dt>
-                <dd
-                  data-geometry="detail-notional"
-                  title="Attributed spend on a subscription. Not billed; never added to metered."
-                >
-                  {formatCost(props.usage.costNotional)}
-                </dd>
-                <dt>Errors</dt>
-                <dd>{formatCount(props.usage.errors)}</dd>
-              </dl>
-            </Show>
-            <dl class={styles.facts}>
-              <dt>Balance</dt>
-              <dd data-balance title={balance().title}>
-                {balance().text}
-              </dd>
-            </dl>
-          </section>
-
-          <section class={styles.section}>
-            <h3>Login and credential</h3>
-            <dl class={styles.facts}>
-              <dt>Credential</dt>
-              <dd title={credentialHint(account(), props.provider)}>
-                {credentialLabel(account(), props.provider)}
-              </dd>
-              <dt>Plan</dt>
-              <dd>{subscriptionBadge(account().credential ?? null) ?? "—"}</dd>
-              <dt>Login</dt>
-              <dd>{login().text}</dd>
-              <Show when={login().expiresAtMs !== null}>
-                <dt>Login expires</dt>
-                <dd>{formatAbsolute(login().expiresAtMs ?? 0)}</dd>
+          <Show fallback={<VendAccountFacts {...props} />} when={!isVendAccount(account())}>
+            <section class={styles.section}>
+              <h3>Quota windows</h3>
+              <Show
+                fallback={<p class={styles.empty}>No quota windows reported for this account.</p>}
+                when={(account().availability?.quotaWindows ?? []).length > 0}
+              >
+                <WindowLanes
+                  owner={account().label}
+                  status={account().status}
+                  windows={account().availability?.quotaWindows ?? []}
+                  nowMs={props.nowMs}
+                />
               </Show>
-              <dt>Last checked</dt>
-              <dd>{formatTimestamp(account().availability?.lastCheckedAt ?? null)}</dd>
-            </dl>
-          </section>
+              <Show when={hero().countdown && reset().atMs !== null}>
+                <p class={styles.countdown} data-countdown>
+                  {hero().headline} · back at {formatAbsolute(reset().atMs ?? 0)}
+                  <Show when={reset().source !== "provider-reported"}> ({reset().source})</Show>
+                </p>
+              </Show>
+            </section>
 
-          <section class={styles.section}>
-            <h3>Routing</h3>
-            <dl class={styles.facts}>
-              <dt>Weight</dt>
-              <dd>{account().weight}</dd>
-              <dt>Priority</dt>
-              <dd>{account().priority}</dd>
-              <dt>Billing</dt>
-              <dd>{account().billing}</dd>
-              <dt>Base URL</dt>
-              <dd>{account().baseUrl ?? "default"}</dd>
-              <dt>Dialect</dt>
-              <dd>{account().dialect ?? "provider default"}</dd>
-              <dt>Created</dt>
-              <dd>{formatTimestamp(account().createdAt)}</dd>
-              <dt>Last used</dt>
-              <dd>{formatTimestamp(account().lastUsedAt)}</dd>
-            </dl>
-          </section>
-
-          <section class={styles.section}>
-            <h3>Models and aliases</h3>
-            <AccountModels
-              accountId={account().id}
-              busy={props.discoveringIds.has(account().id)}
-              discover={false}
-              models={account().supportedModels}
-              onDiscover={props.onDiscoverModels}
-              transport={props.provider?.transport}
-            />
-            <Show when={account().modelAliases !== null}>
+            <section class={styles.section}>
+              <h3>Traffic and spend</h3>
+              <Show fallback={<span class={styles.empty}>—</span>} when={!props.usageLoading}>
+                <dl class={styles.facts}>
+                  <dt>Requests</dt>
+                  <dd>
+                    {formatCount(props.usage.requests)} / {props.usageBucket}
+                  </dd>
+                  <dt>Metered spend</dt>
+                  <dd data-geometry="detail-metered" title="Real money, from a priced model.">
+                    {formatCost(props.usage.costMetered)}
+                  </dd>
+                  <dt>Notional spend</dt>
+                  <dd
+                    data-geometry="detail-notional"
+                    title="Attributed spend on a subscription. Not billed; never added to metered."
+                  >
+                    {formatCost(props.usage.costNotional)}
+                  </dd>
+                  <dt>Errors</dt>
+                  <dd>{formatCount(props.usage.errors)}</dd>
+                </dl>
+              </Show>
               <dl class={styles.facts}>
-                <dt>Aliases</dt>
-                <dd class={styles.mono}>{formatModelAliases(account().modelAliases ?? null)}</dd>
+                <dt>Balance</dt>
+                <dd data-balance title={balance().title}>
+                  {balance().text}
+                </dd>
               </dl>
-            </Show>
-          </section>
+            </section>
 
-          <section class={styles.section}>
-            <h3>Proxy access</h3>
-            <dl class={styles.facts}>
-              <dt>Config directory</dt>
-              <dd class={styles.mono}>{account().configDir ?? "provisioned by the router"}</dd>
-              <dt>Base URL</dt>
-              <dd class={styles.mono}>{account().baseUrl ?? "router default"}</dd>
-              <dt>Dialect</dt>
-              <dd>{account().dialect ?? "provider default"}</dd>
-            </dl>
-          </section>
+            <section class={styles.section}>
+              <h3>Login and credential</h3>
+              <dl class={styles.facts}>
+                <dt>Credential</dt>
+                <dd title={credentialHint(account(), props.provider)}>
+                  {credentialLabel(account(), props.provider)}
+                </dd>
+                <dt>Plan</dt>
+                <dd>{subscriptionBadge(account().credential ?? null) ?? "—"}</dd>
+                <dt>Login</dt>
+                <dd>{login().text}</dd>
+                <Show when={login().expiresAtMs !== null}>
+                  <dt>Login expires</dt>
+                  <dd>{formatAbsolute(login().expiresAtMs ?? 0)}</dd>
+                </Show>
+                <dt>Last checked</dt>
+                <dd>{formatTimestamp(account().availability?.lastCheckedAt ?? null)}</dd>
+              </dl>
+            </section>
+
+            <section class={styles.section}>
+              <h3>Routing</h3>
+              <dl class={styles.facts}>
+                <dt>Weight</dt>
+                <dd>{account().weight}</dd>
+                <dt>Priority</dt>
+                <dd>{account().priority}</dd>
+                <dt>Billing</dt>
+                <dd>{account().billing}</dd>
+                <dt>Base URL</dt>
+                <dd>{account().baseUrl ?? "default"}</dd>
+                <dt>Dialect</dt>
+                <dd>{account().dialect ?? "provider default"}</dd>
+                <dt>Created</dt>
+                <dd>{formatTimestamp(account().createdAt)}</dd>
+                <dt>Last used</dt>
+                <dd>{formatTimestamp(account().lastUsedAt)}</dd>
+              </dl>
+            </section>
+
+            <section class={styles.section}>
+              <h3>Models and aliases</h3>
+              <AccountModels
+                accountId={account().id}
+                busy={props.discoveringIds.has(account().id)}
+                discover={false}
+                models={account().supportedModels}
+                onDiscover={props.onDiscoverModels}
+                transport={props.provider?.transport}
+              />
+              <Show when={account().modelAliases !== null}>
+                <dl class={styles.facts}>
+                  <dt>Aliases</dt>
+                  <dd class={styles.mono}>{formatModelAliases(account().modelAliases ?? null)}</dd>
+                </dl>
+              </Show>
+            </section>
+
+            <section class={styles.section}>
+              <h3>Proxy access</h3>
+              <dl class={styles.facts}>
+                <dt>Config directory</dt>
+                <dd class={styles.mono}>{account().configDir ?? "provisioned by the router"}</dd>
+                <dt>Base URL</dt>
+                <dd class={styles.mono}>{account().baseUrl ?? "router default"}</dd>
+                <dt>Dialect</dt>
+                <dd>{account().dialect ?? "provider default"}</dd>
+              </dl>
+            </section>
+          </Show>
         </div>
       </div>
     </div>

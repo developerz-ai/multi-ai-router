@@ -12,6 +12,7 @@ import {
   isSubscriptionLogin,
 } from "../../lib/subscription-login"
 import type { UsageRowSummary } from "../../lib/usage-index"
+import { isVendAccount } from "../../lib/vend-status"
 import styles from "./AccountCard.module.scss"
 import { AccountCardFacts } from "./AccountCardFacts"
 import { AccountCardFooter } from "./AccountCardFooter"
@@ -86,6 +87,8 @@ export function AccountCard(props: AccountCardProps) {
     describeHero({ account: props.account, loginLost: loginLost() }, props.nowMs),
   )
   const windows = () => props.account.availability?.quotaWindows ?? []
+  // A leased key has no windows, models or token traffic: the pool's Key vending section has it.
+  const vend = () => isVendAccount(props.account)
   // Real money always; attributed spend only where this account has a subscription basis or some
   // was recorded against it. The two figures are printed apart and never added.
   const showNotional = () =>
@@ -144,6 +147,9 @@ export function AccountCard(props: AccountCardProps) {
           />
         }
       >
+        <Match when={vend()}>
+          <p class={styles.flat}>leased to apps · leases on its pool's Key vending section</p>
+        </Match>
         <Match when={windows().length === 0}>
           <p class={styles.flat}>
             {props.account.billing === "metered"
@@ -158,23 +164,25 @@ export function AccountCard(props: AccountCardProps) {
       </Switch>
 
       {/* `data-loaded` marks real figures, so the layout gate never measures the placeholder. */}
-      <section
-        aria-labelledby={usageId}
-        class={styles.usage}
-        data-geometry="account-cost"
-        data-loaded={props.usageLoading ? undefined : "true"}
-      >
-        <h4 class={styles.caption} id={usageId}>
-          Usage · {TABLE_USAGE_WINDOW_LABEL}
-        </h4>
-        <TrafficCell
-          bucket={props.usageBucket}
-          label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
-          loading={props.usageLoading}
-          showNotional={showNotional()}
-          usage={props.usage}
-        />
-      </section>
+      <Show when={!vend()}>
+        <section
+          aria-labelledby={usageId}
+          class={styles.usage}
+          data-geometry="account-cost"
+          data-loaded={props.usageLoading ? undefined : "true"}
+        >
+          <h4 class={styles.caption} id={usageId}>
+            Usage · {TABLE_USAGE_WINDOW_LABEL}
+          </h4>
+          <TrafficCell
+            bucket={props.usageBucket}
+            label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
+            loading={props.usageLoading}
+            showNotional={showNotional()}
+            usage={props.usage}
+          />
+        </section>
+      </Show>
 
       <AccountCardFacts
         account={props.account}

@@ -38,6 +38,9 @@ export const queryKeys = {
     root: () => ["pools"] as const,
     list: () => ["pools", "list"] as const,
     detail: (id: string) => ["pools", "detail", id] as const,
+    /** Key vending: per-account lease state, and the recent lease ledger. */
+    vendStatus: (id: string) => ["pools", "vend-status", id] as const,
+    leases: (id: string, limit: number) => ["pools", "leases", id, limit] as const,
   },
 
   keys: {

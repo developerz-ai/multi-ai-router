@@ -87,3 +87,17 @@ export function providerCredentialNote(id: string): string | null {
 
 /** Every id this build names, for the drift test against core's enum. */
 export const NAMED_PROVIDER_IDS: readonly ProviderId[] = Object.keys(DISPLAY_NAME) as ProviderId[]
+
+/**
+ * The provider picker's wording. Which providers take a login is read off the descriptor, never
+ * listed here — a provider that grows an OAuth flow becomes connectable the day its driver file
+ * lands, with nothing to change in the console (CLAUDE.md non-negotiable 12).
+ */
+export function providerOptionLabel(provider: ProviderDescriptor): string {
+  const name = `${providerDisplayName(provider.id)} (${provider.id})`
+  if (!provider.creatable) return `${name} — not implemented`
+  if (provider.connectFlow !== null) return `${name} — connect after adding`
+  if (provider.transport === "vend") return `${name} — leased to apps, not routed`
+  const free = provider.freeTier?.access
+  return free === undefined ? name : `${name} — free${free === "keyless" ? ", no key" : " tier"}`
+}

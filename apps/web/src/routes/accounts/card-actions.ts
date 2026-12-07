@@ -1,6 +1,7 @@
 import { hasSpentWindow, isCredentialRejected } from "../../lib/account-status"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { TOP_UP_LABEL } from "../../lib/top-up"
+import { isVendAccount } from "../../lib/vend-status"
 import { connectLabel } from "./account-cells"
 
 // Which press an account card leads with, and what goes behind its overflow menu. Pure: the
@@ -53,6 +54,8 @@ export function primaryAction(
   // A login still working is a proactive press: a hold the clock clears is the more urgent card
   // state, so Re-check leads there and Reconnect waits in the overflow menu.
   if (canConnect && loginExpiring) return { id: "connect", label: "Reconnect" }
+  // A leased key serves no inference, so there is nothing to test it with.
+  if (isVendAccount(account)) return { id: "edit", label: "Edit" }
   return { id: "test", label: "Test now" }
 }
 
@@ -76,5 +79,10 @@ export function overflowActions(
       : { id: "disable", label: "Disable…", tone: "danger" },
     { id: "delete", label: "Delete…", tone: "danger" },
   ]
-  return all.filter((action) => action.id !== primary)
+  // Test and Discover send an inference request; a leased key has neither to answer.
+  const inferenceOnly = isVendAccount(account) ? INFERENCE_ACTIONS : NONE
+  return all.filter((action) => action.id !== primary && !inferenceOnly.has(action.id))
 }
+
+const INFERENCE_ACTIONS: ReadonlySet<CardActionId> = new Set(["test", "discover"])
+const NONE: ReadonlySet<CardActionId> = new Set()
