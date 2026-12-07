@@ -10,6 +10,7 @@ import { createEgressProxyCheckTasks } from "./egress-proxy-check"
 import { createIdleAccountProbeTask } from "./idle-account-probe"
 import { poolRosterCheckIntervalMs, scheduledTaskIntervals } from "./intervals"
 import { createJanitorTask } from "./janitor"
+import { createLeaseSweepTasks } from "./lease-sweep"
 import { createModelCatalogRefreshTask } from "./model-catalog-refresh"
 import { createOauthPurgeTask } from "./oauth-purge"
 import { createPlanQuotaReadTasks } from "./plan-quota-read"
@@ -19,6 +20,7 @@ import { createQuotaFloorTask } from "./quota-floor"
 import { createReportTasks } from "./report-tasks"
 import { createTranscriptSweepTask } from "./sdk-transcript-sweep"
 import { createUsageRollupTask } from "./usage-rollup"
+import { createVendRefillTasks } from "./vend-refill"
 
 export type { ScheduledTaskDeps } from "./deps"
 
@@ -189,6 +191,26 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
     ...createBalanceReadTasks(deps.balanceRead, {
       intervalMs: intervals.balance_read,
       batchSize: env.scheduler.balanceReadBatchSize,
+    }),
+    // Key vending: leases auto-return at their TTL; exhausted vend accounts get their exits.
+    ...createLeaseSweepTasks(deps.leaseSweep, {
+      intervalMs: intervals.lease_sweep,
+      retentionMs: env.vend.leaseRetentionDays * DAY_MS,
+      batchSize,
+    }),
+    ...createVendRefillTasks(deps.vendRefill, {
+      intervalMs: intervals.vend_refill,
+      batchSize: env.vend.refillBatchSize,
+      minBalance: env.vend.refillMinBalance,
+      schedule: {
+        firstMs: env.scheduler.exhaustedRecheckFirstMinutes * 60_000,
+        maxMs: env.scheduler.exhaustedRecheckMaxMinutes * 60_000,
+        tickMs: worstCaseTickMs(
+          intervals.vend_refill,
+          env.scheduler.jitterFraction,
+          env.schedulerLimits.taskMaxRunMinutes * 60_000,
+        ),
+      },
     }),
   ]
 }

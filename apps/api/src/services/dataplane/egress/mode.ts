@@ -158,11 +158,13 @@ function resolveTransport(ingress: Dialect, account: RoutableAccount): Transport
     return { mode: "agent-sdk", driver: support.driver, from: ingress, to, pair }
   }
 
-  if (support.transport === "unimplemented") {
+  // `vend` is the second line of defence: the warm catalog never offers a key-vending account to
+  // inference (`catalog/load.ts`), and if one ever reached here it is refused, never addressed.
+  if (support.transport === "unimplemented" || support.transport === "vend") {
     return {
       mode: "rejected",
       reason: "unimplemented",
-      message: `provider ${account.driver.provider} has no driver: ${support.reason}`,
+      message: `provider ${account.driver.provider} has no inference driver: ${support.reason}`,
     }
   }
 

@@ -104,6 +104,7 @@ const enums = [
       "ollama",
       "openai-compatible",
       "anthropic-compatible",
+      "generic-key",
     ],
     invalid: ["anthropic", "openai", "claude-max", "z.ai", "ANTHROPIC-API", ""],
   },

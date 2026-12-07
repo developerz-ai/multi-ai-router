@@ -146,6 +146,13 @@ export const AUDIT_KINDS = {
    * who logged out and one whose idle window ran out are not the same fact about a session.
    */
   adminLogout: "admin.logout",
+  /**
+   * Key vending (plan 101): a router key leased a `generic-key` account's key, or reported it
+   * exhausted / rate limited / invalid. Names and ids only — the leased key is in no audit row.
+   * The only kinds written from the data plane, under the presenting router key's name.
+   */
+  leaseIssued: "lease.issued",
+  leaseReported: "lease.reported",
 } as const
 
 export const AUDIT_SUBJECTS = {
@@ -166,6 +173,8 @@ export const AUDIT_SUBJECTS = {
    * append-only subject id.
    */
   admin: "admin",
+  /** A key-vending lease; its subject id is the lease id. */
+  lease: "key_lease",
 } as const
 
 /** The `actor` a row records when it reached the recorder with no caller in context. */

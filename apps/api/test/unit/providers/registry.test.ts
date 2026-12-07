@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { type AuthKind, ProviderId } from "@multi-ai-router/core"
-import { HTTP_DRIVERS, httpDriver, PROVIDER_REGISTRY } from "../../../src/providers"
+import {
+  HTTP_DRIVERS,
+  httpDriver,
+  PROVIDER_REGISTRY,
+  providerIdleProbeModel,
+  providerIsVend,
+} from "../../../src/providers"
 
 /**
  * The registry is the Open/Closed rule made checkable: every declared `ProviderId` is accounted
@@ -90,6 +96,16 @@ describe("PROVIDER_REGISTRY", () => {
     )
 
     expect(undriven).toEqual([])
+  })
+
+  test("generic-key is vended, never an inference provider", () => {
+    // Key vending (plan 101): no HTTP driver, no model family, no idle probe — nothing that could
+    // route an inference request to it or spend a probe on it.
+    expect(PROVIDER_REGISTRY["generic-key"].transport).toBe("vend")
+    expect(httpDriver("generic-key")).toBeNull()
+    expect(providerIsVend("generic-key")).toBe(true)
+    expect(providerIdleProbeModel("generic-key")).toBeUndefined()
+    expect(ProviderId.options.filter(providerIsVend)).toEqual(["generic-key"])
   })
 
   test("gemini is reached on Google's OpenAI-compatibility surface, not the native protocol", () => {

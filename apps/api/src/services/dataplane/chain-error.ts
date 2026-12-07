@@ -76,6 +76,11 @@ const RANK: Readonly<Record<RouterErrorCode, number>> = {
   admin_auth_failed: 90,
   csrf_token_invalid: 90,
   model_not_found: 90,
+  // Key vending's own refusals (`/v1/leases`): never a chain at all.
+  pool_not_found: 90,
+  lease_not_found: 90,
+  lease_expired: 90,
+  lease_account_unavailable: 90,
   // A spent window refills on a clock.
   quota_exhausted: 70,
   key_rate_limited: 70,

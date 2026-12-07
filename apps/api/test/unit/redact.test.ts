@@ -169,6 +169,13 @@ describe("redact — self-identifying credential shapes", () => {
     expect(safe).toEqual({ classic: REDACTED, fineGrained: REDACTED })
   })
 
+  test("a Kubeez key is scrubbed under an innocent field name, live and test", () => {
+    const live = `sk_live_${"k".repeat(32)}`
+    const test_ = `sk_test_${"t".repeat(24)}`
+    const safe = redact({ note: `leased ${live} then ${test_}` })
+    expect(safe.note).toBe(`leased ${REDACTED} then ${REDACTED}`)
+  })
+
   test("an xAI key is scrubbed", () => {
     const safe = redact({ detail: `xai-${"b".repeat(40)}` })
 

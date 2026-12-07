@@ -34,8 +34,11 @@ import type { CredentialCipher } from "../services/crypto/cipher"
 import type { HealthStore } from "../services/dataplane"
 import type { RefreshSubscriptionModels } from "../services/models"
 import type { AdminServices } from "../types"
+import type { VendPlane } from "./vend"
 
 export interface AdminPlaneDeps {
+  /** Key vending's console hooks: an exhausted vend account's "Re-check now", and lease reads. */
+  readonly vend?: Pick<VendPlane, "operatorReady" | "leases">
   readonly ownership: { manager: AccountCliOwnership; config: OwnerLaunchConfig }
   /**
    * A Claude login is claimed in shared Postgres and fenced by this lease token: the replica that

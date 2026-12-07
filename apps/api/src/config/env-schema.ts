@@ -31,6 +31,7 @@ import { RUNTIME_LIMIT_ENV_FIELDS } from "./runtime-limits"
 import { UPSTREAM_STREAM_ENV_FIELDS } from "./upstream-stream"
 import { USAGE_READ_ENV_FIELDS } from "./usage-read"
 import { USAGE_REPORT_ENV_FIELDS } from "./usage-report"
+import { VEND_ENV_FIELDS } from "./vend"
 
 /**
  * A comma-separated list of account UUIDs. Blank entries are dropped and an empty list is valid,
@@ -73,6 +74,7 @@ export const ENV_FIELDS = {
   ...METRIC_INVENTORY_ENV_FIELDS,
   ...CLI_OWNERSHIP_ENV_FIELDS,
   ...RECOVERY_ENV_FIELDS,
+  ...VEND_ENV_FIELDS,
   ...CLAUDE_SDK_PACING_ENV_FIELDS,
   ...RUNTIME_LIMIT_ENV_FIELDS,
   ...EGRESS_PROXY_ENV_FIELDS,

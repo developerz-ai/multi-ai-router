@@ -22,11 +22,13 @@ import type { CooldownRecheckPorts } from "./cooldown-recheck"
 import type { CredentialTaskDeps } from "./credential-tasks"
 import type { EgressProxyCheckPorts } from "./egress-proxy-check"
 import type { IdleAccountProbeDeps } from "./idle-account-probe"
+import type { LeaseSweepPorts } from "./lease-sweep"
 import type { ModelCatalogRefreshDeps } from "./model-catalog-refresh"
 import type { PlanQuotaReadPorts } from "./plan-quota-read"
 import type { PoolReapPorts } from "./pool-reap"
 import type { PoolRosterCheckPorts } from "./pool-roster-check"
 import type { ReportTaskDeps } from "./report-tasks"
+import type { VendRefillPorts } from "./vend-refill"
 
 /** Everything the task registry (`index.ts`) is handed: one port per task, plus the config. */
 export interface ScheduledTaskDeps
@@ -135,6 +137,10 @@ export interface ScheduledTaskDeps
    * configured, and then no task is built: a roster check with no roster has nothing to compare.
    */
   readonly poolRosterCheck?: PoolRosterCheckPorts
+  /** Key vending's lease expiry and retention sweep. Absent: no task. */
+  readonly leaseSweep?: LeaseSweepPorts
+  /** Key vending's refill probe and bounded re-test of exhausted vend accounts. Absent: no task. */
+  readonly vendRefill?: VendRefillPorts
   /** The proxy sweep and its cadence (`services/accounts/egress`). Absent: no task is built. */
   readonly egressProxyCheck?: EgressProxyCheckPorts
   /** A full `Env` satisfies this, so the composition root passes `env` straight through. */
@@ -146,6 +152,7 @@ export interface ScheduledTaskDeps
     | "usageBackfillFullScanHours"
     | "poolRoster"
     | "poolRosterCheckIntervalMinutes"
+    | "vend"
   > &
     CredentialTaskDeps["env"] &
     ReportTaskDeps["env"]

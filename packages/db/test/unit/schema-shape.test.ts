@@ -33,6 +33,7 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "autoAddModels",
       "windowTokenLimits",
       "providerPreferences",
+      "vendProfile",
       "egressProxy",
       "weight",
       "priority",

@@ -16,6 +16,7 @@ import type {
 } from "../services/dataplane"
 import type { ModelCatalogStore } from "../services/models"
 import type { AdminServices } from "../types"
+import type { VendPlane } from "./vend"
 
 export interface RuntimeDeps {
   readonly env: Env
@@ -58,6 +59,8 @@ export interface Runtime {
   readonly prices: PriceBook
   /** Exposed for the admin plane's "run now" and for shutdown ordering; the timers are internal. */
   readonly scheduler: Scheduler
+  /** Key vending: the lease service and its pool event hub, mounted on the data plane by `main.ts`. */
+  readonly vend: Pick<VendPlane, "leases" | "events">
   /** What `GET /metrics` renders. Fed from the usage drain, the scheduler, and per-scrape gauges. */
   readonly metrics: RouterMetrics
   /** Loads the catalog and starts the background writers. Awaited before the listener opens. */

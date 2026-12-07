@@ -254,3 +254,30 @@ describe("resolving what an account is billed as", () => {
     }
   })
 })
+
+describe("key vending (generic-key)", () => {
+  const vend = (overrides: Partial<AccountShape> = {}) =>
+    shape({
+      provider: "generic-key",
+      baseUrl: "https://api.kubeez.com",
+      hasVendProfile: true,
+      ...overrides,
+    })
+
+  test("a key, its platform's address and a profile are all required", () => {
+    expect(reason(checkAccountShape(vend()))).toBe("accepted")
+    expect(reason(checkAccountShape(vend({ hasVendProfile: false })))).toStartWith(
+      "vend_profile_required:",
+    )
+    expect(reason(checkAccountShape(vend({ baseUrl: null })))).toStartWith("base_url_required:")
+    expect(reason(checkAccountShape(vend({ hasCredential: false })))).toStartWith(
+      "credential_required:",
+    )
+  })
+
+  test("an inference account is refused a vend profile", () => {
+    expect(reason(checkAccountShape(shape({ hasVendProfile: true })))).toStartWith(
+      "vend_profile_not_accepted:",
+    )
+  })
+})

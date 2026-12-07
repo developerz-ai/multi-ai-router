@@ -11,6 +11,7 @@ import type {
 import type { AdminAuthService } from "./services/admin-auth"
 import type { AccountAuthProbe } from "./services/health/claudeAuthProbe"
 import type { KeysService } from "./services/keys"
+import type { LeaseService } from "./services/leases"
 import type { PoolReaper, PoolsService } from "./services/pools"
 import type { SettingsService } from "./services/settings"
 import type { UsageService } from "./services/usage-read"
@@ -67,6 +68,8 @@ export interface AdminServices {
    * one screen and one service — see `services/settings/service.ts`.
    */
   readonly settings: SettingsService
+  /** Key vending's console reads: a pool's recent leases and vend status (no credential). */
+  readonly leases?: Pick<LeaseService, "poolStatus" | "recentLeases">
   /** The "Re-check now" button's server side, per account and for all of them. */
   readonly recheck: RecheckService
   /**

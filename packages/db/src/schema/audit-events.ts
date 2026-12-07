@@ -14,6 +14,8 @@ export const AUDIT_ACTOR_KINDS = [
   "system",
   "anonymous",
   "unattributed",
+  // A data-plane router key: key vending's `lease.issued` / `lease.reported` rows (plan 101).
+  "router_key",
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 

@@ -98,6 +98,8 @@ export const scheduledTask = pgEnum("scheduled_task", [
   "pool_roster_check",
   "egress_proxy_check",
   "balance_read",
+  "lease_sweep",
+  "vend_refill",
 ])
 
 export const scheduledTaskOutcome = pgEnum("scheduled_task_outcome", [

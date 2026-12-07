@@ -57,6 +57,7 @@ export {
   usageOutcomeForErrorCode,
 } from "./domain/usage"
 export { UsageReportDeliveryStatus } from "./domain/usage-report"
+export { LeaseReportState, VendAccountState, VendProfile } from "./domain/vend"
 export type {
   AdminAuthInit,
   NoHealthyAccountInit,
@@ -76,8 +77,12 @@ export {
   KeyRateLimitedError,
   KeyRevokedError,
   KeyVerificationUnavailableError,
+  LeaseAccountUnavailableError,
+  LeaseExpiredError,
+  LeaseNotFoundError,
   ModelNotFoundError,
   NoHealthyAccountError,
+  PoolNotFoundError,
   QuotaExhaustedError,
   RequestTooLargeError,
   RetryableRouterError,

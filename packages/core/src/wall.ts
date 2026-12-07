@@ -60,6 +60,12 @@ const WALL_OF: Readonly<Record<RouterErrorCode, { wall: Wall; scope: WallScope }
   request_too_large: { wall: "request", scope: "request" },
   invalid_request: { wall: "request", scope: "request" },
   unsupported_content_encoding: { wall: "request", scope: "request" },
+  // Key vending (`/v1/leases`): the caller named something that is not there, or a dead lease.
+  pool_not_found: { wall: "scope", scope: "key" },
+  lease_not_found: { wall: "request", scope: "request" },
+  lease_expired: { wall: "request", scope: "request" },
+  // A pinned account an operator must bring back (re-key it, or enable it).
+  lease_account_unavailable: { wall: "human", scope: "account" },
 }
 
 export function wallOf(code: RouterErrorCode): Wall {

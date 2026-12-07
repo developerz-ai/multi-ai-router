@@ -135,6 +135,12 @@ async function main(): Promise<void> {
       serverIdleTimeoutSeconds: env.serverIdleTimeoutSeconds,
       // Requests refused before dispatch still count in router_requests_total.
       onUndispatched: (sample) => runtime.metrics.observeRequest(sample),
+      // Key vending: `/v1/leases` and the pool status/events streams.
+      vend: {
+        leases: runtime.vend.leases,
+        events: runtime.vend.events,
+        keepaliveSeconds: env.vend.eventsKeepaliveSeconds,
+      },
     },
     trustProxy: env.trustProxy,
     trustProxyHops: env.trustProxyHops,

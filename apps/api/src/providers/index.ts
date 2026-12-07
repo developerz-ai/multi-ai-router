@@ -225,6 +225,7 @@ export { createSdkUsageGaugeProbe } from "./claude-sdk/usage-gauge-probe"
 export type { DevicePollResult, DeviceUserCode, ProviderDeviceFlow } from "./device-flow"
 export type { HttpDriverConfig, ProviderSurface } from "./driver"
 export { createHttpDriver } from "./driver"
+export type { VendPreset } from "./drivers/generic-key"
 export type { OpenAiOAuthTokens } from "./drivers/openai-oauth"
 export {
   CHATGPT_ACCOUNT_ID_HEADER,
@@ -270,6 +271,7 @@ export {
   PROVIDER_REGISTRY,
   providerCatalogSweep,
   providerIdleProbeModel,
+  providerIsVend,
   providerReportsCost,
   providerShippedPrices,
 } from "./registry"

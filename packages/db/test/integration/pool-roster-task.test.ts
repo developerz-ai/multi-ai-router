@@ -128,7 +128,13 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
       const handle = createDatabase({ url, maxConnections: 1 })
       try {
         // The values the schema had at 0050: everything but the ones added since.
-        const added = new Set(["pool_roster_check", "egress_proxy_check", "balance_read"])
+        const added = new Set([
+          "pool_roster_check",
+          "egress_proxy_check",
+          "balance_read",
+          "lease_sweep",
+          "vend_refill",
+        ])
         const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)
         const repository = createScheduledTaskRepository(handle.db)

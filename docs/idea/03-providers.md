@@ -61,6 +61,7 @@ admin UI, in usage breakdowns, and in logs; the credential itself never appears 
 | `ollama` | **none** — a credential is optional, and sent as `Authorization: Bearer` when there is one | OpenAI Chat Completions | operator-supplied | A local or self-hosted Ollama. With `kilo`, one of two providers whose Account may hold **no credential at all**. No pinned endpoint on purpose: Ollama's own default is `http://localhost:11434`, and in a container that address is the *router*. |
 | `openai-compatible` | API key | OpenAI Chat Completions | operator-supplied | Escape hatch. Any vLLM / LiteLLM / vendor endpoint that speaks OpenAI and takes a key. |
 | `anthropic-compatible` | API key | Anthropic Messages | operator-supplied | Escape hatch for Anthropic-shaped endpoints. |
+| `generic-key` | API key, header per `vendProfile` (`raw` or `bearer`) | **none** — not an inference provider | per preset (`kubeez`: `https://api.kubeez.com`) or operator-supplied | **Key vending only.** A non-LLM platform key the router leases to apps; no driver, never an inference candidate. Presets (`kubeez`: `X-API-Key`, balance `GET /v1/balance` → `credits`) live in `providers/drivers/generic-key.ts` and are listed by `GET /api/admin/providers` at `providers[].vendPresets` = `[{ id, name, baseUrl, profile }]` (empty for every other provider). See [14-key-vending.md](14-key-vending.md). |
 
 Base URLs are defaults. Every Account may override its base URL — that is what makes a
 self-hosted or regional endpoint work without a new driver.
@@ -188,9 +189,10 @@ absent or stubbed into something that looks like it works:
 |---|---|---|
 | `http` | `anthropic-api`, `openai-api`, `openai-oauth`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `opencode-go`, `ollama`, `openai-compatible`, `anthropic-compatible` | A driver in `providers/drivers/`, satisfying the interface above |
 | `agent-sdk` | `anthropic-oauth` | Served by `query()`. Its own driver interface in `providers/claude-sdk/driver.ts`, not a `ProviderDriver`: there is no base URL to resolve, no headers to build, and failures arrive as strings |
+| `vend` | `generic-key` | No driver: `httpDriver()` is `null`. The account's key is leased to apps ([14-key-vending.md](14-key-vending.md)), never used for inference. Vend accounts are left out of the warm routing catalog at load (accounts, pool memberships, overflow role), so selection, `/v1/models` and every probe never see one; egress refuses `vend` as a second fence |
 | `unimplemented` | *(none today)* | Where an id declared in `packages/core` ahead of its driver lands. Selecting one is a configuration error, refused by name before any upstream call. Kept rather than deleted because that is the whole point of a total registry — the alternative is a new id compiling into a half-wired provider |
 
-That three-way split is what lets the data plane refuse honestly, and it is also the **transport
+That split is what lets the data plane refuse honestly, and it is also the **transport
 seam**: `transport` is the discriminant every caller narrows on, so "is this HTTP or the Agent SDK"
 is a question the compiler answers rather than a provider-id comparison scattered across the data
 plane. A request routed to an account whose provider has no implementation fails saying so; it never

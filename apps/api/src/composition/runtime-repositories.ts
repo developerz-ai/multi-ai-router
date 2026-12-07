@@ -6,6 +6,7 @@ import {
   createApiKeyTombstoneRepository,
   createAuditRepository,
   createCredentialRefreshLockPool,
+  createKeyLeaseRepository,
   createModelCatalogRepository,
   createOauthStateRepository,
   createPoolRepository,
@@ -17,6 +18,7 @@ import {
   createUsageHistoryRepository,
   createUsageRecordRepository,
   createUsageReportRepository,
+  createVendAccountRepository,
 } from "@multi-ai-router/db"
 
 import type { RuntimeDeps } from "./runtime-types"
@@ -41,6 +43,8 @@ export interface RuntimeRepositories {
   readonly modelCatalog: ReturnType<typeof createModelCatalogRepository>
   /** Prepaid balance snapshots: written by `balance_read`, read by the admin plane. */
   readonly balances: ReturnType<typeof createAccountBalanceRepository>
+  readonly keyLeases: ReturnType<typeof createKeyLeaseRepository>
+  readonly vendAccounts: ReturnType<typeof createVendAccountRepository>
 }
 
 export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositories {
@@ -97,6 +101,9 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
   // `accounts.supported_models` is only ever added to by that timer, never replaced.
   const modelCatalog = createModelCatalogRepository(database)
   const balances = createAccountBalanceRepository(database)
+  // Key vending: leases, and the `generic-key` accounts the routing catalog leaves out.
+  const keyLeases = createKeyLeaseRepository(database)
+  const vendAccounts = createVendAccountRepository(database)
 
   return {
     refreshLock,
@@ -117,5 +124,7 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
     scheduledTasks,
     modelCatalog,
     balances,
+    keyLeases,
+    vendAccounts,
   }
 }

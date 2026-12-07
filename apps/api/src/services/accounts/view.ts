@@ -4,6 +4,7 @@ import type {
   Dialect,
   ProviderId,
   ProviderPreferences,
+  VendProfile,
   WindowTokenLimits,
 } from "@multi-ai-router/core"
 import type { AccountRow, ModelAliasMap, SupportedModelList } from "@multi-ai-router/db"
@@ -56,6 +57,8 @@ export interface AccountView {
   readonly windowTokenLimits: WindowTokenLimits | null
   /** OpenRouter `provider` routing preferences merged into this account's requests. Null: none. */
   readonly providerPreferences: ProviderPreferences | null
+  /** `generic-key` accounts only: how a leased key is presented. Never the key. Null elsewhere. */
+  readonly vendProfile: VendProfile | null
   /** `host:port` of the account's egress proxy; its credentials are in no view. Null: direct. */
   readonly egressProxy: string | null
   readonly weight: number
@@ -138,6 +141,7 @@ export function toAccountView(row: AccountRow): AccountView {
     autoAddModels: row.autoAddModels,
     windowTokenLimits: row.windowTokenLimits ?? null,
     providerPreferences: row.providerPreferences ?? null,
+    vendProfile: row.vendProfile ?? null,
     egressProxy: row.egressProxy?.address ?? null,
     weight: row.weight,
     priority: row.priority,

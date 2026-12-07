@@ -23,6 +23,10 @@ export const ROUTER_ERROR_CODES = [
   "request_too_large",
   "invalid_request",
   "unsupported_content_encoding",
+  "pool_not_found",
+  "lease_not_found",
+  "lease_expired",
+  "lease_account_unavailable",
 ] as const
 
 export type RouterErrorCode = (typeof ROUTER_ERROR_CODES)[number]

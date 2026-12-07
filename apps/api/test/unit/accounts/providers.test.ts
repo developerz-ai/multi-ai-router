@@ -16,7 +16,7 @@ describe("describeProviders", () => {
 
   test("every descriptor is complete enough to render a form row", () => {
     for (const provider of describeProviders()) {
-      expect(provider.transport).toBeOneOf(["http", "agent-sdk", "unimplemented"])
+      expect(provider.transport).toBeOneOf(["http", "agent-sdk", "vend", "unimplemented"])
       expect(typeof provider.requiresBaseUrl).toBe("boolean")
       expect(typeof provider.creatable).toBe("boolean")
     }
@@ -111,5 +111,34 @@ describe("transport", () => {
   test("an HTTP provider reports the auth style its driver declares", () => {
     expect(describeProvider("kimi").transport).toBe("http")
     expect(describeProvider("kimi").authKind).toBe("api-key")
+  })
+})
+
+describe("the key-vending provider", () => {
+  test("is creatable, needs an address, and offers the Kubeez preset to the add form", () => {
+    const vend = describeProviders().find((provider) => provider.id === "generic-key")
+    expect(vend).toMatchObject({
+      transport: "vend",
+      authKind: "api-key",
+      requiresBaseUrl: true,
+      requiresConfigDir: false,
+      supportedDialects: [],
+      creatable: true,
+    })
+    expect(vend?.vendPresets).toEqual([
+      {
+        id: "kubeez",
+        name: "Kubeez",
+        baseUrl: "https://api.kubeez.com",
+        profile: {
+          service: "kubeez",
+          authHeader: "X-API-Key",
+          authScheme: "raw",
+          balance: { path: "/v1/balance", field: "credits" },
+        },
+      },
+    ])
+    for (const other of describeProviders().filter((provider) => provider.id !== "generic-key"))
+      expect(other.vendPresets).toEqual([])
   })
 })

@@ -22,6 +22,7 @@ import {
 } from "../../services/dataplane"
 import { FREE_MODEL_RANKING, type ModelCatalogStore } from "../../services/models"
 import { renderCatalog, renderFreeModels, renderProviders } from "./catalog"
+import { type LeaseRoutesDeps, leaseRoutes } from "./leases"
 import { renderModel, renderModels } from "./models"
 
 /**
@@ -90,6 +91,11 @@ export interface DataPlaneRoutesDeps {
    * store that could not answer) in `router_requests_total` — `middleware/requestCounting.ts`.
    */
   readonly onUndispatched?: RequestObserver
+  /**
+   * Key vending's routes (`/v1/leases`, `/v1/pools/:pool/status|events`). Absent: not mounted.
+   * Same key verifier as inference, a separate service — it never touches the routing catalog.
+   */
+  readonly vend?: Pick<LeaseRoutesDeps, "leases" | "events" | "keepaliveSeconds">
 }
 
 /** Where these routes mount. Absolute paths, so the mount point is the root. */
@@ -187,6 +193,16 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
       providerListing({ catalog: deps.catalog, health: deps.health }, c.get("routerKey"), now()),
     ),
   )
+
+  if (deps.vend !== undefined)
+    routes.route(
+      "/",
+      leaseRoutes({
+        verifier: deps.verifier,
+        ...deps.vend,
+        serverIdleTimeoutSeconds: deps.serverIdleTimeoutSeconds,
+      }),
+    )
 
   return routes
 }

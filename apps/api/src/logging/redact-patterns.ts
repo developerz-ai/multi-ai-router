@@ -49,6 +49,9 @@ export const SECRET_VALUE_PATTERNS: readonly ValuePattern[] = [
   { pattern: new RegExp(`${ROUTER_KEY_PREFIX}[A-Za-z0-9_-]+`, "g"), replacement: REDACTED },
   // OpenAI and Anthropic API keys (`sk-…`, `sk-ant-…`, `sk-proj-…`).
   { pattern: /\bsk-[A-Za-z0-9_-]{8,}/g, replacement: REDACTED },
+  // Kubeez keys (`sk_live_…`, `sk_test_…`) — the first platform key vending leases (plan 101).
+  // Stripe's secret keys share the shape, which is the same verdict.
+  { pattern: /\bsk_(?:live|test)_[A-Za-z0-9_-]{8,}/g, replacement: REDACTED },
   // The two HTTP auth schemes that put a credential straight into the header value. `Basic` is
   // base64 `user:pass`, so its charset is a subset of `Bearer`'s and one pattern covers both. It
   // will also eat the phrase "Basic authentication", which is the trade this module has already

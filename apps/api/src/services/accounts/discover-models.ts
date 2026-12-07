@@ -104,9 +104,9 @@ export function createDiscoverModelsService(
       if (descriptor.transport === "agent-sdk") {
         return invalid(`account "${account.label}": ${SDK_OWNS_IT}`, "models_not_listable")
       }
-      if (descriptor.transport === "unimplemented") {
+      if (descriptor.transport === "unimplemented" || descriptor.transport === "vend") {
         return invalid(
-          `provider "${account.provider}" has no implementation to ask`,
+          `provider "${account.provider}" has no model listing to ask`,
           "provider_unavailable",
         )
       }

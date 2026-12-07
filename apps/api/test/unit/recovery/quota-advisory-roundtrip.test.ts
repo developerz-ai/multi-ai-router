@@ -43,6 +43,7 @@ function accountRow(): AccountRow {
     autoAddModels: true,
     windowTokenLimits: null,
     providerPreferences: null,
+    vendProfile: null,
     egressProxy: null,
     weight: 1,
     priority: 0,

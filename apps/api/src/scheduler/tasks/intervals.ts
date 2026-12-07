@@ -41,6 +41,8 @@ export function scheduledTaskIntervals(
     plan_quota_read: env.scheduler.planQuotaReadIntervalMinutes * MINUTE_MS,
     pool_reap: env.scheduler.poolReapIntervalMinutes * MINUTE_MS,
     balance_read: env.scheduler.balanceReadIntervalMinutes * MINUTE_MS,
+    lease_sweep: env.vend.leaseSweepIntervalMinutes * MINUTE_MS,
+    vend_refill: env.vend.refillIntervalMinutes * MINUTE_MS,
   }
 }
 

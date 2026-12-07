@@ -8,6 +8,7 @@ import {
 } from "@multi-ai-router/db"
 import {
   providerCarriesSession,
+  providerIsVend,
   providerModelFamily,
   providerRoutingVariants,
   providerUnderstandsContextTags,
@@ -59,13 +60,23 @@ export async function loadCatalog(
   // One repeatable-read snapshot: another replica may commit a complete pool edit between
   // statements, but this load must never combine its old policy with its new membership.
   const {
-    accounts: accountRows,
+    accounts: allAccountRows,
     pools: poolRows,
-    members,
+    members: allMembers,
     windows: windowRows,
     recoveries,
     breakers = [],
   } = await sources.read()
+
+  // Key-vending accounts never enter the routing catalog: with no model list and no family they
+  // would read as passthrough for every model, and their key belongs to a platform that serves no
+  // inference. Leaving them out here — not filtering per request — keeps every reader of the
+  // catalog (selection, `/v1/models`, probes, re-tests) blind to them by construction.
+  const accountRows = allAccountRows.filter((row) => !providerIsVend(row.provider))
+  const vendIds = new Set(
+    allAccountRows.filter((row) => providerIsVend(row.provider)).map((row) => row.id),
+  )
+  const members = allMembers.filter((member) => !vendIds.has(member.accountId))
 
   // Quota state is durable and routing reads it per request, so it is hydrated
   // here rather than queried: `findSpentWindow` and `continuousHeadroom`
@@ -110,7 +121,9 @@ export async function loadCatalog(
       name: pool.name,
       policy: pool.policy,
       members: membersByPool.get(pool.id) ?? [],
-      ...(pool.overflowAccountId === null ? {} : { overflowAccountId: pool.overflowAccountId }),
+      ...(pool.overflowAccountId === null || vendIds.has(pool.overflowAccountId)
+        ? {}
+        : { overflowAccountId: pool.overflowAccountId }),
       ...(pool.freeTail ? { freeTail: true } : {}),
     })),
   }

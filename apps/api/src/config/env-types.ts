@@ -275,4 +275,6 @@ export interface Env {
   readonly oauthRefresh: OAuthRefreshConfig
   readonly translation: TranslationConfig
   readonly openRouterPriceSort: ReturnType<typeof readRoutingEnv>["openRouterPriceSort"]
+  /** Key vending: lease TTLs, cooldown, refill probe — `config/vend.ts`. */
+  readonly vend: ReturnType<typeof readRoutingEnv>["vend"]
 }

@@ -376,6 +376,7 @@ or disabling one takes effect on the very next request, with no key change and n
 | **Intersection, always** | The candidate set is the intersection of the pool's members and the key's scope. Both must admit an Account for it to be a candidate. |
 | **Never silently widened** | A key can never reach an Account outside its scope — not because the routing policy would prefer it, not because everything in scope is cooling down or exhausted, not because a pool gained a member. No setting relaxes this. |
 | **Empty set fails loudly** | A request whose scope resolves to zero candidates fails with a clear error naming the actual reason — "key `ci-agent-3` is scoped to 1 account, which is out of credits" — never a fallback to a broader set. Status code follows the cause; see [05-routing-and-failover.md](05-routing-and-failover.md). |
+| **Leasing needs `pools` scope** | Key vending ([14-key-vending.md](14-key-vending.md)): `POST /v1/leases` admits a key only when its scope is `pools` and contains the named pool. Order: a non-`pools` key → `403` before any lookup; unknown pool → `404`; pool outside the scope → `403`. Same for `GET /v1/pools/:pool/status` and `/events`. Full scope never implies "may read raw keys". Keep a vend-scoped key to its one vend pool |
 | **Scope precedes policy** | Filtering runs before the policy, so a policy never sees an out-of-scope account to prefer in the first place. |
 
 ### What the console shows

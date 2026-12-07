@@ -5,6 +5,7 @@ import {
   ProviderId,
   ProviderPreferences,
   QuotaWindowKind,
+  VendProfile,
 } from "@multi-ai-router/core"
 import { z } from "zod"
 import { NO_NUL, noNul } from "../admin/parse"
@@ -98,6 +99,8 @@ export const createAccountBody = z
     providerPreferences: ProviderPreferences.optional(),
     /** Absent is on: the hourly sweep adds newly listed ids to a non-empty `supportedModels`. */
     autoAddModels: z.boolean().optional(),
+    /** `generic-key` only, and required there: how apps present the leased key (`rules.ts`). */
+    vendProfile: VendProfile.optional(),
   })
   .strict()
 
@@ -131,6 +134,8 @@ export const updateAccountBody = z
     providerPreferences: ProviderPreferences.nullable().optional(),
     /** Off freezes the list against the sweep; Discover and the operator's edits still write it. */
     autoAddModels: z.boolean().optional(),
+    /** `generic-key` only. Not clearable there: `rules.ts` refuses a vend account without one. */
+    vendProfile: VendProfile.nullable().optional(),
     weight: WEIGHT.optional(),
     priority: PRIORITY.optional(),
     /** Not nullable: every account is billed one of the two ways, so there is nothing to clear. */

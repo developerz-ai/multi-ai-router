@@ -29,6 +29,7 @@ const DISPLAY_NAME: Readonly<Record<ProviderId, string>> = {
   ollama: "Ollama",
   "openai-compatible": "OpenAI-compatible endpoints",
   "anthropic-compatible": "Anthropic-compatible endpoints",
+  "generic-key": "API key (generic)",
 }
 
 /**

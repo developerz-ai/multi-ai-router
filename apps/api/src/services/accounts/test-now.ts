@@ -169,9 +169,10 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
       if (account === undefined) return notFound("No account has that id")
 
       const descriptor = describeProvider(account.provider)
-      if (descriptor.transport === "unimplemented") {
+      // A vended key belongs to a platform that serves no inference: nothing to send it.
+      if (descriptor.transport === "unimplemented" || descriptor.transport === "vend") {
         return invalid(
-          `provider "${account.provider}" has no implementation to test`,
+          `provider "${account.provider}" serves no inference to test`,
           "provider_unavailable",
         )
       }

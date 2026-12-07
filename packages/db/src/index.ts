@@ -1,7 +1,4 @@
-/**
- * `@multi-ai-router/db`: the only module that knows SQL. Public surface: schema, connection
- * factory, migration runner, repositories.
- */
+/** The only module that knows SQL: schema, connection factory, migration runner, repositories. */
 
 export { type AdvisoryLockRun, advisoryLockKey } from "./advisory-lock"
 export type {
@@ -108,6 +105,7 @@ export type {
 } from "./repositories/catalog-snapshot-repository"
 export { createCatalogSnapshotRepository } from "./repositories/catalog-snapshot-repository"
 export * from "./repositories/exhausted-watch-repository"
+export * from "./repositories/key-lease-repository"
 export type {
   AccountCatalogAge,
   AccountCatalogAttempt,
@@ -223,6 +221,7 @@ export {
 } from "./repositories/usage-repository"
 export type { UsageWeekRead, UsageWeekRow } from "./repositories/usage-week-read"
 export { UsageWeekRowCeilingError } from "./repositories/usage-week-read"
+export * from "./repositories/vend-account-repository"
 export type { SchedulerLockPoolHandle, SchedulerLockPoolOptions } from "./scheduler-lock"
 export { createSchedulerLockPool } from "./scheduler-lock"
 export { type AccountBreakerRow, accountBreakers } from "./schema/account-breakers"
