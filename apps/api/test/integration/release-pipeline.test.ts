@@ -78,6 +78,8 @@ describe("release.yml", () => {
     const merge = RELEASE.jobs.merge
     expect(merge?.permissions?.["id-token"]).toBe("write")
     expect(merge?.permissions?.attestations).toBe("write")
+    // Without it attest-build-provenance v4 drops the image's storage record (v2.87.0 run).
+    expect(merge?.permissions?.["artifact-metadata"]).toBe("write")
     const attest = steps(merge).find((step) =>
       step.uses?.startsWith("actions/attest-build-provenance"),
     )
