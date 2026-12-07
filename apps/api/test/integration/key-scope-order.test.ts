@@ -155,12 +155,14 @@ describe.skipIf(!runnable)("a pool-scoped key's listed order", () => {
         id: POOL_B,
         name: "scope-order-b",
         policy: "sticky",
+        kind: "inference",
         members: [{ accountId: ACCOUNT_IN_B }],
       },
       {
         id: POOL_A,
         name: "scope-order-a",
         policy: "sticky",
+        kind: "inference",
         members: [{ accountId: ACCOUNT_IN_A }],
       },
     ]

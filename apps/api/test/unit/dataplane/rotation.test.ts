@@ -38,7 +38,15 @@ describe("rotation counters", () => {
 
 describe("the snapshot carries each pool's counter", () => {
   const accounts = [account("a"), account("b")]
-  const pools = [{ id: "subs", name: "subs", policy: "round-robin" as const, members: [] }]
+  const pools = [
+    {
+      id: "subs",
+      name: "subs",
+      policy: "round-robin" as const,
+      kind: "inference" as const,
+      members: [],
+    },
+  ]
 
   test("stamped from the rotation the dispatcher owns", () => {
     const rotation = createRotationCounters()
@@ -61,11 +69,18 @@ describe("the dispatcher advances only the pool that placed the head (03.2)", ()
   // every pool in K1's scope strode B by two per round, so K2 landed on one B member forever.
   const accounts = [account("a1"), account("b1"), account("b2")]
   const pools = [
-    { id: "A", name: "A", policy: "round-robin" as const, members: [{ accountId: "a1" }] },
+    {
+      id: "A",
+      name: "A",
+      policy: "round-robin" as const,
+      kind: "inference" as const,
+      members: [{ accountId: "a1" }],
+    },
     {
       id: "B",
       name: "B",
       policy: "round-robin" as const,
+      kind: "inference" as const,
       members: [{ accountId: "b1" }, { accountId: "b2" }],
     },
   ]

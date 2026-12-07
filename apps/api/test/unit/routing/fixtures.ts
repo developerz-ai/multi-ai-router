@@ -61,6 +61,22 @@ export function pool(
   }
 }
 
+export function vendPool(
+  id: string,
+  memberIds: readonly string[],
+  overrides: Partial<PoolSnapshot> = {},
+): PoolSnapshot {
+  return pool(id, memberIds, { kind: "vend", ...overrides })
+}
+
+export function inferencePool(
+  id: string,
+  memberIds: readonly string[],
+  overrides: Partial<PoolSnapshot> = {},
+): PoolSnapshot {
+  return pool(id, memberIds, { kind: "inference", ...overrides })
+}
+
 export function snapshot(
   accounts: readonly AccountSnapshot[],
   pools: readonly PoolSnapshot[] = [],

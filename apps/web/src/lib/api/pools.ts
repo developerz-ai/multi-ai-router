@@ -25,11 +25,15 @@ export interface CreatePoolInput {
   readonly overflowAccountId?: string | null
   /** `cost-tier` only. Absent is off. */
   readonly freeTail?: boolean
+  /** `vend` for vend-only pools, `inference` for inference-capable pools. */
+  readonly kind?: "inference" | "vend"
 }
 
 export interface UpdatePoolInput {
   readonly name?: string
   readonly policy?: RoutingPolicy
+  /** `vend` for vend-only pools, `inference` for inference-capable pools. */
+  readonly kind?: "inference" | "vend"
   /** Replaces the membership set. Absent leaves it alone; `[]` empties it. */
   readonly members?: readonly PoolMemberInput[]
   /** `null` clears the overflow account. */

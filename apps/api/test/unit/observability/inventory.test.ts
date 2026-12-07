@@ -62,6 +62,7 @@ function snapshot(): RoutingSnapshot {
         id: "primary",
         name: "primary",
         policy: "priority-failover",
+        kind: "inference",
         members: [
           { accountId: "ordinary" },
           { accountId: "recovery" },

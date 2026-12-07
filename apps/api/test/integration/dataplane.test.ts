@@ -2186,6 +2186,7 @@ describe("full-stack integration: one pool, three egress modes", () => {
     id: MIXED_POOL_ID,
     name: "mixed",
     policy: "priority-failover",
+    kind: "inference",
     members: [
       { accountId: "sub", priority: 0 },
       { accountId: "o", priority: 1 },

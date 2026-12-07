@@ -159,6 +159,7 @@ export interface PoolSnapshot {
   readonly id: string
   readonly name: string
   readonly policy: RoutingPolicy
+  readonly kind?: "inference" | "vend"
   /** Declared order. It is the tiebreak for `priority-failover` and for every stable sort here. */
   readonly members: readonly PoolMembership[]
   /**

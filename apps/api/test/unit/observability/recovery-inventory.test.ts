@@ -39,6 +39,7 @@ test("runtime inventory reads actual replica permits without consuming or reques
         id: "pool",
         name: "pool",
         policy: "priority-failover",
+        kind: "inference",
         members: [{ accountId: issued.id }, { accountId: ordinary.id }],
       },
     ],

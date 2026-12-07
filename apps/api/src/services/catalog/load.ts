@@ -77,6 +77,7 @@ export async function loadCatalog(
     allAccountRows.filter((row) => providerIsVend(row.provider)).map((row) => row.id),
   )
   const members = allMembers.filter((member) => !vendIds.has(member.accountId))
+  const inferencePoolIds = new Set(members.map((member) => member.poolId))
 
   // Quota state is durable and routing reads it per request, so it is hydrated
   // here rather than queried: `findSpentWindow` and `continuousHeadroom`
@@ -120,6 +121,7 @@ export async function loadCatalog(
       id: pool.id,
       name: pool.name,
       policy: pool.policy,
+      kind: inferencePoolIds.has(pool.id) ? "inference" : (pool.kind as "inference" | "vend"),
       members: membersByPool.get(pool.id) ?? [],
       ...(pool.overflowAccountId === null || vendIds.has(pool.overflowAccountId)
         ? {}

@@ -25,6 +25,8 @@ export interface PoolView {
   readonly id: string
   readonly name: string
   readonly policy: RoutingPolicy
+  /** `vend` for vend-only pools, `inference` for inference-capable pools. */
+  readonly kind?: "inference" | "vend"
   readonly overflowAccountId: string | null
   /** `cost-tier` only: free-billed members serve a named model, last. Off unless turned on. */
   readonly freeTail: boolean
@@ -44,6 +46,9 @@ export function toPoolView(
     id: pool.id,
     name: pool.name,
     policy: pool.policy,
+    ...(pool.kind === undefined || (pool.kind !== "inference" && pool.kind !== "vend")
+      ? {}
+      : { kind: pool.kind }),
     overflowAccountId: pool.overflowAccountId,
     freeTail: pool.freeTail,
     members: members.flatMap((member) =>

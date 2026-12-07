@@ -63,8 +63,8 @@ export function createInventoryMetrics(
   // Every pool, no inventory needed: the "pool lost its last serving member" alert (13.14).
   const serving = registry.gauge({
     name: "router_pool_serving_members",
-    help: "Members of each pool whose account is currently active on this replica (health overlaid). Zero means every request to the pool fails over or is refused.",
-    labels: ["pool_id"],
+    help: "Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Zero means every request to the pool fails over or is refused. `kind` is `vend` for vend-only pools and `inference` for inference-capable pools.",
+    labels: ["pool_id", "kind"],
   })
   return {
     observe(sample: RequestSample) {
@@ -92,7 +92,7 @@ export function createInventoryMetrics(
       )
       for (const pool of snapshot.pools) {
         const count = pool.members.filter((member) => active.has(member.accountId)).length
-        serving.set({ pool_id: pool.id }, count)
+        serving.set({ pool_id: pool.id, kind: pool.kind ?? "inference" }, count)
       }
       for (const reading of countInventory(snapshot, inventory, options)) {
         const labels = { pool_id: reading.poolId, model: reading.model }

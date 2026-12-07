@@ -77,6 +77,7 @@ function setup(accounts: ReturnType<typeof account>[], responses: (() => Respons
         id: POOL,
         name: POOL,
         policy: "priority-failover",
+        kind: "inference",
         members: accounts.map((entry, priority) => ({ accountId: entry.id, priority })),
       },
     ],

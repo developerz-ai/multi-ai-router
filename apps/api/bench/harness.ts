@@ -223,6 +223,7 @@ function buildRoster(options: BenchAppOptions, cryptor: ReturnType<typeof cipher
     id: `bench-pool-${pool}`,
     name: `bench-pool-${pool}`,
     policy: "sticky",
+    kind: "inference",
     members: accounts
       .filter((_account, index) => index % fleet.pools === pool)
       .map((member) => ({ accountId: member.id })),
