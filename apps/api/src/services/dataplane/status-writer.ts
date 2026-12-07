@@ -111,7 +111,11 @@ export function createAccountStatusWriter(deps: AccountStatusWriterDeps): Accoun
           continue
         }
         written += 1
-        log.warn("account parked by the router", { accountId, status })
+        log.warn("account parked by the router", {
+          accountId,
+          status,
+          previousStatus: observation.status,
+        })
         if (status === "needs_reauth") onParked?.(accountId)
       } catch (error) {
         const newer = pending.get(accountId)

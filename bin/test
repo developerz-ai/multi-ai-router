@@ -63,6 +63,15 @@ fi
 # used, not a different file's.
 database_url="$(bin/lib/database-url)"
 
+# One reachability check before any shard starts: shard 1 never connects before it runs, so a
+# database that refuses the password otherwise surfaces as dozens of unrelated timeouts. On stdin,
+# never as an argument: the URL carries a password (bin/lib/probe-test-database.ts).
+if [ -n "$database_url" ]; then
+  bun bin/lib/probe-test-database.ts <<EOF || exit 1
+$database_url
+EOF
+fi
+
 skipped_suites() {
   # Derived, never a hand-kept list: a new DB-gated file is named here the day
   # it is written, and a deleted one stops being claimed.

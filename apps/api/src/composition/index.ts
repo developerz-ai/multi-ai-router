@@ -1,4 +1,4 @@
-import { refreshErrorLogger } from "../services/accounts"
+import { parkedRefreshLogger, refreshErrorLogger } from "../services/accounts"
 import { createCredentialCipherFromEnv } from "../services/crypto/fromEnv"
 import { createAdminPlane } from "./admin"
 import { createCliResources } from "./cli-resources"
@@ -130,9 +130,11 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   // A credential the provider refused may only have needed refreshing, whatever its stored expiry
   // says (prod, 2026-11-06). Off the request path: the writer's own flush, then a detached refresh.
   const refreshFailed = refreshErrorLogger(logger)
+  const notRefreshed = parkedRefreshLogger(logger)
   statusWriter.attachParked((accountId) => {
     refresher
       .refreshNow(accountId)
+      .then((outcome) => notRefreshed(accountId, outcome))
       .catch((error) => refreshFailed("refresh of a parked account raised", error, accountId))
   })
 

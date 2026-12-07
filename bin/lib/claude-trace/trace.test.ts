@@ -255,14 +255,19 @@ describe("SDK update pin", () => {
 
   test("the update path installs the exact selected version without touching the network", async () => {
     const installed: string[] = []
+    const written: string[] = []
     await sdkVersion(true, {
       installedVersion: async () => "0.3.300",
       latestVersion: async () => "0.3.301",
       install: async (spec) => {
         installed.push(spec)
       },
+      out: (line) => written.push(line),
+      err: (line) => written.push(line),
     })
     expect(installed).toEqual([`${SDK_PACKAGE}@0.3.301`])
+    // Reported to the injected writers, not the test runner's own output.
+    expect(written.join("")).toContain('"latest":"0.3.301"')
     expect(installed.at(0)).not.toMatch(/[\^~><*]/)
   })
 

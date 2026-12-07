@@ -13,6 +13,9 @@ export type SdkVersionDeps = {
   latestVersion: () => Promise<string>
   /** Installs the given dependency spec into the API workspace. */
   install: (spec: string) => Promise<void>
+  /** Where the report and the follow-up note go: the terminal, or a test's buffer. */
+  out: (line: string) => void
+  err: (line: string) => void
 }
 
 /**
@@ -63,6 +66,8 @@ export const defaultSdkVersionDeps: SdkVersionDeps = {
   installedVersion: readInstalledVersion,
   latestVersion: readLatestVersion,
   install: runInstall,
+  out: (line) => process.stdout.write(line),
+  err: (line) => process.stderr.write(line),
 }
 
 export async function sdkVersion(
@@ -71,10 +76,8 @@ export async function sdkVersion(
 ): Promise<void> {
   const installed = await deps.installedVersion()
   const latest = await deps.latestVersion()
-  process.stdout.write(`${JSON.stringify({ installed, latest })}\n`)
+  deps.out(`${JSON.stringify({ installed, latest })}\n`)
   if (!update || installed === latest) return
   await deps.install(sdkInstallSpec(latest))
-  process.stderr.write(
-    "SDK manifest and lockfile updated. Rerun bin/claude-trace scenarios and bin/check.\n",
-  )
+  deps.err("SDK manifest and lockfile updated. Rerun bin/claude-trace scenarios and bin/check.\n")
 }

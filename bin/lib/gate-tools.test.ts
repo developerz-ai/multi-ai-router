@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { SQL } from "bun"
 import { bareSpecifiers } from "./assert-bundles-self-contained"
 import { OWNERSHIP_MARK, quoteIdentifier, shardDatabaseName } from "./ensure-test-database"
+import { diagnose, targetOf } from "./probe-test-database"
 
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 
@@ -164,6 +165,48 @@ describe("ensure-test-database", () => {
       }
     },
   )
+})
+
+describe("probe-test-database", () => {
+  /** Port 1 refuses connections on every host this runs on. */
+  const REFUSING = "postgres://router:s3cret@127.0.0.1:1/router"
+  const target = targetOf(new URL(REFUSING))
+
+  test("a refused password names the host and the way out, never the password", () => {
+    // Prod-of-dev 2026-12-07: another project's Postgres held 5433 and refused `router`.
+    const said = diagnose(target, {
+      code: "ERR_POSTGRES_SERVER_ERROR",
+      errno: "28P01",
+      message: 'password authentication failed for user "router"',
+    })
+    expect(said).toContain('127.0.0.1:1 refused user "router"')
+    expect(said).toContain("DEV_DB_PORT")
+    expect(said).not.toContain("s3cret")
+  })
+
+  test("a missing database and an unreachable server each say what they are", () => {
+    expect(diagnose(target, { errno: "3D000", message: "x" })).toContain('no database "router"')
+    expect(
+      diagnose(target, { code: "ERR_POSTGRES_CONNECTION_REFUSED", message: "Failed to connect" }),
+    ).toContain("nothing is accepting connections at 127.0.0.1:1")
+  })
+
+  test("an unreachable database fails in one line, before any suite runs", () => {
+    const result = run("probe-test-database.ts", [], REFUSING)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("nothing is accepting connections at 127.0.0.1:1")
+    expect(result.stderr).not.toContain("s3cret")
+  })
+
+  test("the URL is read from stdin; an empty one is a usage error", () => {
+    expect(run("probe-test-database.ts", [], "").status).toBe(64)
+    expect(run("probe-test-database.ts", [], "not a url").status).toBe(64)
+  })
+
+  const live = process.env.DATABASE_URL
+  test.skipIf(!live)("a reachable database passes", () => {
+    expect(run("probe-test-database.ts", [], live ?? "").status).toBe(0)
+  })
 })
 
 describe("auto-install-probe", () => {

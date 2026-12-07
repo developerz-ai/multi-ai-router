@@ -195,11 +195,11 @@ describe("account status writer", () => {
 
   test("one line per applied transition — the line an operator greps", async () => {
     const sink = logger()
-    const accounts = repository()
+    const accounts = repository({ a: "active", b: "cooling_down" })
     const write = writer(accounts, sink.logger)
 
     write.record("a", "exhausted", observation())
-    write.record("b", "exhausted", observation())
+    write.record("b", "exhausted", observation({ status: "cooling_down" }))
     await write.flush()
 
     expect(sink.lines).toHaveLength(2)
@@ -207,7 +207,10 @@ describe("account status writer", () => {
       component: "account-status",
       accountId: "a",
       status: "exhausted",
+      previousStatus: "active",
     })
+    // The status it left, so a park reads as a transition without the row's history.
+    expect(sink.lines[1]).toMatchObject({ accountId: "b", previousStatus: "cooling_down" })
   })
 
   test("a refused write is silent — nothing changed, so there is nothing to report", async () => {
