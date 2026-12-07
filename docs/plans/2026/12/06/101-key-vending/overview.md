@@ -105,8 +105,12 @@ Decided by the backend slice; web and docs build to these.
   parked (durably and in process) **before** the lease is ended, so no concurrent issue can hand
   out the reported key. `detail` is stored with the account's own key cut out (`[redacted]`) and
   every log-redactor value pattern applied.
-- **Issue is atomic per pool.** Lease counts are read and the lease inserted in one transaction
-  under a per-pool `pg_advisory_xact_lock`, so concurrent issues cannot all pick the same account.
+- **Issue is atomic per pool.** The pool's vend accounts (status and sealed key), lease counts and
+  pin history are read, and the lease inserted, in one transaction under a per-pool
+  `pg_advisory_xact_lock`: concurrent issues cannot all pick the same account, and a report,
+  disable or re-key committed before the lock is never handed out stale. Report and re-key take no
+  pool lock: with every deciding read inside the lock, an issue either reads before their commit
+  (and is ordered before them) or after it (and sees them).
 - **Renew/release bodies** are optional (`{}` or empty). A non-uuid lease id → 404.
 - **Durable writes** for `exhausted`/`needs_reauth` go through the guarded
   `accounts.updateStatusWhen` (never overwrites `disabled`), synchronously, not the batched

@@ -4,6 +4,7 @@ import {
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
 import type { LeaseGrant, LeaseView, PoolVendStatus } from "../../src/services/leases"
+import { cipher } from "../unit/dataplane/fixtures"
 import { plainKey, vendHarness } from "./key-vending-harness"
 
 /**
@@ -287,6 +288,33 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
     expect(held(a.id) + held(b.id)).toBe(9)
     // Serialized, the fewest-leases rule levels them; unserialized, all six land on `a` (6 vs 3).
     expect(Math.abs(held(a.id) - held(b.id))).toBeLessThanOrEqual(1)
+  })
+
+  test("a park or re-key landing just before the pool lock is seen: no stale key is handed out", async () => {
+    const harness = h()
+    const pool = await harness.pools.create({ name: "kv-stale" })
+    const oldKey = plainKey()
+    const account = await harness.vendAccount([pool.id], "kubeez-stale", oldKey)
+    const key = await harness.routerKey("kv-stale", "pools", [pool.id])
+    const crypt = cipher()
+    // Deterministic interleave: the write commits after the issue started, before it locks.
+    const exclusive = harness.leaseRepository.issueExclusive
+    let before: (() => Promise<unknown>) | null = null
+    harness.leaseRepository.issueExclusive = async (poolId, run) => {
+      const write = before
+      before = null
+      if (write !== null) await write()
+      return exclusive(poolId, run)
+    }
+
+    const newKey = plainKey()
+    before = () =>
+      harness.accounts.update(account.id, { authMaterial: crypt.encrypt(newKey) }, new Date())
+    expect((await harness.issue(key, { pool: pool.id })).credential).toBe(newKey)
+
+    before = () => harness.accounts.updateStatus(account.id, "exhausted", new Date())
+    const walled = await harness.call("POST", "/v1/leases", key, { pool: pool.id })
+    expect(walled.status).toBe(402)
   })
 
   test("a report parks the account before it ends the lease", async () => {

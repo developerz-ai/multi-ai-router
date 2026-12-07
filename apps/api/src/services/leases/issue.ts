@@ -5,14 +5,14 @@ import {
   QuotaExhaustedError,
   ScopeViolationError,
 } from "@multi-ai-router/core"
-import type { PoolRow } from "@multi-ai-router/db"
+import type { ExclusiveIssueScope, PoolRow } from "@multi-ai-router/db"
 import { AUDIT_KINDS, AUDIT_SUBJECTS } from "../admin/audit"
 import type { VerifiedKey } from "../dataplane"
 import { recordLeaseAudit } from "./audit"
 import { scopedPool } from "./pool-access"
 import type { IssueLeaseBody } from "./schemas"
 import { selectLeaseAccount } from "./select"
-import { membersOf, toCandidates, type VendMember, type VendRows, vendRows } from "./snapshot"
+import { membersOf, toCandidates, type VendMember, type VendRows } from "./snapshot"
 import { leaseExpiry, secondsUntil, vendStateOf } from "./state"
 import type { LeaseGrant, LeaseServiceDeps } from "./types"
 
@@ -28,14 +28,15 @@ export async function issueLease(
 ): Promise<LeaseGrant> {
   const pool = await scopedPool(deps, key, body.pool)
   const now = deps.now()
-  // Read outside the pool lock: the lock's transaction holds one connection and must not wait on
-  // another. Only the lease counts and the insert are inside it.
-  const rows = await vendRows(deps, pool)
-  if (body.accountId !== undefined) await fencePin(deps, key, pool, rows, body.accountId, now)
 
+  // Every read that decides the lease — status, sealed key, counts, pin history — happens inside
+  // the pool lock, so a report, disable or re-key committed before it is never handed out stale.
   const { lease, row, profile, baseUrl, authMaterial } = await deps.leases.issueExclusive(
     pool.id,
     async (scope) => {
+      const rows: VendRows = { rows: await scope.vendMembers(), balances: new Map() }
+      if (body.accountId !== undefined)
+        await fencePin(deps, scope, key, pool, rows, body.accountId, now)
       const members = await membersOf(deps, rows, scope, now)
       const chosen =
         body.accountId === undefined
@@ -107,7 +108,8 @@ export async function issueLease(
  * account within `VEND_LEASE_RETENTION_DAYS`. A `ready` account is pinnable by any in-scope key.
  */
 async function fencePin(
-  deps: Pick<LeaseServiceDeps, "cooling" | "leases" | "config">,
+  deps: Pick<LeaseServiceDeps, "cooling" | "config">,
+  scope: Pick<ExclusiveIssueScope, "heldSince">,
   key: VerifiedKey,
   pool: PoolRow,
   rows: VendRows,
@@ -127,7 +129,7 @@ async function fencePin(
   )
   if (state !== "cooling_down" && state !== "exhausted") return
   const since = new Date(now.getTime() - deps.config.leaseRetentionDays * 86_400_000)
-  if (await deps.leases.heldSince(key.id, row.id, since)) return
+  if (await scope.heldSince(key.id, row.id, since)) return
   throw new ScopeViolationError(
     `vend account "${row.label}" of pool "${pool.name}" is ${state}; only a router key that leased it in the last ${deps.config.leaseRetentionDays} days may pin it`,
   )

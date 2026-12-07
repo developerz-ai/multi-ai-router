@@ -18,17 +18,23 @@ export interface VendAccountRepository {
   listAll(): Promise<AccountRow[]>
 }
 
+/** The pool's vend members on `executor` — the pool or a locked transaction (`issueExclusive`). */
+export async function listVendMembers(
+  executor: DatabaseExecutor,
+  poolId: string,
+): Promise<AccountRow[]> {
+  const rows = await executor
+    .select({ account: accounts })
+    .from(poolMembers)
+    .innerJoin(accounts, eq(accounts.id, poolMembers.accountId))
+    .where(and(eq(poolMembers.poolId, poolId), eq(accounts.provider, VEND_PROVIDER)))
+    .orderBy(asc(poolMembers.priority), asc(poolMembers.createdAt))
+  return rows.map((row) => row.account)
+}
+
 export function createVendAccountRepository(db: DatabaseExecutor): VendAccountRepository {
   return {
-    listForPool: async (poolId) => {
-      const rows = await db
-        .select({ account: accounts })
-        .from(poolMembers)
-        .innerJoin(accounts, eq(accounts.id, poolMembers.accountId))
-        .where(and(eq(poolMembers.poolId, poolId), eq(accounts.provider, VEND_PROVIDER)))
-        .orderBy(asc(poolMembers.priority), asc(poolMembers.createdAt))
-      return rows.map((row) => row.account)
-    },
+    listForPool: (poolId) => listVendMembers(db, poolId),
 
     listAll: () =>
       db
