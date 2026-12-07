@@ -9,6 +9,7 @@ import { createRuntimeRepositories } from "./runtime-repositories"
 import { createRuntimeScheduler } from "./runtime-scheduler"
 import { createRuntimeTelemetry } from "./runtime-telemetry"
 import type { Runtime, RuntimeDeps } from "./runtime-types"
+import { createVendPlane } from "./vend"
 import { createWarmState } from "./warm-state"
 
 export type { Runtime, RuntimeDeps } from "./runtime-types"
@@ -22,6 +23,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   const cli = createCliResources(deps, now, repositories.refreshLock)
   const telemetry = createRuntimeTelemetry(deps, repositories, warm, cli, now)
   const request = createRequestServices(deps, repositories, warm, cli, telemetry, cipher, now)
+  // Key vending: its own service over the shared repositories, never the routing catalog.
+  const vend = createVendPlane({ env, database, repositories, cipher, logger, now })
   const {
     accounts,
     refreshLock,
@@ -64,6 +67,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     refresher,
     supportedModels,
   } = createAdminPlane({
+    vend,
     backgroundStartGuard,
     ownership: { manager: ownership, config: ownershipConfig },
     replicaLease: cli.replicaLease,
@@ -141,6 +145,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     request,
     admin,
     supportedModels,
+    vend,
     now,
   )
   const { lifecycle } = assembleRuntimeLifecycle(
@@ -167,11 +172,15 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     prices,
     scheduler,
     metrics,
+    vend,
     start: lifecycle.start,
     closeAdmission: () => {
       activeRequests.closeAdmission()
       recoveryComponents.closeIssuance()
     },
-    stop: lifecycle.stop,
+    stop: async () => {
+      vend.stop()
+      await lifecycle.stop()
+    },
   }
 }

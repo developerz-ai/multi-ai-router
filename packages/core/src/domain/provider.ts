@@ -32,6 +32,9 @@ export const ProviderId = z.enum([
   "ollama",
   "openai-compatible",
   "anthropic-compatible",
+  // Not an LLM: a plain API key for a non-LLM platform, leased raw to apps (key vending). Inference
+  // routing never selects it — docs/plans/2026/12/06/101-key-vending/overview.md.
+  "generic-key",
 ])
 export type ProviderId = z.infer<typeof ProviderId>
 

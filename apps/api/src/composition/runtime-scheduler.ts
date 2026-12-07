@@ -13,6 +13,7 @@ import type { createRequestServices } from "./request-services"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 import type { createRuntimeTelemetry } from "./runtime-telemetry"
 import type { RuntimeDeps } from "./runtime-types"
+import type { VendPlane } from "./vend"
 import type { createWarmState } from "./warm-state"
 export function createRuntimeScheduler(
   deps: RuntimeDeps,
@@ -23,6 +24,7 @@ export function createRuntimeScheduler(
   request: ReturnType<typeof createRequestServices>,
   admin: AdminServices,
   supportedModels: SupportedModelsWriter,
+  vend: Pick<VendPlane, "leaseSweep" | "vendRefill">,
   now: () => Date,
 ) {
   const { env, logger } = deps
@@ -161,6 +163,8 @@ export function createRuntimeScheduler(
       intervalMs: env.egressProxy.checkIntervalMinutes * 60_000,
     },
     poolReap: { pools: repositories.pools, reaper: admin.poolReaper },
+    leaseSweep: vend.leaseSweep,
+    vendRefill: vend.vendRefill,
     // Only when a roster is configured: the key is omitted entirely otherwise, so the registry sees
     // `undefined` and builds no `pool_roster_check` task. `listSummaries` is the ciphertext-free
     // read, so a drift check never loads an account's credential to learn its label.

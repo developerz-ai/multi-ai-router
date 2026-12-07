@@ -6,6 +6,7 @@ import { anthropicCompatibleDriver } from "./drivers/anthropic-compatible"
 import { cerebrasDriver } from "./drivers/cerebras"
 import { deepSeekDriver } from "./drivers/deepseek"
 import { geminiDriver } from "./drivers/gemini"
+import { GENERIC_KEY_REASON, VEND_PRESETS, type VendPreset } from "./drivers/generic-key"
 import { groqDriver } from "./drivers/groq"
 import { kiloDriver } from "./drivers/kilo"
 import { kimiDriver } from "./drivers/kimi"
@@ -54,6 +55,11 @@ export type ProviderSupport =
       /** As `ProviderDriver.idleProbeModel`, for the subscription the SDK serves. */
       readonly idleProbeModel?: string
     }
+  /**
+   * Key vending: the account's raw key is leased to apps (`POST /v1/leases`), never used for
+   * inference. No driver, so `httpDriver()` is null and the warm routing catalog leaves it out.
+   */
+  | { readonly transport: "vend"; readonly reason: string; readonly presets: readonly VendPreset[] }
   /** Declared in the domain, no implementation yet. Selecting one is a configuration error. */
   | { readonly transport: "unimplemented"; readonly reason: string }
 
@@ -94,6 +100,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<ProviderId, ProviderSupport>> = 
   ollama: http(ollamaDriver),
   "openai-compatible": http(openAiCompatibleDriver),
   "anthropic-compatible": http(anthropicCompatibleDriver),
+  "generic-key": { transport: "vend", reason: GENERIC_KEY_REASON, presets: VEND_PRESETS },
 
   "anthropic-oauth": {
     transport: "agent-sdk",
@@ -122,13 +129,18 @@ export const HTTP_DRIVERS: readonly ProviderDriver[] = Object.values(PROVIDER_RE
  */
 export function providerModelFamily(id: ProviderId): ModelFamily | undefined {
   const support = PROVIDER_REGISTRY[id]
-  return support.transport === "unimplemented" ? undefined : support.driver.modelFamily
+  return support.transport === "http" || support.transport === "agent-sdk"
+    ? support.driver.modelFamily
+    : undefined
 }
 
 /** Whether the provider's upstream reads a context tag on a model name. Read at catalog build. */
 export function providerUnderstandsContextTags(id: ProviderId): boolean {
   const support = PROVIDER_REGISTRY[id]
-  return support.transport !== "unimplemented" && support.driver.understandsContextTags === true
+  return (
+    (support.transport === "http" || support.transport === "agent-sdk") &&
+    support.driver.understandsContextTags === true
+  )
 }
 
 /** The provider's routing-variant suffixes (`ProviderDriver.routingVariants`). Read at catalog build. */
@@ -156,8 +168,13 @@ export function providerCatalogSweep(id: ProviderId): "hourly" | "manual" {
 /** The model the idle-account probe spends its turn on, or `undefined`: never probed idle. */
 export function providerIdleProbeModel(id: ProviderId): string | undefined {
   const support = PROVIDER_REGISTRY[id]
-  if (support.transport === "unimplemented") return undefined
-  return support.transport === "http" ? support.driver.idleProbeModel : support.idleProbeModel
+  if (support.transport === "http") return support.driver.idleProbeModel
+  return support.transport === "agent-sdk" ? support.idleProbeModel : undefined
+}
+
+/** Whether this provider's accounts are vended to apps rather than routed (key vending). */
+export function providerIsVend(id: ProviderId): boolean {
+  return PROVIDER_REGISTRY[id].transport === "vend"
 }
 
 /** Whether this provider states what it billed per response (`responseObservation.reportedCost`). */

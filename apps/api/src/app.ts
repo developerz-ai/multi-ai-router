@@ -127,6 +127,8 @@ export interface DataPlaneDeps {
   readonly serverIdleTimeoutSeconds: number
   /** See `DataPlaneRoutesDeps.onUndispatched`. */
   readonly onUndispatched?: DataPlaneRoutesDeps["onUndispatched"]
+  /** Key vending's routes — see `DataPlaneRoutesDeps.vend`. */
+  readonly vend?: DataPlaneRoutesDeps["vend"]
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -230,6 +232,7 @@ function mountAdmin(app: Hono<AppEnv>, admin: AdminServices, options: AdminMount
       maximumJsonBytes: adminBodies.maximumJsonBytes,
       guard,
       service: admin.pools,
+      ...(admin.leases === undefined ? {} : { leases: admin.leases }),
     }),
   )
   app.route(

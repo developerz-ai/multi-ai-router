@@ -4,6 +4,7 @@ import {
   DEFAULT_ACCOUNT_WEIGHT,
   type Dialect,
   type ProviderPreferences,
+  type VendProfile,
   type WindowTokenLimits,
 } from "@multi-ai-router/core"
 import { sql } from "drizzle-orm"
@@ -219,6 +220,12 @@ export const accounts = pgTable(
      * NULL means none: the body goes as before.
      */
     providerPreferences: jsonb("provider_preferences").$type<ProviderPreferences>(),
+
+    /**
+     * `generic-key` (key-vending) accounts only: how an app presents the leased key and where its
+     * balance is read. NULL for every inference account. Validated at the admin write.
+     */
+    vendProfile: jsonb("vend_profile").$type<VendProfile>(),
 
     /** The HTTP proxy every call for this account leaves through. NULL means a direct connection. */
     egressProxy: jsonb("egress_proxy").$type<StoredEgressProxy>(),

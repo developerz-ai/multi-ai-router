@@ -9,6 +9,7 @@ import { AUDIT_KINDS, AUDIT_SUBJECTS } from "../admin/audit"
 import { namedPools } from "../admin/audit-diff"
 import { type AdminResult, conflict, notFound, ok } from "../admin/result"
 import type { CredentialCipher } from "../crypto/cipher"
+import { operatorPatch, resolve } from "./operator-patch"
 import { describeProvider } from "./providers"
 import {
   type AccountDeletionDeps,
@@ -118,6 +119,7 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
         baseUrl: body.baseUrl ?? null,
         dialect: body.dialect ?? null,
         hasProviderPreferences: body.providerPreferences !== undefined,
+        hasVendProfile: body.vendProfile !== undefined,
         ...(body.billing === undefined ? {} : { billing: body.billing }),
       })
       if (!checked.ok) return checked
@@ -143,6 +145,7 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
           supportedModels: body.supportedModels ?? null,
           windowTokenLimits: body.windowTokenLimits ?? null,
           providerPreferences: body.providerPreferences ?? null,
+          vendProfile: body.vendProfile ?? null,
           autoAddModels: body.autoAddModels ?? true,
           ...(body.weight === undefined ? {} : { weight: body.weight }),
           ...(body.priority === undefined ? {} : { priority: body.priority }),
@@ -188,6 +191,7 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
         dialect: resolve(body.dialect, current.dialect ?? null),
         hasProviderPreferences:
           resolve(body.providerPreferences, current.providerPreferences) !== null,
+        hasVendProfile: resolve(body.vendProfile, current.vendProfile) !== null,
         ...(body.billing === undefined ? {} : { billing: body.billing }),
       })
       if (!checked.ok) return checked
@@ -215,26 +219,7 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
       if (listed?.ok && Object.keys(fields).length === 0) return ok(toAccountView(listed.value.row))
       const row = await deps.accounts.updateOperatorAccount({
         id,
-        patch: {
-          ...(body.label === undefined ? {} : { label: body.label }),
-          ...(body.credential === undefined
-            ? {}
-            : { authMaterial: deps.cipher.encrypt(body.credential) }),
-          ...(body.baseUrl === undefined ? {} : { baseUrl: body.baseUrl }),
-          ...(body.dialect === undefined ? {} : { dialect: body.dialect }),
-          ...(body.modelAliases === undefined ? {} : { modelAliases: body.modelAliases }),
-          ...(body.windowTokenLimits === undefined
-            ? {}
-            : { windowTokenLimits: body.windowTokenLimits }),
-          ...(body.providerPreferences === undefined
-            ? {}
-            : { providerPreferences: body.providerPreferences }),
-          ...(body.autoAddModels === undefined ? {} : { autoAddModels: body.autoAddModels }),
-          ...(body.weight === undefined ? {} : { weight: body.weight }),
-          ...(body.priority === undefined ? {} : { priority: body.priority }),
-          ...(body.billing === undefined ? {} : { billing: body.billing }),
-          ...(body.status === undefined ? {} : { status: body.status }),
-        },
+        patch: operatorPatch(current, body, deps.cipher),
         now: deps.now(),
       })
       if (row === undefined) return notFound(`no account with id "${id}"`)
@@ -292,9 +277,4 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
       })
     },
   }
-}
-
-/** `undefined` leaves the stored value; `null` clears it. Both are meaningful. */
-function resolve<T>(patched: T | null | undefined, current: T | null): T | null {
-  return patched === undefined ? current : patched
 }

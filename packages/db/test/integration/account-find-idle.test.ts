@@ -85,6 +85,21 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
     expect(rows.map((row) => row.id)).not.toContain(disabled)
   })
 
+  test("a vended key is never offered: it is never stamped used and has nothing to probe", async () => {
+    const vend = await repository.create({
+      label: "test-find-idle-vend",
+      provider: "generic-key",
+      authMaterial: "sealed",
+      baseUrl: "https://api.kubeez.test",
+      vendProfile: { service: "kubeez", authHeader: "X-API-Key", authScheme: "raw" },
+    })
+    accountIds.push(vend.id)
+
+    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+
+    expect(rows.map((row) => row.id)).not.toContain(vend.id)
+  })
+
   test("a stamp exactly at the boundary is not idle — the comparison is strict", async () => {
     const boundary = await seed("boundary", BEFORE)
 

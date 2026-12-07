@@ -238,6 +238,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
             autoAddModels: true,
             windowTokenLimits: null,
             providerPreferences: null,
+            vendProfile: null,
             egressProxy: null,
             billing: "subscription",
             weight: 1,

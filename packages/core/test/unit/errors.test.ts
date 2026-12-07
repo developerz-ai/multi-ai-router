@@ -10,8 +10,12 @@ import {
   KeyRateLimitedError,
   KeyRevokedError,
   KeyVerificationUnavailableError,
+  LeaseAccountUnavailableError,
+  LeaseExpiredError,
+  LeaseNotFoundError,
   ModelNotFoundError,
   NoHealthyAccountError,
+  PoolNotFoundError,
   QuotaExhaustedError,
   RequestTooLargeError,
   RetryableRouterError,
@@ -114,6 +118,15 @@ const cases: readonly ErrorCase[] = [
     ctor: UnsupportedContentEncodingError,
     code: "unsupported_content_encoding",
     status: 415,
+  },
+  { name: "PoolNotFoundError", ctor: PoolNotFoundError, code: "pool_not_found", status: 404 },
+  { name: "LeaseNotFoundError", ctor: LeaseNotFoundError, code: "lease_not_found", status: 404 },
+  { name: "LeaseExpiredError", ctor: LeaseExpiredError, code: "lease_expired", status: 410 },
+  {
+    name: "LeaseAccountUnavailableError",
+    ctor: LeaseAccountUnavailableError,
+    code: "lease_account_unavailable",
+    status: 409,
   },
 ]
 

@@ -16,9 +16,10 @@ and programmatic access.
 
 | Actor | What they might try | Mitigation |
 |---|---|---|
-| **Client key holder** (a developer, an agent) | Use a key beyond its pools; enumerate other keys or accounts; read an upstream credential | Keys are bound to pools; the data plane exposes no admin routes; no endpoint returns a credential; `GET /v1/models` and `GET /v1/models/:id` are scoped to the key's reachable accounts — an out-of-scope id renders the same `404` as one that does not exist anywhere, never a distinguishable "exists but not yours"; per-key rate limit and body cap |
+| **Client key holder** (a developer, an agent) | Use a key beyond its pools; enumerate other keys or accounts; read an upstream credential | Keys are bound to pools; the data plane exposes no admin routes; no endpoint returns a credential, except the raw key of an opt-in vend account to a key scoped to its pool ([Key vending](#key-vending)); `GET /v1/models` and `GET /v1/models/:id` are scoped to the key's reachable accounts — an out-of-scope id renders the same `404` as one that does not exist anywhere, never a distinguishable "exists but not yours"; per-key rate limit and body cap |
 | **Any router key holder, against the Agent-SDK path** | Induce the model to call a host-executing built-in tool (`bash`, `read`, `write`, `edit`, `glob`, `grep`) and run commands on the router host — reading `ENCRYPTION_KEY` and the Postgres credentials out of the environment, and every Account's `CLAUDE_CONFIG_DIR` off the volume | The SDK is invoked in **passthrough-only tool mode**: host-executing built-ins are disabled by an **explicit allowlist naming them**, and tool calls are forwarded to the client to execute. See [Tool execution on the Agent-SDK path](#tool-execution-on-the-agent-sdk-path) — this is the highest-severity item in this document |
 | **Compromised agent** (its key is stolen) | Burn subscription quota; exfiltrate the upstream credential it is using | Revoke that one key — no upstream credential rotates. The agent never holds one: credentials exist only inside the driver's outbound request, or inside the SDK subprocess's own config directory. Per-key rate limits bound the burn |
+| **Router key scoped to a vend pool** (stolen, or a careless app) | Lease every key in that pool and use it directly against the platform, outside the router's view | See [Key vending](#key-vending): only `pools` scope may lease, only that pool's keys are reachable, every lease is audited; revoking the router key stops new leases, and rotating the platform key is the only way to take back one already handed out |
 | **Read access to the Postgres database** (dump, replica, stolen volume) | Lift upstream tokens and router keys | Every credential column and every key value is AES-256-GCM ciphertext. The key is `ENCRYPTION_KEY` from the environment, never in the database, never in a dump |
 | **Read access to the `CLAUDE_CONFIG_DIR` volume** | Lift live Claude subscription credentials | This is the one credential store the database does *not* hold. It is secret material: restricted file mode, non-root owner, backed up and permissioned like the DB dump. See below |
 | **Read access to logs** | Harvest secrets from request/error output | Redaction is on by default and is a tested unit. Bodies are not logged. No credential appears in any error returned to a client |
@@ -316,7 +317,7 @@ key into the admin plane. Conversely, an admin session is not accepted on `/v1/*
 |---|---|
 | Default-on | The redactor runs on every log record, not at call sites. Forgetting to redact is not a possible mistake |
 | Catches by field name | `Authorization` / `Proxy-Authorization` / `Cookie` / `Set-Cookie` / `x-api-key` / `x-goog-api-key` / `x-goog-user-project`, anything containing `password`, `secret`, `token`, `credential`, `verifier`, OAuth `code`, `state`, `code_verifier` |
-| Catches by value shape | `mar_live_…`, `sk-…`, `Bearer …`, any JWT (`eyJ….….…` — a ChatGPT/Codex access token is one), URL userinfo (`postgres://user:pass@host`; a password holding an unencoded `/` too, up to 256 characters and holding none of `:` `?` `#` `&` `=` `"` except base64 `=` padding before the `@`), a credential in a query string (a parameter name ending in `key` / `token` / `secret` / `password` — `api_key`, `access_token` — or `passwd` / `pwd` / `code` / `code_verifier` / `state`; a whole OAuth callback URL logged as one value), `AIza…`, `gh[pousr]_…` / `github_pat_…`, `xai-…`, `gsk_…`, and a provider key-management URL's key hash (`…/keys/<32+ hex>` → `…/keys/[REDACTED]`; OpenRouter's key-limit refusal quotes `https://openrouter.ai/workspaces/<ws>/keys/<64 hex>`). The hash identifies the credential, so it is credential material under non-negotiable 3; the provider and workspace path stay |
+| Catches by value shape | `mar_live_…`, `sk-…`, `sk_live_…` / `sk_test_…` (Kubeez, the first vend platform), `Bearer …`, any JWT (`eyJ….….…` — a ChatGPT/Codex access token is one), URL userinfo (`postgres://user:pass@host`; a password holding an unencoded `/` too, up to 256 characters and holding none of `:` `?` `#` `&` `=` `"` except base64 `=` padding before the `@`), a credential in a query string (a parameter name ending in `key` / `token` / `secret` / `password` — `api_key`, `access_token` — or `passwd` / `pwd` / `code` / `code_verifier` / `state`; a whole OAuth callback URL logged as one value), `AIza…`, `gh[pousr]_…` / `github_pat_…`, `xai-…`, `gsk_…`, and a provider key-management URL's key hash (`…/keys/<32+ hex>` → `…/keys/[REDACTED]`; OpenRouter's key-limit refusal quotes `https://openrouter.ai/workspaces/<ws>/keys/<64 hex>`). The hash identifies the credential, so it is credential material under non-negotiable 3; the provider and workspace path stay |
 | Query before userinfo | Both redactors first scrub ambiguous `scheme://X:Y?…@…` text, keeping only the scheme. `Y` may be numeric: `postgres://user:1234?key=1@host` and `postgres://user:pw?TAIL@host` both become `postgres://[REDACTED]`. This also sacrifices host:port diagnostics for an @-bearing query with no intervening path, since it cannot be distinguished safely from userinfo. The scrub stops at a nested `scheme://`: a tail that is a URL of its own (`postgres://u:p?x=@postgres://v:a"…"@db`) is handed to the query and userinfo rules, so its own credential is scrubbed and only its host survives — swallowing it whole took the `://` with it and left the nested password in the clear, where the previous release had removed it. Otherwise the query rule runs before userinfo and consumes credential values whole, including their @ tails; neither later userinfo rule crosses `?`. No-port inputs `postgres://db?password=Ab:cd@ef` and `postgres://db?password=x@y` keep their endpoint and no secret tail. A DSN without a query keeps its host |
 | Keeps the diagnostic | A connection string keeps its host and a URL keeps its path — only the credential inside is replaced. Everything else is replaced whole. One price: a URL with a port and an `@` later in its path (`https://host:8080/a@b`, `https://registry.npmjs.org:443/@scope/pkg`) loses its host and port, because a password may hold an unencoded `/`. The boot-path scrubber (`scrubCredentials` in `packages/core`) pays one more: it now redacts query parameter names it ignored before, so a `?job_key=build-42` on a migration line is logged as `?job_key=[REDACTED]` — over-redaction, and the house's accepted trade. Both redactors take the same parameter names, so what one scrubs the other cannot expose |
 | Tested unit | Pure function, its own test file, with one assertion per secret shape and a nested case three levels deep. A new provider credential shape means a new fixture. `apps/api/test/unit/redact-differential.test.ts` freezes the pre-fix pattern sets of both redactors and compares old against new over a seeded corpus, so a rule change that quietly drops coverage fails the build |
@@ -423,11 +424,40 @@ Two rules keep the block honest:
   versions again, the pin goes and ordinary resolution takes over. `bin/advisory` after any manifest
   change is what proves the tree stayed clean either way.
 
+## Key vending
+
+Owner ruling 2026-12-06 (`sebyx07`) amends non-negotiable 3: the raw key of an opt-in
+`generic-key` account leaves the router in the `POST /v1/leases` `201` body, to a router key whose
+scope is `pools` and contains that pool. Spec: [14-key-vending.md](14-key-vending.md).
+
+| Boundary | Holds because |
+|---|---|
+| Only non-LLM keys vend | Only `generic-key` is vendable; it has no driver, vend accounts are left out of the warm routing catalog at load, and egress refuses `vend` besides. An LLM credential has no path to a lease, and a vend key no path into inference |
+| Only narrow keys lease | A key not scoped to `pools` is refused `403` before any lookup, so it cannot even learn whether a pool exists; then unknown pool `404`, then pool outside the scope `403`. The same order guards `status` and `events`. A pin (`accountId`) must name a vend account of that pool, else `403` |
+| One place on the wire | The `201` body. Errors, logs, audit `detail`, admin routes (`/api/admin/pools/:id/leases`, `/vend-status`) and the console carry account ids and labels only. A test asserts a lease issuance logs no credential, and the redactor carries the platform's value shape |
+| Audit trail | `lease.issued` and `lease.reported` in `audit_events`, `actor` = the router key's name, `actorKind: "router_key"`: pool, account, lease id, and on a report the new `accountState`. Who held which key when is answerable after the fact |
+
+Threat notes:
+
+- **A leaked router key scoped to a vend pool exposes every key in that pool.** Keep those scopes
+  narrow: one router key per app, scoped to the one vend pool it needs, never mixed with LLM pools
+  it does not need. Revoking the router key stops new leases; it cannot recall a leased key.
+- **A lease is not a revocation handle.** The TTL is cooperative — an app that ignores it keeps a
+  working key. Containment after a leak is rotating the key at the platform and editing the account.
+- **Reports are trusted input from a key holder.** Only the key that holds an *active* lease can
+  report on it (`410` otherwise, `404` for another key's), but a hostile or buggy app can still park
+  a good key (`exhausted`, `invalid`). The blast radius is availability inside that pool only; `vend_refill`,
+  the bounded re-test, Re-check now and re-keying are the exits, and every report is audited with its key.
+- **The refill probe is a GET of the balance only.** It never spends credit and never sends the key
+  anywhere but the account's own `baseUrl`, directly — it ignores any egress proxy. Moving a vend
+  account's `baseUrl` to another origin without a new `credential` is refused, so the console cannot
+  redirect a stored key to a host of its choosing.
+
 ## Blast radius
 
 | If this leaks | Then |
 |---|---|
-| One router key | That key's pools can be used until it is revoked. Revocation is instant and affects nothing else. No upstream credential rotates |
+| One router key | That key's pools can be used until it is revoked. Revocation is instant and affects nothing else. No upstream credential rotates — unless the key is scoped to a vend pool: then every key in that pool may already have been leased, and each is rotated at the platform |
 | **A host-executing SDK tool becomes reachable** (the allowlist regresses) | Everything, from any valid key, without touching the admin plane: `ENCRYPTION_KEY` and `DATABASE_URL` read from the process environment, the database decrypted with them, every Account's `CLAUDE_CONFIG_DIR`, and code execution on the host itself. Strictly worse than any leak below it, because it produces them all. This is why the allowlist is explicit and why a test gates it |
 | The database alone (dump, replica, volume) | Metadata, usage history, and audit trail are exposed. Credentials and key values are ciphertext — not usable |
 | `ENCRYPTION_KEY` alone | Nothing, without the database |

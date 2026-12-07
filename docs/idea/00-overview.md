@@ -87,7 +87,7 @@ These define the product as much as the features do.
 | **A prompt / agent framework** | No tool execution, no memory, no RAG. Bytes in, bytes out. |
 | **Multi-tenant SaaS** | One admin principal, one org, self-hosted. OIDC authenticates that configured principal; it does not create router user accounts, billing, or an org hierarchy. A key's `owner` is a usage-attribution label, not a router user. See [13-admin-oidc.md](13-admin-oidc.md). |
 | **A caching layer** | Prompt caching stays the upstream's job — and it is per-account, which is why routing is sticky by default. |
-| **A credential exfiltration tool** | Upstream credentials never leave the router. No endpoint returns them. See [07-security.md](07-security.md). |
+| **A credential exfiltration tool** | Upstream credentials never leave the router. No endpoint returns them. One carve-out (owner, 2026-12-06): the raw key of an opt-in non-LLM `generic-key` account is leased by `POST /v1/leases` to a router key scoped to its pool. LLM credentials never vend. See [07-security.md](07-security.md#key-vending) and [14-key-vending.md](14-key-vending.md). |
 
 ## Concepts at a glance
 
@@ -97,6 +97,7 @@ These define the product as much as the features do.
 | **Account** | One credential to one Provider, with a human label, weight, priority, health, an optional model alias map, and a status that separates a rate-limited window (`cooling_down`, refills on a clock) from a drained balance (`exhausted`, needs you). |
 | **Pool** | An ordered/weighted set of Accounts plus a load-balancing policy — the unit the product is built around. An Account may sit in several Pools. |
 | **ApiKey** | A named, router-issued credential (`mar_live_…`), stored encrypted and viewable and copyable from the UI at any time — never hashed, never shown once. Scoped to `all` accounts, to Pools, or to an explicit account list. Revocable. |
+| **Lease** | Key vending: a time-boxed hand-out of a pooled **non-LLM** API key (Kubeez first) to an app, with shared round-robin, app-reported exhaustion and refill notifications. See [14-key-vending.md](14-key-vending.md). |
 | **Session** | A conversation identity used for sticky routing and usage attribution; ephemeral, retained on a TTL. |
 
 Full field tables, relations, and lifecycles: [02-domain-model.md](02-domain-model.md).
@@ -113,3 +114,4 @@ Full field tables, relations, and lifecycles: [02-domain-model.md](02-domain-mod
 | [05-routing-and-failover.md](05-routing-and-failover.md) | Filter → policy → failover chain, the seven policies, circuit breaker |
 | [06-protocol-translation.md](06-protocol-translation.md) | Ingress × egress matrix, passthrough, documented lossy edges |
 | [07-security.md](07-security.md) | Encryption at rest, retrievable router keys, redaction, rate limits, framing |
+| [14-key-vending.md](14-key-vending.md) | Pooled non-LLM API keys leased to apps: leases, reports, refill, events |

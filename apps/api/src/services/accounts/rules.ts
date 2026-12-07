@@ -1,5 +1,5 @@
 import type { AccountBilling, Dialect, ProviderId } from "@multi-ai-router/core"
-import { type DriverAccount, httpDriver } from "../../providers"
+import { type DriverAccount, httpDriver, providerIsVend } from "../../providers"
 import { type AdminFailure, type AdminResult, invalid, ok } from "../admin/result"
 import { describeProvider, type ProviderDescriptor } from "./providers"
 
@@ -39,6 +39,8 @@ export interface AccountShape {
   readonly hasProviderPreferences?: boolean
   /** What the operator asked for, or absent to take the provider's default. */
   readonly billing?: AccountBilling
+  /** Whether the account will hold a key-vending profile after the write. */
+  readonly hasVendProfile?: boolean
 }
 
 export function checkAccountShape(shape: AccountShape): AdminResult<ProviderDescriptor> {
@@ -50,7 +52,8 @@ export function checkAccountShape(shape: AccountShape): AdminResult<ProviderDesc
     baseUrlRule(provider, shape) ??
     dialectRule(provider, shape) ??
     billingRule(provider, shape) ??
-    providerPreferencesRule(provider, shape)
+    providerPreferencesRule(provider, shape) ??
+    vendProfileRule(provider, shape)
 
   return failure === null ? ok(provider) : { ok: false, failure }
 }
@@ -119,8 +122,13 @@ export function upstreamOrigin(account: DriverAccount): string | null {
   return upstreamBase(account)?.origin ?? null
 }
 
-/** Where this account's requests go, or `null` when its provider is not HTTP or has no endpoint. */
+/**
+ * Where this account's requests go, or `null` when its provider is not HTTP or has no endpoint. A
+ * vend account's key goes to its own `baseUrl` (the balance probe), so an endpoint move is judged
+ * on that address exactly as an HTTP provider's is.
+ */
 export function upstreamBase(account: DriverAccount): URL | null {
+  if (providerIsVend(account.provider)) return URL.parse(account.baseUrl ?? "")
   try {
     return httpDriver(account.provider)?.resolveBaseUrl(account) ?? null
   } catch {
@@ -230,6 +238,22 @@ function providerPreferencesRule(
     `provider "${provider.id}" reads no request "provider" routing object, so "providerPreferences" would never be sent; only an aggregator that routes between endpoints (openrouter) takes them`,
     "provider_preferences_unsupported",
   )
+}
+
+/** A vend account needs its profile to be leasable; any other account has no use for one. */
+function vendProfileRule(provider: ProviderDescriptor, shape: AccountShape): AdminFailure | null {
+  const holds = shape.hasVendProfile === true
+  if (provider.transport === "vend" && !holds)
+    return failure(
+      `provider "${provider.id}" requires "vendProfile": how apps present the leased key`,
+      "vend_profile_required",
+    )
+  if (provider.transport !== "vend" && holds)
+    return failure(
+      `provider "${provider.id}" serves inference and takes no "vendProfile"; only generic-key accounts are vended`,
+      "vend_profile_not_accepted",
+    )
+  return null
 }
 
 function list(values: readonly string[]): string {

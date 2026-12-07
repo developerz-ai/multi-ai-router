@@ -94,6 +94,7 @@ export function createAccountRepository(
           supportedModels: input.supportedModels ?? null,
           windowTokenLimits: input.windowTokenLimits ?? null,
           providerPreferences: input.providerPreferences ?? null,
+          vendProfile: input.vendProfile ?? null,
           ...(input.autoAddModels === undefined ? {} : { autoAddModels: input.autoAddModels }),
           ...(input.weight === undefined ? {} : { weight: input.weight }),
           ...(input.priority === undefined ? {} : { priority: input.priority }),

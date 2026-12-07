@@ -20,6 +20,7 @@ import {
 } from "../services/accounts"
 import { createAuditRecorder, keyMutationCommitted } from "../services/admin"
 import { createKeysService, type KeysServiceDeps } from "../services/keys"
+import { inferenceAccounts, withVendRecheck } from "../services/leases"
 import { createPoolReaper, createPoolsService } from "../services/pools"
 import { createSettingsService } from "../services/settings"
 import { accountProviders, catalogLabels, createUsageService } from "../services/usage-read"
@@ -107,8 +108,9 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   // request spends or, failing one inside the request wait budget, the router's own probe
   // (`dataplane/recovery-probe.ts`). Built before the services, because the accounts read overlays
   // its last-checked timestamps.
-  const recheck = createRecheckService({
-    accounts,
+  const inferenceRecheck = createRecheckService({
+    // Vend accounts never take the inference re-check: it would publish an inference probe.
+    accounts: inferenceAccounts(accounts),
     audit,
     auth: cli.authProbe,
     // Clearing a stored `exhausted` is a write to a row the warm catalog is serving, so it joins
@@ -129,6 +131,11 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
         .catch((error) => refreshFailed("re-checked refresh raised", error, accountId))
     },
   })
+  const vend = deps.vend
+  const recheck =
+    vend === undefined
+      ? inferenceRecheck
+      : withVendRecheck(inferenceRecheck, { accounts, markReady: vend.operatorReady, now })
 
   // "Test now": one real, opt-in completion against one account. Its own cooldown and its own
   // audit kind — see `services/accounts/test-now.ts` for why it is never folded into `recheck`.
@@ -257,6 +264,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
       }),
       recheck,
       testNow,
+      ...(vend === undefined ? {} : { leases: vend.leases }),
       // Same instance the re-check button uses — one probe, one `needs_reauth` transition.
       ...(cli.authProbe === undefined ? {} : { authProbe: cli.authProbe }),
       ...modelServices,

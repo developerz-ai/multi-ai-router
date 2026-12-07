@@ -157,6 +157,11 @@ const OUTCOME_BY_ERROR_CODE: Readonly<Record<RouterErrorCode, UsageOutcome>> = {
   // satisfies the total-over-`RouterErrorCode` mapping. If it ever did report, "the id this key
   // asked about doesn't exist for it" is a caller-fixable condition, same family as scope.
   model_not_found: "client_error",
+  // Key vending never runs an attempt or writes a `UsageRecord`; these only make the map total.
+  pool_not_found: "client_error",
+  lease_not_found: "client_error",
+  lease_expired: "client_error",
+  lease_account_unavailable: "client_error",
 }
 
 export function usageOutcomeForErrorCode(code: RouterErrorCode): UsageOutcome {

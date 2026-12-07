@@ -14,6 +14,7 @@ import type { RouterErrorInit } from "./wall"
 
 export { isRouterError, ROUTER_ERROR_CODES, RouterError, type RouterErrorCode } from "./errors-base"
 export * from "./errors-client"
+export * from "./errors-lease"
 
 /**
  * Candidate filtering produced nothing, for a reason that is neither "rate limited",

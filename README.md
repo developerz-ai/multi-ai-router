@@ -71,7 +71,7 @@ And the second exception to "one admin", stated properly because it is the one t
 |---|---|
 | 🏊 **Pooling is the product** | Several accounts of the same kind behind one endpoint, with load balancing, failover, and quota awareness across them. |
 | 🎯 **The client picks the model, the router picks the account** | Model names pass through unchanged. No semantic routing, no "cheapest model for this prompt" logic. |
-| 🔐 **Upstream credentials never leave the router** | Encrypted at rest with AES-256-GCM. No endpoint returns an upstream credential, a refresh token, or an OAuth code. |
+| 🔐 **Upstream credentials never leave the router** | Encrypted at rest with AES-256-GCM. No endpoint returns an upstream credential, a refresh token, or an OAuth code. The one opt-in exception is key vending: a non-LLM platform key (Kubeez first) leased to an app whose key is scoped to that pool — never an LLM credential. |
 | 🔑 **One named, revocable key per human or agent** | Every key has a name, a scope (all accounts, some pools, or an explicit account list), its own rate limit and expiry — and its own usage and cost line. |
 
 ---
@@ -184,7 +184,7 @@ Env is validated by Zod at boot; a bad config exits non-zero naming the offendin
 
 ## 🚧 Status
 
-**Every milestone in the roadmap has shipped: the admin API, the full data plane (same-dialect
+**Every milestone through M8 has shipped (M9, key vending, is in progress): the admin API, the full data plane (same-dialect
 passthrough, cross-dialect translation, and the Claude Agent SDK path), and the operator console are
 all live.** The table is honest rather than aspirational — every declared provider has a driver, and
 the one deliberate scope line (Gemini's *native* GenAI dialect, as opposed to its OpenAI-compatible
@@ -212,6 +212,7 @@ one) is named explicitly rather than silently approximated.
 | **`/metrics`** | ✅ Prometheus exposition, token-gated when `METRICS_TOKEN` is set |
 | **Admin API without a browser** | ✅ set `ADMIN_API_TOKEN` and every `/api/admin/**` route takes `Authorization: Bearer …` — accounts, pools, keys, usage, settings, all scriptable. Unset leaves the plane browser-only |
 | **Cost estimation and per-key rate-limit enforcement** | ✅ operator-editable price table plus a per-key sliding-window limiter on the request path |
+| **Key vending** — pooled non-LLM API keys (Kubeez first) leased to apps by `POST /v1/leases`, with app-reported exhaustion, balance-probe refill and pool status + SSE events | ⏳ in progress — see [14-key-vending.md](docs/idea/14-key-vending.md). LLM credentials are never vendable |
 
 The contract is [`docs/idea/`](docs/idea/): entity names, endpoints, policies, env vars, and invariants
 described there are what gets built, and are the reference for any implementation work. Sections below

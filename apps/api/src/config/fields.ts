@@ -157,6 +157,10 @@ export const encryptionKey = z
 export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
   ["PORT", "let the kernel pick an ephemeral port; the boot log names the one it bound"],
   [
+    "VEND_REFILL_MIN_BALANCE",
+    "call an exhausted vend account refilled once its balance is above zero",
+  ],
+  [
     "ROUTING_MODEL_THROTTLE_WAIT_MS",
     "answer a 429 that held a model off its only account at once instead of waiting the hold out",
   ],

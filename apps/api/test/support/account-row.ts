@@ -24,6 +24,7 @@ export function accountRow(overrides: Partial<AccountRow> = {}): AccountRow {
     autoAddModels: true,
     windowTokenLimits: null,
     providerPreferences: null,
+    vendProfile: null,
     egressProxy: null,
     weight: 100,
     priority: 0,

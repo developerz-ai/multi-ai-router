@@ -53,7 +53,7 @@ for it. Adding one is a code change; see [03-providers.md](03-providers.md).
 
 | Field | Type | Notes |
 |---|---|---|
-| `id` | enum | `anthropic-oauth`, `anthropic-api`, `openai-oauth`, `openai-api`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `ollama`, `openai-compatible`, `anthropic-compatible` |
+| `id` | enum | `anthropic-oauth`, `anthropic-api`, `openai-oauth`, `openai-api`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `ollama`, `openai-compatible`, `anthropic-compatible`, `generic-key` (key vending; no driver, never an inference candidate) |
 | `dialect` | enum | Native wire protocol the driver speaks; drives passthrough vs. translation |
 | `authKind` | enum | `oauth` (refreshable), `api-key` (valid until revoked upstream), or `none` (an upstream that takes requests with none: a local endpoint, or Kilo's free models — the credential is optional, and its **absence** is what this value permits) |
 | `constants` | code | Endpoints, client id, scopes, required headers — pinned in one file per provider |
@@ -88,6 +88,7 @@ account per provider. The `label` is what distinguishes them to a human.
 | `priority` | number | Strict order for the `priority-failover` policy. Same relationship to a membership's own value |
 | `health` | in-memory | Cooldown expiry, recent failures, in-flight count, quota headroom. Snapshotted and injected into selection |
 | `lastUsedAt` | timestamp, optional | When the account last served a usage-flushed attempt. Read by the weekly idle probe and shown on the console — both coarse — so the usage flush stamps it at most once per `lastUsedMinIntervalMs` (60 s by default) per account, and the column is deliberately unindexed: an indexed stamp made every flush a non-HOT rewrite of the whole account row (0044) |
+| `vendProfile` | json, optional | Required for `generic-key` (`400 vend_profile_required`), refused elsewhere (`400 vend_profile_not_accepted`): `{ service, authHeader, authScheme: raw \| bearer, balance?: { path, field } }` — how an app presents the leased key and where `vend_refill` reads the balance. See [14-key-vending.md](14-key-vending.md) |
 | *(exhausted re-test ladder)* | separate `account_exhausted_watches` table | Rule 7's bounded re-test of an `exhausted` account: re-tests spent, next due instant, last re-test. Persisted (0044) so replicas taking turns on `cooldown_recheck` share one doubling clock and a restart resumes it instead of starting over at the first step. One row per watched account, cascaded with it |
 
 The account-delete response includes `cleanup: removed | deferred | not_applicable` separately from
@@ -372,6 +373,22 @@ numbers look wrong. Rows are enqueued in memory and batch-written off the reques
 | `outcome` | enum | Success, or the `RouterError` subclass that ended it |
 | `createdAt` | timestamp | 90 days raw, then rolled up to daily aggregates |
 
+## KeyLease
+
+Key vending ([14-key-vending.md](14-key-vending.md)): one hand-out of a vend account's key to a
+router key. **Never stores the credential.** Shared, not exclusive — many active leases per account.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | The `leaseId` an app renews, releases and reports with |
+| `poolId` · `accountId` · `routerKeyId` | refs | Which pool it was leased from, which key, to whom |
+| `issuedAt` · `expiresAt` | timestamp | TTL from `VEND_LEASE_DEFAULT_TTL_SECONDS`, clamped to `VEND_LEASE_MAX_TTL_SECONDS` |
+| `releasedAt` | timestamp, optional | Release, report, or `lease_sweep` (`= expiresAt`) on expiry. Null and unexpired = active, and only an active lease can be renewed or reported |
+| `reportedState` · `reportedAt` · `detail` | optional | `exhausted` \| `rate_limited` \| `invalid`, as the app reported it |
+
+Indexed on active leases per account and on `(pool_id, issued_at desc)`; deleted after
+`VEND_LEASE_RETENTION_DAYS`.
+
 ## AuditEvent
 
 Append-only record of admin-plane mutations. **Never contains credential material.**
@@ -379,7 +396,7 @@ Append-only record of admin-plane mutations. **Never contains credential materia
 | Field | Type | Notes |
 |---|---|---|
 | `id` | id | |
-| `kind` | enum | Account added, connected, reauthorized, re-checked; key created/revoked; policy changed; key value viewed |
+| `kind` | enum | Account added, connected, reauthorized, re-checked; key created/revoked; policy changed; key value viewed; `lease.issued`, `lease.reported` (data plane, key vending: `actor` = the router key's name, `actorKind: "router_key"`, no credential) |
 | `subject` | ref | Entity id the event concerns |
 | `detail` | json | Redacted by the tested redactor before write |
 | `createdAt` | timestamp | 365 day retention |
@@ -462,7 +479,7 @@ wedged or a process died holding the lock, and it is also the one row with no me
 | `active` → `disabled` | Operator disables it | Filtered out indefinitely; no automatic return |
 | `disabled` → `active` | Operator re-enables it | Eligible again |
 
-API-key accounts never enter `needs_reauth` — they have no refresh and are valid until revoked
+API-key accounts never enter `needs_reauth` (one exception: a vend account an app reports `invalid` — [14-key-vending.md](14-key-vending.md#state-machine-and-exits), which also gives vend accounts a balance-probe exit from `exhausted`, and leaves both states on a new `credential`) — they have no refresh and are valid until revoked
 upstream. Claude subscription accounts do not refresh through us either: the SDK's config directory
 handles it, and `needs_reauth` there means the SDK reported a login that can no longer be renewed.
 Reconnect re-runs the CLI login into the same directory, keeping the row.

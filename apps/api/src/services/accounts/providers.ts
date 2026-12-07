@@ -5,7 +5,7 @@ import {
   Dialect,
   type ProviderId,
 } from "@multi-ai-router/core"
-import type { ProviderDriver } from "../../providers"
+import type { ProviderDriver, VendPreset } from "../../providers"
 import { PROVIDER_REGISTRY } from "../../providers"
 import type { FreePreset } from "../../providers/free-presets"
 import type { ProviderFreeTier } from "../../providers/free-tier"
@@ -31,7 +31,7 @@ import type { ProviderFreeTier } from "../../providers/free-tier"
  */
 const PROBE_ID = "00000000-0000-0000-0000-000000000000"
 
-export type ProviderTransport = "http" | "agent-sdk" | "unimplemented"
+export type ProviderTransport = "http" | "agent-sdk" | "vend" | "unimplemented"
 
 /**
  * How an Account of this provider is logged in, where the router drives a login at all: by running
@@ -82,6 +82,8 @@ export interface ProviderDescriptor {
   readonly freeTier: ProviderFreeTier | null
   /** Free services reached through this provider, for the add form to fill itself from. */
   readonly freePresets: readonly FreePreset[]
+  /** Key-vending platforms (`generic-key`), for the add form to prefill profile and base URL. */
+  readonly vendPresets: readonly VendPreset[]
   /** False means an account cannot be created for it — the console greys the option out. */
   readonly creatable: boolean
   /** Why an unimplemented or SDK-served provider is what it is. Verbatim from the registry. */
@@ -114,6 +116,7 @@ export function describeProvider(id: ProviderId): ProviderDescriptor {
       providerPreferences: acceptsProviderPreferences(driver),
       freeTier: driver.freeTier ?? null,
       freePresets: driver.freePresets ?? [],
+      vendPresets: [],
       creatable: true,
       reason: null,
     }
@@ -138,6 +141,30 @@ export function describeProvider(id: ProviderId): ProviderDescriptor {
       providerPreferences: false,
       freeTier: null,
       freePresets: [],
+      vendPresets: [],
+      creatable: true,
+      reason: support.reason,
+    }
+  }
+
+  if (support.transport === "vend") {
+    // A key and the platform's address; no dialect, no model, no login flow. `baseUrl` is required:
+    // it is where the lease tells the app to call, and where a balance probe goes.
+    return {
+      id,
+      transport: "vend",
+      authKind: "api-key",
+      ...billingOf(DEFAULT_ACCOUNT_BILLING),
+      nativeDialect: null,
+      supportedDialects: [],
+      requiresBaseUrl: true,
+      requiresConfigDir: false,
+      connectFlow: null,
+      deviceSignIn: false,
+      providerPreferences: false,
+      freeTier: null,
+      freePresets: [],
+      vendPresets: support.presets,
       creatable: true,
       reason: support.reason,
     }
@@ -157,6 +184,7 @@ export function describeProvider(id: ProviderId): ProviderDescriptor {
     providerPreferences: false,
     freeTier: null,
     freePresets: [],
+    vendPresets: [],
     creatable: false,
     reason: support.reason,
   }

@@ -5,6 +5,7 @@ import type {
   ProviderId,
   ProviderPreferences,
   QuotaWindowState,
+  VendProfile,
   WindowTokenLimits,
 } from "@multi-ai-router/core"
 import type {
@@ -193,6 +194,8 @@ export interface CreateAccountInput {
   readonly supportedModels?: SupportedModelList | null
   readonly windowTokenLimits?: WindowTokenLimits | null
   readonly providerPreferences?: ProviderPreferences | null
+  /** `generic-key` accounts only: how a leased key is presented, and where its balance is read. */
+  readonly vendProfile?: VendProfile | null
   /** Absent takes the column default (`true`): the hourly sweep extends a non-empty list. */
   readonly autoAddModels?: boolean
   readonly weight?: number
@@ -225,6 +228,7 @@ export interface UpdateAccountInput {
   // under a row lock, so no field-wise patch can drop an id its caller never named.
   readonly windowTokenLimits?: WindowTokenLimits | null
   readonly providerPreferences?: ProviderPreferences | null
+  readonly vendProfile?: VendProfile | null
   readonly egressProxy?: StoredEgressProxy | null
   readonly autoAddModels?: boolean
   readonly weight?: number

@@ -1,7 +1,8 @@
 import { Hono, type MiddlewareHandler } from "hono"
 import { DEFAULT_ADMIN_JSON_MAX_BYTES } from "../../config/admin-bodies"
 import type { AdminAuthEnv } from "../../middleware/adminAuth"
-import { readJsonBody, validate, validateId } from "../../services/admin"
+import { notFound, ok, readJsonBody, validate, validateId } from "../../services/admin"
+import { type LeaseService, leaseListQuery } from "../../services/leases"
 import {
   createPoolBody,
   type PoolsService,
@@ -29,7 +30,12 @@ export interface AdminPoolRoutesDeps {
   readonly service: PoolsService
   /** `adminAuth(adminAuthService)`. Required, so no mount can forget the guard. */
   readonly guard: MiddlewareHandler<AdminAuthEnv>
+  /** Key vending's console reads. Absent: the two vend paths are not mounted. */
+  readonly leases?: Pick<LeaseService, "poolStatus" | "recentLeases">
 }
+
+/** The console's recent-leases page size when the query names none. */
+const DEFAULT_LEASE_LIST_LIMIT = 100
 
 export function adminPoolRoutes(deps: AdminPoolRoutesDeps): Hono<AdminAuthEnv> {
   const routes = new Hono<AdminAuthEnv>()
@@ -87,6 +93,32 @@ export function adminPoolRoutes(deps: AdminPoolRoutesDeps): Hono<AdminAuthEnv> {
     if (!accountId.ok) return render(c, accountId)
     return render(c, await deps.service.removeMember(id.value, accountId.value))
   })
+
+  // Key vending: recent leases and the same status body apps read. No credential in either.
+  const leases = deps.leases
+  if (leases !== undefined) {
+    routes.get("/:id/leases", async (c) => {
+      const id = validateId(c.req.param("id"))
+      if (!id.ok) return render(c, id)
+      const query = validate(leaseListQuery, c.req.query())
+      if (!query.ok) return render(c, query)
+      const rows = await leases.recentLeases(
+        id.value,
+        query.value.limit ?? DEFAULT_LEASE_LIST_LIMIT,
+      )
+      return render(c, rows === undefined ? notFound(`no pool with id "${id.value}"`) : ok(rows))
+    })
+
+    routes.get("/:id/vend-status", async (c) => {
+      const id = validateId(c.req.param("id"))
+      if (!id.ok) return render(c, id)
+      const status = await leases.poolStatus(id.value)
+      return render(
+        c,
+        status === undefined ? notFound(`no pool with id "${id.value}"`) : ok(status),
+      )
+    })
+  }
 
   routes.delete("/:id", async (c) => {
     const id = validateId(c.req.param("id"))

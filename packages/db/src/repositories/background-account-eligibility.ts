@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm"
+import { and, asc, eq, isNull, lt, ne, or, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountRecoveries } from "../schema/account-recoveries"
 import { type AccountRow, accounts } from "../schema/accounts"
@@ -49,7 +49,15 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
       return db
         .select()
         .from(accounts)
-        .where(and(eligible(), or(isNull(accounts.lastUsedAt), lt(accounts.lastUsedAt, before))))
+        .where(
+          and(
+            eligible(),
+            // A vended key is never stamped used and never probed: left in, it would sit at the
+            // head of every batch (`nulls first`) and starve the accounts the probe exists for.
+            ne(accounts.provider, "generic-key"),
+            or(isNull(accounts.lastUsedAt), lt(accounts.lastUsedAt, before)),
+          ),
+        )
         .orderBy(sql`${accounts.lastUsedAt} asc nulls first`, asc(accounts.id))
         .limit(limit)
     },
