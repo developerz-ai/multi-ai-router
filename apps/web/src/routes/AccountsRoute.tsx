@@ -1,10 +1,11 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
 import { matchesFilter } from "../lib/account-filters"
 import { groupAccountsByProvider, poolNamesFor } from "../lib/account-groups"
 import type { AccountSort } from "../lib/account-sort"
+import { type AccountViewMode, loadAccountView, storeAccountView } from "../lib/account-view"
 import { findProvider } from "../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../lib/api/types"
 import type { Lane } from "../lib/capacity-timeline"
@@ -14,17 +15,16 @@ import { createMediaQuery, SIDEBAR_QUERY } from "../lib/media"
 import { useAllAccounts, useRecheckAllAccounts, useUpdateAccount } from "../lib/queries/accounts"
 import { useProviders } from "../lib/queries/providers"
 import { useTableUsage } from "../lib/queries/table-usage"
-import styles from "./AccountsRoute.module.scss"
-import { AccountCards } from "./accounts/AccountCards"
+import { createAccountSections } from "./accounts/AccountSections"
 import { AccountsDialogs } from "./accounts/AccountsDialogs"
 import { AccountsEmpty } from "./accounts/AccountsEmpty"
 import { AccountsFilters } from "./accounts/AccountsFilters"
+import { AccountsGroups } from "./accounts/AccountsGroups"
 import { AccountsHeader } from "./accounts/AccountsHeader"
 import { AccountsMobileList } from "./accounts/AccountsMobileList"
 import { AccountsNotices } from "./accounts/AccountsNotices"
 import { DeepLinkNotices } from "./accounts/DeepLinkNotices"
 import { useAccountDeepLink } from "./accounts/deep-link"
-import { ProviderGroup } from "./accounts/ProviderGroup"
 import { createPhoneExpansion } from "./accounts/phone-expansion"
 import { usePoolMembership } from "./accounts/pool-membership"
 import { useAccountRowActions } from "./accounts/row-actions"
@@ -39,6 +39,7 @@ export default function AccountsRoute() {
   const [status, setStatus] = createSignal<AccountStatus | "">("")
   const [provider, setProvider] = createSignal("")
   const [sort, setSort] = createSignal<AccountSort>("soonest")
+  const [view, setView] = createSignal<AccountViewMode>(loadAccountView())
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<AccountView | null>(null)
   const [connecting, setConnecting] = createSignal<AccountView | null>(null)
@@ -61,8 +62,6 @@ export default function AccountsRoute() {
   const shown = () =>
     accountList().filter((row) => matchesFilter(row, { status: status(), provider: provider() }))
   const groups = createMemo(() => groupAccountsByProvider(shown(), groupingNow(), sort()))
-  const groupOrder = createMemo(() => groups().map((group) => group.provider))
-  const groupFor = (provider: string) => groups().find((group) => group.provider === provider)
 
   const providerFor = (account: AccountView | null | undefined) =>
     account === null || account === undefined
@@ -99,35 +98,28 @@ export default function AccountsRoute() {
   const laneAction = (lane: Lane) =>
     lane.kind === "exhausted" ? row.onRecheck(lane.account.id) : reconnect(lane.account)
 
-  // A component, not a call: a poll hands new account objects, and the grid must update in place
-  // (focus, open menus, typed input) rather than be rebuilt.
-  const Cards = (props: { readonly accounts: readonly AccountView[]; readonly label: string }) => (
-    <AccountCards
-      accounts={props.accounts}
-      selectedId={detailId()}
-      label={props.label}
-      nowMs={now()}
-      onConnect={setConnecting}
-      onDelete={removal.setPendingDelete}
-      onDisable={removal.setPendingDisable}
-      onOpenDetail={(account) =>
-        openDetail(
-          account,
-          document.activeElement instanceof HTMLElement ? document.activeElement : null,
-        )
-      }
-      onDiscoverModels={row.onDiscoverModels}
-      onEdit={openEdit}
-      onEnable={(account) => update.mutate({ id: account.id, patch: { status: "active" } })}
-      onRecheck={row.onRecheck}
-      onTest={row.onTest}
-      discoveringIds={row.discoveries.pending()}
-      providerFor={providerFor}
-      recheckingIds={row.rechecks.pending()}
-      testingIds={row.tests.pending()}
-      {...usage()}
-    />
-  )
+  const { Cards, Rows } = createAccountSections({
+    live: {
+      selectedId: detailId,
+      nowMs: now,
+      discoveringIds: row.discoveries.pending,
+      recheckingIds: row.rechecks.pending,
+      testingIds: row.tests.pending,
+    },
+    usage,
+    handlers: {
+      onConnect: setConnecting,
+      onDelete: removal.setPendingDelete,
+      onDisable: removal.setPendingDisable,
+      onDiscoverModels: row.onDiscoverModels,
+      onEdit: openEdit,
+      onEnable: (account) => update.mutate({ id: account.id, patch: { status: "active" } }),
+      onRecheck: row.onRecheck,
+      onTest: row.onTest,
+      providerFor,
+    },
+    openDetail,
+  })
 
   const empty = () => (
     <AccountsEmpty
@@ -189,10 +181,15 @@ export default function AccountsRoute() {
         onProvider={setProvider}
         onSort={setSort}
         onStatus={setStatus}
+        onView={(next) => {
+          setView(next)
+          storeAccountView(next)
+        }}
         provider={provider()}
         shown={shown().length}
         sort={sort()}
         status={status()}
+        view={view()}
       />
 
       <QueryBoundary
@@ -223,24 +220,24 @@ export default function AccountsRoute() {
             when={wide()}
           >
             <Show fallback={empty()} when={groups().length > 0}>
-              <div class={styles.groups}>
-                <For each={groupOrder()}>
-                  {(provider) => (
-                    <Show when={groupFor(provider)}>
-                      {(group) => (
-                        <ProviderGroup
-                          group={group()}
-                          nowMs={now()}
-                          pools={poolNamesFor(pools.list(), group().accounts)}
-                          onReconnectAll={startReconnectAll}
-                        >
-                          <Cards accounts={group().accounts} label={`${group().name} accounts`} />
-                        </ProviderGroup>
-                      )}
-                    </Show>
-                  )}
-                </For>
-              </div>
+              <AccountsGroups
+                groups={groups()}
+                list={view() === "list"}
+                nowMs={now()}
+                onReconnectAll={startReconnectAll}
+                poolsFor={(members) => poolNamesFor(pools.list(), members)}
+              >
+                {(group) => (
+                  <Show
+                    fallback={
+                      <Cards accounts={group().accounts} label={`${group().name} accounts`} />
+                    }
+                    when={view() === "list"}
+                  >
+                    <Rows accounts={group().accounts} label={`${group().name} accounts`} />
+                  </Show>
+                )}
+              </AccountsGroups>
             </Show>
           </Show>
         )}

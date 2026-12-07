@@ -16,6 +16,11 @@ export interface TrafficCellProps {
    * API key is a figure about a billing basis the account does not have. Defaults to true.
    */
   readonly showNotional?: boolean
+  /**
+   * A list row: the figures alone, no sparkline — the trend is in the detail pane. The count and
+   * spend lines are the same elements, so a row states the cost exactly as its card does.
+   */
+  readonly compact?: boolean
 }
 
 /**
@@ -34,8 +39,10 @@ export function TrafficCell(props: TrafficCellProps) {
   return (
     <Show fallback={<span class={styles.muted}>—</span>} when={props.loading !== true}>
       <Show fallback={<span class={styles.muted}>no traffic</span>} when={!silent()}>
-        <div class={styles.root}>
-          <Sparkline label={props.label} points={props.usage.series} />
+        <div class={styles.root} data-compact={props.compact === true ? "true" : undefined}>
+          <Show when={props.compact !== true}>
+            <Sparkline label={props.label} points={props.usage.series} />
+          </Show>
           <div class={styles.figures}>
             <span class={styles.requests}>
               {formatCount(props.usage.requests)}

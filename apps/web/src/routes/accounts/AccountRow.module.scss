@@ -1,0 +1,204 @@
+@use "../../styles/mixins" as *;
+
+// The List view (#665): one provider's accounts in one bordered panel, a hairline between rows.
+// Every row shares one column template, so a column reads straight down the panel; the template
+// tightens on a narrow container (the `accounts` container on the groups wrapper) rather than
+// letting a cell wrap the row taller.
+.list {
+  @include card;
+
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li + li {
+  border-block-start: 1px solid var(--hairline);
+}
+
+.row {
+  --row-columns: minmax(6rem, 1fr) minmax(7rem, 1.4fr) 7rem minmax(8.5rem, 1fr) 3.25rem 8.75rem;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--row-columns);
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  // 44px, about 48: ten accounts and their group headers fit one 800px laptop screen.
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+
+  @container accounts (min-width: 60rem) {
+    --row-columns: minmax(10rem, 1fr) minmax(11rem, 1.5fr) 8rem 13rem 4rem 9rem;
+
+    gap: var(--space-3);
+    padding-inline: var(--space-4);
+  }
+
+  &:hover {
+    background: var(--surface-sunken);
+  }
+
+  // The row is the J/K tab stop; the ring sits inside the panel so the hairlines never cut it.
+  &:focus-visible {
+    outline: var(--focus-ring) solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+
+.list > li:first-child > .row {
+  border-start-start-radius: var(--radius-2);
+  border-start-end-radius: var(--radius-2);
+}
+
+.list > li:last-child > .row {
+  border-end-start-radius: var(--radius-2);
+  border-end-end-radius: var(--radius-2);
+}
+
+// The row whose detail pane is open: a wash and an accent edge, nothing that moves a column.
+.list > li[data-selected="true"] > .row {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+// Named by an Overview link, until focus leaves it.
+.row[data-linked="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+// Needs a person: the edge says so before a word is read, as the card's border does.
+.row[data-hero="topup"],
+.row[data-hero="reauth"] {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.identity {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.status {
+  display: inline-flex;
+}
+
+.name {
+  overflow: hidden;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// The whole name, over the row, while a cut-short row has keyboard focus.
+.fullName {
+  display: none;
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-1));
+  inset-inline-start: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: 32rem;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-1);
+  box-shadow: var(--shadow-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.row:focus-visible .fullName {
+  display: block;
+}
+
+.plan {
+  grid-column: 2;
+  display: flex;
+  min-width: 0;
+}
+
+// The plan pill, a size down from the card's so the identity stays two short lines.
+.plan > * {
+  padding-block: 0;
+  line-height: var(--line-tight);
+}
+
+.headline {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.phrase {
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Digits keep their width while the clock ticks.
+.phrase[data-countdown="true"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.detail {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--line-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// The card hero's treatments, in a line: cooling and tight are amber, top-up and a dead login red.
+.headline[data-kind="cooling"] .phrase,
+.headline[data-tight="true"] .phrase {
+  color: var(--warn);
+}
+
+.headline[data-kind="topup"] .phrase,
+.headline[data-kind="reauth"] .phrase {
+  color: var(--danger);
+}
+
+.headline[data-kind="disabled"] .phrase {
+  color: var(--text-muted);
+}
+
+.usage {
+  min-width: 0;
+}
+
+.checked {
+  @include tabular-figures;
+
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+  cursor: default;
+}
+
+.srOnly {
+  @include visually-hidden;
+}

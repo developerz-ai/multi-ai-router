@@ -1,9 +1,10 @@
-import { type Accessor, createMemo, For } from "solid-js"
+import { createMemo, For } from "solid-js"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import { usageFor } from "../../lib/usage-index"
 import { AccountCard, type AccountCardHandlers } from "./AccountCard"
 import styles from "./AccountCard.module.scss"
+import { latestById } from "./latest-by-id"
 
 export interface AccountCardsProps extends AccountCardHandlers {
   /** Opening a card's detail pane keeps the list mounted and updates only the URL. */
@@ -36,7 +37,7 @@ export function AccountCards(props: AccountCardsProps) {
     <ul aria-label={props.label} class={styles.grid}>
       <For each={ids()}>
         {(id) => {
-          const account = latest(id, byId)
+          const account = latestById(id, byId)
           return (
             <li data-selected={props.selectedId === id ? "true" : undefined}>
               <AccountCard
@@ -54,18 +55,4 @@ export function AccountCards(props: AccountCardsProps) {
       </For>
     </ul>
   )
-}
-
-/** The current object for one id; the last one seen while the card is being removed. */
-function latest(
-  id: string,
-  byId: Accessor<ReadonlyMap<string, AccountView>>,
-): Accessor<AccountView> {
-  let last: AccountView | undefined
-  return () => {
-    const current = byId().get(id)
-    if (current !== undefined) last = current
-    if (last === undefined) throw new Error(`Account card ${id} has no data`)
-    return last
-  }
 }

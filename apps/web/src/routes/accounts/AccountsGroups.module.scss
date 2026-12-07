@@ -1,0 +1,18 @@
+// One section per provider, with room between them: the header of the next
+// group must not read as a footer of the previous grid. Named container: the
+// card grid inside counts its columns off this width.
+.groups {
+  container: accounts / inline-size;
+  display: grid;
+  gap: var(--space-6);
+}
+
+// The List view is about seeing the fleet on one screen (ten accounts at 1280x800): groups, and
+// each group's header and its rows, sit closer. The bordered row panels keep them apart.
+.groups[data-view="list"] {
+  gap: var(--space-3);
+}
+
+.groups[data-view="list"] > * {
+  gap: var(--space-2);
+}

@@ -58,7 +58,7 @@ export function useAccountDetail(
     }
   })
   const onListKeyDown = (event: KeyboardEvent) => {
-    if (detailId() !== null) return
+    if (detailId() !== null || event.defaultPrevented) return
     if (!["Enter", "j", "J", "k", "K"].includes(event.key)) return
     const target = event.target
     if (

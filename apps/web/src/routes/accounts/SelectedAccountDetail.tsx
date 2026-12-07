@@ -1,9 +1,8 @@
 import { Show } from "solid-js"
 import type { AccountView } from "../../lib/api/types"
-import { describeLoginExpiry, isSubscriptionLogin } from "../../lib/subscription-login"
 import { type UsageRowSummary, usageFor } from "../../lib/usage-index"
 import { AccountDetail, type AccountDetailProps } from "./AccountDetail"
-import { needsLogin } from "./account-cells"
+import { isLoginLost } from "./account-cells"
 
 interface SelectedAccountDetailProps
   extends Omit<AccountDetailProps, "account" | "usage" | "loginLost"> {
@@ -18,12 +17,7 @@ export function SelectedAccountDetail(props: SelectedAccountDetailProps) {
         <AccountDetail
           account={account()}
           discoveringIds={props.discoveringIds}
-          loginLost={
-            needsLogin(account(), props.provider) ||
-            (isSubscriptionLogin(account()) &&
-              account().status !== "disabled" &&
-              describeLoginExpiry(account(), props.nowMs).kind === "expired")
-          }
+          loginLost={isLoginLost(account(), props.provider, props.nowMs)}
           nowMs={props.nowMs}
           onClose={props.onClose}
           onConnect={props.onConnect}

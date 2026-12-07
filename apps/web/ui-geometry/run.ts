@@ -23,6 +23,7 @@ import {
   pinnedFontsInstalled,
 } from "./geometry"
 import { assertKeyScopeKeyboard } from "./keys-keyboard"
+import { assertListView } from "./list-view"
 import { assertPhoneRecheckLink, openPhoneCards } from "./phone"
 import {
   assertAccountDetail,
@@ -257,6 +258,7 @@ async function main(): Promise<number> {
         lines.push(reportLine(surface.name, width, report))
       }
 
+      if (width !== PHONE) await assertListView(page, checker, server.origin, width, FONT_PIN)
       if (width === PHONE) {
         await assertKeyScopeKeyboard(page, checker)
         await assertPhoneRecheckLink(page, checker, server.origin)

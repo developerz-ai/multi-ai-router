@@ -1,6 +1,12 @@
 import { isCredentialRejected, needsOperator } from "../../lib/account-status"
 import type { AccountView, PoolView, ProviderDescriptor } from "../../lib/api/types"
-import { credentialOf, listNames } from "../../lib/subscription-login"
+import {
+  credentialOf,
+  describeLoginExpiry,
+  isSubscriptionLogin,
+  listNames,
+} from "../../lib/subscription-login"
+import type { UsageRowSummary } from "../../lib/usage-index"
 
 // The words the accounts table's credential and connect cells use. Pure — an
 // account fact and a provider descriptor in, a word out — and split from the
@@ -53,6 +59,31 @@ export function needsLogin(
   provider: ProviderDescriptor | undefined,
 ): boolean {
   return account.status === "needs_reauth" && (provider?.connectFlow ?? null) !== null
+}
+
+/**
+ * The login is gone and needs a person: parked on a sign-in, or a subscription whose login has run
+ * out. The card, its list row and the detail pane all lead with this one answer.
+ */
+export function isLoginLost(
+  account: AccountView,
+  provider: ProviderDescriptor | undefined,
+  nowMs: number,
+): boolean {
+  return (
+    needsLogin(account, provider) ||
+    (isSubscriptionLogin(account) &&
+      account.status !== "disabled" &&
+      describeLoginExpiry(account, nowMs).kind === "expired")
+  )
+}
+
+/**
+ * Real money always; attributed spend only where this account has a subscription basis or some was
+ * recorded against it. The two figures are printed apart and never added.
+ */
+export function showsNotional(account: AccountView, usage: UsageRowSummary): boolean {
+  return account.billing === "subscription" || usage.costNotional > 0
 }
 
 /**

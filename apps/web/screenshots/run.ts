@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium, type Locator, type Page } from "playwright"
+import { ACCOUNT_VIEW_STORAGE_KEY } from "../src/lib/account-view"
 import { startStaticServer } from "../ui-geometry/server"
 import { installDemoMock } from "./demo-mock"
 import { NOW } from "./demo-time"
@@ -34,6 +35,8 @@ interface Shot {
   readonly clipHeight?: number
   /** Capture one element instead of the viewport. */
   readonly element?: (page: Page) => Locator
+  /** localStorage the page starts with: a remembered view, as an operator's browser has it. */
+  readonly storage?: Readonly<Record<string, string>>
 }
 
 const DESKTOP = { width: 1440, height: 900 } as const
@@ -46,6 +49,17 @@ const SHOTS: readonly Shot[] = [
   { file: "overview-light.png", path: "/", theme: "light", ...DESKTOP, ready: "text=Re-check all" },
   { file: "accounts.png", path: "/accounts", theme: "dark", ...DESKTOP, ready: LOADED_COST },
   { file: "accounts-light.png", path: "/accounts", theme: "light", ...DESKTOP, ready: LOADED_COST },
+  {
+    // The List view at the 13-inch laptop width, tall enough to show the filters and the whole
+    // ten-account demo fleet (at 800px high it is one screen once the filters scroll away).
+    file: "accounts-list.png",
+    path: "/accounts",
+    theme: "dark",
+    width: 1280,
+    height: 1160,
+    ready: LOADED_COST,
+    storage: { [ACCOUNT_VIEW_STORAGE_KEY]: "list" },
+  },
   {
     file: "accounts-mobile.png",
     path: "/accounts",
@@ -102,6 +116,11 @@ async function capture(browser: Browser, origin: string, outDir: string, shot: S
   try {
     await context.clock.setFixedTime(NOW)
     const violations = await installDemoMock(context, origin)
+    if (shot.storage !== undefined) {
+      await context.addInitScript((entries) => {
+        for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value)
+      }, shot.storage)
+    }
     const page = await context.newPage()
     await page.goto(`${origin}${shot.path}`)
     await page.waitForSelector(shot.ready, { timeout: 30_000 })
