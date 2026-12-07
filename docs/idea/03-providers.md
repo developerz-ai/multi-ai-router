@@ -407,7 +407,7 @@ console reads `ProviderDescriptor.deviceSignIn`; no provider is named outside `p
 |---|---|
 | User code | `POST https://auth.openai.com/api/accounts/deviceauth/usercode`, JSON `{client_id}` → `{device_auth_id, user_code` (alias `usercode`)`, interval}` — `interval` is a string of seconds. `404` = device login not enabled |
 | Poll | `POST https://auth.openai.com/api/accounts/deviceauth/token`, JSON `{device_auth_id, user_code}`. `403`/`404` = not approved yet; `2xx` = `{authorization_code, code_challenge, code_verifier}`; anything else is final |
-| Verification page | `https://auth.openai.com/codex/device` — shown with the code; the issuer states the code lasts 15 minutes |
+| Verification page | `https://auth.openai.com/codex/device` — shown with the code as a copyable value plus an "Open in a new tab" link, so the operator can paste it into whichever browser profile holds the account; the issuer states the code lasts 15 minutes |
 | Exchange | The ordinary `/oauth/token` form exchange with the **issuer-minted** `code_verifier` and `redirect_uri=https://auth.openai.com/deviceauth/callback` |
 
 | Step | |

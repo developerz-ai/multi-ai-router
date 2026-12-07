@@ -83,3 +83,32 @@ describe("over HTTP", () => {
     expect(read(400, 1_795_600_000)).toBeNull()
   })
 })
+
+/**
+ * Prod 2026-12-07: a `401` whose body is the token validator's own failure —
+ * `authentication failed (status=503): {"error":"Too many concurrent requests"}` — parked a healthy
+ * ChatGPT account `needs_reauth` three times in four days, each one a manual reconnect.
+ */
+describe("a 401 from a throttled token validator", () => {
+  const PROD = 'authentication failed (status=503): {"error":"Too many concurrent requests"}'
+
+  test.each([
+    ["the prod body as text", PROD],
+    ["the prod body in an error envelope", { error: { message: PROD } }],
+    ["a 429 from the validator", "authentication failed (status=429): too many requests"],
+    ["a 502 from the validator", "Authentication failed (status=502)"],
+  ])("%s is the shared backend, not the credential", (_label, body) => {
+    const verdict = codex?.classifyFailure(response(401, { body }))
+    expect(verdict?.kind).toBe("overloaded")
+    expect(verdict?.signal).toBe("openai-oauth:auth-backend-throttled")
+  })
+
+  test.each([
+    ["the validator refusing the token", "authentication failed (status=401): invalid token"],
+    ["an expired token", { error: { message: "Your authentication token has expired." } }],
+    ["the throttle wording on a 403", "authentication failed (status=503)"],
+  ])("%s still parks the account", (label, body) => {
+    const status = label.endsWith("403") ? 403 : 401
+    expect(codex?.classifyFailure(response(status, { body }))?.kind).toBe("auth")
+  })
+})

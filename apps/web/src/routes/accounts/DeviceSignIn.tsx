@@ -78,13 +78,21 @@ export function DeviceSignIn(props: DeviceSignInProps) {
         {(started) => (
           <>
             <Show when={phase() === "waiting"}>
+              {/* Copyable, not just a link: a link opens in this browser profile, and the
+                  account being attached is often signed in to another one. */}
               <p class={styles.hint}>
-                1. Open{" "}
-                <a href={started().verificationUrl} rel="noreferrer" target="_blank">
-                  {started().verificationUrl}
-                </a>{" "}
-                and sign in to the account you are attaching. 2. Enter this code:
+                1. Open this page in a browser signed in to the account you are attaching:
               </p>
+              <CopyValue label="Sign-in page URL" value={started().verificationUrl} />
+              <a
+                class={styles.open}
+                href={started().verificationUrl}
+                rel="noreferrer"
+                target="_blank"
+              >
+                Open in a new tab
+              </a>
+              <p class={styles.hint}>2. Enter this code:</p>
               <span class={device.code}>{started().userCode}</span>
               <CopyValue label="Code" value={started().userCode} />
               <p class={styles.expiry}>{deadline()}</p>

@@ -132,6 +132,27 @@ describe("device-code sign-in in the connect dialog", () => {
     }
   })
 
+  test("the sign-in page is a value to copy, for a browser profile other than this one", async () => {
+    stub([{ status: "waiting", ...STARTED }])
+    const dispose = mount()
+    try {
+      await settle()
+      button("Get a code")?.click()
+      await settle()
+      const page = document.body.querySelector('output[aria-label="Sign-in page URL"]')
+      expect(page?.textContent).toBe("https://auth.example.test/codex/device")
+      const open = [...document.body.querySelectorAll("a")].find(
+        (a) => a.textContent === "Open in a new tab",
+      )
+      expect(open?.getAttribute("href")).toBe("https://auth.example.test/codex/device")
+      expect(document.body.querySelector('output[aria-label="Code"]')?.textContent).toBe(
+        "QRST-5678",
+      )
+    } finally {
+      dispose()
+    }
+  })
+
   test("a refusal says so and offers a new code; it never says Connected", async () => {
     stub([{ status: "denied", accountId: "acc-d" }])
     const dispose = mount()
