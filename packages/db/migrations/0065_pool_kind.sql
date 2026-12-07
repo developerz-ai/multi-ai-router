@@ -5,10 +5,11 @@
 ALTER TABLE "pools" ADD COLUMN IF NOT EXISTS "kind" text DEFAULT 'inference' NOT NULL;--> statement-breakpoint
 -- Existing all-vend pools predate the field. A pool is vend when it has at least one member and
 -- none of its members is an inference provider (`generic-key` is the only vend provider).
+-- Compare as text: upgrades can add the provider enum value in this same transaction.
 UPDATE "pools" SET "kind" = 'vend'
 WHERE EXISTS (SELECT 1 FROM "pool_members" WHERE "pool_members"."pool_id" = "pools"."id")
   AND NOT EXISTS (
     SELECT 1 FROM "pool_members"
     INNER JOIN "accounts" ON "accounts"."id" = "pool_members"."account_id"
-    WHERE "pool_members"."pool_id" = "pools"."id" AND "accounts"."provider" <> 'generic-key'
+    WHERE "pool_members"."pool_id" = "pools"."id" AND "accounts"."provider"::text <> 'generic-key'
   );
