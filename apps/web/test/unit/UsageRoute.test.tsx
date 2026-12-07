@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { Route, Router } from "@solidjs/router"
+import { createRouter, memoryHistory } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import UsageRoute from "../../src/routes/UsageRoute"
 import { usageCoverage } from "../support/usage-coverage"
 import { emptyHours } from "../support/usage-wire"
@@ -52,12 +52,11 @@ function mount(): { readonly dispose: () => void; readonly container: HTMLElemen
   // No retries: a stubbed response that does not parse should fail the test rather than be
   // quietly attempted three more times behind a loading skeleton.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const Router = createRouter({ routes: [{ path: "*", component: UsageRoute }], history: memoryHistory() })
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Router>
-          <Route path="*" component={UsageRoute} />
-        </Router>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     container,

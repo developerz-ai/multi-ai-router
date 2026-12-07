@@ -1,5 +1,5 @@
-import type { RouteSectionProps } from "@solidjs/router"
-import { type Component, lazy } from "solid-js"
+import type { RouteComponent } from "@solidjs/router"
+import { lazy } from "solid-js"
 import type { IconName } from "../components/Icon"
 
 // The lazy route table. Every screen is a separate chunk, so the login page
@@ -12,7 +12,7 @@ import type { IconName } from "../components/Icon"
 
 export interface ConsoleRoute {
   readonly path: string
-  readonly component: Component<RouteSectionProps>
+  readonly component: RouteComponent<string>
   /** Nav label. Every console route has one — the nav is derived from this table. */
   readonly label: string
   readonly icon: IconName

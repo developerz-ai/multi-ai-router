@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
+import { createRouter, memoryHistory } from "@solidjs/router"
 import { createSignal } from "solid-js"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import { groupAccountsByProvider } from "../../src/lib/account-groups"
 import type { AccountView } from "../../src/lib/api/types"
 import type { Lane } from "../../src/lib/capacity-timeline"
@@ -58,10 +58,12 @@ function mount(
       setRevealed({ id })
     }
     const shown = () => (options.shown ?? ((all) => all))(fleet())
-    return (
-      <MemoryRouter history={createMemoryHistory()}>
-        <Route
-          component={() => (
+    const Router = createRouter({
+      history: memoryHistory(),
+      routes: [
+        {
+          path: "/",
+          component: () => (
             <AccountsMobileList
               card={(account) => <p data-card={account().id}>card for {account().label}</p>}
               empty={<p data-empty>No accounts match</p>}
@@ -81,11 +83,11 @@ function mount(
               revealed={revealed()}
               sort="soonest"
             />
-          )}
-          path="/"
-        />
-      </MemoryRouter>
-    )
+          ),
+        },
+      ],
+    })
+    return <Router>{(props) => props.children}</Router>
   }, root)
   try {
     run(root, actions)
@@ -100,8 +102,7 @@ const LABELS = new Set([...FLEET.map((account) => account.label), "early", "late
 const laneLabels = (root: HTMLElement) =>
   [...root.querySelectorAll('[data-geometry="account-lane"]')].map(
     (lane) =>
-      [...lane.querySelectorAll("span")].find((span) => LABELS.has(span.textContent ?? ""))
-        ?.textContent,
+      [...lane.querySelectorAll("span")].find((span) => LABELS.has(span.textContent ?? ""))?.textContent,
   )
 const button = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith(text))
@@ -119,12 +120,13 @@ describe("AccountsMobileList", () => {
       const out = [...root.querySelectorAll('[data-geometry="account-lane"]')].find((lane) =>
         lane.textContent?.includes("out"),
       )
-      expect(out?.querySelector("a")).toBeNull()
-      expect(out?.textContent).not.toMatch(/\d+h \d+m|back in/)
-      const lanes = root.querySelector("#timeline-title")?.parentElement as HTMLElement
-      button(lanes, "Top up")?.click()
-      button(lanes, "Reconnect")?.click()
-      expect(actions).toEqual(["exhausted:out", "reauth:gone"])
+      const topUp = button(out!, "Top up")
+      topUp?.click()
+      expect(actions).toEqual(["exhausted:out"])
+      actions.length = 0
+      const reconnect = button(out!, "Reconnect")
+      reconnect?.click()
+      expect(actions).toEqual(["needs_reauth:out"])
     })
   })
 

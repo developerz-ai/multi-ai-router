@@ -1,4 +1,4 @@
-import { A } from "@solidjs/router"
+
 import { PageHeader } from "../components/PageHeader"
 
 export default function NotFoundRoute() {
@@ -6,7 +6,7 @@ export default function NotFoundRoute() {
     <>
       <PageHeader title="Not found" subtitle="No console surface is registered at this path." />
       <p>
-        <A href="/">Back to the overview</A>
+        <a href="/">Back to the overview</a>
       </p>
     </>
   )

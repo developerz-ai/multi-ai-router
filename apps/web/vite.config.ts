@@ -1,5 +1,5 @@
 import { defineConfig } from "vite"
-import solid from "vite-plugin-solid"
+import solid from "@solidjs/vite-plugin"
 
 // The API in production serves this bundle from its own origin, so there is no
 // CORS layer to configure. Dev has two ports, and proxying the API's path
@@ -33,7 +33,7 @@ const proxyToApi = {
 const API_PREFIXES = ["/api", "/v1", "/healthz", "/readyz", "/metrics"] as const
 
 export default defineConfig({
-  plugins: [solid()],
+  plugins: solid(),
   server: {
     port: 5173,
     strictPort: true,

@@ -10,7 +10,7 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["bun", "vite/client"],
     "jsx": "preserve",
-    "jsxImportSource": "solid-js"
+    "jsxImportSource": "@solidjs/web"
   },
   // ui-geometry-*.test.ts belong to the gate's own project
   // (ui-geometry/tsconfig.json), which already checks them.

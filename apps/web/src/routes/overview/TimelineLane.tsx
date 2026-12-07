@@ -1,4 +1,4 @@
-import { A } from "@solidjs/router"
+
 import { type JSX, Show } from "solid-js"
 import { StatusDot } from "../../components/StatusDot"
 import { type Lane, type LaneBar, laneSummary } from "../../lib/capacity-timeline"
@@ -154,7 +154,7 @@ function NextCell(props: TimelineLaneProps) {
     >
       <Show
         fallback={
-          <A
+          <a
             class={styles.action}
             href={attentionHref(
               kind() === "exhausted" ? "exhausted" : "reauth",
@@ -162,7 +162,7 @@ function NextCell(props: TimelineLaneProps) {
             )}
           >
             <ActionWords lane={props.lane} />
-          </A>
+          </a>
         }
         when={props.onAction}
       >

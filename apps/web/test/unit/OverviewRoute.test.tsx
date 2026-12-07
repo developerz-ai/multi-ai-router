@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
+import { createRouter } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import OverviewRoute from "../../src/routes/OverviewRoute"
 import { usageCoverage } from "../support/usage-coverage"
 
@@ -63,12 +63,14 @@ function mount(): { readonly dispose: () => void; readonly container: HTMLElemen
   const container = document.createElement("div")
   document.body.appendChild(container)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const Router = createRouter({
+    routes: [{ path: "/", component: OverviewRoute }],
+    initialPath: "/",
+  })
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <MemoryRouter history={createMemoryHistory()}>
-          <Route component={OverviewRoute} path="/" />
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     container,

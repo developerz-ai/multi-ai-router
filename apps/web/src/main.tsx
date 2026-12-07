@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
-import { App } from "./App"
+import { render } from "@solidjs/web"
+import { appRouter as Router } from "./App"
 import { ScreenErrorBoundary } from "./components/ScreenErrorBoundary"
 import { queryClient } from "./lib/query"
 import { installStaleBundleReload } from "./lib/stale-bundle"
@@ -20,9 +20,11 @@ installTheme(document.documentElement)
 render(
   () => (
     <ScreenErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      <Router>
+        {(props) => (
+          <QueryClientProvider client={queryClient}>{props.children}</QueryClientProvider>
+        )}
+      </Router>
     </ScreenErrorBoundary>
   ),
   root,

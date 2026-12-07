@@ -1,5 +1,5 @@
-import { A, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js"
+import { type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router"
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { Button } from "../components/Button"
 import { Icon } from "../components/Icon"
 import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
@@ -57,17 +57,21 @@ export default function AppLayout(props: RouteSectionProps) {
    * and no surface renders a page of error cards over a dead cookie.
    */
   createEffect(
-    on(sessionLost, (lost) => {
+    () => sessionLost(),
+    (lost) => {
       if (lost) navigate(loginPathFor(location.pathname, location.search), { replace: true })
-    }),
+    },
   )
 
   // Single sign-on always lands on `/`; this is where it was going.
-  createEffect(() => {
-    if (!session.isSuccess) return
-    const kept = takeReturn()
-    if (kept !== "/" && untrack(() => location.pathname) === "/") navigate(kept, { replace: true })
-  })
+  createEffect(
+    () => session.isSuccess,
+    (ready) => {
+      if (!ready) return
+      const kept = takeReturn()
+      if (kept !== "/" && untrack(() => location.pathname) === "/") navigate(kept, { replace: true })
+    },
+  )
 
   const signOut = () => {
     logout.mutate(undefined, { onSuccess: () => navigate("/login", { replace: true }) })
@@ -84,14 +88,15 @@ export default function AppLayout(props: RouteSectionProps) {
   const close = () => setDrawerOpen(false)
 
   // Navigating is the drawer's whole job; once it is done, get out of the way.
-  createEffect(on(() => location.pathname, close, { defer: true }))
+  createEffect(() => location.pathname, close, { defer: true })
 
   // Growing past the breakpoint turns the drawer into the sidebar. Drop the
   // open state so shrinking back does not reveal a drawer nobody opened.
   createEffect(
-    on(isSidebar, (wide) => {
+    isSidebar,
+    (wide) => {
       if (wide) close()
-    }),
+    },
   )
 
   createFocusTrap({
@@ -155,11 +160,20 @@ export default function AppLayout(props: RouteSectionProps) {
           <For each={CONSOLE_ROUTES}>
             {(route) => (
               <li>
-                <A
-                  activeClass={styles.navLinkActive}
+                <a
                   class={styles.navLink}
-                  end={route.end === true}
                   href={route.path}
+                  data-nav-end={route.end === true ? "" : undefined}
+                  aria-current={
+                    route.end === true
+                      ? location.pathname === route.path
+                        ? "page"
+                        : undefined
+                      : location.pathname === route.path ||
+                          location.pathname.startsWith(`${route.path}/`)
+                        ? "page"
+                        : undefined
+                  }
                 >
                   {/* The current route is marked by shape and weight as well as
                       colour: a rail on the inline edge plus a heavier label. */}
@@ -176,7 +190,7 @@ export default function AppLayout(props: RouteSectionProps) {
                       </>
                     )}
                   </Show>
-                </A>
+                </a>
               </li>
             )}
           </For>

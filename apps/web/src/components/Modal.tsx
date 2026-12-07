@@ -1,5 +1,5 @@
-import { createUniqueId, type JSX, Show } from "solid-js"
-import { Portal } from "solid-js/web"
+import { createUniqueId, Show } from "solid-js"
+import { type JSX, Portal } from "@solidjs/web"
 import { createFocusTrap } from "../lib/focus-trap"
 import { createScrollLock } from "../lib/scroll-lock"
 import { Icon } from "./Icon"

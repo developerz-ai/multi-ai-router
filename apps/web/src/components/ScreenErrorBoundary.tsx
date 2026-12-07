@@ -1,4 +1,5 @@
-import { createEffect, ErrorBoundary, type JSX, on } from "solid-js"
+import { createEffect, Errored } from "solid-js"
+import { type JSX } from "@solidjs/web"
 import { ErrorState } from "./ErrorState"
 
 export interface ScreenErrorBoundaryProps {
@@ -19,10 +20,11 @@ export interface ScreenErrorBoundaryProps {
  */
 export function ScreenErrorBoundary(props: ScreenErrorBoundaryProps) {
   return (
-    <ErrorBoundary
+    <Errored
       fallback={(error, reset) => {
         if (props.resetKey !== undefined) {
-          createEffect(on(props.resetKey, () => reset(), { defer: true }))
+          const resetKey = props.resetKey
+          createEffect(() => resetKey(), () => reset(), { defer: true })
         }
         return (
           <ErrorState
@@ -35,7 +37,7 @@ export function ScreenErrorBoundary(props: ScreenErrorBoundaryProps) {
       }}
     >
       {props.children}
-    </ErrorBoundary>
+    </Errored>
   )
 }
 

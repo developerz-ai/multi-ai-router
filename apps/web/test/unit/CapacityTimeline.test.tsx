@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
-import { render } from "solid-js/web"
+import { createRouter, memoryHistory } from "@solidjs/router"
+import { render } from "@solidjs/web"
 import type { AccountView } from "../../src/lib/api/types"
 import { timelineGroups } from "../../src/lib/capacity-timeline"
 import type { AxisMode } from "../../src/lib/time-axis"
@@ -15,14 +15,13 @@ function mount(
   const root = document.createElement("div")
   document.body.appendChild(root)
   const groups = timelineGroups(accounts, NOW)
+  const Router = createRouter({
+    routes: [{ path: "/", component: () => <CapacityTimeline groups={groups} mode={mode} nowMs={NOW} /> }],
+    history: memoryHistory(),
+  })
   const dispose = render(
     () => (
-      <MemoryRouter history={createMemoryHistory()}>
-        <Route
-          component={() => <CapacityTimeline groups={groups} mode={mode} nowMs={NOW} />}
-          path="/"
-        />
-      </MemoryRouter>
+      <Router>{(props) => props.children}</Router>
     ),
     root,
   )
@@ -219,14 +218,13 @@ describe("CapacityTimeline", () => {
       55,
     ).getTime()
     const root = document.createElement("div")
+    const Router = createRouter({
+      routes: [{ path: "/", component: () => <CapacityTimeline groups={[]} mode="day" nowMs={nearNoon} /> }],
+      history: memoryHistory(),
+    })
     const dispose = render(
       () => (
-        <MemoryRouter history={createMemoryHistory()}>
-          <Route
-            component={() => <CapacityTimeline groups={[]} mode="day" nowMs={nearNoon} />}
-            path="/"
-          />
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       ),
       root,
     )

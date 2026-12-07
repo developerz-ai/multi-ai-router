@@ -10,7 +10,8 @@
  *    compiles JSX to direct `createComponent`/`insert` calls via a Babel
  *    preset instead (the same one `vite-plugin-solid` runs at build time),
  *    so every `.tsx` file under this workspace is intercepted in `onLoad`
- *    and run through `babel-preset-solid` before Bun ever parses it.
+ *    and run through `babel-preset-solid` (2.x, for Solid 2) before Bun
+ *    ever parses it.
  * 2. Bun resolves bare `solid-js`/`solid-js/web`/`solid-js/store` imports to
  *    their *server* build under the "node" condition (no reactivity, no DOM
  *    writes — `Portal` alone renders as an empty string there, which would
@@ -18,16 +19,24 @@
  *    `bun test`'s runtime loader doesn't run plugin `onResolve` for
  *    specifiers it can already resolve on its own (only `Bun.build` does),
  *    so instead of redirecting the *path* this hooks `onLoad` for the
- *    already-resolved `.../dist/server.js` of all three and substitutes the
- *    sibling client ("dev") build's source — same resolved path, different
+ *    already-resolved `.../dist/server.js` of the core and store, or
+ *    `@solidjs/web` for the render module, and substitutes the
+ *    client build's source (`solid.dev.js` for the core, `web.dev.js` for the
+ *    `@solidjs/web` render module). Same resolved path, different
  *    contents, so real reactivity and real DOM mutation run. `store` belongs
  *    in that list because `@tanstack/solid-query` returns its query and
  *    mutation results as a store: served the server build, a mounted route
  *    stays on its loading skeleton forever no matter what the fetch returned.
+ *    Solid 2 renamed `mergeProps` to `merge`; the Babel JSX transform still
+ *    asks for `mergeProps` from `solid-js`, so the test core module aliases it.
  * 3. The client build needs a DOM. `@happy-dom/global-registrator` installs
  *    `document`/`window`/etc. as globals once per test file, registered
  *    before any component module is imported.
- * 4. Solid's compiled templates build a fragment with
+ * 4. Solid 2 removed `solid-js/web`; the 70-odd existing imports of that
+ *    subpath are mapped onto `@solidjs/web` with `mock.module` before any test
+ *    module loads. Bun's runtime plugin hooks neither `onResolve` nor `onLoad`
+ *    for an unresolvable bare specifier, but `mock.module` intercepts it.
+ * 5. Solid's compiled templates build a fragment with
  *    `document.createElement("template"); t.innerHTML = html; t.content`.
  *    Per the HTML spec, `<template>` content parses in the same "in
  *    template" insertion mode a real page uses, so a bare `<th>`/`<tr>`/
@@ -55,6 +64,7 @@ import { transformSync } from "@babel/core"
 import { GlobalRegistrator } from "@happy-dom/global-registrator"
 import solidPreset from "babel-preset-solid"
 import { plugin } from "bun"
+import { mock } from "bun:test"
 
 // happy-dom's registrator overwrites every global it defines on its window —
 // `fetch`, `Request`, `Response`, `Headers`, `ReadableStream`, `Blob`, and
@@ -99,7 +109,11 @@ if (!GlobalRegistrator.isRegistered) {
  */
 export const DomEvent = domEvent
 
-/** See point 4 in the file-top comment. */
+// Bun resolves this specifier before any plugin hook runs, and Solid 2 has no
+// `solid-js/web` subpath. The legacy imports get the real client renderer.
+mock.module("solid-js/web", () => import("@solidjs/web"))
+
+/** See point 5 in the file-top comment. */
 function patchTemplateInnerHtmlForTableFragments(): void {
   const templateProto = globalThis.HTMLTemplateElement.prototype
 
@@ -196,22 +210,92 @@ export function compileSolidJsx(source: string, filename: string): string {
   if (result?.code === null || result?.code === undefined) {
     throw new Error(`babel-preset-solid produced no output for ${filename}`)
   }
+  // Solid 2 renamed `mergeProps` to `merge`. Both `@solidjs/web` and the
+  // test core module below export the old name as an alias, so the Babel
+  // preset output needs no rewriting here.
   return result.code
 }
 
 plugin({
   name: "solid-tsx-dom",
   setup(build) {
+    // Bun resolves Solid 2's core with the production `@solidjs/signals`,
+    // whose `DEV` and `OBSERVE` are undefined. The DOM renderer reads both;
+    // serve the dev signal build, which is also what `solid.dev.js` imports.
+    build.onLoad({ filter: /@solidjs\/signals\/dist\/prod\/index\.js$/ }, (args) => ({
+      contents: readFileSync(join(dirname(args.path), "..", "dev.js"), "utf8"),
+      loader: "js",
+      // The dev source imports `./dev-shared.js`, which lives beside it in
+      // `dist/`, not beside the production entry Bun resolved.
+      resolveDir: join(dirname(args.path), ".."),
+    }))
+    // `solid.dev.js` sits in `dist/`, but its `./dev-shared.js` import is
+    // relative to the prod entry's directory (`dist/prod/`). Serve the one in
+    // `dist/`. `args.importer` is the importer's path, and `dirname` of that
+    // is `dist/prod`, one level below the file whose source we substituted.
+    build.onResolve({ filter: /^\.\/dev-shared\.js$/ }, (args) => ({
+      path: join(dirname(args.importer), "..", "dev-shared.js"),
+    }))
     // Substitutes the client build's source in place of the server build
     // that Bun's runtime resolver hands back for a bare `solid-js`,
-    // `solid-js/web` or `solid-js/store` import — see point 2 above.
-    build.onLoad({ filter: /solid-js\/(web\/|store\/)?dist\/server\.js$/ }, (args) => ({
-      contents: readFileSync(join(dirname(args.path), "dev.js"), "utf8"),
+    // `@solidjs/web` or `solid-js/store` import — see point 2 above. Solid 2
+    // names its client entries `solid.dev.js` and `web.dev.js`; the old
+    // sibling `dev.js` no longer exists, and a missing read would leave the
+    // whole component suite running against no-op server rendering.
+    const aliasMergeProps = (contents: string): string =>
+      contents.replace(/export \{([^}]*)\}([^\n]*)/g, (_all, names: string, tail: string) => {
+        // Babel asks the core for `mergeProps`; Solid 2 renamed it to `merge`.
+        // The DOM renderer asks for `ErrorBoundary`, now `Errored`. Alias both
+        // names onto the real Solid 2 exports.
+        const aliased = /\bfrom\b/.test(tail)
+          ? names
+          : `${names}, Errored as ErrorBoundary, merge as mergeProps`
+        return `export {${aliased}}${tail}`
+      })
+    build.onLoad({ filter: /(?:^|\/)solid-js(\/dist)?\/server\.js$/ }, (args) => {
+      const dir = dirname(args.path)
+      const isStore = args.path.includes("/store/")
+      const client = isStore ? join(dir, "store.dev.js") : join(dir, "solid.dev.js")
+      let contents = readFileSync(client, "utf8")
+      // Solid 2's dev core calls `DEV$1.guideUrl` at module scope, but Bun's
+      // resolver hands back the production `@solidjs/signals`, where DEV is
+      // undefined. Guard the console footer so the DOM build can load.
+      const safe = contents.replace(
+        /(?:^|\n)\s*installConsoleFooter\(\);/,
+        "\nif (DEV$1?.guideUrl) installConsoleFooter();",
+      )
+      const aliased = aliasMergeProps(safe)
+      if (aliased === safe) return { contents: aliased, loader: "js" }
+      // The client build re-exports `merge` from `@solidjs/signals` without a
+      // local binding, so the Babel compatibility alias needs a real one.
+      return {
+        contents:
+          aliased +
+          '\nimport { merge as __merge } from "@solidjs/signals";' +
+          "\nconst merge = __merge;\n",
+        loader: "js",
+      }
+    })
+    build.onLoad({ filter: /@solidjs\/web\/dist\/server\.js$/ }, (args) => ({
+      // The core module above aliases the names the DOM renderer still asks for.
+      contents: readFileSync(join(dirname(args.path), "web.dev.js"), "utf8"),
       loader: "js",
     }))
 
+    // Solid 2 removed the `solid-js/web` subpath: DOM helpers moved to
+    // `@solidjs/web`. `mock.module` above maps that name before test modules
+    // load; rewrite the few static strings that assert the old import path.
+    const webSubpath = (source: string): string =>
+      source.replaceAll('"solid-js/web"', '"@solidjs/web"')
+    build.onLoad({ filter: /\.ts$/ }, (args) => ({
+      contents: webSubpath(readFileSync(args.path, "utf8")),
+      loader: "ts",
+    }))
     build.onLoad({ filter: /\.tsx$/ }, (args) => ({
-      contents: compileSolidJsx(readFileSync(args.path, "utf8"), args.path),
+      contents: compileSolidJsx(
+        webSubpath(readFileSync(args.path, "utf8")),
+        args.path,
+      ),
       loader: "js",
     }))
 

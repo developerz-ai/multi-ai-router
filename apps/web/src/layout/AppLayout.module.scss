@@ -187,9 +187,11 @@
   transition: transform var(--duration-base) var(--ease-out);
 }
 
-// Three simultaneous cues, so colour never does the work alone: the rail
-// (shape), the weight (typography), and the tint (colour).
-.navLinkActive {
+// Router 2 applies `data-active` on prefix/parent matches and
+// `aria-current="page"` on exact matches, including the root's exact-only
+// active state. The two selectors share one highlight.
+a[data-active],
+a[aria-current="page"] {
   background: var(--accent-soft);
   color: var(--text);
   font-weight: var(--weight-semibold);

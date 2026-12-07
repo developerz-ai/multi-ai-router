@@ -1,6 +1,6 @@
-import { Route, Router } from "@solidjs/router"
+import { createRouter, memoryHistory } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import UsageRoute from "../../src/routes/UsageRoute"
 import { type WireSummaryOptions, wireRow, wireSummary } from "./usage-wire"
 
@@ -53,12 +53,11 @@ export function mount(path = "/usage") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  const Router = createRouter({ routes: [{ path: "*", component: UsageRoute }], history: memoryHistory(path) })
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Router>
-          <Route path="*" component={UsageRoute} />
-        </Router>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     container,

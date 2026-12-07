@@ -11,4 +11,5 @@
 
 ### Changed
 
+- **Operator console on Solid 2 / `@solidjs/router` 2.0.1.** The router, Solid runtime, JSX compiler and test shim moved to the Solid 2 line together. Every route path, lazy screen chunk, navigation link and redirect (including the post-login `?next=` return) is unchanged.
 - **Accounts readability.** A provider group with Reconnect buttons puts its summary (status, routable count, attention, pools, next login expiry) on its own full-width line under the heading, instead of a narrow column beside the buttons that wrapped a word per line at 1024px. List rows and group headers lose their coloured left edges; the status dot and the headline colour carry the state, and the selected row keeps its wash. The detail pane's Re-check now keeps its own height, with the test-model field and Test now side by side on the line below.

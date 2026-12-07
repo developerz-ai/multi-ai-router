@@ -1,4 +1,4 @@
-import { For, mergeProps } from "solid-js"
+import { For, merge } from "solid-js"
 import { Skeleton } from "./Skeleton"
 import styles from "./TableSkeleton.module.scss"
 
@@ -17,7 +17,7 @@ export interface TableSkeletonProps {
  * twenty-four grey boxes.
  */
 export function TableSkeleton(props: TableSkeletonProps) {
-  const merged = mergeProps({ rows: 4, label: "Loading" }, props)
+  const merged = merge({ rows: 4, label: "Loading" }, props)
   const rows = () => Array.from({ length: merged.rows }, (_, index) => index)
 
   return (

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route, useLocation } from "@solidjs/router"
+import { createRouter, memoryHistory, useLocation, useNavigate } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import AppLayout from "../../src/layout/AppLayout"
 import { clearSession } from "../../src/lib/api/session"
 import LoginRoute from "../../src/routes/LoginRoute"
@@ -20,25 +20,34 @@ afterEach(() => {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 async function visit(path: string, run: (root: HTMLElement) => void): Promise<void> {
-  const history = createMemoryHistory()
-  history.set({ value: path })
+  const history = memoryHistory(path)
   const root = document.createElement("div")
   document.body.appendChild(root)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const Where = () => {
+
+  function Where() {
     const location = useLocation()
     return <p id="where">{`${location.pathname}${location.search}`}</p>
   }
+
+  const Router = createRouter({
+    routes: [
+      { path: "/login", component: LoginRoute },
+      {
+        path: "/",
+        component: AppLayout,
+        children: [
+          { path: "/", component: Where },
+          { path: "/usage", component: Where },
+        ],
+      },
+    ],
+    history,
+  })
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <MemoryRouter history={history}>
-          <Route component={LoginRoute} path="/login" />
-          <Route component={AppLayout} path="/">
-            <Route component={Where} path="/" />
-            <Route component={Where} path="/usage" />
-          </Route>
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     root,

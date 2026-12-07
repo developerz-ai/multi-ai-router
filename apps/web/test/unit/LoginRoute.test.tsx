@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
+import { createRouter } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import LoginRoute, { SIGN_IN_FAILED } from "../../src/routes/LoginRoute"
 
 /**
@@ -20,9 +20,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 test("an unknown ?error= renders one fixed sentence and never the raw value", async () => {
   globalThis.fetch = (async () =>
     Response.json({ oidc: true, local: false })) as unknown as typeof fetch
-  const history = createMemoryHistory()
   const spoof = "Session locked. Call IT on 555-0100"
-  history.set({ value: `/login?error=${encodeURIComponent(spoof)}` })
+  const Router = createRouter({
+    routes: [{ path: "/login", component: LoginRoute }],
+    initialPath: `/login?error=${encodeURIComponent(spoof)}`,
+  })
 
   const container = document.createElement("div")
   document.body.appendChild(container)
@@ -30,9 +32,7 @@ test("an unknown ?error= renders one fixed sentence and never the raw value", as
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <MemoryRouter history={history}>
-          <Route path="/login" component={LoginRoute} />
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     container,

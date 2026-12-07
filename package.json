@@ -24,8 +24,12 @@
     "typecheck": "tsc --build && tsc --project apps/api/tsconfig.tests.json && tsc --project packages/core/tsconfig.tests.json && tsc --project packages/db/tsconfig.tests.json && tsc --project apps/web/tsconfig.tests.json && tsc --project tsconfig.tools.json"
   },
   "devDependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/plugin-syntax-jsx": "^8.1.5",
+    "@babel/preset-typescript": "^8.1.5",
     "@biomejs/biome": "~2.6.8",
     "@types/bun": "^1.4.5",
+    "babel-preset-solid": "2.0.0-rc.2",
     "playwright": "1.65.1",
     "typescript": "^7.0.2"
   },
@@ -39,6 +43,6 @@
     "ip-address": "10.7.6",
     "minimatch": "11.0.10",
     "qs": "6.17.1",
-    "seroval": "1.6.12"
+    "seroval": "1.8.6"
   }
 }

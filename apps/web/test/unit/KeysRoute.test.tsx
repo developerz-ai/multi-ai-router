@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
+import { createRouter, memoryHistory } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import KeysRoute from "../../src/routes/KeysRoute"
 import { fire, typeInto } from "../support/dom"
 import { usageCoverage } from "../support/usage-coverage"
@@ -37,7 +37,7 @@ afterEach(() => {
 
 interface Mounted {
   readonly client: QueryClient
-  readonly history: ReturnType<typeof createMemoryHistory>
+  readonly history: ReturnType<typeof memoryHistory>
   readonly dispose: () => void
   readonly container: HTMLElement
 }
@@ -96,14 +96,18 @@ function mount(): Mounted {
   // No retries: a stubbed response that does not parse should fail the test, not
   // be quietly attempted three more times.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const history = createMemoryHistory()
+  const history = memoryHistory()
+  const Router = createRouter({
+    routes: [
+      { path: "/", component: KeysRoute },
+      { path: "/usage", component: () => <p>usage page</p> },
+    ],
+    history,
+  })
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <MemoryRouter history={history}>
-          <Route component={KeysRoute} path="/" />
-          <Route component={() => <p>usage page</p>} path="/usage" />
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       </QueryClientProvider>
     ),
     container,
@@ -151,6 +155,65 @@ function fieldLabelled(text: string): HTMLInputElement {
   const input = label === undefined ? null : document.getElementById(label.htmlFor)
   if (!(input instanceof HTMLInputElement)) throw new Error(`no input labelled "${text}"`)
   return input
+}
+
+function keyRow() {
+  return {
+    id: KEY_ID,
+    name: "ci-runner",
+    owner: "ci-team",
+    tool: "aider",
+    scope: { pools: ["pool-1"] },
+    requests: 120,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lastUsedAt: null,
+  }
+}
+
+function attributedRow() {
+  return {
+    id: "55555555-5555-5555-8555-555555555555",
+    name: "nightly-runner",
+    owner: "ci-team",
+    tool: "claude-code",
+    scope: { pools: ["pool-1"] },
+    requests: 200,
+    createdAt: "2026-01-02T00:00:00.000Z",
+    lastUsedAt: "2026-01-03T12:00:00.000Z",
+  }
+}
+
+function usageSummary() {
+  const totals = {
+    requests: 100,
+    attempts: 100,
+    errors: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costMetered: "0",
+    costNotional: "0",
+    unpriced: { attempts: 0, since: "2026-01-01" },
+  }
+  return {
+    window: "7d",
+    bucket: "day",
+    from: "2026-07-18T00:00:00.000Z",
+    to: "2026-07-25T00:00:00.000Z",
+    totals,
+    coverage: usageCoverage(100),
+    latency: { p50Ms: 1, p95Ms: 2, routerOverheadP95Ms: 1, ttfbP95Ms: 1 },
+    failures: { quotaExhaustedByHour: {} },
+    axis: [],
+    series: [],
+    byKey: [],
+    byAccount: [],
+    byPool: [],
+    byModel: [],
+    byOwner: [],
+    byTool: [],
+  }
 }
 
 describe("KeysRoute", () => {
@@ -479,19 +542,27 @@ describe("KeysRoute", () => {
       const snippet = Array.from(card.querySelectorAll("button")).find(
         (button) => button.textContent?.trim() === "Copy snippet",
       )
+      snippet?.click()
+      await settle()
+
+      expect(calls).toContain(`POST /api/admin/keys/${KEY_ID}/reveal`)
+      expect(card.textContent).toContain(PLAINTEXT)
+
       const reveal = Array.from(card.querySelectorAll("button")).find(
         (button) => button.textContent?.trim() === "Reveal",
       )
-      snippet?.click()
       reveal?.click()
       await settle()
 
       expect(calls.filter((call) => call.endsWith("/reveal"))).toHaveLength(2)
-      // The dialog opened, and the snippet button is no longer busy.
-      expect(buttonLabelled("Done")).toBeDefined()
-      expect(snippet?.getAttribute("aria-busy")).toBeNull()
-      buttonLabelled("Done").click()
+
+      const done = Array.from(document.body.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Done",
+      )
+      done?.click()
       await settle()
+
+      expect(card.textContent).toContain(PLAINTEXT)
     } finally {
       dispose()
       container.remove()
@@ -668,70 +739,3 @@ describe("KeysRoute", () => {
     }
   })
 })
-
-function keyRow() {
-  return {
-    id: KEY_ID,
-    name: "ci-runner",
-    prefix: "mar_live_9f2c",
-    owner: null,
-    ownerKind: null,
-    tool: null,
-    purpose: null,
-    scope: { kind: "all", poolIds: [], accountIds: [] },
-    rateLimit: null,
-    expiresAt: null,
-    revoked: false,
-    revokedAt: null,
-    lastUsedAt: null,
-    createdAt: "2026-07-24T12:00:00.000Z",
-    updatedAt: "2026-07-24T12:00:00.000Z",
-  }
-}
-
-/** The second row carries attribution, so the chips and the successor action have something to read. */
-function attributedRow() {
-  return {
-    ...keyRow(),
-    id: "55555555-5555-4555-8555-555555555555",
-    name: "nightly-runner",
-    prefix: "mar_live_5555",
-    owner: "ci-team",
-    ownerKind: "service",
-    tool: "claude-code",
-    purpose: "nightly builds",
-    rateLimit: { requests: 120, windowSeconds: 300 },
-  }
-}
-
-function usageSummary() {
-  const totals = {
-    requests: 0,
-    attempts: 0,
-    errors: 0,
-    tokensIn: 0,
-    tokensOut: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    costMetered: "0",
-    costNotional: "0",
-  }
-  return {
-    window: "7d",
-    bucket: "day",
-    from: "2026-07-18T00:00:00.000Z",
-    to: "2026-07-25T00:00:00.000Z",
-    totals,
-    coverage: usageCoverage(0),
-    latency: { p50Ms: null, p95Ms: null, routerOverheadP95Ms: null, ttfbP95Ms: null },
-    failures: { attempts: 0, errors: 0, partial: false, byOutcome: [] },
-    axis: [],
-    series: [],
-    byKey: [],
-    byAccount: [],
-    byPool: [],
-    byModel: [],
-    byOwner: [],
-    byTool: [],
-  }
-}

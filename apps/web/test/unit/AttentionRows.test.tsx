@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
+import { createRouter, memoryHistory } from "@solidjs/router"
 import { createSignal } from "solid-js"
-import { render } from "solid-js/web"
+import { render } from "@solidjs/web"
 import type { AccountView } from "../../src/lib/api/types"
 import { attentionRows } from "../../src/lib/overview-attention"
 import { AttentionRows } from "../../src/routes/overview/AttentionRows"
@@ -10,13 +10,17 @@ import { fleetAccount, NOW } from "../support/overview-fleet"
 function mount(accounts: readonly AccountView[], run: (root: HTMLElement) => void): void {
   const root = document.createElement("div")
   document.body.appendChild(root)
-  const rows = attentionRows(accounts, NOW)
+  const Router = createRouter({
+    history: memoryHistory(),
+    routes: [
+      {
+        path: "/",
+        component: () => <AttentionRows rows={attentionRows(accounts, NOW)} />,
+      },
+    ],
+  })
   const dispose = render(
-    () => (
-      <MemoryRouter history={createMemoryHistory()}>
-        <Route component={() => <AttentionRows rows={rows} />} path="/" />
-      </MemoryRouter>
-    ),
+    () => <Router>{(props) => props.children}</Router>,
     root,
   )
   try {
@@ -44,11 +48,10 @@ describe("AttentionRows", () => {
     const root = document.createElement("div")
     document.body.appendChild(root)
     const [fleet, setFleet] = createSignal<readonly AccountView[]>([a, b, c])
+    const Router = createRouter({ routes: [{ path: "/", component: () => <AttentionRows rows={attentionRows(fleet(), NOW)} /> }], history: memoryHistory() })
     const dispose = render(
       () => (
-        <MemoryRouter history={createMemoryHistory()}>
-          <Route component={() => <AttentionRows rows={attentionRows(fleet(), NOW)} />} path="/" />
-        </MemoryRouter>
+        <Router>{(props) => props.children}</Router>
       ),
       root,
     )
