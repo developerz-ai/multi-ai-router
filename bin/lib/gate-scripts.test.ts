@@ -134,6 +134,26 @@ describe("bin/test shards", () => {
     })
   }
 
+  test("an unreachable database stops the run before any shard starts", () => {
+    // Shard 1 never connects before it runs: without the probe a wrong database was ~80 timeouts.
+    const { dir, env } = tree(
+      ["test"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) cat > "$OUT/probe.stdin"; echo "bin/test: refused" >&2; exit 1 ;;`,
+        ARMS.ensureOk,
+        `test) shard=$(printf '%s\\n' "$@" | sed -n 's/^--shard=\\([0-9]*\\).*/\\1/p'); : > "$OUT/ran.$shard" ;;`,
+      ),
+    )
+    const run = Bun.spawnSync(["sh", "bin/test"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" })
+
+    expect(run.exitCode).toBe(1)
+    expect(run.stderr.toString()).toContain("bin/test: refused")
+    // The URL went in on stdin, and nothing after the probe ran.
+    expect(readFileSync(join(dir, "probe.stdin"), "utf8").trim()).toBe(BASE_URL)
+    expect(existsSync(join(dir, "ensure.argv"))).toBe(false)
+    expect(existsSync(join(dir, "ran.1"))).toBe(false)
+  })
+
   test("the database URL reaches the shard helper on stdin, never in its arguments", () => {
     // It carries a password, and an argument is in the process list for anyone to read.
     const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk))

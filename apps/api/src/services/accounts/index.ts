@@ -94,6 +94,7 @@ export type {
 export {
   createCredentialRefresher,
   MAX_TIMER_MS,
+  parkedRefreshLogger,
   parkForReauth,
   readStoredOAuth,
   refreshCredential,
