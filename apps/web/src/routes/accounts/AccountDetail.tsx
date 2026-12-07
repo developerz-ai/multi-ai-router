@@ -159,6 +159,7 @@ export function AccountDetail(props: AccountDetailProps) {
                 accountId={account().id}
                 accountLabel={account().label}
                 busy={props.testingIds.has(account().id)}
+                layout="inline"
                 nowMs={props.nowMs}
                 onTest={props.onTest}
                 transport={props.provider?.transport}

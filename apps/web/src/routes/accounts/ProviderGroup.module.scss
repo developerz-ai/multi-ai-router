@@ -10,24 +10,45 @@
   min-width: 0;
 }
 
-// Stacks on a phone; from the sidebar breakpoint up it is three columns —
-// toggle, summary, actions — so "Reconnect all" stays on the header line however
-// long the summary runs. The summary wraps inside its own cell instead.
+// Stacks on a phone; from the sidebar breakpoint up it is toggle, summary, actions on one line.
+// A group with Reconnect buttons puts its summary on a second, full-width line instead: three
+// columns squeezed the summary into a sliver beside the buttons, a word per line at 1024px.
 .header {
   display: grid;
   gap: var(--space-2) var(--space-4);
   align-items: center;
 
   @include bp.respond-to("sidebar") {
+    grid-template-areas: "toggle summary actions";
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 }
 
-// The group in trouble gets an edge, the same device the spent quota window
-// uses — a mark a skimming reader catches before reading a single label.
-.root[data-attention="true"] .header {
-  padding-inline-start: var(--space-3);
-  border-inline-start: 3px solid var(--danger);
+@include bp.respond-to("sidebar") {
+  .header:has(> [data-reconnect-queues]) {
+    grid-template-areas:
+      "toggle actions"
+      "summary summary";
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+
+  .header > .toggle {
+    grid-area: toggle;
+  }
+
+  .header > .summary {
+    grid-area: summary;
+  }
+
+  .header > .actions {
+    grid-area: actions;
+  }
+
+  // On its own line the summary starts under the heading, past the chevron.
+  .header:has(> [data-reconnect-queues]) > .summary {
+    padding-inline-start: calc(var(--space-1) + 1rem + var(--space-2));
+  }
 }
 
 .toggle {

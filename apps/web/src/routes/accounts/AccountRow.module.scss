@@ -58,22 +58,16 @@
   border-end-end-radius: var(--radius-2);
 }
 
-// The row whose detail pane is open: a wash and an accent edge, nothing that moves a column.
+// The row whose detail pane is open: a wash, nothing that moves a column. No coloured edge on any
+// row: the status dot and the headline's colour already carry the state.
 .list > li[data-selected="true"] > .row {
   background: var(--surface-selected);
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 // Named by an Overview link, until focus leaves it.
 .row[data-linked="true"] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-
-// Needs a person: the edge says so before a word is read, as the card's border does.
-.row[data-hero="topup"],
-.row[data-hero="reauth"] {
-  box-shadow: inset 3px 0 0 var(--danger);
 }
 
 .identity {

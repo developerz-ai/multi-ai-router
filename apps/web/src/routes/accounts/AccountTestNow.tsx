@@ -15,6 +15,8 @@ export interface AccountTestNowProps {
   readonly nowMs: number
   /** From `GET /providers` — decides whether a press needs the subprocess confirmation. */
   readonly transport: ProviderTransport | undefined
+  /** "inline": its own line, field and button side by side (the detail pane). Default stacks. */
+  readonly layout?: "stack" | "inline"
   readonly onTest: (input: {
     readonly id: string
     readonly model: string
@@ -60,7 +62,7 @@ export function AccountTestNow(props: AccountTestNowProps) {
   }
 
   return (
-    <div class={styles.root}>
+    <div class={styles.root} data-layout={props.layout ?? "stack"}>
       <TextField
         class={styles.modelInput}
         label="Model"
