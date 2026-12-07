@@ -19,7 +19,8 @@
 # provider and no `claude` subprocess can spawn — structurally, not by luck.
 #
 #   bin/ui-geometry          # build, serve, measure the /accounts and /keys card
-#                            # grids at 390/1024/1280/1440px, print the numbers, exit 0/1
+#                            # grids at 390/1024/1280/1440px and the /accounts List
+#                            # view at 1024/1280/1440px, print the numbers, exit 0/1
 set -eu
 
 cd "$(dirname "$0")/.."

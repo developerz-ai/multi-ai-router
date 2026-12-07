@@ -392,6 +392,11 @@ the budget per request with clocks in its own process, and reads `router_overhea
 | `toDateTimeInput`, `fromDateTimeInput` | `lib/datetime-input.ts` | Any `<input type="datetime-local">` bound to an ISO-8601 field. The control speaks local wall time and the API speaks an offset; converting by hand moves the instant by the operator's UTC offset and drifts again on every round-trip |
 | `parseTheme`, `nextTheme`, `themeLabel`, `THEME_PREFERENCES`, `THEME_STORAGE_KEY` | `lib/theme.ts` | Theme logic (pure half) |
 | `applyTheme`, `loadTheme`, `storeTheme` | `lib/theme-dom.ts` | Theme DOM/storage half, kept apart so the rules stay testable without a browser |
+| `parseAccountView`, `loadAccountView`, `storeAccountView`, `ACCOUNT_VIEWS` | `lib/account-view.ts` | The Accounts page's Cards \| List choice, stored like the theme: a blocked or stale store is Cards, never an error |
+| `heroPhrase(hero)`, `rowWindows(windows)` | `lib/account-row.ts` | An Accounts list row's words, derived from the card's `describeHero` and quota windows so a row cannot disagree with its card |
+| `windowsNote(account, heroKind)` | `lib/account-windows-note.ts` | What stands in for quota bars ("metered", "windows unknown"): long form on the card, short form in the list row |
+| `isLoginLost`, `showsNotional` | `routes/accounts/account-cells.ts` | One answer for "is this login gone" and "print notional spend" across the card, the list row and the detail pane |
+| `CardActions`, `useRecheckState`, `latestById` | `routes/accounts/` | The card's primary press + overflow menu, its last-checked fact, and the keyed-by-id read that keeps cards and rows mounted across a poll; shared by `AccountCard` and `AccountRow` |
 | `Table<T>`, `Column<T>` | `components/Table.tsx` | Every list surface. Structure, alignment, empty state — no sorting or fetching until a second caller needs it |
 | `StatusDot` | `components/StatusDot.tsx` | Status atom in rows and headers. Colour never carries meaning alone |
 | `QuotaGauge` | `components/QuotaGauge.tsx` | One bounded reading with its figure always printed beside it. A null value renders as explicitly unread, never as an empty-because-zero bar |

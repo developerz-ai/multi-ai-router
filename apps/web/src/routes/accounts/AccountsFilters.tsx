@@ -2,6 +2,7 @@ import type { AccountStatus } from "@multi-ai-router/core"
 import { createMemo, For, Show } from "solid-js"
 import { type FilterChip, providerChips, statusChips } from "../../lib/account-filters"
 import { ACCOUNT_SORTS, type AccountSort, SORT_PHRASE } from "../../lib/account-sort"
+import { ACCOUNT_VIEWS, type AccountViewMode } from "../../lib/account-view"
 import type { AccountView } from "../../lib/api/types"
 import styles from "./AccountsFilters.module.scss"
 
@@ -18,13 +19,17 @@ export interface AccountsFiltersProps {
   readonly onSort: (sort: AccountSort) => void
   /** Phone width: the three rows fold behind one "Filter and sort" so the list starts near the top. */
   readonly folded?: boolean
+  /** Cards or List. Not offered folded: the phone list is its own layout and ignores it. */
+  readonly view: AccountViewMode
+  readonly onView: (view: AccountViewMode) => void
 }
 
 /**
  * Status and provider, as two rows of chips with counts, then the card order. Both filters narrow
  * the whole grouped page: a provider chip leaves one section, a status chip leaves the cards that
  * match inside every section. The order applies inside every section; Soonest back is the
- * default. Each row scrolls sideways inside itself on a phone, never the page.
+ * default. View switches the sections between cards and one row per account (#665). Each row
+ * scrolls sideways inside itself on a phone, never the page.
  */
 export function AccountsFilters(props: AccountsFiltersProps) {
   const filter = () => ({ status: props.status, provider: props.provider })
@@ -61,6 +66,26 @@ export function AccountsFilters(props: AccountsFiltersProps) {
           )}
         </For>
       </fieldset>
+      <Show when={props.folded !== true}>
+        <fieldset aria-label="View" class={styles.row}>
+          <legend aria-hidden="true" class={styles.rowLabel}>
+            View
+          </legend>
+          <For each={ACCOUNT_VIEWS}>
+            {(option) => (
+              <button
+                aria-pressed={props.view === option.value ? "true" : "false"}
+                class={styles.chip}
+                data-view={option.value}
+                onClick={() => props.onView(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            )}
+          </For>
+        </fieldset>
+      </Show>
       <p class={styles.summary}>
         {props.shown} account{props.shown === 1 ? "" : "s"} · {SORT_PHRASE[props.sort]}
       </p>

@@ -68,3 +68,12 @@
   font-size: var(--text-xs);
   white-space: nowrap;
 }
+
+// A list row on a wide Accounts page: both spend figures on one line, so the cell is two lines like
+// its neighbours. They stay two figures with their own keys, never one sum. Narrower, they wrap
+// and the row grows a line rather than clip.
+@container accounts (min-width: 60rem) {
+  .root[data-compact="true"] .spend {
+    flex-wrap: nowrap;
+  }
+}

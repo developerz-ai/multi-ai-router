@@ -81,7 +81,7 @@ Postgres is the house standard and the current decision — earlier drafts said 
 | Live dependency advisory gate: the resolved lockfile against OSV.dev | `bin/advisory` — exit 1 on a finding, exit 2 when the assessment could not complete; needs the network, so it is not part of `bin/check` |
 | Live check against a deployed router: text, tool call, round trip, stream, reasoning, plus informational legs on the other two dialects | `bin/smoke` — `bin/smoke --url URL --model ID --key-env NAME` |
 | Before cutting a tag: the tree agrees on one version, and the tag names it | `bin/verify-version` · `bin/verify-version v1.0.0` — `release.yml` runs the same check before it builds a layer |
-| Layout gate: real headless Chromium against the built SPA, the `/accounts` + `/keys` card grids at 390/1024/1280/1440px, fails on a cost block painting outside its card, anything painting over a card's header pill, or horizontal page scroll at 390px | `bin/ui-geometry` (fixture-mocked admin API, no router or DB needed; CI runs it) |
+| Layout gate: real headless Chromium against the built SPA, the `/accounts` + `/keys` card grids at 390/1024/1280/1440px and the `/accounts` List view at 1024/1280/1440px, fails on a cost block painting outside its card, anything painting over a card's header pill, or horizontal page scroll at 390px | `bin/ui-geometry` (fixture-mocked admin API, no router or DB needed; CI runs it) |
 | Refresh the README console screenshots (`docs/assets/screenshots/`) from a fake demo fleet, dark and light | `bin/screenshots` (same harness as `bin/ui-geometry`, no router or DB) |
 | Dev database shell / migrate / reset | `bin/db psql` · `bin/db migrate` · `bin/db reset` |
 | Build release image locally | `docker build -t multi-ai-router:dev .` |

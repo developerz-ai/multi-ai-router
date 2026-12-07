@@ -3,7 +3,7 @@
 
 // E's grid (#557): one column on a phone, two at a 1024px window beside the
 // sidebar, three from 1280px. Container queries on the groups wrapper (see
-// AccountsRoute.module.scss), so the count follows the width the cards are
+// AccountsGroups.module.scss), so the count follows the width the cards are
 // actually given rather than the viewport — the sidebar and page padding are
 // the shell's to change.
 .grid {

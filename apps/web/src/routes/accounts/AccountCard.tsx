@@ -1,16 +1,13 @@
-import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { StatusDot } from "../../components/StatusDot"
 import { describeHero, labelSegments } from "../../lib/account-card"
+import { windowsNote } from "../../lib/account-windows-note"
 import type { TestAccountInput } from "../../lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { providerDisplayName } from "../../lib/provider-display"
 import { TABLE_USAGE_WINDOW_LABEL } from "../../lib/queries/table-usage"
-import {
-  describeLoginExpiry,
-  isLoginExpiringSoon,
-  isSubscriptionLogin,
-} from "../../lib/subscription-login"
+import { isLoginExpiringSoon } from "../../lib/subscription-login"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import { isVendAccount } from "../../lib/vend-status"
 import styles from "./AccountCard.module.scss"
@@ -18,7 +15,7 @@ import { AccountCardFacts } from "./AccountCardFacts"
 import { AccountCardFooter } from "./AccountCardFooter"
 import { AccountCardHero } from "./AccountCardHero"
 import { AccountTestNow } from "./AccountTestNow"
-import { needsLogin } from "./account-cells"
+import { isLoginLost, showsNotional } from "./account-cells"
 import { PlanBadge } from "./PlanBadge"
 import { TrafficCell } from "./TrafficCell"
 import { WindowLanes } from "./WindowLanes"
@@ -78,21 +75,14 @@ export function AccountCard(props: AccountCardProps) {
     opener = null
   }
 
-  const loginLost = () =>
-    needsLogin(props.account, props.provider) ||
-    (isSubscriptionLogin(props.account) &&
-      props.account.status !== "disabled" &&
-      describeLoginExpiry(props.account, props.nowMs).kind === "expired")
+  const loginLost = () => isLoginLost(props.account, props.provider, props.nowMs)
   const hero = createMemo(() =>
     describeHero({ account: props.account, loginLost: loginLost() }, props.nowMs),
   )
   const windows = () => props.account.availability?.quotaWindows ?? []
+  const note = () => windowsNote(props.account, hero().kind)
   // A leased key has no windows, models or token traffic: the pool's Key vending section has it.
   const vend = () => isVendAccount(props.account)
-  // Real money always; attributed spend only where this account has a subscription basis or some
-  // was recorded against it. The two figures are printed apart and never added.
-  const showNotional = () =>
-    props.account.billing === "subscription" || props.usage.costNotional > 0
 
   return (
     <article
@@ -137,7 +127,7 @@ export function AccountCard(props: AccountCardProps) {
 
       <AccountCardHero hero={hero()} />
 
-      <Switch
+      <Show
         fallback={
           <WindowLanes
             nowMs={props.nowMs}
@@ -146,22 +136,10 @@ export function AccountCard(props: AccountCardProps) {
             windows={windows()}
           />
         }
+        when={note()}
       >
-        <Match when={vend()}>
-          <p class={styles.flat}>leased to apps · leases on its pool's Key vending section</p>
-        </Match>
-        <Match when={windows().length === 0}>
-          <p class={styles.flat}>
-            {props.account.billing === "metered"
-              ? "metered · no quota windows"
-              : "no quota windows reported"}
-          </p>
-        </Match>
-        {/* A dead login's last readings are stale; the hero already says what to do. */}
-        <Match when={hero().kind === "reauth"}>
-          <p class={styles.flat}>windows unknown until reconnected</p>
-        </Match>
-      </Switch>
+        {(flat) => <p class={styles.flat}>{flat().long}</p>}
+      </Show>
 
       {/* `data-loaded` marks real figures, so the layout gate never measures the placeholder. */}
       <Show when={!vend()}>
@@ -178,7 +156,7 @@ export function AccountCard(props: AccountCardProps) {
             bucket={props.usageBucket}
             label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
             loading={props.usageLoading}
-            showNotional={showNotional()}
+            showNotional={showsNotional(props.account, props.usage)}
             usage={props.usage}
           />
         </section>
