@@ -45,19 +45,27 @@ DEV_DATABASE_URL="$(dev_db_url "$DEV_DB_PORT")"
 
 step "Checking the dev database port"
 # A developer very often already runs Postgres — a system install, or another
-# project's container. Detect the collision before .env is written — it records
-# the port — with an actionable message instead of letting docker fail with
-# "port is already allocated".
+# project's container. Choose another free port before .env is written (it
+# records the port), rather than dying or letting docker fail with "port is
+# already allocated". The occupying service is only observed, never touched.
 #
 # Our own container holding the port is not a collision, and treating it as one
 # broke the promise at the top of this file: a second `bin/setup` — exactly what
 # `bin/check` tells you to run — died on the database it had itself started.
-# `docker compose up -d` against a running service is a no-op, so let it through.
+# `docker compose up -d` against a running service is a no-op, so let it through
+# without changing the port this checkout uses.
 if docker compose -f docker-compose.dev.yml ps --services --status running 2>/dev/null |
      grep -qx postgres; then
   ok "the dev postgres container is already running"
-elif command -v ss >/dev/null && ss -lnt "sport = :${DEV_DB_PORT}" 2>/dev/null | grep -q LISTEN; then
-  die "port ${DEV_DB_PORT} is already in use. Re-run with a free one: DEV_DB_PORT=5434 bin/setup"
+else
+  chosen_port="$(dev_db_choose_port "$DEV_DB_PORT")" ||
+    die "no free dev database port near ${DEV_DB_PORT} — set DEV_DB_PORT to a free block and re-run"
+  if [ "$chosen_port" != "$DEV_DB_PORT" ]; then
+    printf '   port %s in use, using %s\n' "$DEV_DB_PORT" "$chosen_port"
+    DEV_DB_PORT="$chosen_port"
+    export DEV_DB_PORT
+    DEV_DATABASE_URL="$(dev_db_url "$DEV_DB_PORT")"
+  fi
 fi
 
 step "Environment"
@@ -106,7 +114,31 @@ fi
 # `bin/check` refuses to run. Appended, never substituted: a file that already
 # names a database keeps the one it names.
 if grep -Eq '^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
-  ok "DATABASE_URL already set in .env — leaving it alone"
+  # A previous bin/setup run can have recorded the old port here. Rewrite only
+  # that dev URL, so bin/check and bin/dev agree with the container we publish.
+  # Any other DATABASE_URL is the developer's own target and is left untouched;
+  # a commented-out URL from .env.example is not a value. Keep the value out of
+  # a command line (it may carry credentials) and preserve trailing comments.
+  recorded_url="$(sed -n 's/^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' .env | tail -n 1)"
+  if printf '%s\n' "$recorded_url" | grep -Eq '^postgres://router:router@localhost:[0-9]+/router$' &&
+     [ "$recorded_url" != "$DEV_DATABASE_URL" ]; then
+    DEV_DATABASE_URL="$DEV_DATABASE_URL" \
+      awk 'BEGIN { v = ENVIRON["DEV_DATABASE_URL"]; done = 0 }
+           /^[[:space:]]*DATABASE_URL[[:space:]]*=/ && !done {
+             match($0, /^[[:space:]]*DATABASE_URL[[:space:]]*=/)
+             prefix = substr($0, 1, RLENGTH)
+             rest = substr($0, RLENGTH + 1)
+             if (match(rest, /[[:space:]]+#/)) suffix = substr(rest, RSTART)
+             else suffix = ""
+             print prefix v suffix
+             done = 1
+             next
+           }
+           { print }' .env > .env.tmp && mv .env.tmp .env
+    ok "DATABASE_URL in .env now points at the selected port ${DEV_DB_PORT}"
+  else
+    ok "DATABASE_URL already set in .env — leaving it alone"
+  fi
 else
   printf '\n# Written by bin/setup: the dev database from docker-compose.dev.yml.\nDATABASE_URL=%s\n' \
     "$DEV_DATABASE_URL" >> .env
@@ -114,7 +146,25 @@ else
 fi
 # Recorded so bin/db, and docker compose's own interpolation of
 # docker-compose.dev.yml, use the port this run used without being told again.
-if ! grep -Eq '^[[:space:]]*DEV_DB_PORT[[:space:]]*=' .env; then
+if grep -Eq '^[[:space:]]*DEV_DB_PORT[[:space:]]*=' .env; then
+  recorded_port="$(sed -n 's/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' .env | tail -n 1)"
+  if [ "$recorded_port" != "$DEV_DB_PORT" ]; then
+    DEV_DB_PORT="$DEV_DB_PORT" \
+      awk 'BEGIN { v = ENVIRON["DEV_DB_PORT"]; done = 0 }
+           /^[[:space:]]*DEV_DB_PORT[[:space:]]*=/ && !done {
+             match($0, /^[[:space:]]*DEV_DB_PORT[[:space:]]*=/)
+             prefix = substr($0, 1, RLENGTH)
+             rest = substr($0, RLENGTH + 1)
+             if (match(rest, /[[:space:]]+#/)) suffix = substr(rest, RSTART)
+             else suffix = ""
+             print prefix v suffix
+             done = 1
+             next
+           }
+           { print }' .env > .env.tmp && mv .env.tmp .env
+    ok "DEV_DB_PORT in .env updated to ${DEV_DB_PORT}"
+  fi
+else
   printf 'DEV_DB_PORT=%s\n' "$DEV_DB_PORT" >> .env
   ok "DEV_DB_PORT=${DEV_DB_PORT} recorded in .env"
 fi

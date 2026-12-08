@@ -11,6 +11,49 @@
 
 DEV_DB_COMPOSE="docker compose -f docker-compose.dev.yml"
 
+# Bounded search so a foreign listener on the preferred port does not block setup:
+# walking upward is cheaper and more predictable than asking a developer to pick
+# another port and then remember it for bin/db, compose and bin/check. Purely an
+# observation: a service already holding a port is never killed, restarted or
+# asked to move.
+DEV_DB_PORT_CANDIDATES=100
+
+dev_db_port_free() {
+  # No ss means no way to observe listeners. Leave the preferred port alone:
+  # guessing here could only make us publish a port we know nothing about.
+  command -v ss >/dev/null 2>&1 || return 0
+  # Listeners we cannot observe cannot be avoided. Keep the probe read-only,
+  # ignore ss's own error output here, and let the caller's docker start report
+  # a real bind failure if the host refuses the port.
+  ss -lnt "sport = :$1" 2>/dev/null | grep -q LISTEN && return 1
+  return 0
+}
+
+dev_db_choose_port() {
+  preferred="$1"
+  i=0
+  candidate="$preferred"
+  while [ "$i" -lt "$DEV_DB_PORT_CANDIDATES" ]; do
+    case "$candidate" in
+      *[!0-9]* | '') return 1 ;;
+    esac
+    if [ "$candidate" -gt 65535 ]; then
+      candidate=5433
+    fi
+    if dev_db_port_free "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    candidate=$((candidate + 1))
+    i=$((i + 1))
+  done
+  # Every candidate is taken. Say so on stderr and let the caller decide:
+  # setup dies only here, where there is no port that can work.
+  printf 'no free dev database port in %s candidates from %s\n' \
+    "$DEV_DB_PORT_CANDIDATES" "$preferred" >&2
+  return 1
+}
+
 # The explicit variable wins; then the port the running container actually
 # publishes; then what bin/setup recorded in .env; then the default.
 dev_db_port() {
