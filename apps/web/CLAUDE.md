@@ -9,7 +9,7 @@ The gate is the repo root’s: `bin/check` (see the root `CLAUDE.md`).
 
 ## Structure
 
-src/routes/ screens (overview, accounts, pools, keys, usage, settings, egress), src/components/, src/layout/, src/lib/, src/styles/ (SCSS modules + semantic CSS custom-property tokens); Vite build with vite-plugin-solid. test/unit/solid-jsx-build.test.ts verifies JSX compiles with Babel 8 on the test side; ui-geometry/ and screenshots/ use a fixture-mocked admin API with no router or DB.
+src/routes/ screens (overview, accounts, pools, keys, usage, settings, egress), src/components/, src/layout/, src/lib/, src/styles/ (SCSS modules + semantic CSS custom-property tokens); Vite build with `@solidjs/vite-plugin`. test/unit/solid-jsx-build.test.ts verifies JSX compiles with Babel 8 on the test side; ui-geometry/ and screenshots/ use a fixture-mocked admin API with no router or DB.
 
 ## Conventions
 
