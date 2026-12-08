@@ -45,19 +45,27 @@ DEV_DATABASE_URL="$(dev_db_url "$DEV_DB_PORT")"
 
 step "Checking the dev database port"
 # A developer very often already runs Postgres — a system install, or another
-# project's container. Detect the collision before .env is written — it records
-# the port — with an actionable message instead of letting docker fail with
-# "port is already allocated".
+# project's container. Choose another free port before .env is written (it
+# records the port), rather than dying or letting docker fail with "port is
+# already allocated". The occupying service is only observed, never touched.
 #
 # Our own container holding the port is not a collision, and treating it as one
 # broke the promise at the top of this file: a second `bin/setup` — exactly what
 # `bin/check` tells you to run — died on the database it had itself started.
-# `docker compose up -d` against a running service is a no-op, so let it through.
+# `docker compose up -d` against a running service is a no-op, so let it through
+# without changing the port this checkout uses.
 if docker compose -f docker-compose.dev.yml ps --services --status running 2>/dev/null |
      grep -qx postgres; then
   ok "the dev postgres container is already running"
-elif command -v ss >/dev/null && ss -lnt "sport = :${DEV_DB_PORT}" 2>/dev/null | grep -q LISTEN; then
-  die "port ${DEV_DB_PORT} is already in use. Re-run with a free one: DEV_DB_PORT=5434 bin/setup"
+else
+  chosen_port="$(dev_db_choose_port "$DEV_DB_PORT")" ||
+    die "no free dev database port near ${DEV_DB_PORT} — set DEV_DB_PORT to a free block and re-run"
+  if [ "$chosen_port" != "$DEV_DB_PORT" ]; then
+    printf '   port %s in use, using %s\n' "$DEV_DB_PORT" "$chosen_port"
+    DEV_DB_PORT="$chosen_port"
+    export DEV_DB_PORT
+    DEV_DATABASE_URL="$(dev_db_url "$DEV_DB_PORT")"
+  fi
 fi
 
 step "Environment"
@@ -99,14 +107,59 @@ if [ -n "${missing_oidc}" ]; then
   printf '\n%s\n' "$(tput setaf 3 2>/dev/null || true)OIDC config is incomplete (missing:${missing_oidc}). The router will refuse to boot until you set them — or until you run 'bin/admin set-password' to use a local admin password instead. See docs/idea/13-admin-oidc.md.$(tput sgr0 2>/dev/null || true)"
 fi
 
+# Rewrite the last assignment, matching dotenv's last-value-wins behavior. Keep
+# credentials off argv and the temporary copy private even under a permissive umask.
+update_env_assignment() (
+  tmp="$(mktemp .env.tmp.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  last="$(dev_db_env_last_line "$1")"
+  ENV_KEY="$1" ENV_VALUE="$2" ENV_MANAGED_ONLY="$3" ENV_LAST="$last" awk '
+    BEGIN { key = ENVIRON["ENV_KEY"]; value = ENVIRON["ENV_VALUE"] }
+    FNR == ENVIRON["ENV_LAST"] {
+      match($0, "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=[[:space:]]*")
+      prefix = substr($0, 1, RLENGTH)
+      rest = substr($0, RLENGTH + 1)
+      quote = substr(rest, 1, 1)
+      suffix = ""
+      if (quote == "\"" || quote == "\047") {
+        rest = substr(rest, 2)
+        end = index(rest, quote)
+        if (!end) { print; next }
+        old = substr(rest, 1, end - 1)
+        suffix = substr(rest, end + 1)
+      } else {
+        quote = ""
+        if (rest ~ /^#/) { suffix = " " rest; rest = "" }
+        else if (match(rest, /[[:space:]]+#/)) {
+          suffix = substr(rest, RSTART)
+          rest = substr(rest, 1, RSTART - 1)
+        }
+        sub(/[[:space:]]+$/, "", rest)
+        old = rest
+      }
+      if (ENVIRON["ENV_MANAGED_ONLY"] == "yes" && old != "" && old !~ /^postgres:\/\/router:router@localhost:[0-9]+\/router$/) { print; next }
+      print prefix quote value quote suffix
+      next
+    }
+    { print }
+  ' .env > "$tmp"
+  mv "$tmp" .env
+)
+
 # .env.example leaves DATABASE_URL commented out because the shipped compose file
 # supplies it — true in a deployment, false in a checkout, where the database is
 # the dev container started below and nothing else names it. Without it here
 # `bin/dev` cannot boot and the live-Postgres suites skip themselves, so
-# `bin/check` refuses to run. Appended, never substituted: a file that already
-# names a database keeps the one it names.
-if grep -Eq '^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
-  ok "DATABASE_URL already set in .env — leaving it alone"
+# `bin/check` refuses to run. A custom effective value is preserved; a blank
+# effective value is filled and a managed value follows the selected port.
+if [ -n "$(dev_db_env_last_line DATABASE_URL)" ]; then
+  # A previous bin/setup run can have recorded the old port here. Rewrite only
+  # that dev URL, so bin/check and bin/dev agree with the container we publish.
+  # Any other DATABASE_URL is the developer's own target and is left untouched;
+  # a commented-out URL from .env.example is not a value. Keep the value out of
+  # a command line (it may carry credentials) and preserve trailing comments.
+  update_env_assignment DATABASE_URL "$DEV_DATABASE_URL" yes
+  ok "managed DATABASE_URL in .env matches the selected port; custom URLs are unchanged"
 else
   printf '\n# Written by bin/setup: the dev database from docker-compose.dev.yml.\nDATABASE_URL=%s\n' \
     "$DEV_DATABASE_URL" >> .env
@@ -114,7 +167,10 @@ else
 fi
 # Recorded so bin/db, and docker compose's own interpolation of
 # docker-compose.dev.yml, use the port this run used without being told again.
-if ! grep -Eq '^[[:space:]]*DEV_DB_PORT[[:space:]]*=' .env; then
+if [ -n "$(dev_db_env_last_line DEV_DB_PORT)" ]; then
+  update_env_assignment DEV_DB_PORT "$DEV_DB_PORT" no
+  ok "DEV_DB_PORT in .env updated to ${DEV_DB_PORT}"
+else
   printf 'DEV_DB_PORT=%s\n' "$DEV_DB_PORT" >> .env
   ok "DEV_DB_PORT=${DEV_DB_PORT} recorded in .env"
 fi
