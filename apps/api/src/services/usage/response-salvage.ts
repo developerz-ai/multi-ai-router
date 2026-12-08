@@ -22,6 +22,7 @@ import {
   semanticFingerprint,
   slotPath,
 } from "./response-salvage-slots"
+import { slotSink } from "./response-salvage-usage"
 
 export interface ResponseSalvage {
   push(byte: number): void
@@ -70,7 +71,6 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
   let primitiveRun = false
   let ceilingBlocked = false
 
-  const slotAt = () => slotPath(depth, objects, expectKey, keys)
   const optionalMaxBytes = Math.floor(maximumBytes / 4)
   // Release completed captures for room: ceiling slots first, optional evidence only if still full.
   const release = (paths: Iterable<string>) => {
@@ -233,7 +233,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
       // A member lent to an error capture in progress is dropped, not given back: its copy is gone.
       lent = lent.filter(([lentPath]) => !children.includes(lentPath))
     }
-    const path = slotAt()
+    const path = slotPath(depth, objects, expectKey, keys)
     if (path === null) return
     // A key spelled in escapes is matched as the slot it decodes to, but it still gives way at a
     // full budget: it drops itself rather than failing the frame. That holds when it replaces a
@@ -259,7 +259,7 @@ export function createResponseSalvage(maximumBytes: number): ResponseSalvage {
           : byte === OPEN_OBJECT || byte === OPEN_ARRAY
             ? "container"
             : "primitive",
-      canonical: createSlotCanonicalizer(emit),
+      canonical: createSlotCanonicalizer(slotSink(path, emit)),
       bytes: [],
       dropped: false,
     }

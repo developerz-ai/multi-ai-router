@@ -292,6 +292,15 @@ whole streams (122 on 2026-11-30; 1,498 of one account's 15,611 successes in the
 2026-12-02, 7.4% over 7 days): the frame got its blank line and the scanner still refused it,
 while the translator finished each answer as a clean completion.
 
+**A usage member is a counter; a bulky one is dropped, not the frame** (`usage/response-salvage-usage.ts`).
+Inside a captured `usage`, `response.usage` or `message.usage`, a member whose canonical bytes pass
+`USAGE_MEMBER_MAX_BYTES` (4 KB) is left out of the capture, and the remaining members are kept as
+stated. Prod v2.87.1 (2026-12-08): 759 Codex successes in 24 h on one account logged
+`salvageLoss: over-budget` on 120–365 KB frames, because the Codex backend now states
+`response.usage.attribution.items`, a per-input-item token breakdown that grows with the
+conversation, and that member alone outgrew the 64 KB budget. Every counter a reader prices is far
+below the ceiling; a member above it reads as absent, never as zero.
+
 **A refused frame's usage is still read when its `usage` member closed** (`rebuildUsage`,
 `usage/response-salvage-slots.ts`). The scanner keeps each slot only once its value closes, so a
 `usage`, `response.usage` or `message.usage` it captured is exactly what the upstream stated,

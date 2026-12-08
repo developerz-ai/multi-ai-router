@@ -268,12 +268,13 @@ test("a full budget drops base_resp.status_code itself rather than evicting earl
 
 test("a full 64 KiB budget evicts base_resp.status_code before the code main kept (#207 round 4)", () => {
   const cap = 65_536
-  const head = '{"code":"insufficient_quota","base_resp":{"status_code":1008},"usage":{"pad":"'
-  // code (20 bytes) and usage fit the cap together; with the 4-byte status code they do not.
+  // The filler rides `status`: a usage member past USAGE_MEMBER_MAX_BYTES is dropped by design.
+  const head = '{"code":"insufficient_quota","base_resp":{"status_code":1008},"status":{"pad":"'
+  // code (20 bytes) and status fit the cap together; with the 4-byte status code they do not.
   const fill = "u".repeat(cap - 32)
   const scanner = createResponseSalvage(cap)
   for (const byte of encoder.encode(`${head}${fill}"}}`)) scanner.push(byte)
-  expect(scanner.finish()).toMatchObject({ code: "insufficient_quota", usage: { pad: fill } })
+  expect(scanner.finish()).toMatchObject({ code: "insufficient_quota", status: { pad: fill } })
 })
 
 test("an error seen after base_resp at a full budget evicts base_resp, not itself (#207 round 5)", () => {
