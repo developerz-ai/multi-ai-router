@@ -202,42 +202,40 @@ export default function KeysRoute() {
         loading={<TableSkeleton label="Loading keys" rows={4} />}
         query={keys}
       >
-        {(rows) => {
-          return (
-            <Show
-              fallback={
-                <EmptyState
-                  action={mintButton()}
-                  description="A router key is what a client presents instead of an upstream credential. Mint one per client — per developer, per CI job — so usage is attributable and revoking one breaks exactly one thing."
-                  icon="keys"
-                  title="No keys yet"
-                />
-              }
-              when={rows().length > 0}
-            >
-              <FilteredKeys
-                accounts={loadedData(accounts)}
-                claimCopy={claimCopy}
-                fetchValue={fetchValue}
-                nowMs={now()}
-                onCopySnippet={showSnippets}
-                onDelete={(key) => setPendingDeleteId(key.id)}
-                onEdit={(key) => openForm(key)}
-                onMintSuccessor={openSuccessorForm}
-                onOpenUsage={(key) => navigate(keyUsageHref(key))}
-                onOwnerFilterChange={setOwnerFilter}
-                onRevoke={(key) => setPendingRevokeId(key.id)}
-                onToolFilterChange={setToolFilter}
-                ownerFilter={ownerFilter()}
-                pools={loadedData(pools)}
-                rows={rows()}
-                snippetKeyId={snippetKeyId()}
-                toolFilter={toolFilter()}
-                {...usage()}
+        {(rows) => (
+          <Show
+            fallback={
+              <EmptyState
+                action={mintButton()}
+                description="A router key is what a client presents instead of an upstream credential. Mint one per client — per developer, per CI job — so usage is attributable and revoking one breaks exactly one thing."
+                icon="keys"
+                title="No keys yet"
               />
-            </Show>
-          )
-        }}
+            }
+            when={rows().length > 0}
+          >
+            <FilteredKeys
+              accounts={loadedData(accounts)}
+              claimCopy={claimCopy}
+              fetchValue={fetchValue}
+              nowMs={now()}
+              onCopySnippet={showSnippets}
+              onDelete={(key) => setPendingDeleteId(key.id)}
+              onEdit={(key) => openForm(key)}
+              onMintSuccessor={openSuccessorForm}
+              onOpenUsage={(key) => navigate(keyUsageHref(key))}
+              onOwnerFilterChange={setOwnerFilter}
+              onRevoke={(key) => setPendingRevokeId(key.id)}
+              onToolFilterChange={setToolFilter}
+              ownerFilter={ownerFilter()}
+              pools={loadedData(pools)}
+              rows={rows()}
+              snippetKeyId={snippetKeyId()}
+              toolFilter={toolFilter()}
+              {...usage()}
+            />
+          </Show>
+        )}
       </QueryBoundary>
 
       <KeyFormDialog
