@@ -113,3 +113,18 @@ describe("lastRun", () => {
     expect(stub.only().sql).not.toContain('"outcome" =')
   })
 })
+
+describe("latestPerTask", () => {
+  test("breaks start-time ties by id in both bulk queries", async () => {
+    const stub = harness()
+    await createScheduledTaskRepository(stub.db).latestPerTask()
+
+    expect(stub.statements).toHaveLength(2)
+    for (const statement of stub.statements) {
+      expect(statement.sql).toContain("order by r.started_at desc, r.id desc")
+    }
+    expect(
+      stub.statements.filter((statement) => statement.sql.includes("r.outcome = 'success'")),
+    ).toHaveLength(1)
+  })
+})
