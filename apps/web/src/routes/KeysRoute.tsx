@@ -85,7 +85,10 @@ export default function KeysRoute() {
   const update = useUpdateKey()
   const [shown, setShown] = createSignal<ShownKey | null>(null)
   const { reveal, fetchValue, showSnippets, snippetDismissed, snippetKeyId, cardError, claimCopy } =
-    useKeyReveal(setShown)
+    useKeyReveal((key) => {
+      if (shown()?.minted) create.reset()
+      setShown(key)
+    })
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
 
@@ -119,7 +122,6 @@ export default function KeysRoute() {
     setSuccessorOf(null)
     setFormOpen(true)
   }
-
   /**
    * Rotation entry point: opens the mint form seeded with this key's
    * attribution, scope and ceiling — never its name and never its value, both
@@ -138,11 +140,10 @@ export default function KeysRoute() {
     setEditing(null)
     setSuccessorOf(null)
   }
-
   /** Dismiss drops the plaintext from the signal and from the owning mutation's cache entry. */
-  const dismissValue = (minted: boolean) => {
+  const dismissValue = () => {
     setShown(null)
-    if (minted) create.reset()
+    create.reset()
     snippetDismissed()
     reveal.reset()
   }
@@ -163,6 +164,8 @@ export default function KeysRoute() {
       create.mutate(toCreateKeyInput(values), {
         onSuccess: (key) => {
           closeForm()
+          snippetDismissed()
+          reveal.reset()
           setShown({ name: key.name, value: key.value, minted: true, scope: key.scope })
         },
       })
@@ -262,7 +265,7 @@ export default function KeysRoute() {
             claudeSubscriptions={claudeReach(key().scope)}
             minted={key().minted}
             name={key().name}
-            onClose={() => dismissValue(key().minted)}
+            onClose={dismissValue}
             open
             value={key().value}
           />

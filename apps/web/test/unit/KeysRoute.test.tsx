@@ -722,7 +722,7 @@ describe("KeysRoute", () => {
     }
   })
 
-  test("dismissing a minted key cancels a pending snippet reveal", async () => {
+  test("a minted dialog supersedes a pending snippet reveal before dismissal", async () => {
     stubFetch([])
     let release = () => {}
     revealGate = () =>
@@ -741,8 +741,13 @@ describe("KeysRoute", () => {
       fire(form, "submit")
       await settle()
       expect(document.body.textContent).toContain('Minted "nightly-runner"')
-      buttonLabelled("Done").click()
+      expect(cachedState(client)).toContain(PLAINTEXT)
       release()
+      await settle()
+      expect(document.body.textContent).toContain('Minted "nightly-runner"')
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(cachedState(client)).toContain(PLAINTEXT)
+      buttonLabelled("Done").click()
       await settle()
       expect(document.body.textContent).not.toContain(PLAINTEXT)
       expect(document.body.textContent).not.toContain('Key "ci-runner"')
