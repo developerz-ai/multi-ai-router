@@ -103,6 +103,9 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
     expect(balances.map((row) => ({ ...row }))).toEqual([{ currency: "USD", available: 4.5 }])
     const runs = await handle.sql`select id, task from scheduled_task_runs where id = ${run}`
     expect(runs.map((row) => ({ ...row }))).toEqual([{ id: run, task: "balance_read" }])
+    // The next test begins its first balance_read run at the same startedAt: a leftover run would
+    // tie it, and a tie between random ids is a coin flip for lastRun (CI flake on #687).
+    await handle.sql`delete from scheduled_task_runs where id = ${run}`
     await handle.sql`delete from accounts where id = ${account.id}`
   }, 60_000)
 
