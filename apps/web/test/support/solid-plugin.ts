@@ -151,11 +151,7 @@ function patchTextContentForFalsyValues(): void {
     enumerable: own.enumerable,
     get: own.get,
     set(this: Element, value: string | null) {
-      // `null` clears the children; anything else, falsy included, replaces them
-      // with one Text node holding the string conversion.
-      while (this.firstChild !== null) this.removeChild(this.firstChild)
-      if (value === null) return
-      this.appendChild(this.ownerDocument.createTextNode(String(value)))
+      own.set?.call(this, typeof value === "number" ? String(value) : value)
     },
   })
 }
@@ -297,7 +293,9 @@ function aliasSolidSpecifiers(source: string, filename = ""): string {
   // the focus effect before Solid has connected the ref node, so focus lands on
   // `body` instead of the dialog's first field. Every other test-side signal
   // uses the synchronous helper.
-  const useNativeSignal = filename.endsWith("/src/components/Modal.tsx")
+  const useNativeSignal =
+    filename.endsWith("/src/components/Modal.tsx") ||
+    filename.endsWith("/test/unit/focus-trap.test.tsx")
   return (
     source
       .replaceAll('"solid-js/web"', '"@solidjs/web"')

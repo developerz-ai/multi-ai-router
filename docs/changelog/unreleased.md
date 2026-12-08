@@ -11,7 +11,7 @@
 
 - **Console dependency set moved to SolidJS 2.0.3.** `solid-js` and `@solidjs/web` are pinned to 2.0.3; the DOM renderer, JSX namespace owner, build plugin (`@solidjs/vite-plugin` 3.x) and compiler (`@solidjs/babel-plugin` 2.x) are the new packages, and the console entry point and `Portal` import from `@solidjs/web`.
 - **Console routing is `@solidjs/router` 2.0.1's config form.** The route tree is one `createRouter({ routes })` instance built from `CONSOLE_ROUTES`, and `AppShell` is a layout route, so `/login` renders outside it by construction rather than by a route-tree omission. Router 2 ships no `Router`/`Route`/`A` components: the shell's nav is plain `<a href>` with `aria-current` from `useLinkState`, and the compatibility shims that rendered `props.children` in their place are deleted — they discarded `path`/`component`, so the console would have mounted no route at all. `createEffect` is two-argument throughout (compute, apply).
-- **`@tanstack/solid-query` moved to v6.** v5's build imports `mergeProps`, `batch`, `on`, `onMount`, `unwrap`, `reconcile`, `createRenderEffect`, `createComputed`, `createResource`, `isServer` and `createComponent` from `solid-js`, none of which Solid 2 exports; v6 is the line that binds to it. Hook names are unchanged.
+- **`@tanstack/solid-query` moved to v6.** v5 relies on Solid 1 exports and calling conventions that changed in Solid 2. For example, `createRenderEffect` remains exported but has a different calling convention. Hook names are unchanged.
 
 ### Fixed
 

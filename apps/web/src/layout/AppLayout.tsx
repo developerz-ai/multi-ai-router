@@ -113,7 +113,10 @@ export default function AppLayout(props: RouteSectionProps) {
   const signOut = () => {
     // v6 dropped `mutate(vars, { onSuccess })`: `mutate` returns the promise
     // and per-call callbacks are gone, so the navigation runs after it settles.
-    void logout.mutate().then(() => navigate("/login", { replace: true }))
+    void logout.mutate().then(
+      () => navigate("/login", { replace: true }),
+      () => {},
+    )
   }
 
   let navRef: HTMLElement | undefined
@@ -226,6 +229,9 @@ export default function AppLayout(props: RouteSectionProps) {
           <Button busy={logout.isPending} onClick={signOut} size="sm" tone="ghost">
             Sign out
           </Button>
+          <Show when={logout.error}>
+            {(error) => <span role="alert">Sign out failed: {error().message}</span>}
+          </Show>
           {/* Absent rather than
               "unknown" while it loads: a version that flickers through a
               placeholder is a version someone copies into a bug report. */}

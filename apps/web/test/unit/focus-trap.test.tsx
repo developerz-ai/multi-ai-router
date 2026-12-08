@@ -64,6 +64,8 @@ test("focus returns to the opener when it is still on the page", () => {
   }, host)
   try {
     setOpen(true)
+    flush()
+    expect(document.activeElement?.textContent).toBe("inside")
     setOpen(false)
     flush()
     expect(document.activeElement === opener).toBe(true)

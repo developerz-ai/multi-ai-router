@@ -120,10 +120,26 @@ function withMount(
   }
   // A menu opens on a microtask in Solid 2, so a case that opens one hands back a promise; the
   // mount must outlive that microtask, not tear down under it.
-  const result = run(container)
-  if (result instanceof Promise) return result.finally(finish)
+  try {
+    const result = run(container)
+    if (result instanceof Promise) return result.finally(finish)
+  } catch (error) {
+    finish()
+    throw error
+  }
   finish()
 }
+
+test("mount cleanup runs when an assertion throws synchronously", () => {
+  let mounted: HTMLElement | undefined
+  expect(() =>
+    withMount([account({})], {}, (container) => {
+      mounted = container
+      throw new Error("fixture failure")
+    }),
+  ).toThrow("fixture failure")
+  expect(mounted?.isConnected).toBe(false)
+})
 
 test("each card offers a detail control that reports its own account", () => {
   let opened: string | null = null

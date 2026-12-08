@@ -157,7 +157,7 @@ export function createResource<T, R = unknown>(
   const refetch = () => {
     const input = source()
     if (input === false || input === null || input === undefined) return
-    if (!options || typeof fetcher !== "function") {
+    if (typeof fetcher !== "function") {
       setStoredValue(value() as R)
       return
     }

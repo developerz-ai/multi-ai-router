@@ -56,13 +56,11 @@ export function Route(props: LegacyRouteProps): JSX.Element | null {
     children: [],
   }
   collectors[collectors.length - 1]?.push(node)
-  if (props.children !== undefined) {
-    collectors.push(node.children)
-    try {
-      recordChildren(props.children)
-    } finally {
-      collectors.pop()
-    }
+  collectors.push(node.children)
+  try {
+    recordChildren(props.children)
+  } finally {
+    collectors.pop()
   }
   return null
 }
