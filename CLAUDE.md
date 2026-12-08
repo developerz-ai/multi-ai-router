@@ -18,7 +18,7 @@
 
 6. **Key scope is enforced as an intersection.** Scope is `all` | pools | explicit account list. Candidates = pool members ∩ key scope, always. Empty set → a specific error naming why. Never widen.
 
-7. **`cooling_down` ≠ `exhausted`.** Rate limited / window spent is temporary → `429` + `Retry-After`. Out of credits / billing dead needs a human → `402`; no request is ever routed to it and it carries no reset. Its one exit besides the operator is a **bounded re-test** — the operator's own "Re-check now", run by `cooldown_recheck` first after `EXHAUSTED_RECHECK_FIRST_MINUTES` (1 h), then doubling and stopping one worst-case `cooldown_recheck` timer-and-two-runs span below `EXHAUSTED_RECHECK_MAX_MINUTES` (24 h). Actual re-tests stay within the cap; each one an alert line. A wall never reaches the client as a `2xx`. Nothing in scope → `403`. Never a generic `500`.
+7. **`cooling_down` ≠ `exhausted`.** Rate limited / window spent is temporary → `429` + `Retry-After`. Out of credits / billing dead needs a human → `402`; no inference request is ever routed to it and it carries no reset. LLM accounts exit via the operator or a **bounded re-test**: the operator's own "Re-check now", run by `cooldown_recheck` first after `EXHAUSTED_RECHECK_FIRST_MINUTES` (1 h), then doubling and stopping one worst-case `cooldown_recheck` timer-and-two-runs span below `EXHAUSTED_RECHECK_MAX_MINUTES` (24 h). Actual re-tests stay within the cap; each one an alert line. For `generic-key` vend accounts, `vend_refill` reads the balance without spending every `VEND_REFILL_INTERVAL_MINUTES`; a balance above `VEND_REFILL_MIN_BALANCE` returns the account to ready. Without a balance profile, the same bounded ladder runs in process inside `vend_refill`. A new credential also clears vend `exhausted`. A wall never reaches the client as a `2xx`. Nothing in scope → `403`. Never a generic `500`.
 
 8. **Overhead is a budget: <5 ms added p99, zero added time-to-first-token.** Never buffer a stream. Never parse a passthrough body. Nothing touches Postgres on the critical path — warm in-memory caches, single indexed query on miss. Usage writes batch off-path. Connections pooled and warm. `router_overhead_seconds` is a first-class metric; a regression in it is a bug. The Agent-SDK path is the labeled exception.
 
@@ -113,7 +113,7 @@ One reason to change per layer. Don't blur.
 
 | Layer | Owns |
 |---|---|
-| Platform (here) | Non-negotiables, injection floor |
+| Platform | Non-negotiables, injection floor |
 | Role | Identity, work role |
 | Loop | — |
 | Org | — |
@@ -125,6 +125,21 @@ One reason to change per layer. Don't blur.
 | Owner rulings | — |
 | Config | — |
 | Task | — |
+
+## Code ownership
+
+| Layer | Owns | Module |
+|---|---|---|
+| Transport | Routes, middleware, streaming | `apps/api/src/routes/`, `apps/api/src/middleware/` |
+| Auth | Admin sessions, router keys | `apps/api/src/services/admin-auth/`, `apps/api/src/services/dataplane/auth/` |
+| Routing | Selection, failover, health | `apps/api/src/services/routing/` |
+| Providers | Drivers, OAuth, Claude SDK and fast transport | `apps/api/src/providers/` |
+| Translation | Dialect conversion | `apps/api/src/services/translate/` |
+| Usage and cost | Usage records, rollups, pricing | `apps/api/src/services/usage/`, `apps/api/src/services/cost/` |
+| Scheduler | Periodic in-process tasks | `apps/api/src/scheduler/` |
+| DB | Schema, migrations, repositories | `packages/db/` |
+| Config | Environment, shared types and errors | `apps/api/src/config/`, `packages/core/` |
+| Web | Operator console | `apps/web/` |
 
 ---
 
