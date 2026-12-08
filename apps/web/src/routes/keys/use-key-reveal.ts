@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/solid-query"
-import { createSignal } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
 import { revealKey } from "../../lib/api/router-keys"
 import type { ApiKeyView, KeyScopeView } from "../../lib/api/types"
 import { createLatestGate } from "../../lib/key-latest"
@@ -36,6 +36,14 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
   const [snippetKeyId, setSnippetKeyId] = createSignal<string | null>(null)
   const [cardError, setCardError] = createSignal<unknown>(null)
   const snippetGate = createLatestGate()
+  // Closed-dialog generation. A snippet answered after its dialog was dismissed
+  // must not reopen it (or restore its cached credential). `showSnippets` takes
+  // the current ticket; `snippetDismissed` invalidates every outstanding one.
+  let snippetSession = 0
+  const snippetDismissed = () => {
+    snippetSession += 1
+  }
+  onCleanup(snippetDismissed)
   // The card copies' gate lives here, with the route, not in the card list: the list remounts when
   // the filters empty it, and a fresh gate would let a copy from before the remount overwrite one
   // pressed after it.
@@ -55,12 +63,14 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
 
   const showSnippets = async (key: ApiKeyView) => {
     const isLatest = snippetGate.claim()
+    const session = snippetSession
     setSnippetKeyId(key.id)
     try {
       const revealed = await reveal.mutateAsync(key.id)
-      // Only the last-pressed Copy snippet opens its dialog: an earlier, slower answer would
-      // otherwise replace the dialog the operator is now looking at.
-      if (isLatest())
+      // Only the last-pressed Copy snippet opens its dialog, and only if that
+      // dialog has not been dismissed while the request was in flight. An
+      // earlier or post-close answer must never restore a plaintext.
+      if (isLatest() && session === snippetSession)
         onShown({ name: revealed.name, value: revealed.value, minted: false, scope: key.scope })
     } catch {
       // Surfaced through `reveal.error`, which follows the latest request.
@@ -69,5 +79,13 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
     }
   }
 
-  return { reveal, fetchValue, showSnippets, snippetKeyId, cardError, claimCopy: copyGate.claim }
+  return {
+    reveal,
+    fetchValue,
+    showSnippets,
+    snippetDismissed,
+    snippetKeyId,
+    cardError,
+    claimCopy: copyGate.claim,
+  }
 }

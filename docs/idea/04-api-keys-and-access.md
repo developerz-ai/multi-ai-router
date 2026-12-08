@@ -335,9 +335,12 @@ Retrievable is not the same as retained. Closing the dialog drops the plaintext 
 entirely: the signal feeding the dialog is cleared, and the mutation that produced the value — the
 mint or the reveal — is reset so TanStack's *mutation* cache stops holding its result too. That
 second half is not automatic. A mutation result lives in that cache for `gcTime` (five minutes by
-default) after its last observer detaches, and a mounted screen never detaches on its own, so the
-two reveal-carrying mutations declare `gcTime: 0` **and** the screen resets them on close. Either
-one alone leaves a live credential readable in the tab.
+default) after its last observer detaches, and Solid Query 6 detaches a settled mutation at once.
+So the two reveal-carrying mutations keep `gcTime: 0`, and `useCredentialMutation` additionally
+keeps the value in one explicitly-owned mutation-cache entry while its dialog is open. Closing the
+dialog or unmounting the screen removes that entry **and** resets the observed mutation; `gcTime:
+0` or reset alone is not enough across versions. Each request carries an ownership ticket, so a
+late or overlapping response cannot store a credential after close or overwrite another dialog's.
 
 This costs nothing, because the value was never the scarce thing: reading it again is one more
 audited `POST`, which is the intended price and the reason there is no shown-once flow to begin

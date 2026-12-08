@@ -1,5 +1,5 @@
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createSignal, Show } from "solid-js"
+import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { EmptyState } from "../components/EmptyState"
 import { PageHeader } from "../components/PageHeader"
@@ -84,7 +84,7 @@ export default function KeysRoute() {
   const create = useCreateKey()
   const update = useUpdateKey()
   const [shown, setShown] = createSignal<ShownKey | null>(null)
-  const { reveal, fetchValue, showSnippets, snippetKeyId, cardError, claimCopy } =
+  const { reveal, fetchValue, showSnippets, snippetDismissed, snippetKeyId, cardError, claimCopy } =
     useKeyReveal(setShown)
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
@@ -139,19 +139,21 @@ export default function KeysRoute() {
     setSuccessorOf(null)
   }
 
-  /**
-   * Dismissing the value dialog drops the plaintext from both places it landed:
-   * this screen's signal, and the mutation result TanStack holds in its cache
-   * until the mutation is reset. Which mutation is holding it depends on how the
-   * value got here — a mint or a later reveal — and resetting the one that did
-   * costs nothing, because neither result is read anywhere else once the dialog
-   * is gone.
-   */
+  /** Dismiss drops the plaintext from the signal and from the owning mutation's cache entry. */
   const dismissValue = (minted: boolean) => {
     setShown(null)
     if (minted) create.reset()
-    else reveal.reset()
+    else {
+      snippetDismissed()
+      reveal.reset()
+    }
   }
+
+  // Unmount is a close too: the route releases any held plaintext.
+  onCleanup(() => {
+    create.clearCredential()
+    reveal.clearCredential()
+  })
 
   /**
    * The form always states a ceiling and an expiry; a mint drops the `null`s and an
