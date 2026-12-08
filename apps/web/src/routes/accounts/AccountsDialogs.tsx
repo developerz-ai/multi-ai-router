@@ -45,14 +45,18 @@ export function AccountsDialogs(props: AccountsDialogsProps) {
         busy={create.isPending}
         error={create.error}
         onClose={closeAdd}
-        onSubmit={(input) =>
-          create.mutate(input, {
-            onSuccess: (account) => {
+        onSubmit={(input) => {
+          // v6 dropped `mutate(vars, { onSuccess })`: `mutate` returns the promise, so the
+          // follow-up rides it. A failure is already rendered from the mutation's own
+          // `error`; the catch only keeps this ignored chain off the unhandled-rejection log.
+          void create
+            .mutate(input)
+            .then((account) => {
               closeAdd()
               props.onCreated(account)
-            },
-          })
-        }
+            })
+            .catch(() => {})
+        }}
         open={props.adding}
         providers={props.providers}
       />
@@ -65,7 +69,11 @@ export function AccountsDialogs(props: AccountsDialogsProps) {
         onSubmit={(patch) => {
           const target = props.editing
           if (target === null) return
-          props.update.mutate({ id: target.id, patch }, { onSuccess: props.onCloseEdit })
+          void props.update
+            .mutate({ id: target.id, patch })
+            .then(props.onCloseEdit)
+            // Rendered from the mutation's own `error`; see `onSubmit` above.
+            .catch(() => {})
         }}
         open={props.editing !== null}
         provider={props.editingProvider}

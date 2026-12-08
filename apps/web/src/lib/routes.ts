@@ -1,6 +1,7 @@
-import type { RouteSectionProps } from "@solidjs/router"
-import { type Component, lazy } from "solid-js"
+import { createRouter, defineRoutes, type RouteSectionProps } from "@solidjs/router"
+import { lazy } from "solid-js"
 import type { IconName } from "../components/Icon"
+import { type Component } from "../lib/solid-compat"
 
 // The lazy route table. Every screen is a separate chunk, so the login page
 // ships the shell and nothing else — an operator console that hands the whole
@@ -119,3 +120,29 @@ export const CONSOLE_ROUTES: readonly ConsoleRoute[] = [
     component: lazy(() => import("../routes/SettingsRoute")),
   },
 ]
+
+/**
+ * The route tree, in router 2's config form.
+ *
+ * The shell is a *layout route*: it owns `/` and its children, so it renders for
+ * every console surface and for none of `/login`. Mounting it as the router's
+ * root child instead would put the nav around the login screen too.
+ *
+ * The console children are spread from `CONSOLE_ROUTES` rather than listed
+ * twice: one table means a screen cannot appear in the nav and go unrouted. The
+ * `*` leaf is the last child, so it only matches what no console screen claims.
+ */
+const routes = defineRoutes([
+  { path: LOGIN_PATH, component: LoginScreen },
+  {
+    path: "/",
+    component: AppShell,
+    children: [...CONSOLE_ROUTES, { path: "*", component: NotFoundScreen }],
+  },
+])
+
+/**
+ * The app's single router instance: it is the provider component, and mounting
+ * it needs no children — the outlet is rendered inside its route tree.
+ */
+export const Router = createRouter({ routes })

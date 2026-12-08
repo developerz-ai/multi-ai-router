@@ -78,7 +78,7 @@ export function KeyConnectSnippets(props: KeyConnectSnippetsProps) {
           {(recipe, index) => (
             <button
               aria-controls={panelId(index())}
-              aria-selected={selected() === index()}
+              aria-selected={selected() === index() ? "true" : "false"}
               class={styles.tab}
               id={tabId(index())}
               onClick={() => setSelected(index())}

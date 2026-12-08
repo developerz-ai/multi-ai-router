@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import type { Accessor } from "solid-js"
+import { type Accessor } from "../../lib/solid-compat"
 import { type AuditQuery, fetchAuditLog } from "../api/audit"
 import { fetchSettings, type PriceRate, savePriceOverrides } from "../api/settings"
 import { fetchTasks } from "../api/tasks"

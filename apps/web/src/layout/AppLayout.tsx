@@ -1,10 +1,11 @@
-import { A, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js"
+import { type RouteSectionProps, useLinkState, useLocation, useNavigate } from "@solidjs/router"
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { Button } from "../components/Button"
 import { Icon } from "../components/Icon"
 import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
 import { ThemeToggle } from "../components/ThemeToggle"
 import { sessionLost } from "../lib/api/session"
+import { cx } from "../lib/cx"
 import { createFocusTrap } from "../lib/focus-trap"
 import { initials } from "../lib/initials"
 import { loadedData } from "../lib/loaded"
@@ -14,9 +15,44 @@ import { attentionCount, countFor, countLabel } from "../lib/nav-counts"
 import { useAllAccounts } from "../lib/queries/accounts"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
-import { CONSOLE_ROUTES, loginPathFor } from "../lib/routes"
+import { CONSOLE_ROUTES, type ConsoleRoute, loginPathFor } from "../lib/routes"
 import { createScrollLock } from "../lib/scroll-lock"
 import styles from "./AppLayout.module.scss"
+
+/**
+ * One nav entry. Router 2 has no link component: a plain `<a href>` is the link
+ * vocabulary, and `useLinkState` is its programmatic view of the same state
+ * (prefix match, or exact when `end` is set — the router treats a link to `/`
+ * as exact either way). The active class comes from that state instead of a
+ * link component's `activeClass`, so the drawer and the sidebar style it
+ * identically.
+ */
+function NavLink(props: { route: ConsoleRoute; count: number | undefined }) {
+  const link = useLinkState(() => props.route.path, { end: props.route.end === true })
+  return (
+    <a
+      aria-current={link.current() ? "page" : undefined}
+      class={cx(styles.navLink, link.active() && styles.navLinkActive)}
+      href={props.route.path}
+    >
+      {/* The current route is marked by shape and weight as well as
+          colour: a rail on the inline edge plus a heavier label. */}
+      <span aria-hidden="true" class={styles.navRail} />
+      <Icon name={props.route.icon} />
+      <span class={styles.navLabel}>{props.route.label}</span>
+      <Show when={props.count}>
+        {(count) => (
+          <>
+            <span aria-hidden="true" class={styles.countUrgent}>
+              {count()}
+            </span>
+            <span class={styles.srOnly}>{countLabel(count())}</span>
+          </>
+        )}
+      </Show>
+    </a>
+  )
+}
 
 /**
  * Chrome for every authenticated surface. `/login` renders outside it — a login
@@ -57,20 +93,30 @@ export default function AppLayout(props: RouteSectionProps) {
    * and no surface renders a page of error cards over a dead cookie.
    */
   createEffect(
-    on(sessionLost, (lost) => {
+    () => sessionLost(),
+    (lost) => {
       if (lost) navigate(loginPathFor(location.pathname, location.search), { replace: true })
-    }),
+    },
   )
 
   // Single sign-on always lands on `/`; this is where it was going.
-  createEffect(() => {
-    if (!session.isSuccess) return
-    const kept = takeReturn()
-    if (kept !== "/" && untrack(() => location.pathname) === "/") navigate(kept, { replace: true })
-  })
+  createEffect(
+    () => session.isSuccess,
+    (signedIn) => {
+      if (!signedIn) return
+      const kept = takeReturn()
+      if (kept !== "/" && untrack(() => location.pathname) === "/")
+        navigate(kept, { replace: true })
+    },
+  )
 
   const signOut = () => {
-    logout.mutate(undefined, { onSuccess: () => navigate("/login", { replace: true }) })
+    // v6 dropped `mutate(vars, { onSuccess })`: `mutate` returns the promise
+    // and per-call callbacks are gone, so the navigation runs after it settles.
+    void logout.mutate().then(
+      () => navigate("/login", { replace: true }),
+      () => {},
+    )
   }
 
   let navRef: HTMLElement | undefined
@@ -84,14 +130,20 @@ export default function AppLayout(props: RouteSectionProps) {
   const close = () => setDrawerOpen(false)
 
   // Navigating is the drawer's whole job; once it is done, get out of the way.
-  createEffect(on(() => location.pathname, close, { defer: true }))
+  createEffect(
+    () => location.pathname,
+    () => {
+      close()
+    },
+  )
 
   // Growing past the breakpoint turns the drawer into the sidebar. Drop the
   // open state so shrinking back does not reveal a drawer nobody opened.
   createEffect(
-    on(isSidebar, (wide) => {
+    () => isSidebar(),
+    (wide) => {
       if (wide) close()
-    }),
+    },
   )
 
   createFocusTrap({
@@ -155,28 +207,7 @@ export default function AppLayout(props: RouteSectionProps) {
           <For each={CONSOLE_ROUTES}>
             {(route) => (
               <li>
-                <A
-                  activeClass={styles.navLinkActive}
-                  class={styles.navLink}
-                  end={route.end === true}
-                  href={route.path}
-                >
-                  {/* The current route is marked by shape and weight as well as
-                      colour: a rail on the inline edge plus a heavier label. */}
-                  <span aria-hidden="true" class={styles.navRail} />
-                  <Icon name={route.icon} />
-                  <span class={styles.navLabel}>{route.label}</span>
-                  <Show when={countFor(route.path, attention())}>
-                    {(count) => (
-                      <>
-                        <span aria-hidden="true" class={styles.countUrgent}>
-                          {count()}
-                        </span>
-                        <span class={styles.srOnly}>{countLabel(count())}</span>
-                      </>
-                    )}
-                  </Show>
-                </A>
+                <NavLink count={countFor(route.path, attention())} route={route} />
               </li>
             )}
           </For>
@@ -198,6 +229,9 @@ export default function AppLayout(props: RouteSectionProps) {
           <Button busy={logout.isPending} onClick={signOut} size="sm" tone="ghost">
             Sign out
           </Button>
+          <Show when={logout.error}>
+            {(error) => <span role="alert">Sign out failed: {error().message}</span>}
+          </Show>
           {/* Absent rather than
               "unknown" while it loads: a version that flickers through a
               placeholder is a version someone copies into a bug report. */}

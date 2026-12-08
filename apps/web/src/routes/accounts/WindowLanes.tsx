@@ -1,11 +1,12 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, For, Index, Show } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import { Badge } from "../../components/Badge"
 import { type WindowLane, windowLane } from "../../lib/account-window-lane"
 import type { QuotaWindowView } from "../../lib/api/types"
 import { formatAbsolute } from "../../lib/format"
 import { describeQuotaWindowStatic, orderedQuotaWindows } from "../../lib/quota-windows"
 import { formatDuration } from "../../lib/reset-countdown"
+import { Index } from "../../lib/solid-compat"
 import { axisPosition, FOCUS_MS, ZOOM_RELATIVE_LABELS } from "../../lib/time-axis"
 import styles from "./WindowLanes.module.scss"
 

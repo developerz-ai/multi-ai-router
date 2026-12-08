@@ -1,4 +1,5 @@
-import { type JSX, Show } from "solid-js"
+import { Show } from "solid-js"
+import { type JSX } from "../lib/solid-compat"
 import styles from "./EmptyState.module.scss"
 import { Icon, type IconName } from "./Icon"
 

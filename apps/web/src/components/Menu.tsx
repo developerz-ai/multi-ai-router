@@ -4,6 +4,7 @@ import {
   createSignal,
   createUniqueId,
   For,
+  flush,
   onCleanup,
   Show,
   untrack,
@@ -45,9 +46,7 @@ export function Menu(props: MenuProps) {
   let root: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
 
-  const ids = createMemo(() => props.items.map((item) => item.id), undefined, {
-    equals: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
-  })
+  const ids = createMemo(() => props.items.map((item) => item.id), undefined)
   const itemFor = (id: string) => props.items.find((item) => item.id === id)
   const enabled = (): readonly string[] =>
     props.items.filter((item) => item.disabled !== true).map((item) => item.id)
@@ -62,8 +61,9 @@ export function Menu(props: MenuProps) {
 
   const openAt = (edge: "first" | "last") => {
     const list = enabled()
-    setOpen(true)
-    focusItem(edge === "first" ? list[0] : list[list.length - 1])
+    const id = edge === "first" ? list[0] : list[list.length - 1]
+    flush(() => setOpen(true))
+    focusItem(id)
   }
 
   const close = (returnFocus: boolean) => {
@@ -132,19 +132,20 @@ export function Menu(props: MenuProps) {
   // trigger when nothing pressable is left. `enabled()` is read tracked on purpose: a poll can
   // disable the focused item in place, ids unchanged, and that must move focus too.
   let previous: readonly string[] = []
-  createEffect(() => {
-    const order = ids()
-    const live = enabled()
-    const current = untrack(active)
-    const before = previous
-    previous = order
-    if (!untrack(open) || current === null || live.includes(current)) return
-    if (live.length === 0) return close(true)
-    const at = before.indexOf(current)
-    const after = before.slice(at + 1).find((id) => live.includes(id))
-    const above = [...before.slice(0, Math.max(at, 0))].reverse().find((id) => live.includes(id))
-    focusItem(after ?? above ?? live[0])
-  })
+  createEffect(
+    () => ({ order: ids(), live: enabled() }),
+    ({ order, live }) => {
+      const current = untrack(active)
+      const before = previous
+      previous = order
+      if (!untrack(open) || current === null || live.includes(current)) return
+      if (live.length === 0) return close(true)
+      const at = before.indexOf(current)
+      const after = before.slice(at + 1).find((id) => live.includes(id))
+      const above = [...before.slice(0, Math.max(at, 0))].reverse().find((id) => live.includes(id))
+      focusItem(after ?? above ?? live[0])
+    },
+  )
 
   const onOutside = (event: Event) => {
     if (open() && root !== undefined && !root.contains(event.target as Node | null)) close(false)
@@ -198,7 +199,7 @@ export function Menu(props: MenuProps) {
                 data-tone={itemFor(id)?.tone}
                 onClick={() => select(id)}
                 role="menuitem"
-                tabIndex={active() === id ? 0 : -1}
+                tabindex={active() === id ? 0 : -1}
                 type="button"
               >
                 {itemFor(id)?.label}

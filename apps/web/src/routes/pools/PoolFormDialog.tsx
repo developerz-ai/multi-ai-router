@@ -1,5 +1,5 @@
 import type { RoutingPolicy } from "@multi-ai-router/core"
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
@@ -102,7 +102,7 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
   // that would let the draft overwrite the change it never saw. Only Reload re-seeds an open edit.
   // A memo, so a new object with the same id is no change at all.
   const seedKey = createMemo(() => (props.open ? (props.pool?.id ?? "") : null))
-  createEffect(on(seedKey, (key) => seed(key === null ? null : props.pool)))
+  createEffect(seedKey, (key) => seed(key === null ? null : props.pool))
 
   const reload = async () => {
     setReloading(true)

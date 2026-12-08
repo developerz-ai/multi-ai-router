@@ -1,6 +1,7 @@
-import { Show, splitProps } from "solid-js"
+import { Show } from "solid-js"
 import { Button } from "../../components/Button"
 import type { ApiKeyView } from "../../lib/api/types"
+import { splitProps } from "../../lib/solid-compat"
 import styles from "./FilteredKeys.module.scss"
 import { distinctOwners, distinctTools, filterKeys, liveSelection } from "./filter-keys"
 import { KeyCardList, type KeyCardListProps } from "./KeyCardList"

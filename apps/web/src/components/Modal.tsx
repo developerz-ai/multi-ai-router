@@ -1,7 +1,8 @@
-import { createUniqueId, type JSX, Show } from "solid-js"
-import { Portal } from "solid-js/web"
+import { Portal } from "@solidjs/web"
+import { createSignal, createUniqueId, Show } from "solid-js"
 import { createFocusTrap } from "../lib/focus-trap"
 import { createScrollLock } from "../lib/scroll-lock"
+import { type JSX } from "../lib/solid-compat"
 import { Icon } from "./Icon"
 import styles from "./Modal.module.scss"
 
@@ -46,13 +47,16 @@ export interface ModalProps {
 export function Modal(props: ModalProps) {
   const titleId = createUniqueId()
   const descriptionId = createUniqueId()
-  let panel: HTMLDivElement | undefined
+  // A signal, not a plain `let`: Solid 2 runs an effect's compute once at creation, before refs
+  // are assigned, so a plain variable read by the trap is still `undefined` and nothing ever
+  // re-runs it. The ref writes the signal, which re-runs the compute with the real panel.
+  const [panel, setPanel] = createSignal<HTMLDivElement>()
   const dismiss = () => {
     if (props.dismissible !== false) props.onClose()
   }
 
   createFocusTrap({
-    container: () => panel,
+    container: panel,
     active: () => props.open,
     onEscape: dismiss,
   })
@@ -69,7 +73,7 @@ export function Modal(props: ModalProps) {
             aria-labelledby={titleId}
             aria-modal="true"
             class={`${styles.panel} ${styles[props.size ?? "md"]}`}
-            ref={panel}
+            ref={setPanel}
             role="dialog"
           >
             <header class={styles.header}>

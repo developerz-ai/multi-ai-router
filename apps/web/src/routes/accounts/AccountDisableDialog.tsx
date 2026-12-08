@@ -38,7 +38,12 @@ export function AccountDisableDialog(props: AccountDisableDialogProps) {
           onClose={close}
           // Locked until membership is known: the operator must see which pools lose it first.
           confirmDisabled={typeof props.pools === "string"}
-          onConfirm={() => disable.mutate(account().id, { onSuccess: close })}
+          onConfirm={() => {
+            void disable
+              .mutate(account().id)
+              .then(close)
+              .catch(() => {})
+          }}
           open
           subject={account().label}
           title="Disable this account?"

@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js"
+import { createEffect } from "solid-js"
 
 /**
  * Holds the page still while a modal overlay is open, so a swipe over the
@@ -12,15 +12,18 @@ import { createEffect, onCleanup } from "solid-js"
  * back to the document.
  */
 export function createScrollLock(active: () => boolean): void {
-  createEffect(() => {
-    if (!active()) return
+  createEffect(
+    () => active(),
+    (locked) => {
+      if (!locked) return
 
-    const root = document.documentElement
-    const previous = root.style.overflow
-    root.style.overflow = "hidden"
+      const root = document.documentElement
+      const previous = root.style.overflow
+      root.style.overflow = "hidden"
 
-    onCleanup(() => {
-      root.style.overflow = previous
-    })
-  })
+      return () => {
+        root.style.overflow = previous
+      }
+    },
+  )
 }

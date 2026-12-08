@@ -1,5 +1,5 @@
 import type { AccountBilling, Dialect, ProviderId } from "@multi-ai-router/core"
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, type SelectOption, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
@@ -90,16 +90,13 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
 
   // This dialog stays mounted, so the last account's key would otherwise sit in the box.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) return
-        setLabel("")
-        setProviderId("")
-        clearProviderFields()
-      },
-      { defer: true },
-    ),
+    () => props.open,
+    (open) => {
+      if (open) return
+      setLabel("")
+      setProviderId("")
+      clearProviderFields()
+    },
   )
 
   const selected = createMemo(() => findProvider(props.providers, providerId()))

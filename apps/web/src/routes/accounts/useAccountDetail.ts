@@ -1,10 +1,11 @@
+import { createEffect, createMemo, createSignal } from "solid-js"
+import type { AccountView } from "../../lib/queries/accounts"
+import type { Accessor } from "../../lib/solid-compat"
+import { detailIdFromSearch, withDetail, withoutDetail } from "./account-detail-url"
+
 // Detail-pane view state for the Accounts route: the `?account=<id>` URL, its opener map for
 // focus restoration, and the list's Enter/J/K grammar. Kept out of the route so neither file
 // crosses the repo's 300-line ceiling; the list itself stays mounted while the pane is open.
-
-import { type Accessor, createEffect, createMemo, createSignal } from "solid-js"
-import type { AccountView } from "../../lib/queries/accounts"
-import { detailIdFromSearch, withDetail, withoutDetail } from "./account-detail-url"
 
 export interface AccountDetailState {
   readonly detailId: Accessor<string | null>
@@ -49,14 +50,15 @@ export function useAccountDetail(
     if (next === null && previous !== null) restoreFocusAfter(previous)
     setDetailId(next)
   }
-  createEffect(() => {
-    const id = detailId()
-    const rows = accounts()
-    if (id !== null && rows !== undefined && !rows.some((row) => row.id === id)) {
-      setMissingId(id)
-      closeDetail()
-    }
-  })
+  createEffect(
+    () => ({ id: detailId(), rows: accounts() }),
+    ({ id, rows }) => {
+      if (id !== null && rows !== undefined && !rows.some((row) => row.id === id)) {
+        setMissingId(id)
+        closeDetail()
+      }
+    },
+  )
   const onListKeyDown = (event: KeyboardEvent) => {
     if (detailId() !== null || event.defaultPrevented) return
     if (!["Enter", "j", "J", "k", "K"].includes(event.key)) return

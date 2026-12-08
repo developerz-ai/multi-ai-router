@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
+import type { JSX } from "@solidjs/web"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { createSignal, type JSX } from "solid-js"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { Table } from "../../src/components/Table"
 import type { AccountView } from "../../src/lib/api/types"
@@ -9,6 +10,7 @@ import { QUERY_DEFAULTS } from "../../src/lib/query"
 import AccountsRoute from "../../src/routes/AccountsRoute"
 import { UsageRecent } from "../../src/routes/usage/UsageRecent"
 import { typeInto } from "../support/dom"
+import { wireSummary } from "../support/usage-wire"
 
 /**
  * A poll that brings back the same rows must not rebuild the screen.
@@ -105,10 +107,12 @@ function cardNode(container: HTMLElement, id: string): HTMLElement {
 }
 
 /** Opens a card's test panel, where the model box lives. */
-function openTest(card: HTMLElement): HTMLInputElement {
+async function openTest(card: HTMLElement): Promise<HTMLInputElement> {
   ;[...card.querySelectorAll<HTMLButtonElement>("button")]
     .find((button) => button.textContent === "Test now")
     ?.click()
+  // Solid 2 flushes effects on a microtask, not inside the click handler.
+  await settle()
   const input = card.querySelector<HTMLInputElement>('input[placeholder="model name"]')
   if (input === null) throw new Error("model input missing")
   return input
@@ -124,7 +128,7 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
   let rows = [account("acc-1", "claude-one"), account("acc-2", "claude-two")]
   stubFetch((url) => {
     if (url.includes("/providers")) return { providers: [PROVIDER] }
-    if (url.includes("/usage")) return { byAccount: [], byKey: [], byModel: [], bucket: "day" }
+    if (url.includes("/usage")) return wireSummary()
     if (url.includes("/pools")) return []
     if (url.includes("/accounts")) return rows
     return []
@@ -136,11 +140,13 @@ test("an identical accounts poll keeps a collapsed group, a typed model and ever
       const toggle = container.querySelector<HTMLButtonElement>("button[aria-expanded]")
       if (toggle === null) throw new Error("group toggle missing")
       toggle.click()
+      // Solid 2 flushes effects on a microtask, not inside the click handler.
+      await settle()
       expect(toggle.getAttribute("aria-expanded")).toBe("false")
 
       const firstRow = cardNode(container, "acc-1")
       const secondRow = cardNode(container, "acc-2")
-      const modelInput = openTest(firstRow)
+      const modelInput = await openTest(firstRow)
       typeInto(modelInput, "claude-x")
 
       // What `LIVE_POLL_MS` does: the same body again, parsed into fresh objects.
@@ -216,7 +222,7 @@ test("an identical live-feed poll keeps every row node", async () => {
   )
 })
 
-test("a table handed fresh objects for the same ids keeps each row and its input (price editor keystroke)", () => {
+test("a table handed fresh objects for the same ids keeps each row and its input (price editor keystroke)", async () => {
   interface Row {
     readonly id: string
     readonly label: string
@@ -251,6 +257,8 @@ test("a table handed fresh objects for the same ids keeps each row and its input
       { id: "a", label: "first edited" },
       { id: "b", label: "second" },
     ])
+    // Solid 2 flushes effects on a microtask, not inside the setter: read the DOM once it has run.
+    await settle()
 
     expectSameNode(rowNode(container, "a"), first)
     expectSameNode(first.querySelector("input"), input)
@@ -259,6 +267,7 @@ test("a table handed fresh objects for the same ids keeps each row and its input
     expect(first.textContent).toContain("first edited")
 
     setRows([{ id: "b", label: "second" }])
+    await settle()
     expect(container.querySelector('tr[data-row-id="a"]')).toBeNull()
   } finally {
     dispose()
@@ -270,7 +279,7 @@ test("a failed poll keeps the loaded screen, says so, and recovers in place", as
   let fail = false
   stubFetch((url) => {
     if (url.includes("/providers")) return { providers: [PROVIDER] }
-    if (url.includes("/usage")) return { byAccount: [], byKey: [], byModel: [], bucket: "day" }
+    if (url.includes("/usage")) return wireSummary()
     if (url.includes("/accounts")) return [account("acc-1", "claude-one")]
     return []
   })
@@ -284,7 +293,7 @@ test("a failed poll keeps the loaded screen, says so, and recovers in place", as
     () => <AccountsRoute />,
     async (client, container) => {
       const row = cardNode(container, "acc-1")
-      const input = openTest(row)
+      const input = await openTest(row)
       typeInto(input, "half-typed")
 
       fail = true

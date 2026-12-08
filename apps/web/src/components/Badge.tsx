@@ -1,5 +1,6 @@
-import { type JSX, mergeProps } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { cx } from "../lib/cx"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./Badge.module.scss"
 
 export type BadgeTone = "neutral" | "accent" | "warn" | "danger" | "ok"

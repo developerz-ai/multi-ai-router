@@ -1,6 +1,7 @@
-import { type Accessor, createSignal } from "solid-js"
+import { createSignal } from "solid-js"
 import type { AccountView } from "../../lib/api/types"
 import { useDeleteAccount } from "../../lib/queries/accounts"
+import type { Accessor } from "../../lib/solid-compat"
 import { AccountDeleteDialog } from "./AccountDeleteDialog"
 import { AccountDeletionNotice } from "./AccountDeletionNotice"
 import { AccountDisableDialog } from "./AccountDisableDialog"
@@ -37,14 +38,18 @@ export function useAccountRemoval(membership: Accessor<PoolMembership>, retry: (
         onClose={closeDelete}
         onRetryPools={retry}
         pools={membership()}
-        onConfirm={(account) =>
-          remove.mutate(account.id, {
-            onSuccess: (result) => {
+        onConfirm={(account) => {
+          // v6 dropped `mutate(vars, { onSuccess })`: the follow-up rides the returned promise.
+          // A failure is already rendered from the mutation's own `error`; the catch only keeps
+          // this ignored chain off the unhandled-rejection log.
+          void remove
+            .mutate(account.id)
+            .then((result) => {
               setDeferredDeletionLabel(result.cleanup === "deferred" ? account.label : null)
               closeDelete()
-            },
-          })
-        }
+            })
+            .catch(() => {})
+        }}
       />
     </>
   )

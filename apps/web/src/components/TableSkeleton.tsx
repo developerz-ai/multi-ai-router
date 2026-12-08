@@ -1,4 +1,5 @@
-import { For, mergeProps } from "solid-js"
+import { For } from "solid-js"
+import { mergeProps } from "../lib/solid-compat"
 import { Skeleton } from "./Skeleton"
 import styles from "./TableSkeleton.module.scss"
 

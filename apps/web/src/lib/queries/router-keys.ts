@@ -1,5 +1,5 @@
 import { MutationObserver, useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import { onCleanup } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
 import {
   type CreateKeyInput,
   createKey,
@@ -92,8 +92,8 @@ export function useRevealKey() {
  * late response therefore cannot write a credential into the cache after the
  * owning dialog moved on or cleaned up.
  *
- * The wrapped mutation keeps its normal handle (`mutate`, `mutateAsync`,
- * `reset`, `isPending`, `error`), so every existing call site works unchanged.
+ * The observer exposes its promise-returning `mutate`, `reset`, `isPending`,
+ * and `error` to the route.
  */
 function useCredentialMutation<TData, TVariables>(
   client: ReturnType<typeof useQueryClient>,
@@ -104,7 +104,7 @@ function useCredentialMutation<TData, TVariables>(
   },
 ) {
   let ticket = 0
-  const mutation = useMutation(() => ({
+  const mutation = new MutationObserver<TData, Error, TVariables>(client, {
     mutationFn: async (variables: TVariables) => {
       const mine = ++ticket
       const data = await options.mutationFn(variables)
@@ -114,7 +114,9 @@ function useCredentialMutation<TData, TVariables>(
     mutationKey: key,
     gcTime: 0,
     onSuccess: options.onSuccess,
-  }))
+  })
+  const [result, setResult] = createSignal(mutation.getCurrentResult())
+  const unsubscribe = mutation.subscribe((next) => setResult(() => next))
 
   // The real mutation's own observer-cache entry is cleared by `reset()`.
   // On v6 it also detaches at settlement; our separate held entry is what keeps
@@ -130,19 +132,19 @@ function useCredentialMutation<TData, TVariables>(
     clearHeldCredential(client, heldKey(key))
     clearHeldCredential(client, key)
     mutation.reset()
+    unsubscribe()
   })
 
   return {
     get error() {
-      return mutation.error
+      return result().error
     },
     get isPending() {
-      return mutation.isPending
+      return result().isPending
     },
     reset: clearCredential,
     clearCredential,
-    mutate: mutation.mutate,
-    mutateAsync: mutation.mutateAsync,
+    mutate: (variables: TVariables) => mutation.mutate(variables),
   }
 }
 

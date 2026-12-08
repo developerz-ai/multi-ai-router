@@ -1,5 +1,5 @@
+import { render } from "@solidjs/web"
 import { QueryClientProvider } from "@tanstack/solid-query"
-import { render } from "solid-js/web"
 import { App } from "./App"
 import { ScreenErrorBoundary } from "./components/ScreenErrorBoundary"
 import { queryClient } from "./lib/query"

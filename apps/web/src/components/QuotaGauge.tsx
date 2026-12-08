@@ -1,5 +1,6 @@
-import { mergeProps, Show } from "solid-js"
+import { Show } from "solid-js"
 import { cx } from "../lib/cx"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./QuotaGauge.module.scss"
 
 export type QuotaGaugeTone = "neutral" | "warn" | "danger"

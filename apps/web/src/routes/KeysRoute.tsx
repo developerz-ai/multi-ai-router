@@ -1,5 +1,5 @@
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createSignal, onCleanup, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { EmptyState } from "../components/EmptyState"
 import { PageHeader } from "../components/PageHeader"
@@ -24,6 +24,7 @@ import {
 } from "../lib/queries/router-keys"
 import { useSettings } from "../lib/queries/settings"
 import { useTableUsage } from "../lib/queries/table-usage"
+import { createEffect } from "../lib/solid-compat"
 import { isSubscriptionLogin } from "../lib/subscription-login"
 import styles from "./KeysRoute.module.scss"
 import { FilteredKeys } from "./keys/FilteredKeys"
@@ -62,15 +63,12 @@ export default function KeysRoute() {
   const pools = usePools()
   const accounts = useAllAccounts()
   const settings = useSettings()
-
   // The address the snippets tell a client to call. `PUBLIC_URL` wins when the operator set one —
   // this tab's origin can be a private hostname, a port-forward, or an SSH tunnel that no agent
   // machine can resolve. Falls back to the origin, which is right for the common single-host case.
   const baseUrl = () =>
     routerBaseUrl(loadedData(settings)?.publicUrl ?? null, window.location.origin)
-
   const usage = useTableUsage("key")
-
   // Scope ∩ fleet, the router's own rule, answered before the operator pastes a key into Claude
   // Code and gets a 403 for a scope that never held a subscription. Unknown until both lists are in.
   const claudeReach = (scope: KeyScopeView): ClaudeReach => {
@@ -80,7 +78,6 @@ export default function KeysRoute() {
       ? "reachable"
       : "unreachable"
   }
-
   const create = useCreateKey()
   const update = useUpdateKey()
   const [shown, setShown] = createSignal<ShownKey | null>(null)
@@ -91,10 +88,8 @@ export default function KeysRoute() {
     })
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
-
   const [formOpen, setFormOpen] = createSignal(false)
   const [editing, setEditing] = createSignal<ApiKeyView | null>(null)
-  /** The key a successor is being minted from — a mint that opens prefilled. */
   const [successorOf, setSuccessorOf] = createSignal<ApiKeyView | null>(null)
   // Ids, resolved against the latest list: an open confirm names who breaks, and a poll that
   // reports a first use must change what it says.
@@ -110,11 +105,10 @@ export default function KeysRoute() {
     const rows = keys.data
     if (rows === undefined) return
     const owner = ownerFilter()
-    if (owner !== null && !distinctOwners(rows).includes(owner)) setOwnerFilter(null)
     const tool = toolFilter()
+    if (owner !== null && !distinctOwners(rows).includes(owner)) setOwnerFilter(null)
     if (tool !== null && !distinctTools(rows).includes(tool)) setToolFilter(null)
   })
-
   const openForm = (key: ApiKeyView | null) => {
     create.reset()
     update.reset()
@@ -161,22 +155,24 @@ export default function KeysRoute() {
   const submit = (values: KeyFormValues) => {
     const target = editing()
     if (target === null) {
-      create.mutate(toCreateKeyInput(values), {
-        onSuccess: (key) => {
+      // solid-query 6 dropped per-call `onSuccess`: read the minted key from the promise.
+      void create
+        .mutate(toCreateKeyInput(values))
+        .then((key) => {
           closeForm()
           snippetDismissed()
           reveal.reset()
           setShown({ name: key.name, value: key.value, minted: true, scope: key.scope })
-        },
-      })
+        })
+        .catch(() => {}) // Rendered from the mutation's own `error`.
       return
     }
     // Every field stated — a `null` ceiling or expiry is a removal, not an omission — except
     // an untouched expiry, which an expired key could otherwise never get past.
-    update.mutate(
-      { id: target.id, patch: toUpdateKeyInput(values, target) },
-      { onSuccess: closeForm },
-    )
+    void update
+      .mutate({ id: target.id, patch: toUpdateKeyInput(values, target) })
+      .then(closeForm)
+      .catch(() => {}) // Rendered from the mutation's own `error`.
   }
 
   const mintButton = () => (
@@ -206,42 +202,40 @@ export default function KeysRoute() {
         loading={<TableSkeleton label="Loading keys" rows={4} />}
         query={keys}
       >
-        {(rows) => {
-          return (
-            <Show
-              fallback={
-                <EmptyState
-                  action={mintButton()}
-                  description="A router key is what a client presents instead of an upstream credential. Mint one per client — per developer, per CI job — so usage is attributable and revoking one breaks exactly one thing."
-                  icon="keys"
-                  title="No keys yet"
-                />
-              }
-              when={rows().length > 0}
-            >
-              <FilteredKeys
-                accounts={loadedData(accounts)}
-                claimCopy={claimCopy}
-                fetchValue={fetchValue}
-                nowMs={now()}
-                onCopySnippet={showSnippets}
-                onDelete={(key) => setPendingDeleteId(key.id)}
-                onEdit={(key) => openForm(key)}
-                onMintSuccessor={openSuccessorForm}
-                onOpenUsage={(key) => navigate(keyUsageHref(key))}
-                onOwnerFilterChange={setOwnerFilter}
-                onRevoke={(key) => setPendingRevokeId(key.id)}
-                onToolFilterChange={setToolFilter}
-                ownerFilter={ownerFilter()}
-                pools={loadedData(pools)}
-                rows={rows()}
-                snippetKeyId={snippetKeyId()}
-                toolFilter={toolFilter()}
-                {...usage()}
+        {(rows) => (
+          <Show
+            fallback={
+              <EmptyState
+                action={mintButton()}
+                description="A router key is what a client presents instead of an upstream credential. Mint one per client — per developer, per CI job — so usage is attributable and revoking one breaks exactly one thing."
+                icon="keys"
+                title="No keys yet"
               />
-            </Show>
-          )
-        }}
+            }
+            when={rows().length > 0}
+          >
+            <FilteredKeys
+              accounts={loadedData(accounts)}
+              claimCopy={claimCopy}
+              fetchValue={fetchValue}
+              nowMs={now()}
+              onCopySnippet={showSnippets}
+              onDelete={(key) => setPendingDeleteId(key.id)}
+              onEdit={(key) => openForm(key)}
+              onMintSuccessor={openSuccessorForm}
+              onOpenUsage={(key) => navigate(keyUsageHref(key))}
+              onOwnerFilterChange={setOwnerFilter}
+              onRevoke={(key) => setPendingRevokeId(key.id)}
+              onToolFilterChange={setToolFilter}
+              ownerFilter={ownerFilter()}
+              pools={loadedData(pools)}
+              rows={rows()}
+              snippetKeyId={snippetKeyId()}
+              toolFilter={toolFilter()}
+              {...usage()}
+            />
+          </Show>
+        )}
       </QueryBoundary>
 
       <KeyFormDialog
@@ -280,16 +274,22 @@ export default function KeysRoute() {
           remove.reset()
           setPendingDeleteId(null)
         }}
-        onDeleteConfirm={(key) =>
-          remove.mutate(key.id, { onSuccess: () => setPendingDeleteId(null) })
-        }
+        onDeleteConfirm={(key) => {
+          void remove
+            .mutate(key.id)
+            .then(() => setPendingDeleteId(null))
+            .catch(() => {}) // Rendered from the mutation's own `error`.
+        }}
         onRevokeClose={() => {
           revoke.reset()
           setPendingRevokeId(null)
         }}
-        onRevokeConfirm={(key) =>
-          revoke.mutate(key.id, { onSuccess: () => setPendingRevokeId(null) })
-        }
+        onRevokeConfirm={(key) => {
+          void revoke
+            .mutate(key.id)
+            .then(() => setPendingRevokeId(null))
+            .catch(() => {}) // Rendered from the mutation's own `error`.
+        }}
         pendingDelete={latest(pendingDeleteId())}
         pendingRevoke={latest(pendingRevokeId())}
         revokeBusy={revoke.isPending}

@@ -1,4 +1,5 @@
-import { createUniqueId, type JSX } from "solid-js"
+import { createUniqueId } from "solid-js"
+import { type JSX } from "../../lib/solid-compat"
 import type { HeatGrid as Grid } from "../../lib/usage-heat-grid"
 import { HeatGrid } from "./HeatGrid"
 import styles from "./UsageHeatmap.module.scss"

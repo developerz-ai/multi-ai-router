@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { createSignal } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { render } from "solid-js/web"
 import type { AccountView, ProviderDescriptor, QuotaWindowView } from "../../src/lib/api/types"
 import { NO_USAGE, type UsageRowSummary } from "../../src/lib/usage-index"
@@ -102,8 +102,8 @@ const DEFAULTS: Omit<AccountCardsProps, "accounts"> = {
 function withMount(
   accounts: readonly AccountView[],
   overrides: Partial<AccountCardsProps>,
-  run: (container: HTMLElement) => void,
-): void {
+  run: (container: HTMLElement) => void | Promise<void>,
+): void | Promise<void> {
   const container = document.createElement("div")
   document.body.appendChild(container)
   const dispose = render(
@@ -114,13 +114,32 @@ function withMount(
     ),
     container,
   )
-  try {
-    run(container)
-  } finally {
+  const finish = () => {
     dispose()
     container.remove()
   }
+  // A menu opens on a microtask in Solid 2, so a case that opens one hands back a promise; the
+  // mount must outlive that microtask, not tear down under it.
+  try {
+    const result = run(container)
+    if (result instanceof Promise) return result.finally(finish)
+  } catch (error) {
+    finish()
+    throw error
+  }
+  finish()
 }
+
+test("mount cleanup runs when an assertion throws synchronously", () => {
+  let mounted: HTMLElement | undefined
+  expect(() =>
+    withMount([account({})], {}, (container) => {
+      mounted = container
+      throw new Error("fixture failure")
+    }),
+  ).toThrow("fixture failure")
+  expect(mounted?.isConnected).toBe(false)
+})
 
 test("each card offers a detail control that reports its own account", () => {
   let opened: string | null = null
@@ -147,8 +166,20 @@ const buttonNamed = (root: ParentNode, name: string): HTMLButtonElement => {
   return found
 }
 
-const openMenu = (card: Element) =>
+const openMenu = async (card: Element) => {
+  // Settle first, then click, then settle. Solid 2 applies the `open` write on a microtask, so the
+  // trigger's handler would otherwise read the previous click's value: after a selection closed
+  // the menu it still reads `true` and the click closes instead of opening.
+  await nextFrame()
   card.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")?.click()
+  await nextFrame()
+}
+
+/** Lets one microtask run, then applies what it wrote. The in-tick read of a Solid 2 write. */
+const nextFrame = async () => {
+  await Promise.resolve()
+  flush()
+}
 
 describe("AccountCards", () => {
   test("an exhausted card shows no countdown anywhere", () => {
@@ -413,35 +444,35 @@ describe("AccountCards", () => {
     })
   })
 
-  test("Edit lives in the overflow menu and hands back the account it belongs to", () => {
+  test("Edit lives in the overflow menu and hands back the account it belongs to", async () => {
     let edited: AccountView | undefined
-    withMount(
+    await withMount(
       [account({ id: "a", label: "acc-a" }), account({ id: "b", label: "acc-b" })],
       { onEdit: (target) => (edited = target) },
-      (container) => {
+      async (container) => {
         const second = container.querySelector('article[data-card-id="b"]')
         if (second === null) throw new Error("card b missing")
-        openMenu(second)
+        await openMenu(second)
         buttonNamed(second, "Edit").click()
         expect(edited?.id).toBe("b")
       },
     )
   })
 
-  test("Disable and Delete are in the menu, marked destructive", () => {
+  test("Disable and Delete are in the menu, marked destructive", async () => {
     const pressed: string[] = []
-    withMount(
+    await withMount(
       [account({})],
       {
         onDisable: () => pressed.push("disable"),
         onDelete: () => pressed.push("delete"),
       },
-      (container) => {
+      async (container) => {
         const card = container.querySelector("article") as Element
-        openMenu(card)
+        await openMenu(card)
         expect(buttonNamed(card, "Disable…").dataset.tone).toBe("danger")
         buttonNamed(card, "Disable…").click()
-        openMenu(card)
+        await openMenu(card)
         buttonNamed(card, "Delete…").click()
         expect(pressed).toEqual(["disable", "delete"])
       },
@@ -566,32 +597,41 @@ describe("AccountCards", () => {
     })
   })
 
-  test("the Claude test confirmation names the account, not its uuid", () => {
+  test("the Claude test confirmation names the account, not its uuid", async () => {
     const sdk = { ...PROVIDER, transport: "agent-sdk" } as const
-    withMount([account({ label: "claude-max-3" })], { providerFor: () => sdk }, (container) => {
-      buttonNamed(container, "Test now").click()
-      const input = container.querySelector<HTMLInputElement>('input[placeholder="model name"]')
-      if (input === null) throw new Error("no model box")
-      typeInto(input, "claude-sonnet-5-5")
-      const press = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
-        (button) => button.textContent === "Test now",
-      )
-      // The panel's own press, ahead of the footer's in document order.
-      press[0]?.click()
-      const dialog = document.body.querySelector("[role=dialog]")
-      expect(dialog?.textContent).toContain("claude-max-3")
-      expect(dialog?.textContent).not.toContain("acc-1")
-    })
+    await withMount(
+      [account({ label: "claude-max-3" })],
+      { providerFor: () => sdk },
+      async (container) => {
+        buttonNamed(container, "Test now").click()
+        await nextFrame()
+        const input = container.querySelector<HTMLInputElement>('input[placeholder="model name"]')
+        if (input === null) throw new Error("no model box")
+        typeInto(input, "claude-sonnet-5-5")
+        await nextFrame()
+        const press = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
+          (button) => button.textContent === "Test now",
+        )
+        // The panel's own press, ahead of the footer's in document order.
+        press[0]?.click()
+        await nextFrame()
+        const dialog = document.body.querySelector("[role=dialog]")
+        expect(dialog?.textContent).toContain("claude-max-3")
+        expect(dialog?.textContent).not.toContain("acc-1")
+      },
+    )
   })
 
-  test("Test now moves focus into the model box, and closing returns it to the press", () => {
-    withMount([account({})], {}, (container) => {
+  test("Test now moves focus into the model box, and closing returns it to the press", async () => {
+    await withMount([account({})], {}, async (container) => {
       const press = buttonNamed(container, "Test now")
       press.focus()
       press.click()
+      await nextFrame()
       const input = container.querySelector<HTMLInputElement>('input[placeholder="model name"]')
       expect(input !== null && document.activeElement === input).toBe(true)
       buttonNamed(container, "Close test").click()
+      await nextFrame()
       expect(document.activeElement === press).toBe(true)
     })
   })
@@ -620,7 +660,7 @@ describe("AccountCards", () => {
     })
   })
 
-  test("the selected card is marked and survives a prop-only refresh", () => {
+  test("the selected card is marked and survives a prop-only refresh", async () => {
     const [selectedId, setSelectedId] = createSignal<string | null>("acc-2")
     const [accounts, setAccounts] = createSignal([
       account({ id: "acc-1" }),
@@ -644,10 +684,13 @@ describe("AccountCards", () => {
       expect(selected()).toEqual(["acc-2"])
       const card = container.querySelector("article[data-card-id='acc-2']")
       setAccounts([account({ id: "acc-1" }), account({ id: "acc-2", label: "updated" })])
+      // Solid 2 applies the prop write on a microtask; the read below is the point of the test.
+      await nextFrame()
       expect(selected()).toEqual(["acc-2"])
       expect(container.querySelector("article[data-card-id='acc-2']") === card).toBe(true)
       expect(card?.querySelector("h3")?.textContent).toBe("updated")
       setSelectedId(null)
+      await nextFrame()
       expect(selected()).toEqual([])
     } finally {
       dispose()
@@ -655,7 +698,7 @@ describe("AccountCards", () => {
     }
   })
 
-  test("a refetch recreates no card: an open menu and a typed model survive, the figures update", () => {
+  test("a refetch recreates no card: an open menu and a typed model survive, the figures update", async () => {
     const [usage, setUsage] = createSignal<ReadonlyMap<string, UsageRowSummary>>(new Map())
     const [accounts, setAccounts] = createSignal<readonly AccountView[]>([account({})])
     const container = document.createElement("div")
@@ -672,19 +715,24 @@ describe("AccountCards", () => {
       const card = container.querySelector("article")
       if (card === null) throw new Error("card missing")
       buttonNamed(card, "Test now").click()
+      await nextFrame()
       const input = card.querySelector<HTMLInputElement>('input[placeholder="model name"]')
       if (input === null) throw new Error("model input missing")
       typeInto(input, "claude-x")
-      openMenu(card)
+      await openMenu(card)
       const focused = document.activeElement
       expect(focused?.getAttribute("role")).toBe("menuitem")
 
       setUsage(new Map([["acc-1", { ...NO_USAGE, requests: 4321 }]]))
       setAccounts([account({ label: "prod-claude-renamed" })])
+      // Solid 2 applies both writes on a microtask; the assertions below are what the poll is
+      // supposed to survive, so they read after the frame has landed.
+      await nextFrame()
 
       // The focused item is the same button, and the arrows still move from it.
       expect(document.activeElement === focused).toBe(true)
       focused?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+      await nextFrame()
       const menuItems = [...card.querySelectorAll("[role=menuitem]")]
       expect(document.activeElement === menuItems[1]).toBe(true)
 

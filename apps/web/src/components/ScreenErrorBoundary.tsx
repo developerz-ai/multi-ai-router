@@ -1,4 +1,7 @@
-import { createEffect, ErrorBoundary, type JSX, on } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { createEffect } from "solid-js"
+
+import { ErrorBoundary } from "../lib/solid-compat"
 import { ErrorState } from "./ErrorState"
 
 export interface ScreenErrorBoundaryProps {
@@ -22,11 +25,11 @@ export function ScreenErrorBoundary(props: ScreenErrorBoundaryProps) {
     <ErrorBoundary
       fallback={(error, reset) => {
         if (props.resetKey !== undefined) {
-          createEffect(on(props.resetKey, () => reset(), { defer: true }))
+          createEffect(props.resetKey, () => reset(), { defer: true })
         }
         return (
           <ErrorState
-            error={error}
+            error={error()}
             onRetry={() => (props.reload ?? reloadPage)()}
             retryLabel="Reload console"
             title="This screen could not be shown. The console may have been updated since this tab loaded."

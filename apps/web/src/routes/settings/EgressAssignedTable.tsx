@@ -26,7 +26,7 @@ export function EgressAssignedTable(props: {
   const press = (row: EgressAssignment) => {
     // Read now: `row` follows the poll, and this answer is about the proxy that was tested.
     const tested = { accountId: row.account.id, address: row.address }
-    void runs.run(runKey(row), () => test.mutateAsync(tested))
+    void runs.run(runKey(row), () => test.mutate(tested))
   }
 
   const columns: readonly Column<EgressAssignment>[] = [

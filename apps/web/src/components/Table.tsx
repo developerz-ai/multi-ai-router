@@ -1,13 +1,7 @@
-import {
-  type Accessor,
-  createMemo,
-  createUniqueId,
-  For,
-  type JSX,
-  mergeProps,
-  Show,
-} from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { type Accessor, createMemo, createUniqueId, For, Show } from "solid-js"
 import { cx } from "../lib/cx"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./Table.module.scss"
 
 export interface Column<T> {
@@ -86,7 +80,7 @@ export function Table<T>(props: TableProps<T>) {
             when={merged.rows.length > 0}
             fallback={
               <tr>
-                <td class={styles.empty} colSpan={merged.columns.length}>
+                <td class={styles.empty} colspan={merged.columns.length}>
                   {merged.emptyMessage}
                 </td>
               </tr>
