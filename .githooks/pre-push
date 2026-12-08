@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
-# pre-push gate — established by the developerz.ai maintainer agent for the maintainers of this repository. Runs the SAME
-# `bin/check` CI runs, so a push that would fail CI fails here first.
+# Local gate only. CI also runs layout, advisory, benchmark and image checks.
 # ACTIVATE IT (once, per clone): git config core.hooksPath .githooks
 set -euo pipefail
 cd "$(dirname "$0")/.."
+head_commit="$(git rev-parse HEAD)"
+while read -r local_ref local_commit remote_ref remote_commit; do
+  # Deletions send an all-zero object ID and have no tree to validate.
+  if [[ "$local_commit" =~ ^0+$ ]]; then continue; fi
+  if [[ "$local_commit" != "$head_commit" ]]; then
+    echo "pre-push: outgoing $local_ref is not the checked-out commit; check it out first" >&2
+    exit 1
+  fi
+done
+worktree_status="$(git status --porcelain --untracked-files=normal)"
+if [[ -n "$worktree_status" ]]; then
+  echo "pre-push: checkout must be clean to validate outgoing commits" >&2
+  exit 1
+fi
 exec bin/check </dev/null

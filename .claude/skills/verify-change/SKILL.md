@@ -10,13 +10,13 @@ applies: [typescript, javascript, bun]
 
 ## The gate, fast and full
 
-`bin/check` is the gate. CI runs it and the pre-push hook runs it, so a change that
-passes it locally passes everywhere.
+`bin/check` is the local gate and a subset of CI. CI also runs `bin/ui-geometry`,
+`bin/advisory`, `bin/bench` (report), and the Docker image build.
 
 | Form | Command | When |
 |------|---------|------|
-| fast | none | this repository has no fast gate: run its test runner and linter on your own paths |
-| full | `bin/check` | once, before the change ships. CI and the pre-push hook run exactly this |
+| fast | `bin/check --fast` | inner loop: lint, typecheck and changed tests; not the full gate |
+| full | `bin/check` | once, before the change ships. CI and the pre-push hook also run this |
 
 - Run one full gate at a time per machine: several full suites at once exhaust its memory. A `bin/check` that setup wrote enforces it with a lock, and a second run waits.
 - Several agents in one checkout: Each agent runs the test runner and the linter on its own paths, never `bin/check`: here it is the whole-repository gate.
@@ -25,10 +25,10 @@ passes it locally passes everywhere.
 
 | Step | Command | What it is |
 |------|---------|------------|
-| install | `bin/setup` | (command -v mise >/dev/null 2>&1 && mise install bun@1.4.4 >/dev/null 2>&1 \|\| true) && (dpkg -s gcc libc6-dev >/dev/null 2>&1 \|\| sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends gcc libc6-dev) && bin/setup |
+| install | `bin/setup` | (command -v mise >/dev/null 2>&1 && mise install bun@1.4.4 >/dev/null 2>&1 \|\| true) && (dpkg -s gcc libc6-dev >/dev/null 2>&1 \|\| (sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends gcc libc6-dev)) && bin/setup |
 | run | `bin/dev` | bin/dev — on developerz.ai runs, start it with code_bash_background when you need a running stack |
 | prove | `bin/check` | bin/check |
-| stop | `bin/stop` | docker compose -f docker-compose.dev.yml stop — on developerz.ai runs, the platform runs this when your session ends — do not stop the stack yourself |
+| stop | `bin/stop` | Leaves shared dev services running so another session is not interrupted. An operator may stop Compose when no sessions need it. |
 
 ## Rules
 
