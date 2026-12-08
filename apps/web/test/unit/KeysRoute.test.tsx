@@ -667,6 +667,164 @@ describe("KeysRoute", () => {
       container.remove()
     }
   })
+
+  test("unmounting the route with a dialog open releases the credential", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const { client, dispose, container } = mount()
+    await settle()
+    buttonLabelled("Copy snippet").click()
+    await settle()
+    expect(cachedState(client)).toContain(PLAINTEXT) // held while open
+    // `dispose()` unmounts without pressing Done: the route's own cleanup must clear.
+    dispose()
+    container.remove()
+    expect(cachedState(client)).not.toContain(PLAINTEXT)
+  })
+
+  test("held mint and reveal entries survive removal of the real mutations until close", async () => {
+    stubFetch([])
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      for (const kind of ["reveal-key", "create-key"]) {
+        if (kind === "reveal-key") buttonLabelled("Copy snippet").click()
+        else {
+          buttonLabelled("Mint key").click()
+          typeInto(fieldLabelled("Name"), "ci-runner")
+          const form = document.body.querySelector("form")
+          if (form === null) throw new Error("mint form not rendered")
+          fire(form, "submit")
+        }
+        await settle()
+        for (const mutation of client.getMutationCache().getAll()) {
+          if (mutation.options.mutationKey?.join("/") === `credential/${kind}`)
+            client.getMutationCache().remove(mutation)
+        }
+        await settle()
+        const held = client
+          .getMutationCache()
+          .getAll()
+          .filter(
+            (mutation) =>
+              mutation.options.mutationKey?.join("/") === `credential-held/credential/${kind}`,
+          )
+        expect(held).toHaveLength(1)
+        expect(JSON.stringify(held[0]?.state.data)).toContain(PLAINTEXT)
+        buttonLabelled("Done").click()
+        await settle()
+        expect(client.getMutationCache().getAll()).not.toContain(held[0])
+        expect(cachedState(client)).not.toContain(PLAINTEXT)
+      }
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a minted dialog supersedes a pending snippet reveal before dismissal", async () => {
+    stubFetch([])
+    let release = () => {}
+    revealGate = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      buttonLabelled("Copy snippet").click()
+      await settle()
+      buttonLabelled("Mint key").click()
+      typeInto(fieldLabelled("Name"), "ci-runner")
+      const form = document.body.querySelector("form")
+      if (form === null) throw new Error("mint form not rendered")
+      fire(form, "submit")
+      await settle()
+      expect(document.body.textContent).toContain('Minted "nightly-runner"')
+      expect(cachedState(client)).toContain(PLAINTEXT)
+      release()
+      await settle()
+      expect(document.body.textContent).toContain('Minted "nightly-runner"')
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(cachedState(client)).toContain(PLAINTEXT)
+      buttonLabelled("Done").click()
+      await settle()
+      expect(document.body.textContent).not.toContain(PLAINTEXT)
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+    } finally {
+      release()
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("a reveal landing after the dialog closed cannot restore the credential", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    let release = () => {}
+    revealGate = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      buttonLabelled("Copy snippet").click() // request starts, held pending
+      await settle()
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+
+      // Unmount while the request is in flight: ownership is gone. Letting the
+      // late response land must not re-create a cached credential.
+      dispose()
+      container.remove()
+      release()
+      await settle()
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+    } finally {
+      dispose()
+    }
+  })
+
+  test("two overlapping reveals leave only the last-press dialog open", async () => {
+    const calls: string[] = []
+    stubFetch(calls)
+    const release = new Map<string, () => void>()
+    revealGate = (url) => new Promise<void>((resolve) => release.set(url, resolve))
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      const snippetOf = (name: string) =>
+        Array.from(cardOf(name).querySelectorAll("button")).find(
+          (button) => button.textContent?.trim() === "Copy snippet",
+        )
+      // ci-runner first (its reveal is PLAINTEXT), nightly-runner last.
+      snippetOf("ci-runner")?.click()
+      snippetOf("nightly-runner")?.click()
+      await settle()
+
+      // The stale first request lands while the second is still pending. Its
+      // credential must never enter the cache.
+      release.get(`/api/admin/keys/${KEY_ID}/reveal`)?.()
+      await settle()
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+
+      // The last-press request lands and opens the one dialog that owns a value.
+      release.get("/api/admin/keys/55555555-5555-4555-8555-555555555555/reveal")?.()
+      await settle()
+      expect(document.body.textContent).toContain('Key "nightly-runner"')
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(cachedState(client)).toContain("value-of-nightly-runner")
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+      // Closing the winning dialog releases its credential too.
+      buttonLabelled("Done").click()
+      await settle()
+      expect(cachedState(client)).not.toContain("value-of-nightly-runner")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
 })
 
 function keyRow() {

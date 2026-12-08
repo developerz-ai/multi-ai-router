@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { MutationObserver, useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { onCleanup } from "solid-js"
 import {
   type CreateKeyInput,
   createKey,
@@ -21,11 +22,12 @@ import { queryKeys } from "./query-keys"
 // minutes after the last observer detaches — long after the dialog showing it
 // closed, readable by anything that can reach the client.
 //
-// So both carry `gcTime: 0`, which drops the entry as soon as nothing is
-// observing it. The other half of the rule lives in `KeysRoute`, which resets
-// whichever mutation produced the value when its dialog closes: a mounted
-// screen never stops observing on its own, so without the reset the timer would
-// never start. Neither half works alone.
+// So both carry `gcTime: 0`. That alone is not a lifecycle: Solid Query 6
+// unobserves a mutation at settlement and would evict the result before the
+// dialog can show it. `useCredentialMutation` therefore keeps the value in one
+// explicitly-owned mutation-cache entry while the dialog is open, and removes
+// it (plus the observed entry) on close/unmount. `KeysRoute` owns the close;
+// this hook owns the unmount. Neither half works alone.
 //
 // The same `gcTime: 0` is on every mutation whose *variables* hold a secret: account create and
 // update (the upstream credential), the local login (the admin password) and the connect
@@ -45,14 +47,13 @@ export function useKeys() {
   }))
 }
 
-/** Carries the minted value — see the note above on `gcTime`. */
+/** Carries the minted value; see the credential lifecycle note above. */
 export function useCreateKey() {
   const client = useQueryClient()
-  return useMutation(() => ({
+  return useCredentialMutation(client, ["credential", "create-key"], {
     mutationFn: (input: CreateKeyInput) => createKey(input),
-    gcTime: 0,
     onSuccess: () => invalidateKeyReaders(client),
-  }))
+  })
 }
 
 export function useUpdateKey() {
@@ -70,11 +71,120 @@ export function useUpdateKey() {
  */
 export function useRevealKey() {
   const client = useQueryClient()
-  return useMutation(() => ({
+  return useCredentialMutation(client, ["credential", "reveal-key"], {
     mutationFn: (id: string) => revealKey(id),
-    gcTime: 0,
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.audit.root() }),
+  })
+}
+
+/**
+ * Mint and reveal are the two calls whose *result* carries a live credential.
+ *
+ * A plain `useMutation` is not enough across Solid Query versions: v5 keeps the
+ * settled result while mounted, v6 detaches at settlement and `gcTime: 0` then
+ * evicts it before the dialog can read it. So the value shown to the operator
+ * also lives in one explicitly-owned mutation-cache entry, written on success
+ * and removed on close/unmount. An observer keeps that entry alive across
+ * garbage collection until explicit cleanup.
+ *
+ * Ownership: every request takes a ticket. Its result is stored only if no
+ * later request started and the dialog has not been closed since. A stale or
+ * late response therefore cannot write a credential into the cache after the
+ * owning dialog moved on or cleaned up.
+ *
+ * The wrapped mutation keeps its normal handle (`mutate`, `mutateAsync`,
+ * `reset`, `isPending`, `error`), so every existing call site works unchanged.
+ */
+function useCredentialMutation<TData, TVariables>(
+  client: ReturnType<typeof useQueryClient>,
+  key: readonly string[],
+  options: {
+    mutationFn: (variables: TVariables) => Promise<TData>
+    onSuccess: () => Promise<void>
+  },
+) {
+  let ticket = 0
+  const mutation = useMutation(() => ({
+    mutationFn: async (variables: TVariables) => {
+      const mine = ++ticket
+      const data = await options.mutationFn(variables)
+      if (mine === ticket) holdCredential(client, key, data)
+      return data
+    },
+    mutationKey: key,
+    gcTime: 0,
+    onSuccess: options.onSuccess,
   }))
+
+  // The real mutation's own observer-cache entry is cleared by `reset()`.
+  // On v6 it also detaches at settlement; our separate held entry is what keeps
+  // the plaintext readable while the dialog is open.
+  const clearCredential = () => {
+    ticket += 1 // invalidate any in-flight response
+    clearHeldCredential(client, heldKey(key))
+    clearHeldCredential(client, key) // the v5 observer's entry, which reset() leaves behind
+    mutation.reset()
+  }
+  onCleanup(() => {
+    ticket += 1
+    clearHeldCredential(client, heldKey(key))
+    clearHeldCredential(client, key)
+    mutation.reset()
+  })
+
+  return {
+    get error() {
+      return mutation.error
+    },
+    get isPending() {
+      return mutation.isPending
+    },
+    reset: clearCredential,
+    clearCredential,
+    mutate: mutation.mutate,
+    mutateAsync: mutation.mutateAsync,
+  }
+}
+
+/** The held entry uses its own key so it cannot collide with the real mutation. */
+function heldKey(key: readonly string[]): readonly string[] {
+  return ["credential-held", ...key]
+}
+
+/** One owned cache entry holds the credential while its dialog is open. */
+function holdCredential<TData>(
+  client: ReturnType<typeof useQueryClient>,
+  key: readonly string[],
+  data: TData,
+): void {
+  clearHeldCredential(client, heldKey(key))
+  const held = client.getMutationCache().build(
+    client,
+    { mutationKey: heldKey(key), mutationFn: () => Promise.resolve(data), gcTime: 0 },
+    {
+      context: undefined,
+      data,
+      error: null,
+      failureCount: 0,
+      failureReason: null,
+      isPaused: false,
+      status: "success",
+      submittedAt: Date.now(),
+      variables: undefined,
+    },
+  )
+  held.addObserver(new MutationObserver(client, {}))
+}
+
+/** Removes only the owned entry; other clients' mutations are never touched. */
+function clearHeldCredential(
+  client: ReturnType<typeof useQueryClient>,
+  key: readonly string[],
+): void {
+  const cache = client.getMutationCache()
+  for (const mutation of cache.getAll()) {
+    if (mutation.options.mutationKey?.join("/") === key.join("/")) cache.remove(mutation)
+  }
 }
 
 export function useRevokeKey() {
