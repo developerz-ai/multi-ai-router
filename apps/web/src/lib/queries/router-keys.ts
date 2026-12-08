@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { MutationObserver, useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { createSignal, onCleanup } from "solid-js"
 import {
   type CreateKeyInput,
   createKey,
@@ -48,11 +49,11 @@ export function useKeys() {
 /** Carries the minted value — see the note above on `gcTime`. */
 export function useCreateKey() {
   const client = useQueryClient()
-  return useMutation(() => ({
+  return useCredentialMutation({
     mutationFn: (input: CreateKeyInput) => createKey(input),
     gcTime: 0,
     onSuccess: () => invalidateKeyReaders(client),
-  }))
+  })
 }
 
 export function useUpdateKey() {
@@ -70,11 +71,37 @@ export function useUpdateKey() {
  */
 export function useRevealKey() {
   const client = useQueryClient()
-  return useMutation(() => ({
+  return useCredentialMutation({
     mutationFn: (id: string) => revealKey(id),
     gcTime: 0,
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.audit.root() }),
-  }))
+  })
+}
+
+// Solid Query 6 no longer observes mutations after settlement. Keep the result
+// only while its owner is mounted and reset detaches it when the dialog closes.
+function useCredentialMutation<TData, TVariables>(options: {
+  mutationFn: (variables: TVariables) => Promise<TData>
+  gcTime: number
+  onSuccess: () => Promise<void>
+}) {
+  const observer = new MutationObserver<TData, Error, TVariables>(useQueryClient(), options)
+  const [result, setResult] = createSignal(observer.getCurrentResult())
+  const unsubscribe = observer.subscribe((next) => setResult(() => next))
+  onCleanup(() => {
+    observer.reset()
+    unsubscribe()
+  })
+  return {
+    get error() {
+      return result().error
+    },
+    get isPending() {
+      return result().isPending
+    },
+    mutate: (variables: TVariables) => observer.mutate(variables),
+    reset: () => observer.reset(),
+  }
 }
 
 export function useRevokeKey() {

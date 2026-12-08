@@ -105,6 +105,34 @@ function keyRow(overrides: Partial<ApiKeyView> = {}): ApiKeyView {
   }
 }
 
+test("credential mutation releases its cached result when its owner unmounts", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ ...keyRow(), value: "test-secret" }), {
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch
+  const client = newClient()
+  let reveal: ReturnType<typeof useRevealKey> | undefined
+  const harness = mountHarness(client, () => {
+    reveal = useRevealKey()
+    return null
+  })
+  const cached = () =>
+    JSON.stringify(
+      client
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state),
+    )
+  try {
+    await reveal?.mutate("key-1")
+    expect(cached()).toContain("test-secret")
+  } finally {
+    harness.dispose()
+  }
+  await settle()
+  expect(cached()).not.toContain("test-secret")
+})
+
 describe("pool mutations invalidate the pools cache", () => {
   test("update refetches the list, so an edited weight is not left stale", async () => {
     const calls: string[] = []
