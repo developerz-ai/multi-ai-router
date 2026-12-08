@@ -1,4 +1,4 @@
-import { createEffect, Show } from "solid-js"
+import { Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { CopyValue } from "../../components/CopyValue"
 import type { ConnectCompleted, DeviceConnectStarted } from "../../lib/api/connect"
@@ -34,13 +34,7 @@ export function DeviceSignIn(props: DeviceSignInProps) {
   const status = useDeviceConnectStatus(
     () => props.accountId,
     () => props.started,
-  )
-
-  createEffect(
-    () => status.data,
-    (data) => {
-      if (data?.status === "connected") props.onConnected(data.completed)
-    },
+    (completed) => props.onConnected(completed),
   )
 
   const expiry = () => {

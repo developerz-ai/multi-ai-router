@@ -4,6 +4,7 @@ import {
   createSignal,
   createUniqueId,
   For,
+  flush,
   onCleanup,
   Show,
   untrack,
@@ -60,8 +61,9 @@ export function Menu(props: MenuProps) {
 
   const openAt = (edge: "first" | "last") => {
     const list = enabled()
-    setOpen(true)
-    focusItem(edge === "first" ? list[0] : list[list.length - 1])
+    const id = edge === "first" ? list[0] : list[list.length - 1]
+    flush(() => setOpen(true))
+    focusItem(id)
   }
 
   const close = (returnFocus: boolean) => {

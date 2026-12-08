@@ -108,13 +108,19 @@ export function Index<T>(props: {
   each: readonly T[] | undefined | null | false
   children: (item: Accessor<T>, index: number) => JSX.Element
 }): JSX.Element {
-  return For({ each: props.each, keyed: false, children: props.children }) as unknown as JSX.Element
+  return For({
+    get each() {
+      return props.each
+    },
+    keyed: false,
+    children: props.children,
+  }) as unknown as JSX.Element
 }
 /** Solid 1 `ErrorBoundary` is Solid 2 `Errored`. */
 export const ErrorBoundary = Errored
 /** Solid 1 `onMount`, a one-shot effect. */
 export function onMount(fn: () => void): void {
-  solidEffect(fn, () => {})
+  solidEffect(() => undefined, fn)
 }
 /** Solid 1 `batch`; Solid 2 batches by default. */
 export function batch<T>(fn: () => T): T {

@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createSignal } from "solid-js"
+import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js"
 import { parseDeepLink, withoutDeepLink } from "../../lib/account-deep-link"
 import type { AccountView } from "../../lib/api/types"
 
@@ -35,6 +35,8 @@ export function useAccountDeepLink(handlers: DeepLinkHandlers): DeepLinkState {
   const [missing, setMissing] = createSignal(false)
   const [providersFailed, setProvidersFailed] = createSignal(false)
   let pending = parseDeepLink(window.location.search)
+  let observer: MutationObserver | undefined
+  onCleanup(() => observer?.disconnect())
 
   createEffect(
     () => ({ accounts: handlers.accounts(), providers: handlers.providers() }),
@@ -69,8 +71,12 @@ export function useAccountDeepLink(handlers: DeepLinkHandlers): DeepLinkState {
         case "edit":
           return handlers.onEdit(account)
         case "recheck":
-          // After this render: the card for a list that just loaded is not in the DOM yet.
-          requestAnimationFrame(() => revealCard(account.id))
+          // The phone view may need to unfold a second nested list before the card exists.
+          observer = new MutationObserver(() => {
+            if (revealCard(account.id)) observer?.disconnect()
+          })
+          observer.observe(document.body, { childList: true, subtree: true })
+          if (revealCard(account.id)) observer.disconnect()
       }
     },
   )
@@ -82,9 +88,9 @@ export function useAccountDeepLink(handlers: DeepLinkHandlers): DeepLinkState {
  * Scrolls the card into view, marks it as the one the link named, and focuses its Re-check press
  * (or, where Re-check lives in the overflow, the menu that holds it). The press stays the operator's.
  */
-function revealCard(id: string): void {
+function revealCard(id: string): boolean {
   const card = document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(id)}"]`)
-  if (card === null) return
+  if (card === null) return false
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
   card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" })
   card.setAttribute("data-linked", "true")
@@ -98,4 +104,5 @@ function revealCard(id: string): void {
     buttons.find((button) => button.textContent?.trim() === "Re-check") ??
     card.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")
   target?.focus({ preventScroll: true })
+  return true
 }

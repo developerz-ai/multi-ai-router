@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js"
+import { createSignal, flush, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import type { EgressProxyChoice, EgressProxyInput, ReplaceMode } from "../../lib/api/egress"
@@ -46,7 +46,7 @@ export function EgressProxyEditor(props: {
   // A test is about the proxy that was named when it ran.
   const rename = (change: () => void) => {
     change()
-    test.reset()
+    flush(() => test.reset())
   }
 
   const submit = (proxy: (EgressProxyInput & { replace?: ReplaceMode }) | null) => {

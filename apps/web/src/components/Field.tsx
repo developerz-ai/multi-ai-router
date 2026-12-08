@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web"
-import { createEffect, createUniqueId, For, Show } from "solid-js"
+import { createUniqueId, For, Show } from "solid-js"
 import { cx } from "../lib/cx"
-import { splitProps } from "../lib/solid-compat"
+import { createEffect, splitProps } from "../lib/solid-compat"
 import styles from "./Field.module.scss"
 
 // The form-control family. One module, because a label, its control and its

@@ -5,6 +5,7 @@ import {
   type UsageWindow,
   usageWindowLabel,
 } from "../api/usage"
+import { loadedData } from "../loaded"
 import { indexUsage, type UsageRowSummary } from "../usage-index"
 import { useUsageSummary } from "./usage"
 
@@ -45,11 +46,12 @@ export const TABLE_USAGE_WINDOW_LABEL = usageWindowLabel(TABLE_USAGE_WINDOW)
  */
 export function useTableUsage(dimension: TableUsageDimension): () => TableUsage {
   const summary = useUsageSummary(() => TABLE_USAGE_WINDOW)
-  const index = createMemo(() => indexUsage(rowsFor(summary.data, dimension)))
+  const data = () => loadedData(summary)
+  const index = createMemo(() => indexUsage(rowsFor(data(), dimension)))
 
   return () => ({
     usage: index(),
-    usageBucket: summary.data?.bucket ?? "day",
+    usageBucket: data()?.bucket ?? "day",
     usageLoading: summary.isPending,
   })
 }

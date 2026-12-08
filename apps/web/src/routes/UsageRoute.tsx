@@ -52,7 +52,9 @@ export default function UsageRoute() {
   // The options come from the unfiltered read of the same window: filtered, they would shrink to
   // the current selection. With no filter set this is the very query above, so it costs nothing.
   const everything = useUsageSummary(url.range, () => NO_USAGE_FILTERS)
-  const options = createMemo(() => withSelected(usageFilterOptions(everything.data), url.filters()))
+  const options = createMemo(() =>
+    withSelected(usageFilterOptions(loadedData(everything)), url.filters()),
+  )
   const accounts = useAllAccounts()
 
   return (

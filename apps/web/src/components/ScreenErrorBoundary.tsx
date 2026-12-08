@@ -29,7 +29,7 @@ export function ScreenErrorBoundary(props: ScreenErrorBoundaryProps) {
         }
         return (
           <ErrorState
-            error={error}
+            error={error()}
             onRetry={() => (props.reload ?? reloadPage)()}
             retryLabel="Reload console"
             title="This screen could not be shown. The console may have been updated since this tab loaded."

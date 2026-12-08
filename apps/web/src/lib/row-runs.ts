@@ -1,5 +1,5 @@
-import { createSignal, onFlush } from "solid-js"
-import { type Accessor } from "../lib/solid-compat"
+import { createSignal, flush, onFlush } from "solid-js"
+import type { Accessor } from "../lib/solid-compat"
 
 export interface RowRuns<T> {
   /** Rows with a run in flight. */
@@ -25,7 +25,7 @@ export function createRowRuns<T>(): RowRuns<T> {
   // can finish in the same tick. So each collection keeps a plain map as the truth and every
   // write publishes a fresh immutable snapshot; the signals are that same fact for rendering.
   //
-  // Every write below goes through `onFlush`, and it has to. Solid 2 lands the writes of one
+  // Run-state writes go through `onFlush`. Solid 2 lands the writes of one
   // synchronous frame together and holds them for the async work that frame starts. `start` is a
   // TanStack v6 `mutate`, which rides a Solid `action`: a write issued in the frame that calls it
   // — or in the continuation right after it settles, which runs inside its own frame — is held
@@ -70,14 +70,15 @@ export function createRowRuns<T>(): RowRuns<T> {
         publish(id, false)
       }
     },
+    // Dismissals start no async work, so commit them immediately for the event's caller.
     reset: (id) => {
       if (errorMap.delete(id)) {
         const snapshot = new Map(errorMap)
-        onFlush(() => setErrors(snapshot))
+        flush(() => setErrors(snapshot))
       }
       if (resultMap.delete(id)) {
         const snapshot = new Map(resultMap)
-        onFlush(() => setResults(snapshot))
+        flush(() => setResults(snapshot))
       }
     },
   }

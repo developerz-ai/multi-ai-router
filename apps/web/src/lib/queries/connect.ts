@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import type { Accessor } from "solid-js"
-import { createEffect } from "solid-js"
+import { onCleanup } from "solid-js"
 
 import {
   beginConnect,
@@ -91,14 +91,36 @@ export function useBeginDeviceConnect() {
 export function useDeviceConnectStatus(
   id: Accessor<string | null>,
   attempt: Accessor<DeviceConnectStarted | null>,
+  onConnected: (result: ConnectCompleted) => void,
 ) {
   const client = useQueryClient()
+  let active = true
+  let delivered: DeviceConnectStarted | null = null
+  onCleanup(() => {
+    active = false
+  })
   const query = useQuery(() => {
     const started = attempt()
+    const accountId = id()
     return {
-      queryKey: queryKeys.accounts.connectDevice(id() ?? "", started?.expiresAt ?? ""),
-      queryFn: (): Promise<DeviceConnectStatus> => getDeviceConnectStatus(id() ?? ""),
-      enabled: id() !== null && started !== null,
+      queryKey: queryKeys.accounts.connectDevice(accountId ?? "", started?.expiresAt ?? ""),
+      queryFn: async (): Promise<DeviceConnectStatus> => {
+        const status = await getDeviceConnectStatus(accountId ?? "")
+        if (
+          active &&
+          started !== null &&
+          id() === accountId &&
+          attempt() === started &&
+          delivered !== started &&
+          status.status === "connected"
+        ) {
+          delivered = started
+          void invalidateAccountReaders(client)
+          onConnected(status.completed)
+        }
+        return status
+      },
+      enabled: accountId !== null && started !== null,
       gcTime: 0,
       // The operator is on the issuer's page in another tab while this waits — exactly when a
       // background tab would otherwise stop asking (production, 2026-10-04: a 16 s gap).
@@ -109,12 +131,5 @@ export function useDeviceConnectStatus(
           : false,
     }
   })
-  // A landed login changed the account; the readers learn it without a reload.
-  createEffect(
-    () => query.data?.status,
-    (status) => {
-      if (status === "connected") void invalidateAccountReaders(client)
-    },
-  )
   return query
 }

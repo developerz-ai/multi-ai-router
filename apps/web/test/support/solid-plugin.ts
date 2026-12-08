@@ -96,13 +96,13 @@
  * copy, never on generated class names, and Bun cannot compile Sass anyway.
  */
 
+import { afterEach } from "bun:test"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { transformSync } from "@babel/core"
 import { GlobalRegistrator } from "@happy-dom/global-registrator"
 import solidPlugin from "@solidjs/babel-plugin"
 import { plugin } from "bun"
-import { afterEach } from "bun:test"
 
 // happy-dom's registrator overwrites every global it defines on its window —
 // `fetch`, `Request`, `Response`, `Headers`, `ReadableStream`, `Blob`, and
