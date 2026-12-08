@@ -16,3 +16,4 @@
 ### Fixed
 
 - Dependency advisory gate: `cross-spawn` pin 7.1.0 → 7.1.1 for GHSA-w3gc-668g-rf8f and `minimatch` pin 11.0.8 → 11.0.10 for GHSA-3924-r96c-gp9w, both root `package.json` overrides with the resolutions in `bun.lock`. The unchanged `bin/advisory` gate now assesses the updated lockfile as clean: `status: clean`, 0 findings, exit 0.
+- **`bin/setup` handles contention on the dev database's default port 5433 when `ss` is available.** It observes the listener, selects the next free loopback port, and records `DEV_DB_PORT` and a matching managed `DATABASE_URL` in `.env` before starting the container. Without `ss`, setup tries the original port and Docker reports any bind failure. Existing custom URLs are preserved, the last top-level assignment is used, an empty effective URL is filled, and rewritten environment files remain private. An explicit `DEV_DB_PORT` still wins; a free 5433 is unchanged; the occupying service is never stopped or rebound.
