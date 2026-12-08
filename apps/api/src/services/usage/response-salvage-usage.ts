@@ -21,39 +21,68 @@ const OPEN_ARRAY = 91
 const CLOSE_ARRAY = 93
 const COMMA = 44
 
+/** The member's key as its canonical text, or null when the member does not open with one whole. */
+function keyOf(member: readonly number[]): string | null {
+  if (member[0] !== QUOTE) return null
+  let escaped = false
+  for (let at = 1; at < member.length; at++) {
+    const byte = member[at]
+    if (escaped) escaped = false
+    else if (byte === BACKSLASH) escaped = true
+    else if (byte === QUOTE) return String.fromCharCode(...member.slice(1, at))
+  }
+  return null
+}
+
 /**
  * Wraps a slot sink so a `usage` object keeps only members of at most `maxMemberBytes` canonical
  * bytes. It reads canonical output (`response-salvage-canonical.ts`), so it only tracks strings and
  * nesting. One member is held at a time until its value closes, so what it holds is bounded by
  * `maxMemberBytes` and never reaches the slot budget. A value that is not an object passes through.
+ *
+ * A usage it cannot state truthfully is poisoned: nothing more is written, the slot stays unclosed
+ * and reads as unparseable, so the usage is lost rather than wrong. That is an empty member position
+ * (`{,`, `,,`, `,}`: dropping it would turn malformed JSON valid), and a dropped member whose key a
+ * kept member already used (`JSON.parse` keeps the last copy, so the kept one would be stale).
  */
 export function usageMemberFilter(
   sink: (byte: number) => boolean,
   maxMemberBytes: number = USAGE_MEMBER_MAX_BYTES,
 ): (byte: number) => boolean {
-  let mode: "start" | "object" | "pass" = "start"
+  let mode: "start" | "object" | "pass" | "poisoned" = "start"
   let depth = 0
   let inString = false
   let escaped = false
   let member: number[] = []
-  let dropped = false
-  let kept = 0
+  let droppedKey: string | null | undefined
+  let separators = 0
+  const keptKeys = new Set<string>()
   let open = true
   const forward = (byte: number) => {
     if (open) open = sink(byte)
     return open
   }
-  const flush = () => {
-    if (!dropped && member.length > 0) {
-      if (kept > 0) forward(COMMA)
+  /** Ends the member at a separator; false when the usage had to be poisoned. */
+  const flush = (closing: boolean): boolean => {
+    const dropped = droppedKey !== undefined
+    const empty = !dropped && member.length === 0
+    const stale = droppedKey === null || (droppedKey !== undefined && keptKeys.has(droppedKey))
+    if ((empty && (!closing || separators > 0)) || stale) {
+      mode = "poisoned"
+      return false
+    }
+    if (!dropped && !empty) {
+      if (keptKeys.size > 0) forward(COMMA)
       for (const byte of member) forward(byte)
-      kept++
+      keptKeys.add(keyOf(member) ?? "")
     }
     member = []
-    dropped = false
+    droppedKey = undefined
+    return true
   }
   return (byte) => {
     if (!open) return false
+    if (mode === "poisoned") return true
     if (mode === "start") {
       mode = byte === OPEN_OBJECT ? "object" : "pass"
       depth = byte === OPEN_OBJECT ? 1 : 0
@@ -61,12 +90,14 @@ export function usageMemberFilter(
     }
     if (mode === "pass" || depth === 0) return forward(byte)
     if (!inString && depth === 1 && (byte === COMMA || byte === CLOSE_OBJECT)) {
-      flush()
-      if (byte === CLOSE_OBJECT) {
-        depth = 0
-        return forward(byte)
+      const closing = byte === CLOSE_OBJECT
+      if (!flush(closing)) return true
+      if (!closing) {
+        separators++
+        return open
       }
-      return open
+      depth = 0
+      return forward(byte)
     }
     if (inString) {
       if (escaped) escaped = false
@@ -75,10 +106,10 @@ export function usageMemberFilter(
     } else if (byte === QUOTE) inString = true
     else if (byte === OPEN_OBJECT || byte === OPEN_ARRAY) depth++
     else if (byte === CLOSE_OBJECT || byte === CLOSE_ARRAY) depth--
-    if (dropped) return open
+    if (droppedKey !== undefined) return open
     member.push(byte)
     if (member.length > maxMemberBytes) {
-      dropped = true
+      droppedKey = keyOf(member)
       member = []
     }
     return open

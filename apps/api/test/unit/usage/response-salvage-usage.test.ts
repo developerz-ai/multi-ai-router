@@ -85,9 +85,26 @@ describe("a Codex usage attribution breakdown", () => {
     const bytes = encoder.encode(`event: response.completed\ndata: ${completed(1500)}\n\n`)
     for (let at = 0; at < bytes.length; at += 4096) observer.observe(bytes.subarray(at, at + 4096))
     const facts = observer.finish()
-    expect(facts.counts.tokensIn).toBeGreaterThan(0)
-    expect(facts.counts.tokensOut).toBe(412)
+    expect(facts.counts).toMatchObject({
+      tokensIn: 12_000,
+      cacheReadTokens: 170_000,
+      tokensOut: 412,
+      reasoningTokens: 128,
+    })
   })
+})
+
+describe("an over-cap frame with malformed usage separators", () => {
+  test.each(['{"input_tokens":5,}', '{"input_tokens":5,,"output_tokens":1}'])(
+    "%s stays unparseable",
+    (usage) => {
+      const text = `{"type":"response.completed","response":{"instructions":"${"x".repeat(70_000)}","usage":${usage}}}`
+      const { scanner, body } = salvage(text)
+      expect(body).toBeNull()
+      expect(scanner.loss).toBe("slot-unparseable")
+      expect(scanner.usage()).toBeNull()
+    },
+  )
 })
 
 describe("usageMemberFilter", () => {
@@ -112,6 +129,23 @@ describe("usageMemberFilter", () => {
     expect(run(`{"a":1,"big":${big},"b":2}`, 16)).toBe('{"a":1,"b":2}')
     expect(run(`{"a":1,"big":{"n":${big}}}`, 16)).toBe('{"a":1}')
     expect(run(`{"big":${big}}`, 16)).toBe("{}")
+  })
+
+  test("an empty member position poisons the usage instead of turning malformed JSON valid", () => {
+    for (const json of [
+      '{"a":1,}',
+      '{,"a":1}',
+      '{"a":1,,"b":2}',
+      '{"a":1,"big":"yyyyyyyyyyyyyyyyyyyy",}',
+    ])
+      expect(() => JSON.parse(run(json, 16))).toThrow()
+    expect(run("{}")).toBe("{}")
+  })
+
+  test("a dropped last copy of a key poisons the usage, so the earlier copy never reads stale", () => {
+    const big = `"${"y".repeat(40)}"`
+    expect(() => JSON.parse(run(`{"d":{"c":200},"d":{"c":100,"m":${big}}}`, 24))).toThrow()
+    expect(JSON.parse(run(`{"d":{"c":1,"m":${big}},"d":{"c":100}}`, 24))).toEqual({ d: { c: 100 } })
   })
 
   test("a value that is not an object passes through", () => {
