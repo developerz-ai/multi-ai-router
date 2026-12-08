@@ -107,6 +107,28 @@ describe("an over-cap frame with malformed usage separators", () => {
   )
 })
 
+describe("a usage the filter cannot state truthfully is lost, never stale or fixed up", () => {
+  const frame = (usage: string) =>
+    `{"type":"response.completed","response":{"instructions":"${"x".repeat(70_000)}","usage":${usage}}}`
+  const meta = "m".repeat(5000)
+
+  test.each([
+    ["an escaped last copy of a kept key", `{"d":{"c":200},"\\u0064":{"c":100,"m":"${meta}"}}`],
+    ["an oversized member with no colon", `{"input_tokens":5,"attribution"${meta}}`],
+    ["a key past the ceiling", `{"input_tokens":5,"${meta}":1}`],
+  ])("%s", (_, usage) => {
+    const { scanner, body } = salvage(frame(usage))
+    expect(body).toBeNull()
+    expect(scanner.loss).toBe("slot-unparseable")
+    expect(scanner.usage()).toBeNull()
+  })
+
+  test("an escaped earlier copy is replaced by the kept last one", () => {
+    const usage = `{"\\u0064":{"c":1,"m":"${meta}"},"d":{"c":100}}`
+    expect(salvage(frame(usage)).body).toMatchObject({ response: { usage: { d: { c: 100 } } } })
+  })
+})
+
 describe("usageMemberFilter", () => {
   const run = (json: string, max = USAGE_MEMBER_MAX_BYTES) => {
     const out: number[] = []

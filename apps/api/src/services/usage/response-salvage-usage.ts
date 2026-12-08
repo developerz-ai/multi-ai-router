@@ -20,8 +20,12 @@ const CLOSE_OBJECT = 125
 const OPEN_ARRAY = 91
 const CLOSE_ARRAY = 93
 const COMMA = 44
+const COLON = 58
 
-/** The member's key as its canonical text, or null when the member does not open with one whole. */
+/**
+ * The member's key as canonical text (escapes already resolved by the canonicalizer, so `"\u0064"`
+ * and `"d"` are one key), or null unless the member opens with a whole key and its colon.
+ */
 function keyOf(member: readonly number[]): string | null {
   if (member[0] !== QUOTE) return null
   let escaped = false
@@ -29,7 +33,8 @@ function keyOf(member: readonly number[]): string | null {
     const byte = member[at]
     if (escaped) escaped = false
     else if (byte === BACKSLASH) escaped = true
-    else if (byte === QUOTE) return String.fromCharCode(...member.slice(1, at))
+    else if (byte === QUOTE)
+      return member[at + 1] === COLON ? String.fromCharCode(...member.slice(1, at)) : null
   }
   return null
 }
@@ -42,8 +47,9 @@ function keyOf(member: readonly number[]): string | null {
  *
  * A usage it cannot state truthfully is poisoned: nothing more is written, the slot stays unclosed
  * and reads as unparseable, so the usage is lost rather than wrong. That is an empty member position
- * (`{,`, `,,`, `,}`: dropping it would turn malformed JSON valid), and a dropped member whose key a
- * kept member already used (`JSON.parse` keeps the last copy, so the kept one would be stale).
+ * (`{,`, `,,`, `,}`: dropping it would turn malformed JSON valid), a dropped member that does not
+ * open with a whole key and colon (the same, and a key past the ceiling is no counter's), and a
+ * dropped member whose key a kept member already used (`JSON.parse` keeps the last copy).
  */
 export function usageMemberFilter(
   sink: (byte: number) => boolean,
