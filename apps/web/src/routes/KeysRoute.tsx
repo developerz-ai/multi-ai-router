@@ -143,10 +143,8 @@ export default function KeysRoute() {
   const dismissValue = (minted: boolean) => {
     setShown(null)
     if (minted) create.reset()
-    else {
-      snippetDismissed()
-      reveal.reset()
-    }
+    snippetDismissed()
+    reveal.reset()
   }
 
   // Unmount is a close too: the route releases any held plaintext.

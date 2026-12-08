@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { MutationObserver, useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { onCleanup } from "solid-js"
 import {
   type CreateKeyInput,
@@ -84,9 +84,8 @@ export function useRevealKey() {
  * settled result while mounted, v6 detaches at settlement and `gcTime: 0` then
  * evicts it before the dialog can read it. So the value shown to the operator
  * also lives in one explicitly-owned mutation-cache entry, written on success
- * and removed on close/unmount. That entry is a plain success record: no
- * observer, version or gc policy can evict it, and `cachedState()` sees it on
- * every version.
+ * and removed on close/unmount. An observer keeps that entry alive across
+ * garbage collection until explicit cleanup.
  *
  * Ownership: every request takes a ticket. Its result is stored only if no
  * later request started and the dialog has not been closed since. A stale or
@@ -159,7 +158,7 @@ function holdCredential<TData>(
   data: TData,
 ): void {
   clearHeldCredential(client, heldKey(key))
-  client.getMutationCache().build(
+  const held = client.getMutationCache().build(
     client,
     { mutationKey: heldKey(key), mutationFn: () => Promise.resolve(data), gcTime: 0 },
     {
@@ -174,6 +173,7 @@ function holdCredential<TData>(
       variables: undefined,
     },
   )
+  held.addObserver(new MutationObserver(client, {}))
 }
 
 /** Removes only the owned entry; other clients' mutations are never touched. */

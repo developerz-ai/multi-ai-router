@@ -682,6 +682,78 @@ describe("KeysRoute", () => {
     expect(cachedState(client)).not.toContain(PLAINTEXT)
   })
 
+  test("held mint and reveal entries survive removal of the real mutations until close", async () => {
+    stubFetch([])
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      for (const kind of ["reveal-key", "create-key"]) {
+        if (kind === "reveal-key") buttonLabelled("Copy snippet").click()
+        else {
+          buttonLabelled("Mint key").click()
+          typeInto(fieldLabelled("Name"), "ci-runner")
+          const form = document.body.querySelector("form")
+          if (form === null) throw new Error("mint form not rendered")
+          fire(form, "submit")
+        }
+        await settle()
+        for (const mutation of client.getMutationCache().getAll()) {
+          if (mutation.options.mutationKey?.join("/") === `credential/${kind}`)
+            client.getMutationCache().remove(mutation)
+        }
+        await settle()
+        const held = client
+          .getMutationCache()
+          .getAll()
+          .filter(
+            (mutation) =>
+              mutation.options.mutationKey?.join("/") === `credential-held/credential/${kind}`,
+          )
+        expect(held).toHaveLength(1)
+        expect(JSON.stringify(held[0]?.state.data)).toContain(PLAINTEXT)
+        buttonLabelled("Done").click()
+        await settle()
+        expect(client.getMutationCache().getAll()).not.toContain(held[0])
+        expect(cachedState(client)).not.toContain(PLAINTEXT)
+      }
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("dismissing a minted key cancels a pending snippet reveal", async () => {
+    stubFetch([])
+    let release = () => {}
+    revealGate = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    const { client, dispose, container } = mount()
+    try {
+      await settle()
+      buttonLabelled("Copy snippet").click()
+      await settle()
+      buttonLabelled("Mint key").click()
+      typeInto(fieldLabelled("Name"), "ci-runner")
+      const form = document.body.querySelector("form")
+      if (form === null) throw new Error("mint form not rendered")
+      fire(form, "submit")
+      await settle()
+      expect(document.body.textContent).toContain('Minted "nightly-runner"')
+      buttonLabelled("Done").click()
+      release()
+      await settle()
+      expect(document.body.textContent).not.toContain(PLAINTEXT)
+      expect(document.body.textContent).not.toContain('Key "ci-runner"')
+      expect(cachedState(client)).not.toContain(PLAINTEXT)
+    } finally {
+      release()
+      dispose()
+      container.remove()
+    }
+  })
+
   test("a reveal landing after the dialog closed cannot restore the credential", async () => {
     const calls: string[] = []
     stubFetch(calls)
