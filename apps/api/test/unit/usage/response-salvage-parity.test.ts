@@ -671,9 +671,10 @@ test("historical comparison metadata stays fixed-size for a 60,000-byte replacem
   const fingerprint = semanticFingerprint([...encoder.encode(value)], new TextDecoder())
   expect(typeof fingerprint).toBe("string")
   expect(fingerprint?.length).toBe(64)
-  const text = `{"usage":${value},"\\u0075sage":${value}}`
+  // `status`, not `usage`: a usage member past USAGE_MEMBER_MAX_BYTES is dropped by design.
+  const text = `{"status":${value},"\\u0073tatus":${value}}`
   const current = run(createResponseSalvage, text, 65_536)
-  expect(current.rebuilt).toEqual({ usage: JSON.parse(value) })
+  expect(current.rebuilt).toEqual({ status: JSON.parse(value) })
   expect(current.retained).toBe(60_000)
   expect(current.peak).toBeLessThanOrEqual(65_536)
 })

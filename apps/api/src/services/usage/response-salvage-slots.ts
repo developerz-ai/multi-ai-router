@@ -235,7 +235,7 @@ export function decodeSlotKey(raw: readonly number[]): string | null {
 }
 
 /** The members that state usage: each is what the upstream counted once its value closed. */
-const USAGE_SLOTS: readonly string[] = ["usage", "message.usage", "response.usage"]
+export const USAGE_SLOTS: readonly string[] = ["usage", "message.usage", "response.usage"]
 
 /**
  * The usage a refused frame had already stated whole (prod v2.83.1: 7.4% of one Codex account's
