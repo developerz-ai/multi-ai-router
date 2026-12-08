@@ -60,6 +60,7 @@ const SUBSCRIPTION_POOL: PoolSnapshot = {
   id: "subs",
   name: "subscriptions",
   policy: "sticky",
+  kind: "inference",
   members: [{ accountId: "sub-a" }, { accountId: "sub-b" }],
 }
 

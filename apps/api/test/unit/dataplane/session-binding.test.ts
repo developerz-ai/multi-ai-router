@@ -73,8 +73,20 @@ describe("whether a request has a binding to read at all", () => {
       catalog(
         [account("api-1"), subscriptionAccount("sub")],
         [
-          { id: "http", name: "http", policy: "round-robin", members: [{ accountId: "api-1" }] },
-          { id: "subs", name: "subs", policy: "round-robin", members: [{ accountId: "sub" }] },
+          {
+            id: "http",
+            name: "http",
+            policy: "round-robin",
+            kind: "inference",
+            members: [{ accountId: "api-1" }],
+          },
+          {
+            id: "subs",
+            name: "subs",
+            policy: "round-robin",
+            kind: "inference",
+            members: [{ accountId: "sub" }],
+          },
         ],
       ),
       store,

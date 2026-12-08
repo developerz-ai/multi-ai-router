@@ -324,6 +324,7 @@ describe("a pool's overflow and the catalog", () => {
     id: "team",
     name: "team",
     policy: "sticky",
+    kind: "inference",
     members: memberIds.map((accountId) => ({ accountId })),
     overflowAccountId: "corp",
   })

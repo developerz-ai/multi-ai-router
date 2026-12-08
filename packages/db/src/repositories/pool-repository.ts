@@ -75,6 +75,7 @@ export interface PoolRepository {
 export interface CreatePoolInput {
   readonly name: string
   readonly policy?: RoutingPolicy
+  readonly kind?: "inference" | "vend"
   readonly overflowAccountId?: string | null
   /** Absent takes the column default: off. */
   readonly freeTail?: boolean
@@ -83,6 +84,8 @@ export interface CreatePoolInput {
 export interface UpdatePoolInput {
   readonly name?: string
   readonly policy?: RoutingPolicy
+  /** Explicit classification; `undefined` leaves it as it is. */
+  readonly kind?: "inference" | "vend"
   /** `null` clears the overflow account; `undefined` leaves it as it is. */
   readonly overflowAccountId?: string | null
   readonly freeTail?: boolean
@@ -120,6 +123,7 @@ export function createPoolRepository(db: DatabaseExecutor): PoolRepository {
         .values({
           name: input.name,
           ...(input.policy === undefined ? {} : { policy: input.policy }),
+          kind: input.kind ?? "inference",
           overflowAccountId: input.overflowAccountId ?? null,
           ...(input.freeTail === undefined ? {} : { freeTail: input.freeTail }),
         })
@@ -153,6 +157,7 @@ export function createPoolRepository(db: DatabaseExecutor): PoolRepository {
         .set({
           ...(patch.name === undefined ? {} : { name: patch.name }),
           ...(patch.policy === undefined ? {} : { policy: patch.policy }),
+          ...(patch.kind === undefined ? {} : { kind: patch.kind }),
           ...(patch.overflowAccountId === undefined
             ? {}
             : { overflowAccountId: patch.overflowAccountId }),

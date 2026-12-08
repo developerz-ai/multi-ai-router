@@ -52,6 +52,13 @@ export const pools = pgTable(
     freeTail: boolean("free_tail").notNull().default(false),
 
     /**
+     * Explicit per-pool classification for `router_pool_serving_members`: `vend` means every member
+     * is a generic-key account and the pool is excluded from inference routing; `inference` means
+     * the pool is inference-capable. Defaults to `inference` for older pools.
+     */
+    kind: text("kind").notNull().default("inference"),
+
+    /**
      * When the pool last became memberless; `NULL` while it has a member. The `pool_reap` task
      * deletes a pool still empty `RETENTION_EMPTY_POOL_DAYS` after this.
      *

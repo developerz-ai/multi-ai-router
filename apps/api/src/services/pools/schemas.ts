@@ -50,6 +50,11 @@ export const createPoolBody = z
      * and nothing turns it on but this field (`services/routing/free-tail.ts`).
      */
     freeTail: z.boolean().optional(),
+    /**
+     * `vend` for vend-only pools excluded from inference routing, `inference` for
+     * inference-capable pools. Absent takes the column default, `inference`.
+     */
+    kind: z.enum(["vend", "inference"]).optional(),
   })
   .strict()
 
@@ -64,6 +69,10 @@ export const updatePoolBody = z
     overflowAccountId: z.uuid().nullable().optional(),
     /** `cost-tier` only; absent leaves it as it is. */
     freeTail: z.boolean().optional(),
+    /**
+     * `vend` for vend-only pools, `inference` for inference-capable ones. Absent leaves it as it is.
+     */
+    kind: z.enum(["vend", "inference"]).optional(),
     /**
      * The `revision` the write was built from. A mismatch is a `409 pool_revision_conflict`;
      * absent skips the check, for a caller that is not editing a snapshot.

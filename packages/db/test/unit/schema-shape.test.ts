@@ -70,6 +70,7 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "overflowAccountId",
       "freeTail",
       "emptySince",
+      "kind",
       "createdAt",
       "updatedAt",
     ],

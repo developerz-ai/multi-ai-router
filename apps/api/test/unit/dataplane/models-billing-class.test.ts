@@ -97,6 +97,7 @@ describe("billing class on the listing", () => {
       id: "team",
       name: "team",
       policy: "cost-tier",
+      kind: "inference",
       members: [{ accountId: "api" }, { accountId: "gift" }],
     }
     const models = reachableModels(

@@ -30,6 +30,7 @@ const pool: PoolSnapshot = {
   id: POOL_ID,
   name: "claude-subs",
   policy: "round-robin",
+  kind: "inference",
   members: SUBS.map((accountId) => ({ accountId })),
 }
 
