@@ -1,26 +1,14 @@
-import { Route, Router } from "@solidjs/router"
-import { AppShell, CONSOLE_ROUTES, LOGIN_PATH, LoginScreen, NotFoundScreen } from "./lib/routes"
+import { Router } from "./lib/routes"
 
 /**
  * The route shell. `/login` sits outside `AppShell`; every console surface
  * nests inside it, so the nav is defined once and derived from the same table.
+ *
+ * The tree itself lives in `lib/routes.ts` as a router 2 config: the instance is
+ * the provider, and it renders its own outlet, so this component mounts it with
+ * no children. The shell is a layout route in that tree rather than a root
+ * wrapper, which is what keeps the nav off the login screen.
  */
 export function App() {
-  return (
-    <Router>
-      <Route path={LOGIN_PATH} component={LoginScreen} />
-      <Route path="/" component={AppShell}>
-        {/*
-          `.map`, not `<For>`: the router walks its children once at setup to
-          build the match tree, and a `<For>` yields a memo it cannot walk.
-          This is static configuration, not reactive data — the one place in the
-          app where mapping is the correct choice.
-        */}
-        {CONSOLE_ROUTES.map((route) => (
-          <Route path={route.path} component={route.component} />
-        ))}
-        <Route path="*" component={NotFoundScreen} />
-      </Route>
-    </Router>
-  )
+  return <Router />
 }

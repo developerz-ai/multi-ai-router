@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseSync } from "@babel/core"
 import { compileSolidJsx } from "../support/solid-plugin"
@@ -9,20 +9,19 @@ import { compileSolidJsx } from "../support/solid-plugin"
 //
 //   * the test-side compile — `compileSolidJsx` in `test/support/solid-plugin.ts`,
 //     which `bunfig.toml` preloads for every `.tsx` suite under
-//     `apps/web/test/unit`. It runs `@babel/core` 8 with `babel-preset-solid`.
-//   * the shipped build — `vite-plugin-solid` 2.x, which brings its own
-//     `@babel/core` 7 and runs `babel-preset-solid` against it.
+//     `apps/web/test/unit`. It runs `@babel/core` 8 with
+//     `@solidjs/babel-plugin`.
+//   * the shipped build — `@solidjs/vite-plugin` 3.x, which drives the same
+//     compiler through its own `@babel/core` peer.
 //
-// The two cannot be merged from inside this repository: `babel-preset-solid`
-// declares `@babel/core` `^7.0.0` as a peer and `vite-plugin-solid` declares
-// `@babel/core` `^7.23.3` as a dependency, so the shipped build stays on
-// Babel 7 while the test-side compile is already on Babel 8. The blocker guard
-// below machine-checks that, so the day upstream opens those ranges the
-// failure says so instead of the drift going unnoticed — it reads every major
-// a declared range names, because upstream widens a range by adding a clause
-// (`^7.0.0 || ^8.0.0`) rather than by replacing it, and it asks the semver
-// engine whether a concrete Babel 8 release satisfies the range, because a
-// range can admit Babel 8 without naming it (`>=7.0.0`).
+// Both now sit on the Babel 8 line: upstream opened `@babel/core` to
+// `^7.20.12 || ^8.0.0` in the compiler and `^7.23.3 || ^8.0.0` in the Vite
+// plugin. The guard below machine-checks that both ranges admit Babel 8, so a
+// regression to Babel 7 says so instead of the drift going unnoticed — it
+// reads every major a declared range names, because upstream writes widened
+// ranges as added clauses (`^7.0.0 || ^8.0.0`), and it asks the semver engine
+// whether a concrete Babel 8 release satisfies the range, because a range can
+// admit Babel 8 without naming it (`>=7.0.0`).
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..", "..")
 
@@ -50,7 +49,7 @@ describe("Solid JSX compile", () => {
       join(REPO_ROOT, "apps/web/test/unit/Counter.tsx"),
     )
 
-    expect(output).toContain('from "solid-js/web"')
+    expect(output).toContain('from "@solidjs/web"')
     expect(output).toContain("template(")
     expect(output).toContain("insert(")
 
@@ -67,6 +66,45 @@ describe("Solid JSX compile", () => {
     expect(() => parseSync(output, { plugins: [] })).not.toThrow()
   })
 
+  test("Solid 2 removed exports are never imported from core by app or test source", () => {
+    // The RowWindows/AccountsGroups class of regression is a source file that
+    // imports `Index` or `JSX` directly from `solid-js`: both exports were
+    // removed in Solid 2, so tsc (TS2305) and `vite build` (Missing export)
+    // both fail. Reading the actual files is what pins that class: a fixture
+    // that merely says "imports are good" cannot fail when a source file
+    // drifts back to the old import.
+    const roots = [join(REPO_ROOT, "apps/web/src"), join(REPO_ROOT, "apps/web/test")]
+    const removed = ["Index", "JSX"]
+    const offenders: string[] = []
+    const visit = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          visit(path)
+          continue
+        }
+        if (!/\.tsx?$/.test(entry.name)) continue
+        const source = readFileSync(path, "utf8")
+        for (const match of source.matchAll(
+          /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']solid-js["']/g,
+        )) {
+          const names = (match[1] ?? "").split(",").map(
+            (name) =>
+              name
+                .trim()
+                .replace(/^type\s+/, "")
+                .split(/\s+as\s+/)[0] ?? "",
+          )
+          for (const name of names) {
+            if (removed.includes(name)) offenders.push(`${path}: ${name}`)
+          }
+        }
+      }
+    }
+    for (const root of roots) visit(root)
+    expect(offenders).toEqual([])
+  })
+
   test("a call's type arguments are stripped (Babel 8 AST field)", () => {
     const output = compileSolidJsx(
       'const signal = createSignal<string>("x")',
@@ -79,6 +117,34 @@ describe("Solid JSX compile", () => {
     // the type argument survives into the output, which Bun then reads as a
     // comparison instead of a call.
     expect(output).not.toContain("createSignal<")
+  })
+
+  test("the JSX runtime both compilers target is @solidjs/web", () => {
+    // The compiler emits its runtime imports from the renderer package; under
+    // Solid 1 the same source produced `solid-js/web` imports. Asserting only
+    // that *some* import survives would pass on the old entry point, which
+    // Solid 2 no longer ships.
+    const output = compileSolidJsx(
+      COMPONENT_SOURCE,
+      join(REPO_ROOT, "apps/web/test/unit/Counter.tsx"),
+    )
+    const runtimeImports = [...output.matchAll(/from "([^"]+)"/g)].map((match) => match[1])
+    // The old entry point is spelled without a literal: the preload rewrites
+    // `solid-js/web` to `@solidjs/web` in test sources too, so a literal would
+    // silently become the thing it asserts against.
+    const solidOneRuntime = ["solid-js", "web"].join("/")
+    expect(runtimeImports.some((specifier) => specifier === "@solidjs/web")).toBe(true)
+    expect(runtimeImports.some((specifier) => specifier === solidOneRuntime)).toBe(false)
+
+    // And the type checker must agree with the compiler: `jsx` and
+    // `jsxImportSource` are what make tsc read JSX against the same package,
+    // so a tsconfig drifting back to Solid 1's runtime fails here.
+    const tsconfig = readFileSync(join(REPO_ROOT, "apps/web/tsconfig.json"), "utf8")
+    const testsTsconfig = readFileSync(join(REPO_ROOT, "apps/web/tsconfig.tests.json"), "utf8")
+    for (const config of [tsconfig, testsTsconfig]) {
+      expect(config).toContain('"jsxImportSource": "@solidjs/web"')
+      expect(config).not.toContain('"jsxImportSource": "solid-js"')
+    }
   })
 })
 
@@ -103,8 +169,8 @@ function readInstalledManifest(pkg: string): PackageManifest {
 }
 
 /**
- * Every major a declared range names — `^7.0.0` and `^7.23.3` are both `[7]`,
- * and a range widened to `^7.0.0 || ^8.0.0` is `[7, 8]`.
+ * Every major a declared range names — `^7.20.12` and `^8.0.0` together are
+ * `[7, 8]`, while a plain `^8.0.0` is `[8]`.
  *
  * All of them, not the first: upstream widens a range by adding a clause
  * rather than by replacing it, so the major that admits Babel 8 arrives
@@ -128,24 +194,16 @@ function declaredMajors(range: string): number[] {
 const BABEL_8_PROBE = "8.0.0"
 
 /**
- * The blocker guard: a declared range that names — or merely admits — Babel 8
- * fails here, so the day upstream opens the peer range or the dependency range
- * the suite says so instead of the drift going unnoticed.
+ * The guard: a declared range that does not admit Babel 8 fails here, so a
+ * downgrade of either compiler says so instead of drifting.
  *
- * Literal, then semantic. Reading the majors catches the widening upstream
- * actually writes (`^7.0.0 || ^8.0.0`), but satisfaction is semantic, and a
- * range can admit Babel 8 while naming only 7: `>=7.0.0` parses as `[7]` and
- * installs 8 all the same. So the probe release is offered to the range
- * through `Bun.semver` — the same engine `bun install` resolves with — and
- * admission is a failure.
+ * Satisfaction is semantic: `>=7.0.0` names only 7 but installs 8 all the
+ * same. The probe release is offered to the range through `Bun.semver` — the
+ * same engine `bun install` resolves with — and admission must hold.
  */
-function expectBabel7Range(range: string): void {
-  expect(declaredMajors(range)).toContain(7)
-  expect(declaredMajors(range)).not.toContain(8)
-  if (Bun.semver.satisfies(BABEL_8_PROBE, range)) {
-    throw new Error(
-      `declared range "${range}" admits Babel ${BABEL_8_PROBE} — not semantically pinned to major 7`,
-    )
+function expectBabel8Range(range: string): void {
+  if (!Bun.semver.satisfies(BABEL_8_PROBE, range)) {
+    throw new Error(`declared range "${range}" does not admit Babel ${BABEL_8_PROBE}`)
   }
 }
 
@@ -156,48 +214,53 @@ describe("Solid compiler versions", () => {
     expect(declaredMajors(core.version ?? "")).toEqual([8])
   })
 
-  test("the shipped build is still pinned to Babel 7", () => {
-    const preset = readInstalledManifest("babel-preset-solid")
-    const vitePlugin = readInstalledManifest("vite-plugin-solid")
+  test("the shipped build admits Babel 8", () => {
+    const compiler = readInstalledManifest("@solidjs/babel-plugin")
+    const vitePlugin = readInstalledManifest("@solidjs/vite-plugin")
 
-    const peerRange = preset.peerDependencies?.["@babel/core"]
-    expect(peerRange).toBeDefined()
-    expectBabel7Range(peerRange ?? "")
+    const compilerRange = compiler.peerDependencies?.["@babel/core"]
+    expect(compilerRange).toBeDefined()
+    expectBabel8Range(compilerRange ?? "")
 
-    const dependencyRange = vitePlugin.dependencies?.["@babel/core"]
-    expect(dependencyRange).toBeDefined()
-    expectBabel7Range(dependencyRange ?? "")
+    const viteRange = vitePlugin.peerDependencies?.["@babel/core"]
+    expect(viteRange).toBeDefined()
+    expectBabel8Range(viteRange ?? "")
   })
 
-  test("the blocker guard fails on a range widened to Babel 8", () => {
-    // The shape upstream widens a peer range to: the major that admits
-    // Babel 8 arrives second, so a read of the first major alone could not
-    // see the range open.
+  test("the guard fails on a range re-pinned to Babel 7", () => {
+    // The shape upstream would use to close Babel 8 again: the remaining
+    // major is read literally, and its semantic satisfaction fails too.
     expect(declaredMajors("^7.0.0 || ^8.0.0")).toEqual([7, 8])
-    expect(() => expectBabel7Range("^7.0.0 || ^8.0.0")).toThrow()
+    expect(declaredMajors("^7.20.12")).toEqual([7])
+    expect(() => expectBabel8Range("^7.20.12")).toThrow(/does not admit Babel 8/)
 
-    // The literal read's blind spot: a range that names only 7 can still
-    // admit 8, because satisfaction is semantic. `>=7.0.0` parses as `[7]`
-    // and must fail the guard anyway, as must a window that spans the
-    // majors without ever writing an 8.
+    // A range that admits 8 without naming it still passes: `>=7.0.0`
+    // parses as `[7]` but installs 8 all the same.
     expect(declaredMajors(">=7.0.0")).toEqual([7])
-    expect(() => expectBabel7Range(">=7.0.0")).toThrow(/admits Babel 8/)
-    expect(() => expectBabel7Range(">=7.0.0 <9.0.0")).toThrow(/admits Babel 8/)
+    expect(() => expectBabel8Range(">=7.0.0")).not.toThrow()
+    expect(() => expectBabel8Range(">=7.0.0 <9.0.0")).not.toThrow()
 
     // ... and the ranges as they stand today.
-    expect(declaredMajors("^7.0.0")).toEqual([7])
-    expect(declaredMajors("^7.23.3")).toEqual([7])
-    expect(() => expectBabel7Range("^7.0.0")).not.toThrow()
+    expect(declaredMajors("^8.0.0")).toEqual([8])
+    expect(() => expectBabel8Range("^8.0.0")).not.toThrow()
   })
 
-  test("the workspace declares the Babel 8 line for the test-side compile", () => {
+  test("the workspace declares the Solid 2 line, not Solid 1's", () => {
     const manifest = JSON.parse(
       readFileSync(join(REPO_ROOT, "apps", "web", "package.json"), "utf8"),
     ) as PackageManifest
     const devDependencies = manifest.devDependencies ?? {}
+    const dependencies = manifest.dependencies ?? {}
 
     expect(declaredMajors(devDependencies["@babel/core"] ?? "")).toEqual([8])
     expect(declaredMajors(devDependencies["@babel/plugin-syntax-jsx"] ?? "")).toEqual([8])
     expect(declaredMajors(devDependencies["@babel/preset-typescript"] ?? "")).toEqual([8])
+
+    // The renderer is the Solid 2 split package. Its absence would mean the
+    // JSX runtime the compiler emits into has nothing behind it, and Solid 1's
+    // bundled `vite-plugin-solid` cannot serve Solid 2's build either.
+    expect(dependencies["@solidjs/web"]).toBeDefined()
+    expect(devDependencies["vite-plugin-solid"]).toBeUndefined()
+    expect(devDependencies["@solidjs/vite-plugin"]).toBeDefined()
   })
 })

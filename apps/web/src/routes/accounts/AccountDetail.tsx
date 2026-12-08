@@ -54,9 +54,12 @@ export function AccountDetail(props: AccountDetailProps) {
   let panel: HTMLDivElement | undefined
 
   const accountId = createMemo(() => props.account.id)
-  createEffect(() => {
-    if (accountId()) closeButton?.focus({ preventScroll: true })
-  })
+  createEffect(
+    () => accountId(),
+    (id) => {
+      if (id) closeButton?.focus({ preventScroll: true })
+    },
+  )
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape") {

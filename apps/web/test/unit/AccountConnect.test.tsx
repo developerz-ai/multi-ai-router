@@ -50,11 +50,50 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 30))
 }
 
+/**
+ * `GET /providers` answers with `{ providers: [...] }`, not a bare array — the one list
+ * endpoint that wraps. A stub that answers `[]` makes `listProviders()` read `.providers`
+ * off an array, which is `undefined`, and TanStack throws that from inside an effect. Solid 2
+ * treats an effect throw no boundary takes as a reason to halt reactivity for the whole
+ * process, so one wrong stub here fails every later test file in the same `bun test` run.
+ */
+const PROVIDER_LIST = {
+  providers: [
+    {
+      id: "anthropic-oauth",
+      transport: "sdk",
+      authKind: "oauth",
+      nativeDialect: "anthropic",
+      supportedDialects: ["anthropic"],
+      requiresBaseUrl: false,
+      requiresConfigDir: true,
+      connectFlow: "claude-cli",
+      creatable: true,
+      reason: null,
+      defaultBilling: "subscription",
+      billingFixed: false,
+    },
+  ],
+}
+
+/** The stub every case here answers with: the provider list, then the case's own verbs, else empty. */
+function stubFetch(
+  onConnect: (url: string, init: RequestInit | undefined) => Response | null,
+): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    // The provider list is answered first: a case that replies to every request with its own
+    // connect payload would otherwise hand `listProviders()` that payload, and `body.providers`
+    // off it is `undefined` for the same halt-everything reason as above.
+    if (url.endsWith("/providers")) return Response.json(PROVIDER_LIST)
+    return onConnect(url, init) ?? Response.json([])
+  }) as typeof fetch
+}
+
 describe("AccountConnect with autoBegin", () => {
   test("starts one login per account id — a refetched, equal-but-new row does not restart it", async () => {
     const calls: string[] = []
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
+    globalThis.fetch = stubFetch((url, init) => {
       calls.push(`${init?.method ?? "GET"} ${url}`)
       if (url.endsWith("/reconnect") || url.endsWith("/connect")) {
         return Response.json({
@@ -65,8 +104,8 @@ describe("AccountConnect with autoBegin", () => {
           capture: "paste",
         })
       }
-      return Response.json([])
-    }) as typeof fetch
+      return null
+    })
 
     const [row, setRow] = createSignal<AccountView | null>(account())
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -113,8 +152,7 @@ describe("AccountConnect with autoBegin", () => {
   })
 
   test("the dialog offers skip while pending and next once completed", async () => {
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input)
+    globalThis.fetch = stubFetch((url) => {
       if (url.endsWith("/connect/complete")) {
         return Response.json({ accountId: "acc-1", mode: "reconnect", connected: true })
       }
@@ -125,7 +163,7 @@ describe("AccountConnect with autoBegin", () => {
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
         capture: "paste",
       })
-    }) as typeof fetch
+    })
 
     let skipped = 0
     let advanced = 0
@@ -166,6 +204,10 @@ describe("AccountConnect with autoBegin", () => {
       paste.dispatchEvent(
         new (await import("./../support/solid-plugin")).DomEvent("input", { bubbles: true }),
       )
+      // Solid 2 applies a signal write on a microtask, so the paste form is still `disabled`
+      // until the queue drains. Without this the click lands on a disabled button and the
+      // dialog never leaves its first step.
+      await settle()
       const complete = buttons().find((b) => b.textContent === "Complete login")
       expect(complete).toBeDefined()
       complete?.click()
@@ -188,8 +230,7 @@ describe("AccountConnect with autoBegin", () => {
 describe("ReconnectSequence", () => {
   test("stopping on a later step starts no login on the first account", async () => {
     const begins: string[] = []
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
+    globalThis.fetch = stubFetch((url, init) => {
       const match = /\/accounts\/([^/]+)\/(re)?connect$/.exec(url)
       if (init?.method === "POST" && match !== null) {
         begins.push(match[1] ?? "")
@@ -201,8 +242,8 @@ describe("ReconnectSequence", () => {
           capture: "paste",
         })
       }
-      return Response.json([])
-    }) as typeof fetch
+      return null
+    })
 
     const queue = [account({ id: "acc-1" }), account({ id: "acc-2", label: "claude-max-2" })]
     const [open, setOpen] = createSignal(true)

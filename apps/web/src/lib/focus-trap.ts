@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js"
+import { createEffect } from "solid-js"
 
 // Focus containment for the mobile navigation drawer. Small and specific: this
 // is not a dialog library, and it grows an option only when a second overlay
@@ -41,53 +41,53 @@ export interface FocusTrapOptions {
  * to false — and again if the component unmounts while open.
  */
 export function createFocusTrap(options: FocusTrapOptions): void {
-  createEffect(() => {
-    if (!options.active()) return
+  createEffect(
+    () => (options.active() ? options.container() : undefined),
+    (container) => {
+      if (container === undefined) return
 
-    const container = options.container()
-    if (container === undefined) return
-
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const items = focusable(container)
-    // A form is opened to be filled in: start on its first control, not on the header's Close.
-    const field = items.find((item) => item.matches("form :is(input, select, textarea)"))
-    ;(field ?? items[0])?.focus()
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault()
-        options.onEscape()
-        return
-      }
-      if (event.key !== "Tab") return
-
+      const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
       const items = focusable(container)
-      const first = items[0]
-      const last = items[items.length - 1]
-      if (first === undefined || last === undefined) return
+      // A form is opened to be filled in: start on its first control, not on the header's Close.
+      const field = items.find((item) => item.matches("form :is(input, select, textarea)"))
+      ;(field ?? items[0])?.focus()
 
-      const active = document.activeElement
-      const outside = !container.contains(active)
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          event.preventDefault()
+          options.onEscape()
+          return
+        }
+        if (event.key !== "Tab") return
 
-      if (event.shiftKey && (active === first || outside)) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && (active === last || outside)) {
-        event.preventDefault()
-        first.focus()
+        const items = focusable(container)
+        const first = items[0]
+        const last = items[items.length - 1]
+        if (first === undefined || last === undefined) return
+
+        const active = document.activeElement
+        const outside = !container.contains(active)
+
+        if (event.shiftKey && (active === first || outside)) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && (active === last || outside)) {
+          event.preventDefault()
+          first.focus()
+        }
       }
-    }
 
-    document.addEventListener("keydown", onKeyDown)
+      document.addEventListener("keydown", onKeyDown)
 
-    onCleanup(() => {
-      document.removeEventListener("keydown", onKeyDown)
-      const restore = options.restoreTo?.() ?? previous
-      // A confirmed delete removes the row whose button opened the dialog before the dialog
-      // closes; focusing that detached node drops focus to `<body>`. The page's main landmark
-      // is the nearest place that still exists.
-      if (restore?.isConnected === true && restore !== document.body) restore.focus()
-      else document.querySelector<HTMLElement>("main")?.focus()
-    })
-  })
+      return () => {
+        document.removeEventListener("keydown", onKeyDown)
+        const restore = options.restoreTo?.() ?? previous
+        // A confirmed delete removes the row whose button opened the dialog before the dialog
+        // closes; focusing that detached node drops focus to `<body>`. The page's main landmark
+        // is the nearest place that still exists.
+        if (restore?.isConnected === true && restore !== document.body) restore.focus()
+        else document.querySelector<HTMLElement>("main")?.focus()
+      }
+    },
+  )
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import type { Accessor } from "solid-js"
+import { type Accessor } from "../../lib/solid-compat"
 import {
   type CreateAccountInput,
   createAccount,

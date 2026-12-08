@@ -49,13 +49,17 @@ export default function LoginRoute() {
   const submitPassword = (event: Event) => {
     event.preventDefault()
     if (password().length === 0 || login.isPending) return
-    login.mutate(password(), {
-      onSuccess: () => {
+    // solid-query 6 dropped `mutate(vars, { onSuccess })`: the call returns the mutation's promise
+    // and per-call callbacks are gone, so the redirect runs once it settles. A refusal navigates
+    // nowhere — it is rendered inline from the mutation's own `error`.
+    void login
+      .mutate(password())
+      .then(() => {
         // A single sign-on started here and abandoned must not redirect this sign-in.
         takeReturn()
         navigate(destination(), { replace: true })
-      },
-    })
+      })
+      .catch(() => {})
   }
 
   return (

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { createSignal } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { render } from "solid-js/web"
 import { ResetIndicator } from "../../src/components/ResetIndicator"
 import type { QuotaWindowView } from "../../src/lib/api/types"
@@ -45,10 +45,13 @@ test("a clock tick reads each window once and never reformats an unchanged insta
     root,
   )
   try {
+    flush()
     expect(root.textContent).toContain("in 3h")
     const before = instantReads
     const absolute = root.querySelector('[class="absolute"]')?.firstChild
     setNow(start + 1_000)
+    // Solid 2 applies a signal write on a microtask; `flush()` is how the tick is read in-tick.
+    flush()
     expect(root.textContent).toContain("in 2h 59m")
     expect(instantReads - before).toBe(1)
     expect(root.querySelector('[class="absolute"]')?.firstChild === absolute).toBe(true)

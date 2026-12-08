@@ -487,7 +487,7 @@ describe("mutations whose variables hold a secret leave nothing in the mutation 
       return null
     })
     try {
-      await create?.mutateAsync({ label: "x", provider: "zai", credential: "sk-upstream-secret" })
+      await create?.mutate({ label: "x", provider: "zai", credential: "sk-upstream-secret" })
       create?.reset()
       await settle()
       const held = client
@@ -511,7 +511,7 @@ describe("mutations whose variables hold a secret leave nothing in the mutation 
       return null
     })
     try {
-      await login?.mutateAsync("hunter2-password")
+      await login?.mutate("hunter2-password")
       login?.reset()
       await settle()
       const held = client

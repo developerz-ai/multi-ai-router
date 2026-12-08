@@ -1,4 +1,5 @@
-import { type Accessor, createSignal, onCleanup } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
+import { type Accessor } from "../lib/solid-compat"
 
 /**
  * The sidebar threshold, mirrored from `styles/_breakpoints.scss` ($sidebar:

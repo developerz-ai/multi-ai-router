@@ -30,17 +30,17 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 // suit an operator console left open on a second monitor: refetch when the tab
 // regains focus (the numbers moved while you were away), without hammering the
 // admin API on every mouse-over.
+//
+// Store reconciliation is deliberately absent: solid-query 6 takes `reconcile`
+// per `useQuery`, not in these defaults, and its own default is `"id"` — the
+// identity key that keeps each row's object (and so its DOM) across a refetch
+// instead of rebuilding every row under a byte-identical body.
 export const QUERY_DEFAULTS = {
   staleTime: 15_000,
   gcTime: 5 * 60_000,
   refetchOnWindowFocus: true,
   refetchOnReconnect: true,
   retry: shouldRetryQuery,
-  // solid-query switches TanStack's structural sharing off, so without this every refetch hands
-  // the screen brand-new objects even for a byte-identical body, and every row, group and input
-  // under it is disposed and rebuilt. Reconciling by `id` keeps each row's object (and so its
-  // DOM) and writes only the fields that changed. Rows without an `id` are matched by position.
-  reconcile: "id",
 } satisfies NonNullable<DefaultOptions["queries"]>
 
 export const queryClient = new QueryClient({ defaultOptions: { queries: QUERY_DEFAULTS } })

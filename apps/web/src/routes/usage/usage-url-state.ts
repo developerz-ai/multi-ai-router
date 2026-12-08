@@ -1,6 +1,6 @@
 import { isIsoDateTime } from "@multi-ai-router/core"
 import { useSearchParams } from "@solidjs/router"
-import { type Accessor, createMemo } from "solid-js"
+import { createMemo } from "solid-js"
 import {
   isCustomRange,
   USAGE_WINDOWS,
@@ -8,6 +8,7 @@ import {
   type UsageWindow,
 } from "../../lib/api/usage"
 import { USAGE_FILTER_NAMES, type UsageFilters } from "../../lib/api/usage-params"
+import { type Accessor } from "../../lib/solid-compat"
 
 /**
  * The Usage page's state, kept in the URL so a view can be linked to and a reload keeps it.
@@ -102,7 +103,7 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
 
 export function useUsageUrlState(): UsageUrlControls {
   const [params, setParams] = useSearchParams()
-  const state = createMemo(() => parseUsageUrl(params), parseUsageUrl({}), {
+  const state = createMemo(() => parseUsageUrl(params), {
     // The router hands over a fresh object on every navigation; equal values must not wake the
     // page, or typing in an unrelated param would refetch the summary.
     equals: (a, b) =>

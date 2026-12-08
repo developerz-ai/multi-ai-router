@@ -1,4 +1,5 @@
-import { createMemo, mergeProps } from "solid-js"
+import { createMemo } from "solid-js"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./Sparkline.module.scss"
 
 export interface SparklineProps {

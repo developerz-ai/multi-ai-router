@@ -33,7 +33,7 @@ export function UsageReports() {
 
   const resend = (periodStart: string) => {
     // The guard behind `aria-disabled`: the button stays focusable, so the click still lands here.
-    void runs.run(periodStart, () => deliver.mutateAsync(periodStart))
+    void runs.run(periodStart, () => deliver.mutate(periodStart))
   }
 
   const notice = (periodStart: string): string | null => {
@@ -69,8 +69,8 @@ export function UsageReports() {
             // `aria-disabled` + the guard in `resend`, never `disabled`: a `disabled` button drops
             // keyboard focus and is invisible to screen readers, so a busy row would silently
             // strand the operator on it (#270). `aria-busy` announces the in-flight post.
-            aria-busy={runs.pending().has(row.periodStart) || undefined}
-            aria-disabled={runs.pending().has(row.periodStart) || undefined}
+            aria-busy={runs.pending().has(row.periodStart) ? "true" : undefined}
+            aria-disabled={runs.pending().has(row.periodStart) ? "true" : undefined}
             aria-label={`Post the week of ${row.periodStart} to the Discord channel again`}
             class={styles.resendButton}
             onClick={() => resend(row.periodStart)}

@@ -36,39 +36,44 @@ export function useAccountDeepLink(handlers: DeepLinkHandlers): DeepLinkState {
   const [providersFailed, setProvidersFailed] = createSignal(false)
   let pending = parseDeepLink(window.location.search)
 
-  createEffect(() => {
-    const accounts = handlers.accounts()
-    const providers = handlers.providers()
-    const link = pending
-    if (link === null || accounts === undefined) return
-    const account = accounts.find((candidate) => candidate.id === link.accountId)
-    // Existence first: a link to a deleted account is gone whatever the providers read says.
-    // Otherwise a reconnect is not consumed while providers are unknown — treating an unknown
-    // connect flow as an API key would open Edit for a subscription and throw the link away.
-    if (account !== undefined && link.action === "reconnect" && providers !== "ready") {
-      setProvidersFailed(providers === "failed")
-      return
-    }
-    setProvidersFailed(false)
-    pending = null
-    const { pathname, search, hash } = window.location
-    window.history.replaceState(window.history.state, "", pathname + withoutDeepLink(search) + hash)
+  createEffect(
+    () => ({ accounts: handlers.accounts(), providers: handlers.providers() }),
+    ({ accounts, providers }) => {
+      const link = pending
+      if (link === null || accounts === undefined) return
+      const account = accounts.find((candidate) => candidate.id === link.accountId)
+      // Existence first: a link to a deleted account is gone whatever the providers read says.
+      // Otherwise a reconnect is not consumed while providers are unknown — treating an unknown
+      // connect flow as an API key would open Edit for a subscription and throw the link away.
+      if (account !== undefined && link.action === "reconnect" && providers !== "ready") {
+        setProvidersFailed(providers === "failed")
+        return
+      }
+      setProvidersFailed(false)
+      pending = null
+      const { pathname, search, hash } = window.location
+      window.history.replaceState(
+        window.history.state,
+        "",
+        pathname + withoutDeepLink(search) + hash,
+      )
 
-    if (account === undefined) {
-      setMissing(true)
-      return
-    }
-    handlers.onReveal(account)
-    switch (link.action) {
-      case "reconnect":
-        return handlers.onReconnect(account)
-      case "edit":
-        return handlers.onEdit(account)
-      case "recheck":
-        // After this render: the card for a list that just loaded is not in the DOM yet.
-        requestAnimationFrame(() => revealCard(account.id))
-    }
-  })
+      if (account === undefined) {
+        setMissing(true)
+        return
+      }
+      handlers.onReveal(account)
+      switch (link.action) {
+        case "reconnect":
+          return handlers.onReconnect(account)
+        case "edit":
+          return handlers.onEdit(account)
+        case "recheck":
+          // After this render: the card for a list that just loaded is not in the DOM yet.
+          requestAnimationFrame(() => revealCard(account.id))
+      }
+    },
+  )
 
   return { missing, providersFailed, dismiss: () => setMissing(false) }
 }

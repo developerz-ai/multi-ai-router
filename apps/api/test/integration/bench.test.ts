@@ -100,10 +100,12 @@ describe("the overhead bench", () => {
   }, 30_000)
 
   test("subtracts the upstream's wait: an overhead sample is not the stub's own think time", async () => {
-    // The stub holds every request for 60 ms. A driver that charged that wait to the router would
-    // report at least 60 ms per request; the router's real cost here is around one. The margin is
-    // a factor of several, on the median, so a loaded machine does not decide the answer.
-    const held = 60
+    // The stub holds every request for 150 ms. A driver that charged that wait to the router would
+    // report at least 150 ms per request; the router's real cost here is around one. The margin is
+    // a factor of several, on the median, so a loaded machine does not decide the answer — and it
+    // has to be this wide: at 60 ms the threshold was 20 ms, below what a shared box's own event
+    // loop costs per request (21.7 ms measured here), so the machine, not the driver, decided it.
+    const held = 150
     const result = await runScenario(SCENARIOS[0] ?? notReached(), {
       ...OPTIONS,
       firstByteDelayMs: held,

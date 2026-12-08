@@ -1,5 +1,7 @@
-import { createEffect, createUniqueId, For, type JSX, Show, splitProps } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { createEffect, createUniqueId, For, Show } from "solid-js"
 import { cx } from "../lib/cx"
+import { splitProps } from "../lib/solid-compat"
 import styles from "./Field.module.scss"
 
 // The form-control family. One module, because a label, its control and its
@@ -47,6 +49,7 @@ export function Field(props: FieldProps) {
 }
 
 export interface TextFieldProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
+  readonly onInput?: JSX.InputEventHandlerUnion<HTMLInputElement, InputEvent> | undefined
   readonly label: string
   readonly hint?: string
 }
@@ -75,6 +78,7 @@ export interface SelectOption {
 }
 
 export interface SelectFieldProps extends JSX.SelectHTMLAttributes<HTMLSelectElement> {
+  readonly onChange?: JSX.ChangeEventHandlerUnion<HTMLSelectElement, Event> | undefined
   readonly label: string
   readonly hint?: string
   readonly options: readonly SelectOption[]
@@ -92,13 +96,14 @@ export function SelectField(props: SelectFieldProps) {
    * either changes. Skipped when nothing matches, rather than forcing a selection that is not
    * on offer.
    */
-  createEffect(() => {
-    const value = rest.value
-    const options = local.options
-    if (element === undefined || (typeof value !== "string" && typeof value !== "number")) return
-    const wanted = String(value)
-    if (options.some((option) => option.value === wanted)) element.value = wanted
-  })
+  createEffect(
+    () => ({ value: rest.value, options: local.options }),
+    ({ value, options }) => {
+      if (element === undefined || (typeof value !== "string" && typeof value !== "number")) return
+      const wanted = String(value)
+      if (options.some((option) => option.value === wanted)) element.value = wanted
+    },
+  )
 
   return (
     <Field hint={local.hint} label={local.label} required={rest.required === true}>

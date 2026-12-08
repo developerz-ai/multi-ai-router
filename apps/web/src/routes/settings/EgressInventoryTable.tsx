@@ -19,7 +19,7 @@ export function EgressInventoryTable(props: {
 
   const press = (proxy: EgressProxyChoice) => {
     const named = { vendor: proxy.vendor, id: proxy.id }
-    void runs.run(rowKey(proxy), () => test.mutateAsync(named))
+    void runs.run(rowKey(proxy), () => test.mutate(named))
   }
 
   const columns: readonly Column<EgressProxyChoice>[] = [

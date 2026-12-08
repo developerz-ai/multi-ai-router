@@ -51,25 +51,25 @@ export function EgressProxyEditor(props: {
 
   const submit = (proxy: (EgressProxyInput & { replace?: ReplaceMode }) | null) => {
     const sent = { url: url(), choice: choice(), replace: replace() }
-    save.mutate(
-      { accountId: props.accountId, proxy },
-      {
-        onSuccess: (row) => {
-          // The typed URL holds a password, and a mutation keeps what it was called with.
-          save.reset()
-          // A draft changed while the save was in flight is the operator's next: only the field
-          // that was sent is cleared out of it, and a test result by now is about the new one.
-          const changed =
-            url() !== sent.url || choice() !== sent.choice || replace() !== sent.replace
-          const typed = proxy !== null && "url" in proxy
-          if (!changed || (typed && url() === sent.url)) setUrl("")
-          if (!changed || (!typed && choice() === sent.choice)) setChoice("")
-          if (!changed || (!typed && replace() === sent.replace)) setReplace(null)
-          if (!changed) test.reset()
-          props.onSaved(row.egressProxy ?? null)
-        },
-      },
-    )
+    // v6 dropped `mutate(vars, { onSuccess })`: the follow-up rides the returned promise. A
+    // failure is already rendered from the mutation's own `error`; the catch only keeps this
+    // ignored chain off the unhandled-rejection log.
+    void save
+      .mutate({ accountId: props.accountId, proxy })
+      .then((row) => {
+        // The typed URL holds a password, and a mutation keeps what it was called with.
+        save.reset()
+        // A draft changed while the save was in flight is the operator's next: only the field
+        // that was sent is cleared out of it, and a test result by now is about the new one.
+        const changed = url() !== sent.url || choice() !== sent.choice || replace() !== sent.replace
+        const typed = proxy !== null && "url" in proxy
+        if (!changed || (typed && url() === sent.url)) setUrl("")
+        if (!changed || (!typed && choice() === sent.choice)) setChoice("")
+        if (!changed || (!typed && replace() === sent.replace)) setReplace(null)
+        if (!changed) test.reset()
+        props.onSaved(row.egressProxy ?? null)
+      })
+      .catch(() => {})
   }
 
   const onSubmit = (event: SubmitEvent) => {

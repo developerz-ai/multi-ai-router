@@ -97,11 +97,17 @@ async function stage(run: (stage: Stage) => Promise<void>): Promise<void> {
 
 const DELETE = "DELETE /accounts/acc-1/connect"
 const box = () => document.querySelector<HTMLTextAreaElement>("textarea")
-const submitPaste = () => {
+/**
+ * Types the callback into the paste form and submits it. The `await` is load-bearing: Solid 2
+ * applies the `input` handler's signal write on a microtask, so submitting in the same tick
+ * would find the form still not submittable and dispatch a submit that does nothing.
+ */
+async function submitPaste(): Promise<void> {
   const area = box()
   const form = area?.closest("form")
   if (!area || !form) throw new Error("paste form missing")
   typeInto(area, PASTE)
+  await settle()
   fire(form, "submit")
 }
 
@@ -125,7 +131,7 @@ test("closing while a code is being redeemed cancels only if the redemption fail
     await settle()
     s.begin[0]?.resolve(s.started())
     await settle()
-    submitPaste()
+    await submitPaste()
     await settle()
     s.press("Cancel")
     await settle()
@@ -142,7 +148,7 @@ test("closing while a code is being redeemed leaves a login that succeeds alone"
     await settle()
     s.begin[0]?.resolve(s.started())
     await settle()
-    submitPaste()
+    await submitPaste()
     await settle()
     s.press("Cancel")
     s.complete[0]?.resolve(Response.json({ accountId: "acc-1", connected: true }))
@@ -158,17 +164,21 @@ test("starting again drops the refused code and its message", () =>
     await settle()
     s.begin[0]?.resolve(s.started())
     await settle()
-    submitPaste()
+    await submitPaste()
     await settle()
     s.complete[0]?.resolve(Response.json({ error: { message: "code refused" } }, { status: 400 }))
     await settle()
     expect(document.body.textContent).toContain("code refused")
     s.tick(700_000)
+    // Solid 2 applies the tick on a microtask: without this the "Start again" button is not on
+    // screen yet, the press finds nothing, and the login is never restarted.
+    await settle()
     s.press("Start again")
     await settle()
     s.begin[1]?.resolve(s.started())
     await settle()
     s.tick(0)
+    await settle()
     expect(document.body.textContent).not.toContain("code refused")
     expect(box()?.value).toBe("")
   }))

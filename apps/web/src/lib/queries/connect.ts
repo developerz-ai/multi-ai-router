@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import { type Accessor, createEffect } from "solid-js"
+import type { Accessor } from "solid-js"
+import { createEffect } from "solid-js"
+
 import {
   beginConnect,
   beginDeviceConnect,
@@ -108,8 +110,11 @@ export function useDeviceConnectStatus(
     }
   })
   // A landed login changed the account; the readers learn it without a reload.
-  createEffect(() => {
-    if (query.data?.status === "connected") void invalidateAccountReaders(client)
-  })
+  createEffect(
+    () => query.data?.status,
+    (status) => {
+      if (status === "connected") void invalidateAccountReaders(client)
+    },
+  )
   return query
 }

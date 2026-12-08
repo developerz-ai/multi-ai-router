@@ -83,7 +83,15 @@ export function MemberDialogs(props: MemberDialogsProps) {
         onClose={close}
         onSubmit={(patch) => {
           const target = account()
-          if (target !== null) update.mutate({ id: target.id, patch }, { onSuccess: close })
+          // solid-query 6 dropped `mutate(vars, { onSuccess })`: the call returns the mutation's
+          // promise, so the dialog closes once the save settles. A refusal keeps it — it is
+          // rendered from the mutation's own `error`.
+          if (target !== null) {
+            void update
+              .mutate({ id: target.id, patch })
+              .then(close)
+              .catch(() => {})
+          }
         }}
         open={editing() && account() !== null}
         provider={provider()}
@@ -143,12 +151,12 @@ export function MemberDialogs(props: MemberDialogsProps) {
             )}
             error={removeMember.error}
             onClose={close}
-            onConfirm={() =>
-              removeMember.mutate(
-                { poolId: target().pool.id, accountId: target().member.accountId },
-                { onSuccess: close },
-              )
-            }
+            onConfirm={() => {
+              void removeMember
+                .mutate({ poolId: target().pool.id, accountId: target().member.accountId })
+                .then(close)
+                .catch(() => {}) // Rendered from the mutation's own `error`.
+            }}
             open
             subject={target().member.label}
             title={`Remove from "${target().pool.name}"?`}

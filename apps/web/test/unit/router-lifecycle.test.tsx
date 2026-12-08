@@ -7,7 +7,7 @@ import {
   type RouteSectionProps,
   useNavigate,
 } from "@solidjs/router"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { type Component, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { render } from "solid-js/web"
 
 const disposals: (() => void)[] = []
@@ -77,23 +77,25 @@ describe("router lifecycle across console and login navigation", () => {
     const history = createMemoryHistory()
     const container = document.createElement("div")
     document.body.appendChild(container)
+    // The section reads `children` off router 2's `RouteSectionProps`. The v1
+    // adapter these suites render through declares `component` as
+    // `Component<object>`, narrower than router 2's own `RouteSectionComponent`,
+    // so the cast sits at that boundary and the annotation stays the real one.
+    const Shell = ((props: RouteSectionProps) => (
+      <>
+        <A href="/" end activeClass="current">
+          Overview
+        </A>
+        <A href="/accounts/" activeClass="current">
+          Accounts
+        </A>
+        {props.children}
+      </>
+    )) as Component<object>
     const stop = render(
       () => (
         <MemoryRouter history={history}>
-          <Route
-            path="/"
-            component={(props: RouteSectionProps) => (
-              <>
-                <A href="/" end activeClass="current">
-                  Overview
-                </A>
-                <A href="/accounts/" activeClass="current">
-                  Accounts
-                </A>
-                {props.children}
-              </>
-            )}
-          >
+          <Route path="/" component={Shell}>
             <Route path="/" component={() => <p>Overview page</p>} />
             <Route path="/accounts" component={() => <p>Account list</p>} />
             <Route path="*" component={() => <p>Not found</p>} />

@@ -15,9 +15,10 @@ export function ThemeToggle() {
   // outside the reactive graph — here, the attribute on <html> that the token
   // cascade in `tokens.scss` reads. It is not for deriving state; anything
   // derived is a `createMemo`.
-  createEffect(() => {
-    applyTheme(preference(), document.documentElement)
-  })
+  createEffect(
+    () => preference(),
+    (theme) => applyTheme(theme, document.documentElement),
+  )
 
   // Read inside an event handler rather than a tracking scope: the current
   // value is exactly what is wanted here.

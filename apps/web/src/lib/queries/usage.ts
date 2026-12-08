@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import type { Accessor } from "solid-js"
+import { onFlush } from "solid-js"
+import { type Accessor } from "../../lib/solid-compat"
 import { fetchUsageSummary, type UsageRange } from "../api/usage"
 import { NO_USAGE_FILTERS, type UsageFilters } from "../api/usage-params"
 import { deliverUsageReport, fetchUsageReports } from "../api/usage-reports"
@@ -48,11 +49,20 @@ export function useUsageReports() {
  * The re-send (issue #229). Settled — not just succeeded — invalidates the list: a failed re-send
  * moves the row too (status, attempts, last error), and the Delivery column would otherwise show
  * the state from before the click.
+ *
+ * The invalidation is deferred with `onFlush`, and it has to be. A TanStack v6 `mutate` rides a
+ * Solid `action`, and while any action is in flight Solid holds the rendering of everything that
+ * read the values it writes until they all settle — two weeks posted at once would leave the
+ * first row saying "posting" after its own answer had arrived, and the row's own busy flag stuck
+ * on screen. Scheduling the refetch on the next frame keeps the invalidation off that hold: the
+ * row shows its answer as soon as the server gives it, and the list still re-reads the week.
  */
 export function useDeliverUsageReport() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (periodStart: string) => deliverUsageReport(periodStart),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.usage.reports() }),
+    onSettled: () => {
+      onFlush(() => client.invalidateQueries({ queryKey: queryKeys.usage.reports() }))
+    },
   }))
 }

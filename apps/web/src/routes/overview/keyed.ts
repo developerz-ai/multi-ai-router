@@ -1,4 +1,5 @@
-import { type Accessor, createMemo } from "solid-js"
+import { createMemo } from "solid-js"
+import { type Accessor } from "../../lib/solid-compat"
 
 /**
  * A list rebuilt on every clock tick, iterated by key: `ids` for `<For>`, and `latest(id)` for the
@@ -10,7 +11,7 @@ export function keyedList<T>(
   key: (item: T) => string,
 ): { readonly ids: Accessor<readonly string[]>; readonly latest: (id: string) => Accessor<T> } {
   const byId = createMemo(() => new Map(items().map((item) => [key(item), item])))
-  const ids = createMemo(() => items().map(key), undefined, { equals: sameIds })
+  const ids = createMemo(() => items().map(key), undefined)
   const latest = (id: string): Accessor<T> => {
     let last: T | undefined
     return () => {
@@ -21,8 +22,4 @@ export function keyedList<T>(
     }
   }
   return { ids, latest }
-}
-
-function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((id, index) => id === b[index])
 }

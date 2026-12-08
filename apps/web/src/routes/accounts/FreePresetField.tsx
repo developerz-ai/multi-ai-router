@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { SelectField } from "../../components/Field"
 import type { FreePreset } from "../../lib/api/free-tier"
 import styles from "./AccountFormDialog.module.scss"
@@ -14,12 +14,13 @@ export function FreePresetField(props: FreePresetFieldProps) {
   const [id, setId] = createSignal("")
   const chosen = () => props.presets.find((preset) => preset.id === id())
 
+  // `defer` keeps the clear off the first run: the list changing is what unsets the choice.
   createEffect(
-    on(
-      () => props.presets,
-      () => setId(""),
-      { defer: true },
-    ),
+    () => props.presets,
+    () => {
+      setId("")
+    },
+    { defer: true },
   )
 
   return (

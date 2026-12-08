@@ -36,10 +36,12 @@ export function DeviceSignIn(props: DeviceSignInProps) {
     () => props.started,
   )
 
-  createEffect(() => {
-    const data = status.data
-    if (data?.status === "connected") props.onConnected(data.completed)
-  })
+  createEffect(
+    () => status.data,
+    (data) => {
+      if (data?.status === "connected") props.onConnected(data.completed)
+    },
+  )
 
   const expiry = () => {
     const started = props.started

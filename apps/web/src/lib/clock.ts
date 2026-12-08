@@ -1,4 +1,5 @@
-import { type Accessor, createSignal, onCleanup } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
+import { type Accessor } from "../lib/solid-compat"
 
 /**
  * A ticking clock as a signal, for the one thing that genuinely needs one: a

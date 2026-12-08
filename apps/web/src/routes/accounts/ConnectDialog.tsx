@@ -1,12 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  type JSX,
-  on,
-  Show,
-} from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js"
 import { Banner } from "../../components/Banner"
 import { CopyValue } from "../../components/CopyValue"
 import { Field } from "../../components/Field"
@@ -90,16 +83,21 @@ export function ConnectDialog(props: ConnectDialogProps) {
   // Dropped the moment the dialog closes or the login lands. The mutation keeps its own copy of the
   // last submitted value until `AccountConnect` resets it on close — by then the code is spent, but
   // the two are cleared on the same gesture rather than one outliving the other indefinitely.
-  createEffect(() => {
-    if (!props.open || props.completed !== null) setPasted("")
-  })
-  // A code belongs to the login it was issued for; a fresh start never inherits the last one's.
   createEffect(
-    on(
-      () => props.started,
-      () => setPasted(""),
-      { defer: true },
-    ),
+    () => ({ open: props.open, completed: props.completed }),
+    ({ open, completed }) => {
+      if (!open || completed !== null) setPasted("")
+    },
+  )
+  // A code belongs to the login it was issued for; a fresh start never inherits the last one's.
+  // Deferred: `started` is written by the same gesture that opens this dialog, and clearing on
+  // creation would wipe the code the operator is already typing.
+  createEffect(
+    () => props.started,
+    () => {
+      setPasted("")
+    },
+    { defer: true },
   )
 
   const pending = createMemo(() => (props.completed === null ? props.started : null))

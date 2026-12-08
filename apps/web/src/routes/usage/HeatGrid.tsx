@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, Index, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
+import { Index } from "../../lib/solid-compat"
 import type { HeatGrid as Grid } from "../../lib/usage-heat-grid"
 import styles from "./HeatGrid.module.scss"
 
@@ -130,7 +131,7 @@ export function HeatGrid(props: HeatGridProps) {
                             onFocus={show}
                             onKeyDown={(event) => onKeyDown(event, rowIndex, column)}
                             onMouseEnter={() => setShown({ row: rowIndex, column })}
-                            tabIndex={isStop() ? 0 : -1}
+                            tabindex={isStop() ? 0 : -1}
                             type="button"
                           />
                         </td>

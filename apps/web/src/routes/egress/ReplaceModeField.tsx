@@ -19,7 +19,12 @@ export function ReplaceModeField(props: {
 
   const change = (replace: ReplaceMode) => {
     setChoice(replace)
-    save.mutate({ accountId: props.accountId, replace }, { onSettled: () => setChoice(null) })
+    // solid-query 6 dropped `mutate(vars, { onSettled })`: the call returns the mutation's promise,
+    // and `finally` is the settle — success or refusal both drop the choice in flight.
+    void save
+      .mutate({ accountId: props.accountId, replace })
+      .finally(() => setChoice(null))
+      .catch(() => {}) // Rendered from the mutation's own `error`.
   }
 
   return (

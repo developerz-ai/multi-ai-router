@@ -15,13 +15,7 @@ import { loadedData } from "../lib/loaded"
 import { routerBaseUrl } from "../lib/onboarding"
 import { useAllAccounts } from "../lib/queries/accounts"
 import { usePools } from "../lib/queries/pools"
-import {
-  useCreateKey,
-  useDeleteKey,
-  useKeys,
-  useRevokeKey,
-  useUpdateKey,
-} from "../lib/queries/router-keys"
+import { useCreateKey, useDeleteKey, useKeys, useRevokeKey, useUpdateKey } from "../lib/queries/router-keys"
 import { useSettings } from "../lib/queries/settings"
 import { useTableUsage } from "../lib/queries/table-usage"
 import { isSubscriptionLogin } from "../lib/subscription-login"
@@ -103,14 +97,14 @@ export default function KeysRoute() {
   const [toolFilter, setToolFilter] = createSignal<string | null>(null)
   // Drop a selection no key carries any more. Here, not in FilteredKeys: that is unmounted
   // while the list is empty, and a selection kept through it would re-apply on its own.
-  createEffect(() => {
-    const rows = keys.data
-    if (rows === undefined) return
-    const owner = ownerFilter()
-    if (owner !== null && !distinctOwners(rows).includes(owner)) setOwnerFilter(null)
-    const tool = toolFilter()
-    if (tool !== null && !distinctTools(rows).includes(tool)) setToolFilter(null)
-  })
+  createEffect(
+    () => ({ rows: keys.data, owner: ownerFilter(), tool: toolFilter() }),
+    ({ rows, owner, tool }) => {
+      if (rows === undefined) return
+      if (owner !== null && !distinctOwners(rows).includes(owner)) setOwnerFilter(null)
+      if (tool !== null && !distinctTools(rows).includes(tool)) setToolFilter(null)
+    },
+  )
 
   const openForm = (key: ApiKeyView | null) => {
     create.reset()
@@ -160,20 +154,22 @@ export default function KeysRoute() {
   const submit = (values: KeyFormValues) => {
     const target = editing()
     if (target === null) {
-      create.mutate(toCreateKeyInput(values), {
-        onSuccess: (key) => {
+      // solid-query 6 dropped per-call `onSuccess`: read the minted key from the promise.
+      void create
+        .mutate(toCreateKeyInput(values))
+        .then((key) => {
           closeForm()
           setShown({ name: key.name, value: key.value, minted: true, scope: key.scope })
-        },
-      })
+        })
+        .catch(() => {}) // Rendered from the mutation's own `error`.
       return
     }
     // Every field stated — a `null` ceiling or expiry is a removal, not an omission — except
     // an untouched expiry, which an expired key could otherwise never get past.
-    update.mutate(
-      { id: target.id, patch: toUpdateKeyInput(values, target) },
-      { onSuccess: closeForm },
-    )
+    void update
+      .mutate({ id: target.id, patch: toUpdateKeyInput(values, target) })
+      .then(closeForm)
+      .catch(() => {}) // Rendered from the mutation's own `error`.
   }
 
   const mintButton = () => (
@@ -277,16 +273,22 @@ export default function KeysRoute() {
           remove.reset()
           setPendingDeleteId(null)
         }}
-        onDeleteConfirm={(key) =>
-          remove.mutate(key.id, { onSuccess: () => setPendingDeleteId(null) })
-        }
+        onDeleteConfirm={(key) => {
+          void remove
+            .mutate(key.id)
+            .then(() => setPendingDeleteId(null))
+            .catch(() => {}) // Rendered from the mutation's own `error`.
+        }}
         onRevokeClose={() => {
           revoke.reset()
           setPendingRevokeId(null)
         }}
-        onRevokeConfirm={(key) =>
-          revoke.mutate(key.id, { onSuccess: () => setPendingRevokeId(null) })
-        }
+        onRevokeConfirm={(key) => {
+          void revoke
+            .mutate(key.id)
+            .then(() => setPendingRevokeId(null))
+            .catch(() => {}) // Rendered from the mutation's own `error`.
+        }}
         pendingDelete={latest(pendingDeleteId())}
         pendingRevoke={latest(pendingRevokeId())}
         revokeBusy={revoke.isPending}

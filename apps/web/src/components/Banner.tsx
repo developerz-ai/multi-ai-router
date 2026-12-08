@@ -1,5 +1,7 @@
-import { type JSX, mergeProps, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { Show } from "solid-js"
 import { cx } from "../lib/cx"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./Banner.module.scss"
 
 export type BannerTone = "danger" | "warn" | "info"

@@ -1,5 +1,6 @@
-import { type Accessor, For, type JSX, untrack } from "solid-js"
+import { For, untrack } from "solid-js"
 import type { Lane, LaneGroup } from "../../lib/capacity-timeline"
+import type { Accessor, JSX } from "../../lib/solid-compat"
 import { type AxisMode, axisPosition, axisTicks } from "../../lib/time-axis"
 import styles from "./CapacityTimeline.module.scss"
 import { keyedList } from "./keyed"

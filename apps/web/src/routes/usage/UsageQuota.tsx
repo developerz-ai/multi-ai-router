@@ -1,4 +1,4 @@
-import { createMemo, createUniqueId, For, Index, Show } from "solid-js"
+import { createMemo, createUniqueId, For, Show } from "solid-js"
 import { QuotaWindowRow } from "../../components/QuotaWindowRow"
 import { StatusDot } from "../../components/StatusDot"
 import type { AccountView } from "../../lib/api/types"
@@ -8,6 +8,7 @@ import {
   describeQuotaWindowStatic,
   orderedQuotaWindows,
 } from "../../lib/quota-windows"
+import { Index } from "../../lib/solid-compat"
 import styles from "./UsageQuota.module.scss"
 
 export interface UsageQuotaProps {

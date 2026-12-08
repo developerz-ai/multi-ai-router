@@ -1,5 +1,5 @@
 import type { AccountBilling, Dialect } from "@multi-ai-router/core"
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
@@ -93,29 +93,27 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
   // Sync-from-props, re-seeded whenever the dialog opens on a different account. Never the
   // credential: there is nothing to seed it from, and a placeholder would lie about what we see.
   createEffect(
-    on(
-      () => (props.open ? props.account : null),
-      (account) => {
-        setOpened({
-          models: [...(account?.supportedModels ?? [])],
-          baseUrl: account?.baseUrl ?? null,
-          dialect: account?.dialect ?? null,
-        })
-        setLabel(account?.label ?? "")
-        setCredential("")
-        setBaseUrl(account?.baseUrl ?? "")
-        setDialect(account?.dialect ?? "")
-        setSupportedModels(formatModelList(account?.supportedModels ?? null))
-        setAliases(formatModelAliases(account?.modelAliases ?? null))
-        setWeight(account === null ? "" : String(account.weight))
-        setPriority(account === null ? "" : String(account.priority))
-        setBilling(account?.billing ?? "metered")
-        setCeilings(seedCeilings(account?.windowTokenLimits))
-        setPreferences(formatPreferences(account?.providerPreferences))
-        setAutoAdd(account?.autoAddModels ?? true)
-        setVendDraft(draftFromProfile(account?.vendProfile))
-      },
-    ),
+    () => (props.open ? props.account : null),
+    (account) => {
+      setOpened({
+        models: [...(account?.supportedModels ?? [])],
+        baseUrl: account?.baseUrl ?? null,
+        dialect: account?.dialect ?? null,
+      })
+      setLabel(account?.label ?? "")
+      setCredential("")
+      setBaseUrl(account?.baseUrl ?? "")
+      setDialect(account?.dialect ?? "")
+      setSupportedModels(formatModelList(account?.supportedModels ?? null))
+      setAliases(formatModelAliases(account?.modelAliases ?? null))
+      setWeight(account === null ? "" : String(account.weight))
+      setPriority(account === null ? "" : String(account.priority))
+      setBilling(account?.billing ?? "metered")
+      setCeilings(seedCeilings(account?.windowTokenLimits))
+      setPreferences(formatPreferences(account?.providerPreferences))
+      setAutoAdd(account?.autoAddModels ?? true)
+      setVendDraft(draftFromProfile(account?.vendProfile))
+    },
   )
 
   const rotatable = () => (props.provider?.connectFlow ?? null) === null

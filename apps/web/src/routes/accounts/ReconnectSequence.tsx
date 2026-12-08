@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, on } from "solid-js"
+import { createEffect, createMemo, createSignal } from "solid-js"
 import type { AccountView, ProviderConnectFlow } from "../../lib/api/types"
 import { AccountConnect } from "./AccountConnect"
 
@@ -30,12 +30,10 @@ export function ReconnectSequence(props: ReconnectSequenceProps) {
   const [index, setIndex] = createSignal(0)
 
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) setIndex(0)
-      },
-    ),
+    () => props.open,
+    (open) => {
+      if (open) setIndex(0)
+    },
   )
 
   const ids = createMemo(() => props.queue.map((account) => account.id))
@@ -49,14 +47,13 @@ export function ReconnectSequence(props: ReconnectSequenceProps) {
 
   // The cursor goes back to zero on the way out, not only on the way in: `current` is a memo and
   // would otherwise hand the *previous* run's last account to the dialog for one render when the
-  // next run opens — long enough for `autoBegin` to start a login on the wrong row. Closed first
-  // and in one batch: resetting the cursor while the run is still open pointed `current` at
-  // account zero, and `autoBegin` started a login on it on the way out.
+  // next run opens — long enough for `autoBegin` to start a login on the wrong row. Closed first,
+  // then the cursor: resetting it while the run was still open pointed `current` at account zero,
+  // and `autoBegin` started a login on it on the way out. Solid 2 batches every write in a tick,
+  // so the two setters still reach the dialog as one update.
   const close = () => {
-    batch(() => {
-      props.onClose()
-      setIndex(0)
-    })
+    props.onClose()
+    setIndex(0)
   }
 
   const advance = () => {

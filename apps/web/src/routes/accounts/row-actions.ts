@@ -35,15 +35,15 @@ export function useAccountRowActions(labelOf: (id: string) => string | undefined
     labelFor: name,
     onRecheck: (id: string) => {
       name(id)
-      void rechecks.run(id, () => recheck.mutateAsync(id))
+      void rechecks.run(id, () => recheck.mutate(id))
     },
     onTest: (input: TestAccountInput) => {
       name(input.id)
-      void tests.run(input.id, () => test.mutateAsync(input))
+      void tests.run(input.id, () => test.mutate(input))
     },
     onDiscoverModels: (id: string) => {
       name(id)
-      void discoveries.run(id, () => discover.mutateAsync(id))
+      void discoveries.run(id, () => discover.mutate(id))
     },
   }
 }

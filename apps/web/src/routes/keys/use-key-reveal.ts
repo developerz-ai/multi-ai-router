@@ -22,7 +22,7 @@ export interface ShownKey {
  * `showSnippets` is Copy snippet: the reveal mutation hands the value to the dialog, whose
  * per-client recipes carry the real base URL and value; the dialog's close resets it (see
  * `KeysRoute`). Its busy flag is cleared per request, in a `finally`: a mutation observer follows
- * only its latest call, so callbacks passed to `mutate` are not a reliable place to end a request.
+ * only its latest call, so its own callbacks are not a reliable place to end a request.
  * Overlapping presses resolve to the last one: an earlier response is dropped (`key-latest.ts`).
  *
  * `fetchValue` serves the card's own Reveal and Copy. It calls the endpoint directly rather than
@@ -57,7 +57,7 @@ export function useKeyReveal(onShown: (key: ShownKey) => void) {
     const isLatest = snippetGate.claim()
     setSnippetKeyId(key.id)
     try {
-      const revealed = await reveal.mutateAsync(key.id)
+      const revealed = await reveal.mutate(key.id)
       // Only the last-pressed Copy snippet opens its dialog: an earlier, slower answer would
       // otherwise replace the dialog the operator is now looking at.
       if (isLatest())

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import type { AccountView, ProviderDescriptor } from "../../src/lib/api/types"
 import AccountsRoute from "../../src/routes/AccountsRoute"
+import { usageCoverage } from "../support/usage-coverage"
 
 // Overview's attention rows link to the press an account needs (#555): `?reconnect=`,
 // `?recheck=`, `?edit=`. The page runs it once the list has loaded, then replaces the URL so a
@@ -15,6 +16,41 @@ afterEach(() => {
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+// `fetchUsageSummary` parses `totals` at the wire boundary. A partial body throws
+// before the overview query resolves, which stops every reactivity downstream.
+function usageSummary() {
+  const totals = {
+    requests: 0,
+    attempts: 0,
+    errors: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costMetered: "0",
+    costNotional: "0",
+    unpriced: { attempts: null, since: "2026-07-18T00:00:00.000Z" },
+  }
+  return {
+    window: "7d",
+    bucket: "day",
+    from: "2026-07-18T00:00:00.000Z",
+    to: "2026-07-25T00:00:00.000Z",
+    totals,
+    coverage: usageCoverage(0),
+    latency: { p50Ms: null, p95Ms: null, routerOverheadP95Ms: null, ttfbP95Ms: null },
+    failures: { attempts: 0, errors: 0, partial: false, byOutcome: [] },
+    axis: [],
+    series: [],
+    byKey: [],
+    byAccount: [],
+    byPool: [],
+    byModel: [],
+    byOwner: [],
+    byTool: [],
+  }
+}
 
 const descriptor = (id: string, connectFlow: ProviderDescriptor["connectFlow"]) => ({
   id,
@@ -83,7 +119,7 @@ async function mountAt(
     const url = String(input)
     urls.push(`${init?.method ?? "GET"} ${url}`)
     let body: unknown = []
-    if (url.includes("/usage")) body = { byAccount: [], byKey: [], byModel: [], bucket: "day" }
+    if (url.includes("/usage")) body = usageSummary()
     else if (url.includes("/recheck")) body = { rechecked: true }
     else if (url.includes("/providers")) {
       if (providersFail) return Response.json({ error: { message: "down" } }, { status: 503 })

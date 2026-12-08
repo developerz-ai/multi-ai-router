@@ -1,9 +1,10 @@
-import { createMemo, Index, Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 import type { HeroKind } from "../../lib/account-card"
 import { rowWindows } from "../../lib/account-row"
 import { windowsNote } from "../../lib/account-windows-note"
 import type { AccountView } from "../../lib/api/types"
 import { quotaWindowTone } from "../../lib/quota-windows"
+import { Index } from "../../lib/solid-compat"
 import styles from "./RowWindows.module.scss"
 
 export interface RowWindowsProps {

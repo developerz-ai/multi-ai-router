@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { createMemoryHistory, MemoryRouter, Route, useLocation } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
+import type { Component } from "solid-js"
 import { render } from "solid-js/web"
 import AppLayout from "../../src/layout/AppLayout"
 import { clearSession } from "../../src/lib/api/session"
@@ -16,6 +17,15 @@ afterEach(() => {
   sessionStorage.clear()
   clearSession()
 })
+
+/**
+ * The shell is a router 2 section component: it reads `params`, `location` and
+ * `children` off `RouteSectionProps`. The v1 adapter these suites render
+ * through declares `component` as `Component<object>`, which is narrower than
+ * router 2's own `RouteSectionComponent`, so the cast sits here at the boundary
+ * rather than in the shell's own signature (which must stay the real one).
+ */
+const Shell = AppLayout as unknown as Component<object>
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
@@ -34,7 +44,7 @@ async function visit(path: string, run: (root: HTMLElement) => void): Promise<vo
       <QueryClientProvider client={client}>
         <MemoryRouter history={history}>
           <Route component={LoginRoute} path="/login" />
-          <Route component={AppLayout} path="/">
+          <Route component={Shell} path="/">
             <Route component={Where} path="/" />
             <Route component={Where} path="/usage" />
           </Route>
