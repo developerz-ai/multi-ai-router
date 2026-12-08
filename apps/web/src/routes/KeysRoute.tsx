@@ -1,5 +1,5 @@
 import { useNavigate } from "@solidjs/router"
-import { createSignal, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { Button } from "../components/Button"
 import { EmptyState } from "../components/EmptyState"
 import { PageHeader } from "../components/PageHeader"
@@ -81,8 +81,11 @@ export default function KeysRoute() {
   const create = useCreateKey()
   const update = useUpdateKey()
   const [shown, setShown] = createSignal<ShownKey | null>(null)
-  const { reveal, fetchValue, showSnippets, snippetKeyId, cardError, claimCopy } =
-    useKeyReveal(setShown)
+  const { reveal, fetchValue, showSnippets, snippetDismissed, snippetKeyId, cardError, claimCopy } =
+    useKeyReveal((key) => {
+      if (shown()?.minted) create.reset()
+      setShown(key)
+    })
   const revoke = useRevokeKey()
   const remove = useDeleteKey()
   const [formOpen, setFormOpen] = createSignal(false)
@@ -113,7 +116,6 @@ export default function KeysRoute() {
     setSuccessorOf(null)
     setFormOpen(true)
   }
-
   /**
    * Rotation entry point: opens the mint form seeded with this key's
    * attribution, scope and ceiling — never its name and never its value, both
@@ -132,20 +134,19 @@ export default function KeysRoute() {
     setEditing(null)
     setSuccessorOf(null)
   }
-
-  /**
-   * Dismissing the value dialog drops the plaintext from both places it landed:
-   * this screen's signal, and the mutation result TanStack holds in its cache
-   * until the mutation is reset. Which mutation is holding it depends on how the
-   * value got here — a mint or a later reveal — and resetting the one that did
-   * costs nothing, because neither result is read anywhere else once the dialog
-   * is gone.
-   */
-  const dismissValue = (minted: boolean) => {
+  /** Dismiss drops the plaintext from the signal and from the owning mutation's cache entry. */
+  const dismissValue = () => {
     setShown(null)
-    if (minted) create.reset()
-    else reveal.reset()
+    create.reset()
+    snippetDismissed()
+    reveal.reset()
   }
+
+  // Unmount is a close too: the route releases any held plaintext.
+  onCleanup(() => {
+    create.clearCredential()
+    reveal.clearCredential()
+  })
 
   /**
    * The form always states a ceiling and an expiry; a mint drops the `null`s and an
@@ -159,6 +160,8 @@ export default function KeysRoute() {
         .mutate(toCreateKeyInput(values))
         .then((key) => {
           closeForm()
+          snippetDismissed()
+          reveal.reset()
           setShown({ name: key.name, value: key.value, minted: true, scope: key.scope })
         })
         .catch(() => {}) // Rendered from the mutation's own `error`.
@@ -258,7 +261,7 @@ export default function KeysRoute() {
             claudeSubscriptions={claudeReach(key().scope)}
             minted={key().minted}
             name={key().name}
-            onClose={() => dismissValue(key().minted)}
+            onClose={dismissValue}
             open
             value={key().value}
           />
