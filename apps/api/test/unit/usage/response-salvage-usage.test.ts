@@ -123,6 +123,13 @@ describe("a usage the filter cannot state truthfully is lost, never stale or fix
     expect(scanner.usage()).toBeNull()
   })
 
+  test("a dropped middle copy is harmless when a later copy is kept", () => {
+    const usage = `{"input_tokens":5,"d":{"c":200},"d":{"c":1,"m":"${meta}"},"d":{"c":100}}`
+    expect(salvage(frame(usage)).body).toMatchObject({
+      response: { usage: { input_tokens: 5, d: { c: 100 } } },
+    })
+  })
+
   test("an escaped earlier copy is replaced by the kept last one", () => {
     const usage = `{"\\u0064":{"c":1,"m":"${meta}"},"d":{"c":100}}`
     expect(salvage(frame(usage)).body).toMatchObject({ response: { usage: { d: { c: 100 } } } })

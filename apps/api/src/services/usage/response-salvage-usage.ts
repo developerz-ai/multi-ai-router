@@ -49,7 +49,8 @@ function keyOf(member: readonly number[]): string | null {
  * and reads as unparseable, so the usage is lost rather than wrong. That is an empty member position
  * (`{,`, `,,`, `,}`: dropping it would turn malformed JSON valid), a dropped member that does not
  * open with a whole key and colon (the same, and a key past the ceiling is no counter's), and a
- * dropped member whose key a kept member already used (`JSON.parse` keeps the last copy).
+ * dropped last copy of a key a kept member already used (`JSON.parse` keeps the last copy; a
+ * later kept copy makes it current again).
  */
 export function usageMemberFilter(
   sink: (byte: number) => boolean,
@@ -68,22 +69,31 @@ export function usageMemberFilter(
     if (open) open = sink(byte)
     return open
   }
+  // Keys whose last copy so far was dropped after a kept one: stale unless a later copy is kept.
+  const staleKeys = new Set<string>()
   /** Ends the member at a separator; false when the usage had to be poisoned. */
   const flush = (closing: boolean): boolean => {
     const dropped = droppedKey !== undefined
     const empty = !dropped && member.length === 0
-    const stale = droppedKey === null || (droppedKey !== undefined && keptKeys.has(droppedKey))
-    if ((empty && (!closing || separators > 0)) || stale) {
+    if ((empty && (!closing || separators > 0)) || droppedKey === null) {
       mode = "poisoned"
       return false
     }
+    if (droppedKey !== undefined && keptKeys.has(droppedKey)) staleKeys.add(droppedKey)
     if (!dropped && !empty) {
       if (keptKeys.size > 0) forward(COMMA)
       for (const byte of member) forward(byte)
-      keptKeys.add(keyOf(member) ?? "")
+      const key = keyOf(member) ?? ""
+      keptKeys.add(key)
+      staleKeys.delete(key)
     }
     member = []
     droppedKey = undefined
+    // Last copy wins, so staleness is only known once the object closes.
+    if (closing && staleKeys.size > 0) {
+      mode = "poisoned"
+      return false
+    }
     return true
   }
   return (byte) => {
