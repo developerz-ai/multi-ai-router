@@ -242,7 +242,7 @@ function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRu
     cross join lateral (
       select r.id from scheduled_task_runs r
       where r.task = t.task ${success}
-      order by r.started_at desc
+      order by r.started_at desc, r.id desc
       limit 1
     ) latest
   )`
