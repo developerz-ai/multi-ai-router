@@ -1,4 +1,5 @@
-import { type Accessor, createSignal } from "solid-js"
+import { createSignal } from "solid-js"
+import { type Accessor } from "../../lib/solid-compat"
 
 export interface PhoneExpansion {
   /** Which accounts have their full card open under their lane on the phone list. */

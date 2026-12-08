@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { beforeEach, describe, expect, test } from "bun:test"
+import type { JSX } from "@solidjs/web"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import type { JSX } from "solid-js"
+import { resetErrorHalt } from "solid-js"
 import { render } from "solid-js/web"
 import type { RecheckResult, TestNowResult } from "../../src/lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../src/lib/api/types"
@@ -22,7 +23,19 @@ import { ConnectResult } from "../../src/routes/accounts/ConnectResult"
  * `container` is queried directly and removed after, rather than
  * `document.body` — happy-dom's `document` is one global shared by every test
  * file in this process.
+ *
+ * `resetErrorHalt()` clears a halt another file left behind. Solid 2 escalates
+ * an effect error no boundary takes by halting reactivity for the whole
+ * process, so one file whose fixture makes an effect throw (an incomplete
+ * `/usage` body, say) leaves every later file in the same process mounting a
+ * dead graph and failing on assertions about its own components. The halt is
+ * that file's failure to report, not this one's; clearing it in `beforeEach`
+ * keeps these assertions measuring the live regions they name. It hides
+ * nothing: the halting file still fails, in its own file.
  */
+beforeEach(() => {
+  resetErrorHalt()
+})
 function withMount(render_: () => JSX.Element, run: (container: HTMLElement) => void): void {
   const container = document.createElement("div")
   document.body.appendChild(container)

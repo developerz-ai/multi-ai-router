@@ -1,5 +1,6 @@
-import { type JSX, Show } from "solid-js"
+import { Show } from "solid-js"
 import type { AccountView, ApiKeyView, PoolView } from "../../lib/api/types"
+import { type JSX } from "../../lib/solid-compat"
 import styles from "./OnboardingPanel.module.scss"
 
 // One step of the onboarding walk, and the line each step reads once it is done. Split from

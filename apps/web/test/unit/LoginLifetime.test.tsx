@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { JSX } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { render } from "solid-js/web"
 import { loginFact } from "../../src/lib/account-card"
 import type { AccountView, SubscriptionCredentialView } from "../../src/lib/api/types"

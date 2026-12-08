@@ -26,12 +26,15 @@ export function DiscoverKeptNotice(props: DiscoverKeptNoticeProps) {
         {props.message}: {props.notInCatalogue.join(", ")}.{" "}
         <Button
           busy={remove.isPending}
-          onClick={() =>
-            remove.mutate(
-              { id: props.accountId, remove: props.notInCatalogue },
-              { onSuccess: props.onRemoved },
-            )
-          }
+          onClick={() => {
+            // solid-query 6 dropped `mutate(vars, { onSuccess })`: the call returns the mutation's
+            // promise, so the result clears once the removal settles. A refusal keeps the banner —
+            // it is rendered from the mutation's own `error`.
+            void remove
+              .mutate({ id: props.accountId, remove: props.notInCatalogue })
+              .then(() => props.onRemoved())
+              .catch(() => {})
+          }}
           size="sm"
           tone="danger"
         >

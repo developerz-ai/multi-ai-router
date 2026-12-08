@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on } from "solid-js"
+import { createEffect, createMemo, createSignal } from "solid-js"
 import type {
   ConnectCompleted,
   ConnectMode,
@@ -120,7 +120,7 @@ export function AccountConnect(props: AccountConnectProps) {
     setDeviceStarted(null)
     complete.reset()
     beginDevice.reset()
-    launch(account.id, begin.mutateAsync({ id: account.id, mode: mode() }), setStarted)
+    launch(account.id, begin.mutate({ id: account.id, mode: mode() }), setStarted)
   }
 
   // Selecting a different account starts a different login. Carrying the previous one across would
@@ -132,22 +132,31 @@ export function AccountConnect(props: AccountConnectProps) {
   const accountId = createMemo(() => props.account?.id ?? null)
   /** A guided run's start, held until it is known which method this provider takes. */
   const [autoPending, setAutoPending] = createSignal(false)
-  createEffect(
-    on(accountId, (id) => {
-      clear()
-      setAutoPending(id !== null && props.autoBegin === true)
-    }),
-  )
+  createEffect(accountId, (id) => {
+    clear()
+    setAutoPending(id !== null && props.autoBegin === true)
+  })
   // An OAuth flow's method is the provider's declaration, read from the providers list; a guided
   // run must not start paste-back for a device-only provider just because that list is still in
   // flight — the server would refuse it, and the operator would see an error for nothing.
-  createEffect(() => {
-    if (!autoPending()) return
-    if (props.connectFlow === "oauth" && providers.data === undefined && !providers.isError) return
-    setAutoPending(false)
-    if (deviceSignIn()) beginDeviceLogin()
-    else beginLogin()
-  })
+  createEffect(
+    () =>
+      autoPending()
+        ? {
+            flow: props.connectFlow,
+            data: providers.data,
+            isError: providers.isError,
+            device: deviceSignIn(),
+          }
+        : null,
+    (pending) => {
+      if (pending === null) return
+      if (pending.flow === "oauth" && pending.data === undefined && !pending.isError) return
+      setAutoPending(false)
+      if (pending.device) beginDeviceLogin()
+      else beginLogin()
+    },
+  )
 
   const beginDeviceLogin = () => {
     const account = props.account
@@ -157,14 +166,14 @@ export function AccountConnect(props: AccountConnectProps) {
     setStarted(null)
     begin.reset()
     complete.reset()
-    launch(account.id, beginDevice.mutateAsync({ id: account.id, mode: mode() }), setDeviceStarted)
+    launch(account.id, beginDevice.mutate({ id: account.id, mode: mode() }), setDeviceStarted)
   }
 
   const redeem = (pasted: string) => {
     const account = props.account
     if (account === null) return
     const mine = attempts.newest(account.id)
-    const run = complete.mutateAsync({ id: account.id, pasted })
+    const run = complete.mutate({ id: account.id, pasted })
     redeeming = run
     run
       .then((result) => {

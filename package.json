@@ -39,6 +39,6 @@
     "ip-address": "10.7.6",
     "minimatch": "11.0.10",
     "qs": "6.17.1",
-    "seroval": "1.6.12"
+    "seroval": "1.8.1"
   }
 }

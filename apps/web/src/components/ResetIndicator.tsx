@@ -1,5 +1,5 @@
 import type { AccountStatus, ResetSource } from "@multi-ai-router/core"
-import { createMemo, Index, Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 import type { QuotaWindowView } from "../lib/api/types"
 import { formatAbsolute } from "../lib/format"
 import {
@@ -8,6 +8,7 @@ import {
   orderedQuotaWindows,
 } from "../lib/quota-windows"
 import { describeReset } from "../lib/reset-countdown"
+import { Index } from "../lib/solid-compat"
 import { Badge } from "./Badge"
 import { QuotaWindowRow } from "./QuotaWindowRow"
 import styles from "./ResetIndicator.module.scss"

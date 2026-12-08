@@ -1,4 +1,5 @@
-import { type Accessor, createEffect, createMemo, createSignal, type JSX, on, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { type Accessor, createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import type { ProviderGroup } from "../../lib/account-groups"
 import type { AccountSort } from "../../lib/account-sort"
@@ -59,14 +60,12 @@ export function AccountsMobileList(props: AccountsMobileListProps) {
   // metered row: unfold it, or the card the link named is never seen nor focused. Only a reveal
   // does this: an operator who hid the row keeps it hidden while opening other cards.
   createEffect(
-    on(
-      () => props.revealed,
-      (revealed) => {
-        if (revealed && list().metered.lanes.some((lane) => lane.account.id === revealed.id)) {
-          setShowMetered(true)
-        }
-      },
-    ),
+    () => props.revealed,
+    (revealed) => {
+      if (revealed && list().metered.lanes.some((lane) => lane.account.id === revealed.id)) {
+        setShowMetered(true)
+      }
+    },
   )
 
   const details = (lane: Accessor<Lane>) => {

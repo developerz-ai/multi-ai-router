@@ -1,10 +1,10 @@
-import { A } from "@solidjs/router"
-import { type JSX, Show } from "solid-js"
+import { Show } from "solid-js"
 import { StatusDot } from "../../components/StatusDot"
 import { type Lane, type LaneBar, laneSummary } from "../../lib/capacity-timeline"
 import { cx } from "../../lib/cx"
 import { attentionHref } from "../../lib/overview-attention"
 import { formatDuration } from "../../lib/reset-countdown"
+import type { JSX } from "../../lib/solid-compat"
 import {
   type AxisMode,
   axisBounds,
@@ -154,7 +154,7 @@ function NextCell(props: TimelineLaneProps) {
     >
       <Show
         fallback={
-          <A
+          <a
             class={styles.action}
             href={attentionHref(
               kind() === "exhausted" ? "exhausted" : "reauth",
@@ -162,7 +162,7 @@ function NextCell(props: TimelineLaneProps) {
             )}
           >
             <ActionWords lane={props.lane} />
-          </A>
+          </a>
         }
         when={props.onAction}
       >

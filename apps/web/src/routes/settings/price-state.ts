@@ -1,4 +1,4 @@
-import { type Accessor, createMemo, createSignal } from "solid-js"
+import { createMemo, createSignal } from "solid-js"
 import {
   buildPriceOverridePayload,
   diffOverrides,
@@ -11,6 +11,7 @@ import {
 } from "../../lib/api/settings"
 import type { ProviderDescriptor } from "../../lib/api/types"
 import { visiblePriceRows } from "../../lib/price-filter"
+import { type Accessor } from "../../lib/solid-compat"
 import {
   draftOf,
   EMPTY_DRAFT,

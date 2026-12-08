@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { createMemoryHistory, MemoryRouter, Route, useLocation } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
+import type { Component } from "solid-js"
 import { render } from "solid-js/web"
 import AppLayout from "../../src/layout/AppLayout"
 import { clearSession } from "../../src/lib/api/session"
@@ -17,9 +18,21 @@ afterEach(() => {
   clearSession()
 })
 
+/**
+ * The shell is a router 2 section component: it reads `params`, `location` and
+ * `children` off `RouteSectionProps`. The v1 adapter these suites render
+ * through declares `component` as `Component<object>`, which is narrower than
+ * router 2's own `RouteSectionComponent`, so the cast sits here at the boundary
+ * rather than in the shell's own signature (which must stay the real one).
+ */
+const Shell = AppLayout as unknown as Component<object>
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
-async function visit(path: string, run: (root: HTMLElement) => void): Promise<void> {
+async function visit(
+  path: string,
+  run: (root: HTMLElement) => void | Promise<void>,
+): Promise<void> {
   const history = createMemoryHistory()
   history.set({ value: path })
   const root = document.createElement("div")
@@ -34,7 +47,7 @@ async function visit(path: string, run: (root: HTMLElement) => void): Promise<vo
       <QueryClientProvider client={client}>
         <MemoryRouter history={history}>
           <Route component={LoginRoute} path="/login" />
-          <Route component={AppLayout} path="/">
+          <Route component={Shell} path="/">
             <Route component={Where} path="/" />
             <Route component={Where} path="/usage" />
           </Route>
@@ -45,13 +58,37 @@ async function visit(path: string, run: (root: HTMLElement) => void): Promise<vo
   )
   try {
     await settle()
-    run(root)
+    await run(root)
   } finally {
     dispose()
     client.clear()
     root.remove()
   }
 }
+
+test("a failed sign out shows an error and keeps the console open", async () => {
+  let logoutCalls = 0
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes("/auth/logout")) {
+      logoutCalls++
+      return Response.json({ error: { message: "Sign out unavailable" } }, { status: 500 })
+    }
+    if (/\/api\/admin\/accounts(\?|$)/.test(url)) return Response.json([])
+    return Response.json({ username: "a", csrfToken: "t", version: "1" })
+  }) as typeof fetch
+  await visit("/", async (root) => {
+    const button = [...root.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Sign out",
+    )
+    expect(button).toBeDefined()
+    button?.click()
+    await settle()
+    expect(logoutCalls).toBe(1)
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("Sign out failed")
+    expect(root.querySelector("#where")?.textContent).toBe("/")
+  })
+})
 
 test("a filtered view survives single sign-on, and only once", async () => {
   // The shell's Overview count reads the account list; it answers empty here.

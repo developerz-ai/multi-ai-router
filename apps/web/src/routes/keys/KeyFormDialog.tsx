@@ -1,5 +1,5 @@
 import type { KeyScope } from "@multi-ai-router/core"
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
@@ -73,32 +73,30 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
   const [windowSeconds, setWindowSeconds] = createSignal("")
   const [expiresAt, setExpiresAt] = createSignal("")
 
-  // Re-seeded whenever the dialog opens, on the key it opened on — `on` with the
-  // key as its source keeps this a sync-from-props effect rather than a place
-  // where state is derived. Opening the mint form (`apiKey: null`) clears it,
+  // Re-seeded whenever the dialog opens, on the key it opened on — the compute
+  // tracks only the key it opened on, keeping this a sync-from-props effect rather
+  // than a place where state is derived. Opening the mint form (`apiKey: null`) clears it,
   // so a mint never inherits the last edited key's scope. A successor seed fills
   // everything except the name and the expiry, which belong to the new key alone.
   createEffect(
-    on(
-      () => (props.open ? { edit: props.apiKey, seed: props.successorOf ?? null } : null),
-      (opened) => {
-        // `on` fires with null while the dialog is closed — seeding nothing is
-        // the point: a closed form holds no state worth keeping.
-        const edit = opened?.edit ?? null
-        const seed = opened?.seed ?? null
-        const from = edit ?? seed
-        setName(edit?.name ?? "")
-        setOwner(from?.owner ?? "")
-        setOwnerKind(from?.ownerKind ?? null)
-        setTool(from?.tool ?? "")
-        setPurpose(from?.purpose ?? "")
-        setScope(from?.scope.kind ?? "all")
-        setTargets(from === null ? [] : scopeTargets(from))
-        setRequests(from?.rateLimit ? String(from.rateLimit.requests) : "")
-        setWindowSeconds(from?.rateLimit ? String(from.rateLimit.windowSeconds) : "")
-        setExpiresAt(toDateTimeInput(edit?.expiresAt ?? null))
-      },
-    ),
+    () => (props.open ? { edit: props.apiKey, seed: props.successorOf ?? null } : null),
+    (opened) => {
+      // The compute runs with null while the dialog is closed — seeding nothing
+      // is the point: a closed form holds no state worth keeping.
+      const edit = opened?.edit ?? null
+      const seed = opened?.seed ?? null
+      const from = edit ?? seed
+      setName(edit?.name ?? "")
+      setOwner(from?.owner ?? "")
+      setOwnerKind(from?.ownerKind ?? null)
+      setTool(from?.tool ?? "")
+      setPurpose(from?.purpose ?? "")
+      setScope(from?.scope.kind ?? "all")
+      setTargets(from === null ? [] : scopeTargets(from))
+      setRequests(from?.rateLimit ? String(from.rateLimit.requests) : "")
+      setWindowSeconds(from?.rateLimit ? String(from.rateLimit.windowSeconds) : "")
+      setExpiresAt(toDateTimeInput(edit?.expiresAt ?? null))
+    },
   )
 
   const editing = () => props.apiKey !== null

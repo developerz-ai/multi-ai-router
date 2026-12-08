@@ -25,7 +25,7 @@ export function KeyScopeTargets(props: KeyScopeTargetsProps) {
         {(option) => (
           <li>
             <button
-              aria-pressed={props.selected.includes(option.id)}
+              aria-pressed={props.selected.includes(option.id) ? "true" : "false"}
               class={styles.tile}
               onClick={() => props.onToggle(option.id)}
               onKeyDown={(event) => {

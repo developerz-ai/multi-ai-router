@@ -1,4 +1,5 @@
-import { mergeProps } from "solid-js"
+import { mergeProps } from "../lib/solid-compat"
+
 import styles from "./Skeleton.module.scss"
 
 export interface SkeletonProps {

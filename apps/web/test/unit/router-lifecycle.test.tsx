@@ -7,7 +7,7 @@ import {
   type RouteSectionProps,
   useNavigate,
 } from "@solidjs/router"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { type Component, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { render } from "solid-js/web"
 
 const disposals: (() => void)[] = []
@@ -21,6 +21,38 @@ async function settle() {
 }
 
 describe("router lifecycle across console and login navigation", () => {
+  test("nested route children are evaluated once and remain under their parent", async () => {
+    const history = createMemoryHistory()
+    history.set({ value: "/parent/child" })
+    let reads = 0
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const stop = render(
+      () => (
+        <MemoryRouter history={history}>
+          {Route({
+            path: "/",
+            component: ((props: RouteSectionProps) => (
+              <section>{props.children}</section>
+            )) as Component<object>,
+            get children() {
+              reads++
+              return Route({ path: "/parent/child", component: () => <p>Nested page</p> })
+            },
+          })}
+        </MemoryRouter>
+      ),
+      container,
+    )
+    disposals.push(() => {
+      stop()
+      container.remove()
+    })
+    await settle()
+    expect(reads).toBe(1)
+    expect(container.querySelector("section")?.textContent).toContain("Nested page")
+  })
+
   test("disposed outlets stay disposed when login replaces the console and it mounts again", async () => {
     const history = createMemoryHistory()
     history.set({ value: "/accounts" })
@@ -77,23 +109,25 @@ describe("router lifecycle across console and login navigation", () => {
     const history = createMemoryHistory()
     const container = document.createElement("div")
     document.body.appendChild(container)
+    // The section reads `children` off router 2's `RouteSectionProps`. The v1
+    // adapter these suites render through declares `component` as
+    // `Component<object>`, narrower than router 2's own `RouteSectionComponent`,
+    // so the cast sits at that boundary and the annotation stays the real one.
+    const Shell = ((props: RouteSectionProps) => (
+      <>
+        <A href="/" end activeClass="current">
+          Overview
+        </A>
+        <A href="/accounts/" activeClass="current">
+          Accounts
+        </A>
+        {props.children}
+      </>
+    )) as Component<object>
     const stop = render(
       () => (
         <MemoryRouter history={history}>
-          <Route
-            path="/"
-            component={(props: RouteSectionProps) => (
-              <>
-                <A href="/" end activeClass="current">
-                  Overview
-                </A>
-                <A href="/accounts/" activeClass="current">
-                  Accounts
-                </A>
-                {props.children}
-              </>
-            )}
-          >
+          <Route path="/" component={Shell}>
             <Route path="/" component={() => <p>Overview page</p>} />
             <Route path="/accounts" component={() => <p>Account list</p>} />
             <Route path="*" component={() => <p>Not found</p>} />

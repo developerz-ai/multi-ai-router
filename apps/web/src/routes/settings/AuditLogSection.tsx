@@ -46,15 +46,16 @@ export function AuditLogSection() {
     actor: null,
   }))
 
-  createEffect(() => {
-    if (!events.isSuccess) return
-    const page = events.data
-    if (page === undefined) return
-    setSeenKinds((current) => {
-      const merged = mergeKinds(current, auditKinds(page.events))
-      return merged.length === current.length ? current : merged
-    })
-  })
+  createEffect(
+    () => (events.isSuccess ? events.data : undefined),
+    (page) => {
+      if (page === undefined) return
+      setSeenKinds((current) => {
+        const merged = mergeKinds(current, auditKinds(page.events))
+        return merged.length === current.length ? current : merged
+      })
+    },
+  )
 
   const columns: readonly Column<AuditEvent>[] = [
     {

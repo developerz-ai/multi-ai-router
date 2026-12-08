@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createSignal } from "solid-js"
+import { createSignal, flush } from "solid-js"
 import { render } from "solid-js/web"
 import type { AccountView } from "../../src/lib/api/types"
 import { UsageQuota } from "../../src/routes/usage/UsageQuota"
@@ -75,6 +75,10 @@ describe("UsageQuota", () => {
       expect(textBefore).toContain("claude-max-1")
 
       setNowMs(NOW + 30_000)
+      // Solid 2 applies a signal write on a microtask; `flush()` is how a test reads the tick
+      // in-tick. The identity assertion below depends on it: read before the flush and the DOM
+      // is untouched, so it could not tell an in-place update from a re-created block.
+      flush()
 
       const after = container.querySelector("li")
       // Same DOM node, not an equal-looking replacement: identity is what keeps an open tooltip

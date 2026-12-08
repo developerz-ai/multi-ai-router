@@ -6,7 +6,8 @@
  */
 export function loadedData<T>(query: {
   readonly isPending: boolean
+  readonly isLoadingError?: boolean
   readonly data: T | undefined
 }): T | undefined {
-  return query.isPending ? undefined : query.data
+  return query.isPending || query.isLoadingError ? undefined : query.data
 }

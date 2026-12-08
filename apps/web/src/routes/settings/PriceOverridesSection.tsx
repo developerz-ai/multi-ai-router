@@ -48,12 +48,16 @@ export function PriceOverridesSection() {
   }
 
   const commit = () => {
-    save.mutate(state.payload(), {
-      onSuccess: () => {
+    // v6 dropped `mutate(vars, { onSuccess })`: the follow-up rides the returned promise. A
+    // failure is already rendered from the mutation's own `error`; the catch only keeps this
+    // ignored chain off the unhandled-rejection log.
+    void save
+      .mutate(state.payload())
+      .then(() => {
         discard()
         setConfirming(false)
-      },
-    })
+      })
+      .catch(() => {})
   }
 
   const attemptSave = () => {

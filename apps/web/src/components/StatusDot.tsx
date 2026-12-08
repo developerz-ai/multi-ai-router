@@ -1,7 +1,8 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { createMemo, mergeProps } from "solid-js"
+import { createMemo } from "solid-js"
 import { statusPresentation } from "../lib/account-status"
 import { cx } from "../lib/cx"
+import { mergeProps } from "../lib/solid-compat"
 import styles from "./StatusDot.module.scss"
 
 export interface StatusDotProps {

@@ -1,5 +1,5 @@
+import solid from "@solidjs/vite-plugin"
 import { defineConfig } from "vite"
-import solid from "vite-plugin-solid"
 
 // The API in production serves this bundle from its own origin, so there is no
 // CORS layer to configure. Dev has two ports, and proxying the API's path

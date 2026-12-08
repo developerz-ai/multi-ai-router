@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import type { AccountView } from "../../lib/api/types"
 import { EgressProxyEditor } from "../egress/EgressProxyEditor"
@@ -20,13 +20,11 @@ export function EgressProxyPanel(props: {
   const [saved, setSaved] = createSignal<string | null>(null)
 
   createEffect(
-    on(
-      () => props.account?.id,
-      () => {
-        setEditing(false)
-        setSaved(props.account?.egressProxy ?? null)
-      },
-    ),
+    () => props.account?.id,
+    () => {
+      setEditing(false)
+      setSaved(props.account?.egressProxy ?? null)
+    },
   )
 
   return (

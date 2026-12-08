@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js"
+import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js"
 import { EmptyState } from "../../components/EmptyState"
 import { SelectField, TextField } from "../../components/Field"
 import { QueryBoundary } from "../../components/QueryBoundary"
@@ -50,11 +50,13 @@ export function UsageRecent() {
   const headingId = createUniqueId()
   const now = createNow(10_000)
 
-  createEffect(() => {
-    const next = requestId().trim()
-    const timer = setTimeout(() => setAppliedId(next), REQUEST_ID_DEBOUNCE_MS)
-    onCleanup(() => clearTimeout(timer))
-  })
+  createEffect(
+    () => requestId().trim(),
+    (next) => {
+      const timer = setTimeout(() => setAppliedId(next), REQUEST_ID_DEBOUNCE_MS)
+      return () => clearTimeout(timer)
+    },
+  )
 
   const trimmedId = () => appliedId()
   const page = useRecentAttempts(() => ({

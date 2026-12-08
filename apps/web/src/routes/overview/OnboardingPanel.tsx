@@ -191,17 +191,21 @@ export function OnboardingPanel(props: OnboardingPanelProps) {
         busy={createAccount.isPending}
         error={createAccount.error}
         onClose={closeAdd}
-        onSubmit={(input) =>
-          createAccount.mutate(input, {
-            onSuccess: (account) => {
+        onSubmit={(input) => {
+          // solid-query 6 dropped `mutate(vars, { onSuccess })`: the call returns the mutation's
+          // promise, so the next step runs once the save settles. A refusal keeps the dialog —
+          // it is rendered from the mutation's own `error`.
+          void createAccount
+            .mutate(input)
+            .then((account) => {
               closeAdd()
               // Same gesture AccountsRoute offers: a provider with a login lands here
               // unauthorised on purpose, so going straight into Connect finishes it rather
               // than leaving a dead row for the operator to puzzle over later.
               if (connectFlowFor(account) !== null) setConnecting(account)
-            },
-          })
-        }
+            })
+            .catch(() => {})
+        }}
         open={adding()}
         providers={props.providers}
       />
@@ -218,7 +222,12 @@ export function OnboardingPanel(props: OnboardingPanelProps) {
         busy={createPool.isPending}
         error={createPool.error}
         onClose={closePool}
-        onSubmit={(input) => createPool.mutate(input, { onSuccess: closePool })}
+        onSubmit={(input) => {
+          void createPool
+            .mutate(input)
+            .then(closePool)
+            .catch(() => {})
+        }}
         open={poolOpen()}
         pool={null}
       />
@@ -229,14 +238,15 @@ export function OnboardingPanel(props: OnboardingPanelProps) {
         busy={createKey.isPending}
         error={createKey.error}
         onClose={closeKey}
-        onSubmit={(values) =>
-          createKey.mutate(toCreateKeyInput(values), {
-            onSuccess: (key) => {
+        onSubmit={(values) => {
+          void createKey
+            .mutate(toCreateKeyInput(values))
+            .then((key) => {
               closeKey()
               setMinted({ name: key.name, value: key.value })
-            },
-          })
-        }
+            })
+            .catch(() => {})
+        }}
         open={keyOpen()}
         pools={props.pools}
       />

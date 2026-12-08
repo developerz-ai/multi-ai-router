@@ -1,4 +1,5 @@
-import { type Accessor, createMemo, For, type JSX, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { type Accessor, createMemo, For, Show } from "solid-js"
 import type { ProviderGroup as Group } from "../../lib/account-groups"
 import type { AccountView } from "../../lib/api/types"
 import styles from "./AccountsGroups.module.scss"

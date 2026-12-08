@@ -1,5 +1,7 @@
-import { type JSX, mergeProps, Show, splitProps } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { Show } from "solid-js"
 import { cx } from "../lib/cx"
+import { mergeProps, splitProps } from "../lib/solid-compat"
 import styles from "./Button.module.scss"
 
 export type ButtonTone = "primary" | "neutral" | "ghost" | "danger"

@@ -21,19 +21,21 @@ export function UsageCustomRange(props: UsageCustomRangeProps) {
   const [to, setTo] = createSignal("")
   const [error, setError] = createSignal<string | null>(null)
 
-  createEffect(() => {
-    const range = props.range
-    if (isCustomRange(range)) {
-      setFrom(toDateTimeInput(range.from))
-      setTo(toDateTimeInput(range.to))
-    } else {
-      // A named window leaves the inputs holding the last custom dates: clear them, so the form
-      // never offers to re-apply a range the page has already left (#258).
-      setFrom("")
-      setTo("")
-    }
-    setError(null)
-  })
+  createEffect(
+    () => props.range,
+    (range) => {
+      if (isCustomRange(range)) {
+        setFrom(toDateTimeInput(range.from))
+        setTo(toDateTimeInput(range.to))
+      } else {
+        // A named window leaves the inputs holding the last custom dates: clear them, so the form
+        // never offers to re-apply a range the page has already left (#258).
+        setFrom("")
+        setTo("")
+      }
+      setError(null)
+    },
+  )
 
   function apply(event: SubmitEvent) {
     event.preventDefault()

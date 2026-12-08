@@ -164,11 +164,20 @@ export default function PoolsRoute() {
         }}
         onSubmit={(input) => {
           const target = editing()
+          // solid-query 6 dropped `mutate(vars, { onSuccess })`: the call returns the mutation's
+          // promise, so the dialog closes once the save settles. A refusal keeps it open — it is
+          // rendered from the mutation's own `error`.
           if (target === null) {
-            create.mutate(input, { onSuccess: closeForm })
+            void create
+              .mutate(input)
+              .then(closeForm)
+              .catch(() => {})
             return
           }
-          update.mutate({ id: target.id, patch: input }, { onSuccess: closeForm })
+          void update
+            .mutate({ id: target.id, patch: input })
+            .then(closeForm)
+            .catch(() => {})
         }}
         open={formOpen()}
         pool={editing()}
@@ -182,7 +191,12 @@ export default function PoolsRoute() {
             consequences={deletePoolConsequences(pool(), loadedData(keys))}
             error={remove.error}
             onClose={closeDelete}
-            onConfirm={() => remove.mutate(pool().id, { onSuccess: closeDelete })}
+            onConfirm={() => {
+              void remove
+                .mutate(pool().id)
+                .then(closeDelete)
+                .catch(() => {})
+            }}
             open
             subject={pool().name}
             title="Delete this pool?"

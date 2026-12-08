@@ -42,7 +42,7 @@ export function KeyFilters(props: KeyFiltersProps) {
                 {(owner) => (
                   <li>
                     <button
-                      aria-pressed={props.owner === owner}
+                      aria-pressed={props.owner === owner ? "true" : "false"}
                       class={styles.chip}
                       onClick={() => toggle(props.owner, owner, props.onOwnerChange)}
                       type="button"
@@ -64,7 +64,7 @@ export function KeyFilters(props: KeyFiltersProps) {
                 {(tool) => (
                   <li>
                     <button
-                      aria-pressed={props.tool === tool}
+                      aria-pressed={props.tool === tool ? "true" : "false"}
                       class={styles.chip}
                       onClick={() => toggle(props.tool, tool, props.onToolChange)}
                       type="button"
