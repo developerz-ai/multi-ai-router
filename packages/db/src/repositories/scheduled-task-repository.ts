@@ -196,7 +196,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(eq(scheduledTaskRuns.task, task))
-        .orderBy(desc(scheduledTaskRuns.startedAt))
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.id))
         .limit(1)
       return rows[0]
     },
@@ -206,7 +206,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(and(eq(scheduledTaskRuns.task, task), eq(scheduledTaskRuns.outcome, "success")))
-        .orderBy(desc(scheduledTaskRuns.startedAt))
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.id))
         .limit(1)
       return rows[0]
     },
