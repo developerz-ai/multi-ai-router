@@ -1,0 +1,6 @@
+# Principles
+
+> established by the developerz.ai maintainer agent for the maintainers of this repository from what onboarding read and ran in this repo, then owned by
+> its maintainers. Correct it in place; setup never overwrites a page that exists.
+
+From `CLAUDE.md`: pooling is the product, many Accounts per Provider must work everywhere; the client picks the model, the router picks the Account; upstream credentials never leave the router (AES-256-GCM, tested redaction, only admin key reveal and non-LLM key vending as exceptions); keys are named, retrievable and scoped by intersection; `cooling_down` (429, reset) differs from `exhausted` (402, needs human, bounded re-test); overhead is a budget under 5 ms p99 with zero added TTFT, no buffered streams, no Postgres on the critical path; routing, translation and quota math are pure functions with injected clocks/stores; retention windows are config; background work is in-process + advisory locks, never a broker; adding a provider touches one driver file plus its registration lines. Enforcement: `bin/check` (lint/typecheck/test/build), `bin/bench` (overhead budget), `bin/ui-geometry` (layout gate), `bin/advisory` (dependency findings), Agent SDK host-tool rejection tests.
