@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Compose services belong to the checkout, not to an individual session.
+set -euo pipefail
+printf '%s\n' 'Shared dev services remain running; an operator may stop them when no sessions need them.'
