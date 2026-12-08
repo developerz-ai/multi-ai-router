@@ -116,7 +116,7 @@ update_env_assignment() (
   ENV_KEY="$1" ENV_VALUE="$2" ENV_MANAGED_ONLY="$3" ENV_LAST="$last" awk '
     BEGIN { key = ENVIRON["ENV_KEY"]; value = ENVIRON["ENV_VALUE"] }
     FNR == ENVIRON["ENV_LAST"] {
-      match($0, "^[[:space:]]*" key "[[:space:]]*=[[:space:]]*")
+      match($0, "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=[[:space:]]*")
       prefix = substr($0, 1, RLENGTH)
       rest = substr($0, RLENGTH + 1)
       quote = substr(rest, 1, 1)

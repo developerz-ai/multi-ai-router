@@ -25,9 +25,9 @@ dev_db_env_last_line() {
     {
       line = $0
       if (quote == "") {
-        if (line ~ "^[[:space:]]*" key "[[:space:]]*=") last = NR
-        if (line !~ /^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*["\047]/) next
-        sub(/^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*/, "", line)
+        if (line ~ "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=") last = NR
+        if (line !~ /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*["\047]/) next
+        sub(/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*/, "", line)
         quote = substr(line, 1, 1)
         line = substr(line, 2)
       }
@@ -92,7 +92,7 @@ dev_db_port() {
   fi
   if [ -f .env ]; then
     line="$(dev_db_env_last_line DEV_DB_PORT)"
-    recorded="$(awk -v line="$line" 'NR == line { sub(/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*/, ""); print; exit }' .env)"
+    recorded="$(awk -v line="$line" 'NR == line { sub(/^[[:space:]]*(export[[:space:]]+)?DEV_DB_PORT[[:space:]]*=[[:space:]]*/, ""); print; exit }' .env)"
     recorded="$(printf '%s\n' "$recorded" | sed -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' -e 's/^"\([0-9][0-9]*\)"$/\1/' -e "s/^'\([0-9][0-9]*\)'$/\1/")"
     case "$recorded" in
       '' | *[!0-9]*) ;;

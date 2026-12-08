@@ -157,6 +157,12 @@ describe("bin/lib/dev-db-env dev_db_choose_port", () => {
 })
 
 describe("bin/db url", () => {
+  test("reads the last exported port, ignoring assignments inside exported multiline values", () => {
+    expect(
+      dbUrl({ env: "export DEV_DB_PORT=5444\nexport OTHER='start\nDEV_DB_PORT=9999\nend'\n" }),
+    ).toContain("localhost:5444/")
+  })
+
   test("resolves the last assignment before validating its value", () => {
     expect(dbUrl({ env: 'DEV_DB_PORT=5444\nDEV_DB_PORT="5445" # selected\n' })).toContain(
       "localhost:5445/",

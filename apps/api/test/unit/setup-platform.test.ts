@@ -177,6 +177,19 @@ test("ignores assignments inside multiline quoted values", async () => {
   )
 })
 
+test("handles exported assignments and ignores exported multiline values", async () => {
+  for (const quote of ["'", '"']) {
+    const result = await setupFixture("Linux", true, {
+      occupiedPort: true,
+      env: `export DATABASE_URL=postgres://router:router@localhost:5433/router\nexport DEV_DB_PORT=5433\nexport OTHER=${quote}hello\nDATABASE_URL=postgres://router:router@localhost:5433/router\nDEV_DB_PORT=9999\nworld${quote}`,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.env).toBe(
+      `export DATABASE_URL=postgres://router:router@localhost:5434/router\nexport DEV_DB_PORT=5434\nexport OTHER=${quote}hello\nDATABASE_URL=postgres://router:router@localhost:5433/router\nDEV_DB_PORT=9999\nworld${quote}\n`,
+    )
+  }
+})
+
 test("fills the effective blank DATABASE_URL after a managed assignment", async () => {
   const result = await setupFixture("Linux", true, {
     occupiedPort: true,
