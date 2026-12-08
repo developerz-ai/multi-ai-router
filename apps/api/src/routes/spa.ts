@@ -1,6 +1,6 @@
+import { serveStatic } from "@hono/bun"
 import type { MiddlewareHandler } from "hono"
 import { Hono } from "hono"
-import { serveStatic } from "hono/bun"
 import type { AppEnv } from "../types"
 
 /**
