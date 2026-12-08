@@ -36,7 +36,7 @@ async function setupFixture(
     await script("commands/uname", `echo ${platform}`)
     await script(
       "commands/awk",
-      'ls -ld .env.tmp.* | cut -c 1-10 >> "$SETUP_TEST_LOG.modes"; exec /usr/bin/awk "$@"',
+      'if [ -n "${ENV_LAST:-}" ]; then ls -ld .env.tmp.* | cut -c 1-10 >> "$SETUP_TEST_LOG.modes"; fi; exec /usr/bin/awk "$@"',
     )
     await script(
       "commands/bun",
@@ -164,6 +164,28 @@ test("rewrites the last quoted managed assignments privately", async () => {
   expect(result.env).toContain("DEV_DB_PORT=5433\nDEV_DB_PORT=5434")
   expect((result.mode ?? 0) & 0o077).toBe(0)
   expect(result.tempModes.trim().split("\n")).toEqual(["-rw-------", "-rw-------"])
+})
+
+test("ignores assignments inside multiline quoted values", async () => {
+  const result = await setupFixture("Linux", true, {
+    occupiedPort: true,
+    env: 'DATABASE_URL=postgres://router:router@localhost:5433/router\nDEV_DB_PORT=5433\nOTHER="hello\nDATABASE_URL=postgres://router:router@localhost:5433/router\nDEV_DB_PORT=9999\nworld"',
+  })
+  expect(result.exitCode).toBe(0)
+  expect(result.env).toContain(
+    'DATABASE_URL=postgres://router:router@localhost:5434/router\nDEV_DB_PORT=5434\nOTHER="hello\nDATABASE_URL=postgres://router:router@localhost:5433/router\nDEV_DB_PORT=9999\nworld"',
+  )
+})
+
+test("fills the effective blank DATABASE_URL after a managed assignment", async () => {
+  const result = await setupFixture("Linux", true, {
+    occupiedPort: true,
+    env: "DATABASE_URL=postgres://router:router@localhost:5433/router\nDATABASE_URL=# blank",
+  })
+  expect(result.exitCode).toBe(0)
+  expect(result.env).toContain(
+    "DATABASE_URL=postgres://router:router@localhost:5434/router # blank",
+  )
 })
 
 test("a stale dev DATABASE_URL in .env follows the newly selected port", async () => {

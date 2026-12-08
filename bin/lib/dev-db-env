@@ -18,6 +18,30 @@ DEV_DB_COMPOSE="docker compose -f docker-compose.dev.yml"
 # asked to move.
 DEV_DB_PORT_CANDIDATES=100
 
+# Locate only top-level assignments, ignoring lines inside quoted dotenv values.
+dev_db_env_last_line() {
+  ENV_KEY="$1" awk '
+    BEGIN { key = ENVIRON["ENV_KEY"]; quote = "" }
+    {
+      line = $0
+      if (quote == "") {
+        if (line ~ "^[[:space:]]*" key "[[:space:]]*=") last = NR
+        if (line !~ /^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*["\047]/) next
+        sub(/^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=[[:space:]]*/, "", line)
+        quote = substr(line, 1, 1)
+        line = substr(line, 2)
+      }
+      escaped = 0
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (c == quote && !escaped) { quote = ""; break }
+        if (c == "\\" && !escaped) escaped = 1; else escaped = 0
+      }
+    }
+    END { if (last) print last }
+  ' .env
+}
+
 dev_db_port_free() {
   # No ss means no way to observe listeners. Leave the preferred port alone:
   # guessing here could only make us publish a port we know nothing about.
@@ -67,7 +91,8 @@ dev_db_port() {
     return
   fi
   if [ -f .env ]; then
-    recorded="$(sed -n 's/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
+    line="$(dev_db_env_last_line DEV_DB_PORT)"
+    recorded="$(awk -v line="$line" 'NR == line { sub(/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*/, ""); print; exit }' .env)"
     recorded="$(printf '%s\n' "$recorded" | sed -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' -e 's/^"\([0-9][0-9]*\)"$/\1/' -e "s/^'\([0-9][0-9]*\)'$/\1/")"
     case "$recorded" in
       '' | *[!0-9]*) ;;

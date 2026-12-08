@@ -112,13 +112,10 @@ fi
 update_env_assignment() (
   tmp="$(mktemp .env.tmp.XXXXXX)"
   trap 'rm -f "$tmp"' EXIT
-  ENV_KEY="$1" ENV_VALUE="$2" ENV_MANAGED_ONLY="$3" awk '
+  last="$(dev_db_env_last_line "$1")"
+  ENV_KEY="$1" ENV_VALUE="$2" ENV_MANAGED_ONLY="$3" ENV_LAST="$last" awk '
     BEGIN { key = ENVIRON["ENV_KEY"]; value = ENVIRON["ENV_VALUE"] }
-    FNR == NR {
-      if ($0 ~ "^[[:space:]]*" key "[[:space:]]*=") last = FNR
-      next
-    }
-    FNR == last {
+    FNR == ENVIRON["ENV_LAST"] {
       match($0, "^[[:space:]]*" key "[[:space:]]*=[[:space:]]*")
       prefix = substr($0, 1, RLENGTH)
       rest = substr($0, RLENGTH + 1)
@@ -132,19 +129,20 @@ update_env_assignment() (
         suffix = substr(rest, end + 1)
       } else {
         quote = ""
-        if (match(rest, /[[:space:]]+#/)) {
+        if (rest ~ /^#/) { suffix = " " rest; rest = "" }
+        else if (match(rest, /[[:space:]]+#/)) {
           suffix = substr(rest, RSTART)
           rest = substr(rest, 1, RSTART - 1)
         }
         sub(/[[:space:]]+$/, "", rest)
         old = rest
       }
-      if (ENVIRON["ENV_MANAGED_ONLY"] == "yes" && old !~ /^postgres:\/\/router:router@localhost:[0-9]+\/router$/) { print; next }
+      if (ENVIRON["ENV_MANAGED_ONLY"] == "yes" && old != "" && old !~ /^postgres:\/\/router:router@localhost:[0-9]+\/router$/) { print; next }
       print prefix quote value quote suffix
       next
     }
     { print }
-  ' .env .env > "$tmp"
+  ' .env > "$tmp"
   mv "$tmp" .env
 )
 
@@ -152,9 +150,9 @@ update_env_assignment() (
 # supplies it — true in a deployment, false in a checkout, where the database is
 # the dev container started below and nothing else names it. Without it here
 # `bin/dev` cannot boot and the live-Postgres suites skip themselves, so
-# `bin/check` refuses to run. Appended, never substituted: a file that already
-# names a database keeps the one it names.
-if grep -Eq '^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
+# `bin/check` refuses to run. A custom effective value is preserved; a blank
+# effective value is filled and a managed value follows the selected port.
+if [ -n "$(dev_db_env_last_line DATABASE_URL)" ]; then
   # A previous bin/setup run can have recorded the old port here. Rewrite only
   # that dev URL, so bin/check and bin/dev agree with the container we publish.
   # Any other DATABASE_URL is the developer's own target and is left untouched;
@@ -169,7 +167,7 @@ else
 fi
 # Recorded so bin/db, and docker compose's own interpolation of
 # docker-compose.dev.yml, use the port this run used without being told again.
-if grep -Eq '^[[:space:]]*DEV_DB_PORT[[:space:]]*=' .env; then
+if [ -n "$(dev_db_env_last_line DEV_DB_PORT)" ]; then
   update_env_assignment DEV_DB_PORT "$DEV_DB_PORT" no
   ok "DEV_DB_PORT in .env updated to ${DEV_DB_PORT}"
 else
