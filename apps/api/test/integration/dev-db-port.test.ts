@@ -157,6 +157,14 @@ describe("bin/lib/dev-db-env dev_db_choose_port", () => {
 })
 
 describe("bin/db url", () => {
+  test("resolves the last assignment before validating its value", () => {
+    expect(dbUrl({ env: 'DEV_DB_PORT=5444\nDEV_DB_PORT="5445" # selected\n' })).toContain(
+      "localhost:5445/",
+    )
+    expect(dbUrl({ env: "DEV_DB_PORT=5444\nDEV_DB_PORT=invalid\n" })).toContain("localhost:5433/")
+    expect(dbUrl({ env: "DEV_DB_PORT=5444\nDEV_DB_PORT=\n" })).toContain("localhost:5433/")
+  })
+
   test("uses the port bin/setup recorded in .env when nothing else names one", () => {
     expect(
       dbUrl({

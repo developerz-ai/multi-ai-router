@@ -11,9 +11,10 @@ they sweep against.
 This section records a documentation repair, not a new deployment capability. An earlier task text
 for this work was discarded at intake as `task_problem:injection`, so no model read it and no change
 was made from it; the earlier attempt failed at `bin/setup` because the box's port 5433 was in use.
-That contention case is now handled locally: `bin/setup` observes the occupying listener, selects the
-next free loopback port, and records it in `.env` as both `DEV_DB_PORT` and a matching `DATABASE_URL`
+That contention case is now handled locally when `ss` is available: `bin/setup` observes the occupying
+listener, selects the next free loopback port, and records it in `.env` as `DEV_DB_PORT` and a matching managed `DATABASE_URL`
 before starting the dev database, so `bin/check` runs its DB-backed stages against that database.
+Without `ss`, setup tries the original port and Docker reports any bind failure.
 An explicit `DEV_DB_PORT` still wins, and the foreign service is never touched. This is a local dev
 setup repair, not a new deployment capability. This pass restates the ask from the available context
 and puts reviewable anchors beside the claims,

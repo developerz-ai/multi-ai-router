@@ -107,6 +107,47 @@ if [ -n "${missing_oidc}" ]; then
   printf '\n%s\n' "$(tput setaf 3 2>/dev/null || true)OIDC config is incomplete (missing:${missing_oidc}). The router will refuse to boot until you set them — or until you run 'bin/admin set-password' to use a local admin password instead. See docs/idea/13-admin-oidc.md.$(tput sgr0 2>/dev/null || true)"
 fi
 
+# Rewrite the last assignment, matching dotenv's last-value-wins behavior. Keep
+# credentials off argv and the temporary copy private even under a permissive umask.
+update_env_assignment() (
+  tmp="$(mktemp .env.tmp.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
+  ENV_KEY="$1" ENV_VALUE="$2" ENV_MANAGED_ONLY="$3" awk '
+    BEGIN { key = ENVIRON["ENV_KEY"]; value = ENVIRON["ENV_VALUE"] }
+    FNR == NR {
+      if ($0 ~ "^[[:space:]]*" key "[[:space:]]*=") last = FNR
+      next
+    }
+    FNR == last {
+      match($0, "^[[:space:]]*" key "[[:space:]]*=[[:space:]]*")
+      prefix = substr($0, 1, RLENGTH)
+      rest = substr($0, RLENGTH + 1)
+      quote = substr(rest, 1, 1)
+      suffix = ""
+      if (quote == "\"" || quote == "\047") {
+        rest = substr(rest, 2)
+        end = index(rest, quote)
+        if (!end) { print; next }
+        old = substr(rest, 1, end - 1)
+        suffix = substr(rest, end + 1)
+      } else {
+        quote = ""
+        if (match(rest, /[[:space:]]+#/)) {
+          suffix = substr(rest, RSTART)
+          rest = substr(rest, 1, RSTART - 1)
+        }
+        sub(/[[:space:]]+$/, "", rest)
+        old = rest
+      }
+      if (ENVIRON["ENV_MANAGED_ONLY"] == "yes" && old !~ /^postgres:\/\/router:router@localhost:[0-9]+\/router$/) { print; next }
+      print prefix quote value quote suffix
+      next
+    }
+    { print }
+  ' .env .env > "$tmp"
+  mv "$tmp" .env
+)
+
 # .env.example leaves DATABASE_URL commented out because the shipped compose file
 # supplies it — true in a deployment, false in a checkout, where the database is
 # the dev container started below and nothing else names it. Without it here
@@ -119,26 +160,8 @@ if grep -Eq '^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*[^[:space:]]' .en
   # Any other DATABASE_URL is the developer's own target and is left untouched;
   # a commented-out URL from .env.example is not a value. Keep the value out of
   # a command line (it may carry credentials) and preserve trailing comments.
-  recorded_url="$(sed -n 's/^[[:space:]]*DATABASE_URL[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' .env | tail -n 1)"
-  if printf '%s\n' "$recorded_url" | grep -Eq '^postgres://router:router@localhost:[0-9]+/router$' &&
-     [ "$recorded_url" != "$DEV_DATABASE_URL" ]; then
-    DEV_DATABASE_URL="$DEV_DATABASE_URL" \
-      awk 'BEGIN { v = ENVIRON["DEV_DATABASE_URL"]; done = 0 }
-           /^[[:space:]]*DATABASE_URL[[:space:]]*=/ && !done {
-             match($0, /^[[:space:]]*DATABASE_URL[[:space:]]*=/)
-             prefix = substr($0, 1, RLENGTH)
-             rest = substr($0, RLENGTH + 1)
-             if (match(rest, /[[:space:]]+#/)) suffix = substr(rest, RSTART)
-             else suffix = ""
-             print prefix v suffix
-             done = 1
-             next
-           }
-           { print }' .env > .env.tmp && mv .env.tmp .env
-    ok "DATABASE_URL in .env now points at the selected port ${DEV_DB_PORT}"
-  else
-    ok "DATABASE_URL already set in .env — leaving it alone"
-  fi
+  update_env_assignment DATABASE_URL "$DEV_DATABASE_URL" yes
+  ok "managed DATABASE_URL in .env matches the selected port; custom URLs are unchanged"
 else
   printf '\n# Written by bin/setup: the dev database from docker-compose.dev.yml.\nDATABASE_URL=%s\n' \
     "$DEV_DATABASE_URL" >> .env
@@ -147,23 +170,8 @@ fi
 # Recorded so bin/db, and docker compose's own interpolation of
 # docker-compose.dev.yml, use the port this run used without being told again.
 if grep -Eq '^[[:space:]]*DEV_DB_PORT[[:space:]]*=' .env; then
-  recorded_port="$(sed -n 's/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' .env | tail -n 1)"
-  if [ "$recorded_port" != "$DEV_DB_PORT" ]; then
-    DEV_DB_PORT="$DEV_DB_PORT" \
-      awk 'BEGIN { v = ENVIRON["DEV_DB_PORT"]; done = 0 }
-           /^[[:space:]]*DEV_DB_PORT[[:space:]]*=/ && !done {
-             match($0, /^[[:space:]]*DEV_DB_PORT[[:space:]]*=/)
-             prefix = substr($0, 1, RLENGTH)
-             rest = substr($0, RLENGTH + 1)
-             if (match(rest, /[[:space:]]+#/)) suffix = substr(rest, RSTART)
-             else suffix = ""
-             print prefix v suffix
-             done = 1
-             next
-           }
-           { print }' .env > .env.tmp && mv .env.tmp .env
-    ok "DEV_DB_PORT in .env updated to ${DEV_DB_PORT}"
-  fi
+  update_env_assignment DEV_DB_PORT "$DEV_DB_PORT" no
+  ok "DEV_DB_PORT in .env updated to ${DEV_DB_PORT}"
 else
   printf 'DEV_DB_PORT=%s\n' "$DEV_DB_PORT" >> .env
   ok "DEV_DB_PORT=${DEV_DB_PORT} recorded in .env"

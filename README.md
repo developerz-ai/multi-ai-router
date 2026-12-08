@@ -271,7 +271,7 @@ pass, and the gate goes green having proved less than the PR will. `bin/setup` w
 `DATABASE_URL` into `.env`, which is all it takes. A bare `bin/test` still runs on a machine with no
 Docker — it just names, after the summary, the files that did not run.
 
-`bin/setup` also handles contention on the dev database's default loopback port 5433: when another service holds it, setup observes the listener, chooses the next free port, and records both `DEV_DB_PORT` and a matching `DATABASE_URL` in `.env` before starting the container. `bin/check` then uses that provisioned database for its DB-backed suites. An explicit `DEV_DB_PORT` still wins, a free 5433 is used unchanged, and the occupying service is never stopped or rebound.
+`bin/setup` also handles contention on the dev database's default loopback port 5433: when `ss` is available and another service holds it, setup observes the listener, chooses the next free port, and records both `DEV_DB_PORT` and a matching managed `DATABASE_URL` in `.env` before starting the container. Without `ss`, setup tries the original port and Docker reports any bind failure. `bin/check` then uses the provisioned database for its DB-backed suites. An explicit `DEV_DB_PORT` still wins, a free 5433 is used unchanged, and the occupying service is never stopped or rebound.
 
 The refusal is decided **inside** the test process, not by the shell that starts it, because the two
 do not read the same files: `bun test` always loads `.env.test` and never loads `.env.local`, while

@@ -67,11 +67,12 @@ dev_db_port() {
     return
   fi
   if [ -f .env ]; then
-    recorded="$(sed -n 's/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' .env | tail -n 1)"
-    if [ -n "$recorded" ]; then
-      printf '%s\n' "$recorded"
-      return
-    fi
+    recorded="$(sed -n 's/^[[:space:]]*DEV_DB_PORT[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
+    recorded="$(printf '%s\n' "$recorded" | sed -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' -e 's/^"\([0-9][0-9]*\)"$/\1/' -e "s/^'\([0-9][0-9]*\)'$/\1/")"
+    case "$recorded" in
+      '' | *[!0-9]*) ;;
+      *) printf '%s\n' "$recorded"; return ;;
+    esac
   fi
   printf '5433\n'
 }
