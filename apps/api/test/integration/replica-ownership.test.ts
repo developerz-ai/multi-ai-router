@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { createAccountReplicaLeaseRepository, createDatabase } from "@multi-ai-router/db"
+import {
+  type AccountRepository,
+  createAccountReplicaLeaseRepository,
+  createDatabase,
+  type PendingClaudeLoginRepository,
+} from "@multi-ai-router/db"
 import {
   ownDatabaseFixture,
   ownDatabaseUrl,
@@ -11,6 +16,7 @@ import { createCliResources } from "../../src/composition/cli-resources"
 import { generationOwnedCredentials } from "../../src/composition/credential-ownership"
 import { ownedInvoker } from "../../src/composition/owned-invoker"
 import type { SdkInvocation } from "../../src/providers/claude-sdk/invoke"
+import type { ClaudeLoginHandle } from "../../src/providers/claude-sdk/login"
 import { createOwnedLoginSpawn } from "../../src/providers/claude-sdk/login/owner-spawn"
 import { createClaudeCliLogin } from "../../src/providers/claude-sdk/login/spawn"
 import { createReplicaLeaseManager } from "../../src/providers/claude-sdk/replica-lease"
@@ -18,8 +24,79 @@ import {
   createReplicaStorage,
   createStorageAttachmentHelper,
 } from "../../src/providers/claude-sdk/replica-storage"
+import { UpstreamAdmissionRefused } from "../../src/providers/upstream-admission"
+import { createClaudeConnectService } from "../../src/services/accounts/connect/claude"
+import type { ClaudeConnectDeps } from "../../src/services/accounts/connect/claude-types"
+import { createMemoryConfigDirs } from "../support/config-dirs"
 
 const fixture = ownDatabaseFixture("replica_ownership")
+
+/** An in-memory login stub: no CLI, no provider, just a turn that stays open until released. */
+function createInMemoryConnectDeps(accountId: string, root: string) {
+  const configRoot = join(root, "config")
+  const configDir = join(configRoot, accountId)
+  let loginStarts = 0
+  const loginGate = Promise.withResolvers<void>()
+  const exited = Promise.withResolvers<void>()
+  const handle: ClaudeLoginHandle = {
+    authorizeUrl: "https://claude.example/authorize?state=fixture",
+    state: "fixture",
+    exited: exited.promise,
+    cancel: () => {},
+    cancelAsync: async () => {},
+    submit: async () => {},
+  }
+  const accounts = {
+    findById: async (id: string) =>
+      id === accountId
+        ? {
+            id,
+            label: "fixture",
+            provider: "anthropic-oauth",
+            status: "active",
+            lifecycleVersion: 0,
+            authMaterial: null,
+            configDir,
+          }
+        : undefined,
+    confirmAccountAuthorization: async () => ({ id: accountId }),
+  } as unknown as Pick<AccountRepository, "findById" | "confirmAccountAuthorization">
+  const claims = {
+    claim: async () => true,
+    find: async () => undefined,
+    clear: async () => true,
+  } as unknown as Pick<PendingClaudeLoginRepository, "claim" | "find" | "clear">
+  const noop = () => {}
+  const logger = { debug: noop, info: noop, warn: noop, error: noop, child: () => logger }
+  const deps: ClaudeConnectDeps = {
+    accounts,
+    claims,
+    leaseToken: () => ({ accountId, owner: "incumbent", generation: 1n }),
+    allowUnleasedBegin: false,
+    configDirs: createMemoryConfigDirs(configRoot).dirs,
+    login: {
+      start: async () => {
+        loginStarts++
+        await loginGate.promise
+        return handle
+      },
+    },
+    credentials: { settle: async () => "compact" },
+    audit: { record: async () => {} },
+    pendingLoginMinutes: 5,
+    logger,
+    now: () => new Date(),
+  }
+  return {
+    deps,
+    loginStarts: () => loginStarts,
+    releaseLogin: () => {
+      loginGate.resolve()
+      exited.resolve()
+    },
+  }
+}
+
 describe.skipIf(!ownDatabaseUrl)("replica ownership runtime admission", () => {
   test("handoff drains an in-flight login owner through production wiring", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
@@ -211,6 +288,102 @@ print(json.dumps(r))
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  test("handoff excludes an in-progress account turn and retries it after quiesce", async () => {
+    const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
+    const root = await mkdtemp(join(tmpdir(), "replica-exclusion-"))
+    const helper = join(root, "attach")
+    await writeFile(
+      helper,
+      `#!/usr/bin/env python3
+import json, os, sys
+r = json.load(sys.stdin)
+if r['operation'] == 'allocate':
+    directory = os.path.join(r['root'], r['accountId'])
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    with open(os.path.join(directory, '.storage-identity'), 'x') as marker:
+        marker.write(r['identity'])
+r['exclusive'] = True
+print(json.dumps(r))
+`,
+      { mode: 0o700 },
+    )
+    const attachment = createReplicaStorage(root, "fixture-volume", {
+      ...createStorageAttachmentHelper(helper, root, 1000),
+      async retireLocalOwners() {},
+      async drainMetadata() {},
+    })
+    const policy = { ttlMs: 10_000, heartbeatMs: 30, batchSize: 1 }
+    const id = crypto.randomUUID()
+    const connect = createInMemoryConnectDeps(id, root)
+    let quiesceCalls = 0
+    const service = createClaudeConnectService(connect.deps)
+    const incumbent = createReplicaLeaseManager(
+      createAccountReplicaLeaseRepository(fixture.db()),
+      attachment,
+      policy,
+      undefined,
+      async () => {
+        quiesceCalls++
+        service.closeAdmission()
+        await service.stop()
+      },
+    )
+    const successor = createReplicaLeaseManager(
+      createAccountReplicaLeaseRepository(other.db),
+      attachment,
+      policy,
+    )
+    try {
+      const held = await incumbent.ensure(id, true)
+      if (!held) throw new Error("incumbent acquire failed")
+      incumbent.trackStartupAccounts([id])
+      successor.trackStartupAccounts([id])
+
+      // The stubbed login holds an active production account turn while it is in progress.
+      // A second begin queues behind it in the production turn queue and must not start until the
+      // incumbent's quiesce drains the first turn. If quiesce is skipped, neither turn advances.
+      const inFlight = service.begin(id, "connect")
+      const queued = service.begin(id, "reconnect")
+      await Bun.sleep(20)
+      expect(connect.loginStarts()).toBe(1)
+
+      // The successor cannot start work while that turn is open.
+      expect(await successor.ensure(id)).toBeUndefined()
+      expect(successor.startupOwnership()).toBe("pending")
+      expect(await successor.ensure(id, true)).toBeUndefined()
+      expect(successor.token(id)).toBeUndefined()
+      expect(() => successor.handle(id)).toThrow(UpstreamAdmissionRefused)
+
+      // The handoff request reaches the incumbent's quiesce, which closes admission and drains the
+      // production turn queue. The queued turn is refused rather than started on the old generation.
+      await incumbent.renew()
+      expect(quiesceCalls).toBeGreaterThan(0)
+      connect.releaseLogin()
+      await inFlight
+      const queuedResult = await queued
+      expect(queuedResult.ok).toBe(false)
+      expect(connect.loginStarts()).toBe(1)
+      expect(held.valid()).toBe(false)
+
+      // The successor acquires on retry, strictly after the old generation, exactly once.
+      let acquired = await successor.ensure(id)
+      for (let i = 0; i < 50 && !acquired; i++) {
+        await Bun.sleep(20)
+        acquired = await successor.ensure(id)
+      }
+      if (!acquired) throw new Error("handoff acquire failed")
+      expect(acquired.generation).toBeGreaterThan(held.generation)
+      expect(successor.startupOwnership()).toBe("acquired")
+    } finally {
+      connect.releaseLogin()
+      await service.stop()
+      await incumbent.stop(async () => {})
+      await successor.stop(async () => {})
+      await other.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 15_000)
 
   test("a starting owner asks for a voluntary handoff and never shares a generation with the incumbent", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
