@@ -110,12 +110,12 @@ is live on 2026-12-09, and no new inference probes were run for this review.
 | OpenRouter, Kilo | `google/gemma-4-31b-it:free` | none | 12 to 13 s | text, reasoning |
 | OpenRouter, Kilo | `recursive/flint-v1.1:free` | none | no record here | untried |
 | NVIDIA | `stepfun-ai/step-5-preview` | 28.5 | 11 to 14 s | deep reasoning, code, tools |
-| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3.5-super-vl:free` | 13.6 | 50 s at 31k | tools, long context |
-| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3-ultra-550b-a55b:free` | 11.8 | 2 s; 10 calls at once | short text, tools |
+| NVIDIA | `nvidia/nemotron-3.5-super-vl-120b-a12b` | 13.6 | 50 s at 31k | tools, long context |
+| NVIDIA | `nvidia/nemotron-3-ultra-550b-a55b` | 11.8 | 2 s; 10 calls at once | short text, tools |
 | OpenRouter, Kilo | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | none | no record here | untried: reasoning |
 | OpenAI-compatible | `deepseek-v4.1-flash:free` | none | 3 to 4 s | short text |
 | OpenAI-compatible | `mimo-v2.6-flash:free` | none | 2 to 4 s | short text |
-| OpenRouter, Kilo, NVIDIA | `nvidia/nemotron-3.5-lightning:free` | 5.5 | under 1 s | small jobs |
+| NVIDIA | `nvidia/nemotron-3.5-lightning-30b-a3b` | 5.5 | under 1 s | small jobs |
 | OpenRouter, Kilo | `particle-ai/particle-1:free` | none | 1 to 2 s | legacy row; newly free as of this review |
 | Gemini | `gemini-3.6-flash` | not ranked: billed on a paid project | 1 s; 5 a minute per model | short jobs |
 | Gemini | `gemini-3.5-flash-lite` | not ranked | 11 to 13 s | short jobs |
