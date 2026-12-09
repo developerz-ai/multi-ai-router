@@ -334,6 +334,19 @@ print(json.dumps(r))
       attachment,
       policy,
     )
+    let successorStarts = 0
+    const successorWork = ownedInvoker(successor, async () => {
+      successorStarts++
+      return new Response("ok")
+    })
+    const input: SdkInvocation = {
+      accountId: id,
+      configDir: join(root, id),
+      model: "claude-test",
+      body: null,
+      signal: new AbortController().signal,
+      session: { kind: "fresh", reason: "no-session" },
+    }
     try {
       const held = await incumbent.ensure(id, true)
       if (!held) throw new Error("incumbent acquire failed")
@@ -359,6 +372,16 @@ print(json.dumps(r))
       // production turn queue. The queued turn is refused rather than started on the old generation.
       await incumbent.renew()
       expect(quiesceCalls).toBeGreaterThan(0)
+      // renew starts handoff asynchronously. Give an incorrectly unawaited stop a chance to
+      // release the lease, then attempt real successor work before the blocked login exits.
+      for (let i = 0; i < 5; i++) {
+        await Bun.sleep(20)
+        expect(await successor.ensure(id)).toBeUndefined()
+        expect(() => successor.handle(id)).toThrow(UpstreamAdmissionRefused)
+        await expect(successorWork(input)).rejects.toThrow("ownership unavailable")
+      }
+      expect(successorStarts).toBe(0)
+      expect(connect.loginStarts()).toBe(1)
       connect.releaseLogin()
       await inFlight
       const queuedResult = await queued
@@ -375,6 +398,8 @@ print(json.dumps(r))
       if (!acquired) throw new Error("handoff acquire failed")
       expect(acquired.generation).toBeGreaterThan(held.generation)
       expect(successor.startupOwnership()).toBe("acquired")
+      expect((await successorWork(input)).status).toBe(200)
+      expect(successorStarts).toBe(1)
     } finally {
       connect.releaseLogin()
       await service.stop()
