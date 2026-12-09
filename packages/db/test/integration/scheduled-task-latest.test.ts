@@ -44,4 +44,36 @@ describe.skipIf(ownDatabaseUrl === "")("latestPerTask", () => {
     expect(latest.lastRun.get("cooldown_recheck")?.finishedAt).toBeNull()
     expect([...latest.lastRun.keys()].sort()).toEqual([...ran].sort())
   })
+
+  test("runs sharing a startedAt resolve to the last inserted run", async () => {
+    const repo = createScheduledTaskRepository(fixture.db())
+    const shared = at(30)
+    // Insert more than two so a random UUID tie-break cannot pass by luck: with four distinct
+    // ids the chance the last inserted one wins every read by chance is negligible. Only the last
+    // run succeeds, so lastSuccess has one candidate and cannot hide a wrong tie-break.
+    const ids: string[] = []
+    for (const minute of [0, 1, 2, 3]) {
+      const id = await repo.begin("janitor_sweep", shared)
+      ids.push(id)
+      await repo.finish(
+        id,
+        { outcome: minute === 3 ? "success" : "failed", itemsProcessed: minute },
+        at(31),
+      )
+    }
+    const newestId = ids.at(-1)
+    if (newestId === undefined) throw new Error("no runs inserted")
+    const newestRun = await repo.lastRun("janitor_sweep")
+    expect(newestRun?.id).toBe(newestId)
+
+    // Repeated reads, not one lucky observation: both single-task queries and both bulk maps
+    // must agree on the same row even though all four runs share the same start time.
+    for (let read = 0; read < 5; read++) {
+      expect((await repo.lastRun("janitor_sweep"))?.id).toBe(newestId)
+      expect((await repo.lastSuccess("janitor_sweep"))?.id).toBe(newestId)
+      const latest = await repo.latestPerTask()
+      expect(latest.lastRun.get("janitor_sweep")).toEqual(newestRun)
+      expect(latest.lastSuccess.get("janitor_sweep")).toEqual(newestRun)
+    }
+  })
 })

@@ -94,7 +94,7 @@ describe("lastRun", () => {
     const { sql, params } = stub.only()
     expect(sql).toContain('from "scheduled_task_runs"')
     expect(sql).toContain('"scheduled_task_runs"."task" = $1')
-    expect(sql).toContain('order by "scheduled_task_runs"."started_at" desc')
+    expect(sql).toContain('order by "scheduled_task_runs"."started_at" desc, ctid desc')
     expect(params).toEqual(["usage_rollup", 1])
     expect(row?.id).toBe(RUN_ID)
   })
@@ -114,14 +114,26 @@ describe("lastRun", () => {
   })
 })
 
+describe("lastSuccess", () => {
+  test("breaks start-time ties by insertion order, never by the random id", async () => {
+    const stub = harness([runRow])
+    await createScheduledTaskRepository(stub.db).lastSuccess("usage_rollup")
+
+    const { sql, params } = stub.only()
+    expect(sql).toContain('order by "scheduled_task_runs"."started_at" desc, ctid desc')
+    expect(sql).not.toContain('"scheduled_task_runs"."id" desc')
+    expect(params).toEqual(["usage_rollup", "success", 1])
+  })
+})
+
 describe("latestPerTask", () => {
-  test("breaks start-time ties by id in both bulk queries", async () => {
+  test("breaks start-time ties by insertion order in both bulk queries", async () => {
     const stub = harness()
     await createScheduledTaskRepository(stub.db).latestPerTask()
 
     expect(stub.statements).toHaveLength(2)
     for (const statement of stub.statements) {
-      expect(statement.sql).toContain("order by r.started_at desc, r.id desc")
+      expect(statement.sql).toContain("order by r.started_at desc, r.ctid desc")
     }
     expect(
       stub.statements.filter((statement) => statement.sql.includes("r.outcome = 'success'")),
