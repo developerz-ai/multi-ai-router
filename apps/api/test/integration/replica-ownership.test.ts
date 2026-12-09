@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { createAccountReplicaLeaseRepository, createDatabase } from "@multi-ai-router/db"
+import {
+  type AccountRepository,
+  createAccountReplicaLeaseRepository,
+  createDatabase,
+  type PendingClaudeLoginRepository,
+} from "@multi-ai-router/db"
 import {
   ownDatabaseFixture,
   ownDatabaseUrl,
@@ -18,8 +23,81 @@ import {
   createReplicaStorage,
   createStorageAttachmentHelper,
 } from "../../src/providers/claude-sdk/replica-storage"
+import { UpstreamAdmissionRefused } from "../../src/providers/upstream-admission"
+import { createClaudeConnectService } from "../../src/services/accounts/connect/claude"
+import type { ClaudeConnectDeps } from "../../src/services/accounts/connect/claude-types"
 
 const fixture = ownDatabaseFixture("replica_ownership")
+
+/** Hold a stub login after its real ownership scope starts. */
+function createInMemoryConnectDeps(
+  accountId: string,
+  configRoot: string,
+  resources: ReturnType<typeof createCliResources>,
+  stub: string,
+) {
+  const configDir = join(configRoot, accountId)
+  let loginStarts = 0
+  const loginGate = Promise.withResolvers<void>()
+  const loginStarted = Promise.withResolvers<void>()
+  const login = createClaudeCliLogin({
+    cliPath: stub,
+    spawn: createOwnedLoginSpawn(resources.ownershipConfig, resources.ownership.ownerLaunch),
+  })
+  const accounts = {
+    findById: async (id: string) =>
+      id === accountId
+        ? {
+            id,
+            label: "fixture",
+            provider: "anthropic-oauth",
+            status: "active",
+            lifecycleVersion: 0,
+            authMaterial: null,
+            configDir,
+          }
+        : undefined,
+    confirmAccountAuthorization: async () => ({ id: accountId }),
+  } as unknown as Pick<AccountRepository, "findById" | "confirmAccountAuthorization">
+  const claims = {
+    claim: async () => true,
+    find: async () => undefined,
+    clear: async () => true,
+  } as unknown as Pick<PendingClaudeLoginRepository, "claim" | "find" | "clear">
+  const noop = () => {}
+  const logger = { debug: noop, info: noop, warn: noop, error: noop, child: () => logger }
+  const deps: ClaudeConnectDeps = {
+    accounts,
+    claims,
+    owner: () => resources.replicaLease.owner,
+    leaseToken: (id) => resources.replicaLease.token(id),
+    allowUnleasedBegin: false,
+    configDirs: resources.configDirs,
+    login: {
+      start: async (input) => {
+        const handle = await login.start(input)
+        loginStarts++
+        loginStarted.resolve()
+        await loginGate.promise
+        return handle
+      },
+    },
+    credentials: { settle: async () => "compact" },
+    audit: { record: async () => {} },
+    pendingLoginMinutes: 5,
+    logger,
+    now: () => new Date(),
+  }
+  return {
+    deps,
+    loginStarted: loginStarted.promise,
+    loginStarts: () => loginStarts,
+    releaseLogin: () => {
+      loginGate.resolve()
+    },
+  }
+}
+
 describe.skipIf(!ownDatabaseUrl)("replica ownership runtime admission", () => {
   test("handoff drains an in-flight login owner through production wiring", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
@@ -211,6 +289,151 @@ print(json.dumps(r))
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  test("handoff excludes an in-progress account turn and retries it after quiesce", async () => {
+    const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
+    const root = await mkdtemp(join(tmpdir(), "replica-exclusion-"))
+    const helper = join(root, "attach")
+    await writeFile(
+      helper,
+      `#!/usr/bin/env python3
+import json, os, sys
+r = json.load(sys.stdin)
+if r['operation'] == 'allocate':
+    directory = os.path.join(r['root'], r['accountId'])
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    with open(os.path.join(directory, '.storage-identity'), 'x') as marker:
+        marker.write(r['identity'])
+r['exclusive'] = True
+print(json.dumps(r))
+`,
+      { mode: 0o700 },
+    )
+    const noop = () => {}
+    const logger = { debug: noop, info: noop, warn: noop, error: noop, child: () => logger }
+    const make = (database: typeof fixture.db extends () => infer T ? T : never) =>
+      createCliResources(
+        {
+          database,
+          logger,
+          env: {
+            claudeConfigRoot: root,
+            claudeSdkMaxConcurrency: 1,
+            claudeSdkMaxConcurrencyPerAccount: 1,
+            cliOwnership: {
+              helperPath: resolve("native/config-owner"),
+              maximumOwners: 4,
+              termGraceMs: 1000,
+              pollMs: 5,
+              maximumChildren: 16,
+              admissionTimeoutMs: 5000,
+              operationTimeoutMs: 5000,
+              cleanupMaximumEntries: 100,
+              cleanupMaximumDepth: 8,
+              replicaLease: {
+                storageAttachment: "exclusive-reattach",
+                storageIdentity: "fixture-volume",
+                attachmentHelperPath: helper,
+                ttlMs: 10_000,
+                heartbeatMs: 100,
+                batchSize: 1,
+              },
+            },
+            background: { shutdownDrainMs: 5000 },
+            claudeSdkSessionCarry: { enabled: false },
+          },
+        } as unknown as Parameters<typeof createCliResources>[0],
+        () => new Date(),
+        { tryAcquire: async () => null } as never,
+      )
+    const id = crypto.randomUUID()
+    const a = make(fixture.db())
+    const b = make(other.db)
+    const incumbent = a.replicaLease
+    const successor = b.replicaLease
+    const stub = join(root, "stub-login")
+    await writeFile(
+      stub,
+      "#!/bin/sh\ntrap '' TERM\nprintf 'https://claude.com/cai/oauth/authorize?code=true&client_id=fixture&state=fixture-state\\n'\nwhile :; do sleep 0.05; done\n",
+      { mode: 0o700 },
+    )
+    const connect = createInMemoryConnectDeps(id, root, a, stub)
+    const service = createClaudeConnectService(connect.deps)
+    let successorStarts = 0
+    const successorWork = ownedInvoker(successor, async () => {
+      successorStarts++
+      return new Response("ok")
+    })
+    const input: SdkInvocation = {
+      accountId: id,
+      configDir: join(root, id),
+      model: "claude-test",
+      body: null,
+      signal: new AbortController().signal,
+      session: { kind: "fresh", reason: "no-session" },
+    }
+    try {
+      const held = await incumbent.ensure(id, true)
+      if (!held) throw new Error("incumbent acquire failed")
+      incumbent.trackStartupAccounts([id])
+      successor.trackStartupAccounts([id])
+
+      // The stubbed login holds an active production account turn while it is in progress.
+      // A second begin queues behind it in the production turn queue and must not start until the
+      // incumbent's quiesce drains the first turn. If quiesce is skipped, neither turn advances.
+      const inFlight = service.begin(id, "connect")
+      const queued = service.begin(id, "reconnect")
+      await connect.loginStarted
+      expect(connect.loginStarts()).toBe(1)
+
+      // The successor cannot start work while that turn is open.
+      expect(await successor.ensure(id)).toBeUndefined()
+      expect(successor.startupOwnership()).toBe("pending")
+      expect(await successor.ensure(id, true)).toBeUndefined()
+      expect(successor.token(id)).toBeUndefined()
+      expect(() => successor.handle(id)).toThrow(UpstreamAdmissionRefused)
+
+      // Production handoff retires the owned process and fences the old generation. The queued
+      // turn is refused rather than starting another login on that generation.
+      await incumbent.renew()
+      expect(held.valid()).toBe(false)
+      // renew starts handoff asynchronously. Give an incorrectly unawaited drain a chance to
+      // release the lease, then attempt real successor work before the blocked login exits.
+      for (let i = 0; i < 5; i++) {
+        await Bun.sleep(20)
+        expect(await successor.ensure(id)).toBeUndefined()
+        expect(() => successor.handle(id)).toThrow(UpstreamAdmissionRefused)
+        await expect(successorWork(input)).rejects.toThrow("ownership unavailable")
+      }
+      expect(successorStarts).toBe(0)
+      expect(connect.loginStarts()).toBe(1)
+      connect.releaseLogin()
+      await inFlight
+      const queuedResult = await queued
+      expect(queuedResult.ok).toBe(false)
+      expect(connect.loginStarts()).toBe(1)
+      expect(held.valid()).toBe(false)
+
+      // The successor acquires on retry, strictly after the old generation, exactly once.
+      let acquired = await successor.ensure(id)
+      for (let i = 0; i < 50 && !acquired; i++) {
+        await Bun.sleep(20)
+        acquired = await successor.ensure(id)
+      }
+      if (!acquired) throw new Error("handoff acquire failed")
+      expect(acquired.generation).toBeGreaterThan(held.generation)
+      expect(successor.startupOwnership()).toBe("acquired")
+      expect((await successorWork(input)).status).toBe(200)
+      expect(successorStarts).toBe(1)
+    } finally {
+      connect.releaseLogin()
+      await service.stop()
+      await a.ownership.stop()
+      await b.ownership.stop()
+      await other.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 15_000)
 
   test("a starting owner asks for a voluntary handoff and never shares a generation with the incumbent", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
