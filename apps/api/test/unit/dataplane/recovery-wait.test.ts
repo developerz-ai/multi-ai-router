@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { ownedInvoker } from "../../../src/composition/owned-invoker"
 import { routerErrorObject } from "../../../src/errors/router-object"
 import { UpstreamAdmissionRefused } from "../../../src/providers/upstream-admission"
 import {
@@ -8,7 +9,15 @@ import {
 } from "../../../src/services/dataplane"
 import type { RecoveryAccess } from "../../../src/services/dataplane/recovery-access"
 import type { RecoverySnapshot } from "../../../src/services/routing"
-import { account, cipher, clock, jsonResponse, NOW, usageSink } from "./fixtures"
+import {
+  account,
+  cipher,
+  clock,
+  jsonResponse,
+  NOW,
+  subscriptionAccount,
+  usageSink,
+} from "./fixtures"
 
 /**
  * The router's own recovery hold is not a reason to send a client away: a request that sees only
@@ -41,6 +50,9 @@ function harness(
   const sleeps: number[] = []
   let onSleep: (count: number) => void = () => {}
   let refusals = options.refuseAdmissions ?? 0
+  let owned = true
+  let loseAtInvoke = false
+  let failAfterStart = false
   const catalog = { accounts: () => accounts, pools: () => [] }
   const access: RecoveryAccess = {
     catalog,
@@ -68,6 +80,28 @@ function harness(
   const calls: string[] = []
   const dispatcher = createDispatcher({
     catalog,
+    accountEligible: () => owned,
+    invokeSdk: ownedInvoker(
+      {
+        handle: () => {
+          if (loseAtInvoke) {
+            loseAtInvoke = false
+            owned = false
+          }
+          if (!owned) throw new UpstreamAdmissionRefused("account replica ownership unavailable")
+          return { assert() {}, signal: new AbortController().signal } as never
+        },
+      },
+      async (input) => {
+        calls.push("sdk")
+        if (failAfterStart) {
+          input.beforeUpstreamStart?.()
+          input.onUpstreamStarted?.()
+          throw new UpstreamAdmissionRefused("ownership lost after start")
+        }
+        return jsonResponse(200, { type: "message", content: [] })
+      },
+    ),
     health: createHealthStore(),
     cipher: cipher(),
     usage,
@@ -113,6 +147,15 @@ function harness(
     usage,
     sleeps,
     calls,
+    setOwned(value: boolean) {
+      owned = value
+    },
+    loseAtInvoke() {
+      loseAtInvoke = true
+    },
+    failAfterStart() {
+      failAfterStart = true
+    },
     replace(next: readonly RoutableAccount[]) {
       accounts = next
     },
@@ -126,6 +169,63 @@ const gated = (id: string) => account(id, { snapshot: { recovery: recovery("pend
 const permitted = (id: string) => account(id, { snapshot: { recovery: recovery("issued", true) } })
 
 describe("recovery wait", () => {
+  test("does not retry an ownership refusal after upstream start", async () => {
+    const h = harness([subscriptionAccount("a")], { budgetMs: 1000 })
+    h.failAfterStart()
+    const result = await h.dispatch().catch(() => undefined)
+    if (result !== undefined) expect(result.ok).toBe(false)
+    expect(h.calls).toEqual(["sdk"])
+    expect(h.sleeps).toEqual([])
+  })
+
+  test("reselects after ownership is lost between selection and invocation", async () => {
+    const h = harness([subscriptionAccount("a")], { budgetMs: 1000 })
+    h.loseAtInvoke()
+    h.whenSlept(() => h.setOwned(true))
+    const response = await h.dispatch()
+    await response.text()
+    expect(h.calls).toEqual(["sdk"])
+    expect(h.sleeps).toEqual([250])
+  })
+
+  test("waits for local ownership without starting a turn, then starts once", async () => {
+    const h = harness([subscriptionAccount("a")], { budgetMs: 1000 })
+    h.setOwned(false)
+    h.whenSlept((count) => {
+      expect(h.calls).toHaveLength(0)
+      if (count === 2) h.setOwned(true)
+    })
+    const response = await h.dispatch()
+    await response.text()
+    expect(h.sleeps).toEqual([250, 250])
+    expect(h.calls).toEqual(["sdk"])
+  })
+
+  test("ownership wait ends on cancellation and on budget exhaustion", async () => {
+    const cancelled = harness([subscriptionAccount("a")], { budgetMs: 1000 })
+    cancelled.setOwned(false)
+    const controller = new AbortController()
+    cancelled.whenSlept(() => controller.abort())
+    await expect(cancelled.dispatch(controller.signal)).rejects.toMatchObject({
+      name: "ClientCancelledError",
+    })
+    expect(cancelled.calls).toHaveLength(0)
+    const expired = harness([subscriptionAccount("a")], { budgetMs: 500 })
+    expired.setOwned(false)
+    await expect(expired.dispatch()).rejects.toMatchObject({ status: 503 })
+    expect(expired.sleeps).toEqual([250, 250])
+    expect(expired.calls).toHaveLength(0)
+  })
+
+  test("an eligible alternate account runs without waiting for a foreign owner", async () => {
+    const h = harness([subscriptionAccount("a"), account("b")], { budgetMs: 1000 })
+    h.setOwned(false)
+    const response = await h.dispatch()
+    await response.text()
+    expect(h.sleeps).toEqual([])
+    expect(h.calls).toEqual(["sk-b"])
+  })
+
   test("disabled (budget 0): the router's own hold still answers 429 at once", async () => {
     const h = harness([gated("a")], { budgetMs: 0 })
     await expect(h.dispatch()).rejects.toMatchObject({ status: 429 })

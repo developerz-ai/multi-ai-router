@@ -27,8 +27,11 @@ describe.skipIf(!ownDatabaseUrl)("replica-lease voluntary handoff", () => {
 
       // Voluntary drain + release, initiated by the incumbent, not by SIGTERM or expiry.
       expect(await incumbent.drain(held)).toBe(true)
-      expect(await incumbent.clearHandoff(held, successorOwner)).toBe(true)
       expect(await incumbent.release(held)).toBe(true)
+      const [released] = await fixture.sql()`SELECT handoff_owner, handoff_requested_at
+        FROM account_replica_leases WHERE account_id = ${accountId}::uuid`
+      expect(released?.handoff_owner).toBeNull()
+      expect(released?.handoff_requested_at).toBeNull()
       expect(await incumbent.handoffOf(held)).toBeUndefined()
 
       const acquired = await successor.acquire(accountId, successorOwner, 10_000)

@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { createAccountReplicaLeaseRepository, createDatabase } from "@multi-ai-router/db"
 import {
   ownDatabaseFixture,
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
+import { createCliResources } from "../../src/composition/cli-resources"
 import { generationOwnedCredentials } from "../../src/composition/credential-ownership"
 import { ownedInvoker } from "../../src/composition/owned-invoker"
 import type { SdkInvocation } from "../../src/providers/claude-sdk/invoke"
+import { createOwnedLoginSpawn } from "../../src/providers/claude-sdk/login/owner-spawn"
+import { createClaudeCliLogin } from "../../src/providers/claude-sdk/login/spawn"
 import { createReplicaLeaseManager } from "../../src/providers/claude-sdk/replica-lease"
 import {
   createReplicaStorage,
@@ -18,6 +21,101 @@ import {
 
 const fixture = ownDatabaseFixture("replica_ownership")
 describe.skipIf(!ownDatabaseUrl)("replica ownership runtime admission", () => {
+  test("handoff drains an in-flight login owner through production wiring", async () => {
+    const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
+    const root = await mkdtemp(join(tmpdir(), "replica-login-"))
+    const authority = {
+      async confirm() {
+        return true
+      },
+      async provisionNew(token: { accountId: string }) {
+        await mkdir(join(root, token.accountId))
+        await writeFile(join(root, token.accountId, ".storage-identity"), "fixture")
+      },
+      async retireLocalOwners() {},
+      async drainMetadata() {},
+    }
+    const noop = () => {}
+    const logger = { debug: noop, info: noop, warn: noop, error: noop, child: () => logger }
+    const make = (database: typeof fixture.db extends () => infer T ? T : never) =>
+      createCliResources(
+        {
+          database,
+          logger,
+          env: {
+            claudeConfigRoot: root,
+            claudeSdkMaxConcurrency: 1,
+            claudeSdkMaxConcurrencyPerAccount: 1,
+            cliOwnership: {
+              helperPath: resolve("native/config-owner"),
+              maximumOwners: 4,
+              termGraceMs: 1000,
+              pollMs: 5,
+              maximumChildren: 16,
+              admissionTimeoutMs: 5000,
+              operationTimeoutMs: 5000,
+              cleanupMaximumEntries: 100,
+              cleanupMaximumDepth: 8,
+              replicaLease: {
+                storageAttachment: "exclusive-reattach",
+                storageIdentity: "fixture",
+                ttlMs: 10000,
+                heartbeatMs: 100,
+                batchSize: 1,
+              },
+            },
+            background: { shutdownDrainMs: 5000 },
+            claudeSdkSessionCarry: { enabled: false },
+          },
+        } as unknown as Parameters<typeof createCliResources>[0],
+        () => new Date(),
+        { tryAcquire: async () => null } as never,
+        authority,
+      )
+    const a = make(fixture.db())
+    const b = make(other.db)
+    const id = crypto.randomUUID()
+    let login: Awaited<ReturnType<ReturnType<typeof createClaudeCliLogin>["start"]>> | undefined
+    try {
+      await a.ownership.provisionAccount({ id, configDir: join(root, id) })
+      const stub = join(root, "stub-login")
+      await writeFile(
+        stub,
+        "#!/bin/sh\ntrap '' TERM\nprintf 'https://claude.com/cai/oauth/authorize?code=true&client_id=fixture&state=fixture-state\\n'\nwhile :; do sleep 0.05; done\n",
+        { mode: 0o700 },
+      )
+      login = await createClaudeCliLogin({
+        cliPath: stub,
+        spawn: createOwnedLoginSpawn(a.ownershipConfig, a.ownership.ownerLaunch),
+      }).start({ accountId: id, configDir: join(root, id) })
+      expect(login.state).toBe("fixture-state")
+      let exited = false
+      void login.exited.then(() => {
+        exited = true
+      })
+      expect(await b.replicaLease.ensure(id)).toBeUndefined()
+      await a.replicaLease.renew()
+      for (let i = 0; i < 5; i++) {
+        await Bun.sleep(50)
+        expect(exited).toBe(false)
+        expect(await b.replicaLease.ensure(id)).toBeUndefined()
+      }
+      await login.exited
+      let acquired = await b.replicaLease.ensure(id)
+      for (let i = 0; !acquired && i < 50; i++) {
+        await Bun.sleep(20)
+        acquired = await b.replicaLease.ensure(id)
+      }
+      expect(acquired).toBeDefined()
+    } finally {
+      login?.cancel()
+      await a.ownership.stop()
+      await b.ownership.stop()
+      await other.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 15000)
+
   test("independent owners fence cached reads and streamed stub turns on loss", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
     const root = await mkdtemp(join(tmpdir(), "replica-runtime-"))

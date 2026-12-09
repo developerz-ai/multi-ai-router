@@ -143,7 +143,8 @@ export function createAccountReplicaLeaseRepository(
     release: (token) =>
       changed(
         token,
-        sql`UPDATE account_replica_leases SET state = 'released', expires_at = clock_timestamp()
+        sql`UPDATE account_replica_leases SET state = 'released', expires_at = clock_timestamp(),
+          handoff_owner = NULL, handoff_requested_at = NULL
       WHERE ${authority(token)} AND state = 'draining' RETURNING account_id`,
       ),
   }

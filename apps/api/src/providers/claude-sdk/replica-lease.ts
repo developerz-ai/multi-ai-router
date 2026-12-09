@@ -22,6 +22,8 @@ interface Entry {
   deadline: number
   ready: boolean
   draining: boolean
+  quiesced: boolean
+  finalizing: boolean
 }
 
 export function createReplicaLeaseManager(
@@ -114,6 +116,8 @@ export function createReplicaLeaseManager(
       deadline: started + config.ttlMs - safetyMarginMs,
       ready: false,
       draining: false,
+      quiesced: false,
+      finalizing: false,
     }
     entries.set(id, entry)
     if (closed || !valid(entry)) {
@@ -135,14 +139,6 @@ export function createReplicaLeaseManager(
         return undefined
       }
       entry.ready = true
-      if (
-        !startupComplete &&
-        expectedAccounts.length > 0 &&
-        expectedAccounts.every((account) => entries.get(account)?.handle.valid())
-      ) {
-        startupComplete = true
-        expectedAccounts = []
-      }
       return handle
     } catch {
       abort.abort()
@@ -163,22 +159,25 @@ export function createReplicaLeaseManager(
    * closes for that account first, then the lease is drained and released so the successor's next
    * acquire succeeds. Nothing here waits for a signal from Kubernetes.
    */
-  async function honorHandoff(entry: Entry, successor: string) {
+  async function honorHandoff(entry: Entry) {
+    if (entry.finalizing) return
+    entry.finalizing = true
     // Closing admission first stops new login/refresh scopes; the existing ones hold the same
     // generation handle and finish under the incumbent's fencing while heartbeats continue.
     entry.draining = true
     try {
-      await quiesceAccount(entry.handle.accountId)
+      if (!entry.quiesced) {
+        await quiesceAccount(entry.handle.accountId)
+        entry.quiesced = true
+      }
       if (valid(entry) && (await repository.drain(entry.handle))) {
-        // clearHandoff still needs authority, so clear while draining before release revokes it.
-        // acquire() also clears on takeover, so a missed clear here cannot strand the marker.
-        await repository.clearHandoff(entry.handle, successor)
-        await repository.release(entry.handle)
-        entry.abort.abort()
+        if (await repository.release(entry.handle)) entry.abort.abort()
       }
     } catch {
       // The deadline remains the authority if the database is unreachable; the next beat or the
       // expiry ends the lease. Never release on an unanswered failure.
+    } finally {
+      entry.finalizing = false
     }
   }
   async function heartbeat() {
@@ -199,9 +198,17 @@ export function createReplicaLeaseManager(
       }
       // Check for a successor after renewing: an extra round trip before the heartbeat would
       // shift the renewal margin measured at the start of this beat.
-      if (valid(entry) && !entry.draining) {
+      if (valid(entry) && entry.draining && !closed) {
+        void honorHandoff(entry)
+      } else if (valid(entry) && !entry.draining) {
         const handoff = await repository.handoffOf(entry.handle).catch(() => undefined)
-        if (handoff && handoff.owner !== owner) void honorHandoff(entry, handoff.owner)
+        if (
+          handoff &&
+          handoff.owner !== owner &&
+          entries.get(entry.handle.accountId) === entry &&
+          valid(entry)
+        )
+          void honorHandoff(entry)
       }
     }
   }
