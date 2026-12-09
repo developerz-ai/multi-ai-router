@@ -31,6 +31,7 @@ export const scheduledTaskRuns = pgTable(
 
     /** Message only, redacted. Never credential material. */
     error: text("error"),
+
     /** Immutable allocation order, used to break equal start-time ties. */
     runSequence: bigint("run_sequence", { mode: "number" }).generatedAlwaysAsIdentity(),
   },

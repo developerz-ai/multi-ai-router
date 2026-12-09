@@ -84,6 +84,20 @@ async function folderThrough50(): Promise<string> {
 }
 
 describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
+  test("equal-time successes pick the later insertion, not the largest UUID", async () => {
+    const handle = fresh.get()
+    const repository = createScheduledTaskRepository(handle.db)
+    const earlier = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    const later = "00000000-0000-4000-8000-000000000001"
+    await handle.sql`insert into scheduled_task_runs (id, task, started_at, finished_at, outcome)
+      values (${earlier}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
+    await handle.sql`insert into scheduled_task_runs (id, task, started_at, finished_at, outcome)
+      values (${later}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
+    expect((await repository.lastSuccess("pool_roster_check"))?.id).toBe(later)
+    expect((await repository.latestPerTask()).lastSuccess.get("pool_roster_check")?.id).toBe(later)
+    await handle.sql`delete from scheduled_task_runs where id in (${earlier}, ${later})`
+  })
+
   test("0062 replayed over a stored balance and a balance_read run keeps both", async () => {
     const handle = fresh.get()
     const [account] = await handle.sql<{ id: string }[]>`
