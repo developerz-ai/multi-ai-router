@@ -196,10 +196,8 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(eq(scheduledTaskRuns.task, task))
-        // `id` is a random UUID: breaking a `started_at` tie by it makes "latest" a coin flip
-        // between two runs opened with the same tick. `ctid` is physical insertion order on this
-        // append-only table, so the run written last wins every time.
-        .orderBy(desc(scheduledTaskRuns.startedAt), desc(sql`ctid`))
+        // The sequence is allocated at begin and survives updates and heap reuse.
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
         .limit(1)
       return rows[0]
     },
@@ -209,7 +207,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(and(eq(scheduledTaskRuns.task, task), eq(scheduledTaskRuns.outcome, "success")))
-        .orderBy(desc(scheduledTaskRuns.startedAt), desc(sql`ctid`))
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
         .limit(1)
       return rows[0]
     },
@@ -235,8 +233,8 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
 /**
  * One row per enum value, each a `limit 1` probe of `(task, started_at)` walked backwards — a
  * `distinct on (task)` would read every row of the retained history to keep fourteen. The lateral
- * picks ids; the outer select is the typed row read. Ties on `started_at` are broken by `ctid`,
- * insertion order, never by the random `id` — the same rule `lastRun` / `lastSuccess` use.
+ * picks ids; the outer select is the typed row read. Ties use the begin-time sequence,
+ * the same rule `lastRun` / `lastSuccess` use.
  */
 function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRunRow[]> {
   const success = successOnly ? sql`and r.outcome = 'success'` : sql``
@@ -246,7 +244,7 @@ function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRu
     cross join lateral (
       select r.id from scheduled_task_runs r
       where r.task = t.task ${success}
-      order by r.started_at desc, r.ctid desc
+      order by r.started_at desc, r.run_sequence desc
       limit 1
     ) latest
   )`

@@ -463,6 +463,13 @@
       "when": 1796646522267,
       "tag": "0065_pool_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796808008402,
+      "tag": "0066_scheduled_task_run_sequence",
+      "breakpoints": true
     }
   ]
 }

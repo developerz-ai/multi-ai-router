@@ -2,7 +2,7 @@
 
 ### Fixed
 
-- **Scheduled-task run selection is deterministic.** `lastRun`, `lastSuccess` and `latestPerTask` now break identical `startedAt` ties by insertion order instead of the random run id, so the CI `test` check no longer flakes on `pool-roster-task`.
+- **Scheduled-task run selection is deterministic.** `lastRun`, `lastSuccess` and `latestPerTask` break identical `startedAt` ties by a sequence allocated at begin, not by random run id or mutable heap position. Existing ties receive an arbitrary migration order because their original insertion order is unavailable.
 
 ### Changed
 

@@ -38,7 +38,7 @@ async function roundTrip(handle: DatabaseHandle): Promise<void> {
       const start = new Date(startedAt.getTime() + index * 60_000)
       const finish = new Date(start.getTime() + 1_000)
       const id = await repository.begin(task, start)
-      expect(await repository.lastRun(task)).toEqual({
+      expect(await repository.lastRun(task)).toMatchObject({
         id,
         task,
         startedAt: start,
@@ -49,7 +49,7 @@ async function roundTrip(handle: DatabaseHandle): Promise<void> {
       })
       const error = outcome === "failed" ? "fixture failure" : null
       const row = await repository.finish(id, { outcome, itemsProcessed: index + 1, error }, finish)
-      expect(row).toEqual({
+      expect(row).toMatchObject({
         id,
         task,
         startedAt: start,
@@ -139,14 +139,17 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
         ])
         const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)
-        const repository = createScheduledTaskRepository(handle.db)
         for (const task of oldNames) {
-          const id = await repository.begin(task, new Date("2026-11-18T12:00:00Z"))
-          await repository.finish(id, { outcome: "success", itemsProcessed: 42 }, startedAt)
+          await handle.sql`insert into scheduled_task_runs
+            (task, started_at, finished_at, outcome, items_processed)
+            values (${task}, ${"2026-11-18T12:00:00Z"}, ${startedAt.toISOString()}, 'success', 42)`
         }
         const before = await handle.sql`select * from scheduled_task_runs order by id`
         await replay(handle, url)
-        expect(await handle.sql`select * from scheduled_task_runs order by id`).toEqual(before)
+        expect(
+          await handle.sql`select id, task, started_at, finished_at, outcome, items_processed, error
+          from scheduled_task_runs order by id`,
+        ).toEqual(before)
         await roundTrip(handle)
         const after = await handle.sql`select * from scheduled_task_runs order by id`
         await replay(handle, url)

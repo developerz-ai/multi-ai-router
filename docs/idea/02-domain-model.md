@@ -462,7 +462,9 @@ cadences from a few minutes to a week write a few thousand rows a day between th
 this task still open?" (asked before every tick) rides a partial index on the open rows
 (`scheduled_task_runs_open_idx`, 0044), and the tasks screen reads every task's last run and last
 success in two statements (`latestPerTask`). When runs of one task share a `startedAt`, "last run"
-and "last success" resolve by insertion order, never by the random `id`, so the tasks screen and
+and "last success" resolve by the immutable sequence allocated at begin, never by the random `id`
+or heap position. Existing rows receive an arbitrary sequence during migration, since their original
+insertion order is unavailable. This keeps the tasks screen and
 resume cursors stay stable. **A run
 with no `finishedAt` is never swept, however old it is**: that row is the only evidence a task
 wedged or a process died holding the lock, and it is also the one row with no measurable end.

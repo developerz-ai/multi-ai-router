@@ -18,7 +18,7 @@ const NOW = new Date("2026-07-24T12:00:00.000Z")
 const NOW_PARAM = NOW.toISOString()
 
 /** Row order matches `select *` on `scheduled_task_runs`. */
-const runRow = [RUN_ID, "usage_rollup", "2026-07-24 12:00:00+00", null, null, 0, null]
+const runRow = [RUN_ID, "usage_rollup", "2026-07-24 12:00:00+00", null, null, 0, null, "1"]
 
 describe("begin", () => {
   test("opens a run for the task and returns its id", async () => {
@@ -94,7 +94,9 @@ describe("lastRun", () => {
     const { sql, params } = stub.only()
     expect(sql).toContain('from "scheduled_task_runs"')
     expect(sql).toContain('"scheduled_task_runs"."task" = $1')
-    expect(sql).toContain('order by "scheduled_task_runs"."started_at" desc, ctid desc')
+    expect(sql).toContain(
+      'order by "scheduled_task_runs"."started_at" desc, "scheduled_task_runs"."run_sequence" desc',
+    )
     expect(params).toEqual(["usage_rollup", 1])
     expect(row?.id).toBe(RUN_ID)
   })
@@ -120,7 +122,9 @@ describe("lastSuccess", () => {
     await createScheduledTaskRepository(stub.db).lastSuccess("usage_rollup")
 
     const { sql, params } = stub.only()
-    expect(sql).toContain('order by "scheduled_task_runs"."started_at" desc, ctid desc')
+    expect(sql).toContain(
+      'order by "scheduled_task_runs"."started_at" desc, "scheduled_task_runs"."run_sequence" desc',
+    )
     expect(sql).not.toContain('"scheduled_task_runs"."id" desc')
     expect(params).toEqual(["usage_rollup", "success", 1])
   })
@@ -133,7 +137,7 @@ describe("latestPerTask", () => {
 
     expect(stub.statements).toHaveLength(2)
     for (const statement of stub.statements) {
-      expect(statement.sql).toContain("order by r.started_at desc, r.ctid desc")
+      expect(statement.sql).toContain("order by r.started_at desc, r.run_sequence desc")
     }
     expect(
       stub.statements.filter((statement) => statement.sql.includes("r.outcome = 'success'")),
