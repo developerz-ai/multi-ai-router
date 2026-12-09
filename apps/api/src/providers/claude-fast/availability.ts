@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { closeSync, openSync, readFileSync, readSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -16,6 +16,11 @@ const VERIFIED_BINARY = "38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c
  * holds the two equal, so the bump fails there instead of silently serving over the SDK.
  */
 export const CALIBRATED_BUN_VERSION = "1.4.4"
+
+/** A full hash of the staged CLI takes seconds; reuse it only while the file is unchanged. */
+let verifiedBinaryCache:
+  | { readonly path: string; readonly size: number; readonly mtimeMs: number }
+  | undefined
 
 /** Boot-only calibration check against the CLI this process resolves (the staged one in the image). */
 export function fastProfileAvailable(cliOverride: string | null): boolean {
@@ -44,7 +49,18 @@ export function fastProfileState(
     const manifest = z.object({ version: z.literal(CLAUDE_FAST_CLI_VERSION) })
     if (!manifest.safeParse(JSON.parse(readFileSync(manifestPath, "utf8"))).success)
       return "manifest"
-    return binaryChecksum(resolved.path) === VERIFIED_BINARY ? "verified" : "checksum"
+    const stats = statSync(resolved.path)
+    const identity = { path: resolved.path, size: stats.size, mtimeMs: stats.mtimeMs }
+    const cached = verifiedBinaryCache
+    if (
+      cached?.path === identity.path &&
+      cached.size === identity.size &&
+      cached.mtimeMs === identity.mtimeMs
+    )
+      return "verified"
+    if (binaryChecksum(resolved.path) !== VERIFIED_BINARY) return "checksum"
+    verifiedBinaryCache = identity
+    return "verified"
   } catch {
     return "unavailable"
   }
