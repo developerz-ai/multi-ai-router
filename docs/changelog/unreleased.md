@@ -1,5 +1,9 @@
 # Unreleased
 
+### Fixed
+
+- **Scheduled-task run selection is deterministic.** `lastRun`, `lastSuccess` and `latestPerTask` break identical `startedAt` ties by a sequence allocated at begin, not by random run id or mutable heap position. Existing ties receive an arbitrary migration order because their original insertion order is unavailable.
+
 ### Changed
 
 - **Handoff requests keep their order.** New successors replace older pending requests, while retries by a previously registered successor cannot displace a newer one. Requester history resets when the lease generation changes.

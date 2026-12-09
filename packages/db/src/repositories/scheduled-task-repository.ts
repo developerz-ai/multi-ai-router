@@ -196,6 +196,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(eq(scheduledTaskRuns.task, task))
+        // The sequence is allocated at begin and survives updates and heap reuse.
         .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
         .limit(1)
       return rows[0]
@@ -232,7 +233,8 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
 /**
  * One row per enum value, each a `limit 1` probe of `(task, started_at)` walked backwards — a
  * `distinct on (task)` would read every row of the retained history to keep fourteen. The lateral
- * picks ids; the outer select is the typed row read.
+ * picks ids; the outer select is the typed row read. Ties use the begin-time sequence,
+ * the same rule `lastRun` / `lastSuccess` use.
  */
 function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRunRow[]> {
   const success = successOnly ? sql`and r.outcome = 'success'` : sql``

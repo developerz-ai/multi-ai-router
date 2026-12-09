@@ -116,6 +116,20 @@ describe("lastRun", () => {
   })
 })
 
+describe("lastSuccess", () => {
+  test("breaks start-time ties by insertion order, never by the random id", async () => {
+    const stub = harness([runRow])
+    await createScheduledTaskRepository(stub.db).lastSuccess("usage_rollup")
+
+    const { sql, params } = stub.only()
+    expect(sql).toContain(
+      'order by "scheduled_task_runs"."started_at" desc, "scheduled_task_runs"."run_sequence" desc',
+    )
+    expect(sql).not.toContain('"scheduled_task_runs"."id" desc')
+    expect(params).toEqual(["usage_rollup", "success", 1])
+  })
+})
+
 describe("latestPerTask", () => {
   test("breaks start-time ties by insertion order in both bulk queries", async () => {
     const stub = harness()
