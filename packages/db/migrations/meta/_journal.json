@@ -467,8 +467,22 @@
     {
       "idx": 66,
       "version": "7",
-      "when": 1796808008402,
-      "tag": "0066_scheduled_task_run_sequence",
+      "when": 1796795759422,
+      "tag": "0066_replica_lease_handoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796795759423,
+      "tag": "0067_replica_handoff_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796816236133,
+      "tag": "0068_left_the_enforcers",
       "breakpoints": true
     }
   ]

@@ -140,6 +140,7 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
       : upstreamDeadline({ stream: input.stream, client: total, deferred: true })
   const attemptSignal = clocks?.signal ?? total
   let refusal: SdkFailure | undefined
+  let upstreamStarted = false
   const evidence = createEvidenceCapture()
 
   let response: Response
@@ -150,6 +151,7 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
       ...(input.sessionKey === undefined ? {} : { sessionKey: input.sessionKey }),
       beforeUpstreamStart: input.beforeUpstreamStart,
       onUpstreamStarted: () => {
+        upstreamStarted = true
         clocks?.start()
         input.onUpstreamStarted?.()
       },
@@ -177,7 +179,8 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
     // the conversation immediately rather than fail over onto a detached, session-less turn.
     turn.release("failed")
     rateLimit.close()
-    if (error instanceof UpstreamAdmissionRefused) return { kind: "admission-refused" }
+    if (error instanceof UpstreamAdmissionRefused && !upstreamStarted)
+      return { kind: "admission-refused" }
     const thrown = invocationFailure(error, input, turn, rateLimit.signal(), attemptSignal)
     return withEvidence(thrown, evidence.evidence(false))
   }

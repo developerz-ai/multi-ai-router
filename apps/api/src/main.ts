@@ -115,6 +115,9 @@ async function main(): Promise<void> {
         log: logger,
         timeoutMs: env.healthDatabaseProbeTimeoutMs,
       }),
+      // A starting replica withholds traffic until it owns all config-dir accounts, so the
+      // incumbent stays the sole ready endpoint until the ownership handoff completes.
+      ownership: runtime.ownershipReadiness,
       // Reads the same warm state the request path reads, so the endpoint cannot
       // disagree with the router about what is routable.
       accounts: createAccountProbe({ catalog: runtime.catalog, health: runtime.health }),

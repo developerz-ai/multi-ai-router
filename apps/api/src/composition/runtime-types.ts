@@ -63,6 +63,11 @@ export interface Runtime {
   readonly vend: Pick<VendPlane, "leases" | "events">
   /** What `GET /metrics` renders. Fed from the usage drain, the scheduler, and per-scrape gauges. */
   readonly metrics: RouterMetrics
+  /**
+   * Startup ownership state for the readiness probe: `pending` withholds `/readyz` until this
+   * replica owns all config-dir accounts, `none` is a fresh install, `acquired` is latched.
+   */
+  ownershipReadiness(): Promise<"none" | "pending" | "acquired">
   /** Loads the catalog and starts the background writers. Awaited before the listener opens. */
   start(): Promise<void>
   /** Close data-plane admission immediately on shutdown, before the HTTP drain. */

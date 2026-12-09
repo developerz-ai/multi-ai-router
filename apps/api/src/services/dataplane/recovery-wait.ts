@@ -172,6 +172,13 @@ export async function selectThroughRecovery(
   for (;;) {
     const selection = select()
     if (selection.ok) return selection
+    if (
+      selection.error.detail.signal === "account-owner-unavailable" ||
+      selection.error.detail.signal === "session-owner-unavailable"
+    ) {
+      if (await waiter.pause()) continue
+      return selection
+    }
     if (awaitsRouterRecovery(selection.decision, waiter.deadline(now()))) {
       if (await waiter.pause()) continue
     }

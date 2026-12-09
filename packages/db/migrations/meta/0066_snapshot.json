@@ -1,5 +1,5 @@
 {
-  "id": "46fede20-ac05-46ff-903b-5066ed544a10",
+  "id": "d44b0b1c-e577-4e33-b484-44ce2c084a2e",
   "prevId": "1f0b7e42-6d91-4bd2-9a5e-13d6a1b2c0ef",
   "version": "7",
   "dialect": "postgresql",
@@ -603,6 +603,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "handoff_owner": {
+          "name": "handoff_owner",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "handoff_requested_at": {
+          "name": "handoff_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2719,23 +2731,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "run_sequence": {
-          "name": "run_sequence",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "scheduled_task_runs_run_sequence_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
         }
       },
       "indexes": {
