@@ -196,7 +196,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(eq(scheduledTaskRuns.task, task))
-        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.id))
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
         .limit(1)
       return rows[0]
     },
@@ -206,7 +206,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
         .select()
         .from(scheduledTaskRuns)
         .where(and(eq(scheduledTaskRuns.task, task), eq(scheduledTaskRuns.outcome, "success")))
-        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.id))
+        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
         .limit(1)
       return rows[0]
     },
@@ -242,7 +242,7 @@ function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRu
     cross join lateral (
       select r.id from scheduled_task_runs r
       where r.task = t.task ${success}
-      order by r.started_at desc, r.id desc
+      order by r.started_at desc, r.run_sequence desc
       limit 1
     ) latest
   )`

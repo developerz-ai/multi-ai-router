@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm"
-import { index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core"
+import { bigint, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core"
 import { scheduledTask, scheduledTaskOutcome } from "./enums"
 
 /**
@@ -31,6 +31,9 @@ export const scheduledTaskRuns = pgTable(
 
     /** Message only, redacted. Never credential material. */
     error: text("error"),
+
+    /** Immutable allocation order, used to break equal start-time ties. */
+    runSequence: bigint("run_sequence", { mode: "number" }).generatedAlwaysAsIdentity(),
   },
   (table) => [
     index("scheduled_task_runs_task_started_idx").on(table.task, table.startedAt),
@@ -48,5 +51,5 @@ export const scheduledTaskRuns = pgTable(
   ],
 )
 
-export type ScheduledTaskRunRow = typeof scheduledTaskRuns.$inferSelect
+export type ScheduledTaskRunRow = Omit<typeof scheduledTaskRuns.$inferSelect, "runSequence">
 export type NewScheduledTaskRunRow = typeof scheduledTaskRuns.$inferInsert

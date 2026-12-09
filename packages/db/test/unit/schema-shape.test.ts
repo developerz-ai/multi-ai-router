@@ -193,7 +193,16 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
   },
   {
     table: schema.scheduledTaskRuns,
-    columns: ["id", "task", "startedAt", "finishedAt", "outcome", "itemsProcessed", "error"],
+    columns: [
+      "id",
+      "task",
+      "startedAt",
+      "finishedAt",
+      "outcome",
+      "itemsProcessed",
+      "error",
+      "runSequence",
+    ],
   },
   {
     table: schema.oauthStates,

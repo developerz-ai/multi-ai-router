@@ -38,7 +38,7 @@ async function roundTrip(handle: DatabaseHandle): Promise<void> {
       const start = new Date(startedAt.getTime() + index * 60_000)
       const finish = new Date(start.getTime() + 1_000)
       const id = await repository.begin(task, start)
-      expect(await repository.lastRun(task)).toEqual({
+      expect(await repository.lastRun(task)).toMatchObject({
         id,
         task,
         startedAt: start,
@@ -49,7 +49,7 @@ async function roundTrip(handle: DatabaseHandle): Promise<void> {
       })
       const error = outcome === "failed" ? "fixture failure" : null
       const row = await repository.finish(id, { outcome, itemsProcessed: index + 1, error }, finish)
-      expect(row).toEqual({
+      expect(row).toMatchObject({
         id,
         task,
         startedAt: start,
@@ -84,6 +84,20 @@ async function folderThrough50(): Promise<string> {
 }
 
 describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
+  test("equal-time successes pick the later insertion, not the largest UUID", async () => {
+    const handle = fresh.get()
+    const repository = createScheduledTaskRepository(handle.db)
+    const earlier = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    const later = "00000000-0000-4000-8000-000000000001"
+    await handle.sql`insert into scheduled_task_runs (id, task, started_at, finished_at, outcome)
+      values (${earlier}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
+    await handle.sql`insert into scheduled_task_runs (id, task, started_at, finished_at, outcome)
+      values (${later}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
+    expect((await repository.lastSuccess("pool_roster_check"))?.id).toBe(later)
+    expect((await repository.latestPerTask()).lastSuccess.get("pool_roster_check")?.id).toBe(later)
+    await handle.sql`delete from scheduled_task_runs where id in (${earlier}, ${later})`
+  })
+
   test("0062 replayed over a stored balance and a balance_read run keeps both", async () => {
     const handle = fresh.get()
     const [account] = await handle.sql<{ id: string }[]>`
@@ -103,9 +117,8 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
     expect(balances.map((row) => ({ ...row }))).toEqual([{ currency: "USD", available: 4.5 }])
     const runs = await handle.sql`select id, task from scheduled_task_runs where id = ${run}`
     expect(runs.map((row) => ({ ...row }))).toEqual([{ id: run, task: "balance_read" }])
-    // The next test begins its first balance_read run at the same startedAt: a leftover run would
-    // tie it, and a tie between random ids is a coin flip for lastRun (CI flake on #687).
-    await handle.sql`delete from scheduled_task_runs where id = ${run}`
+    // Keep the run: the next test begins its first balance_read run at the same startedAt. That
+    // tie used to make lastRun a coin flip between random ids; insertion order must now resolve it.
     await handle.sql`delete from accounts where id = ${account.id}`
   }, 60_000)
 
@@ -140,14 +153,17 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
         ])
         const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)
-        const repository = createScheduledTaskRepository(handle.db)
         for (const task of oldNames) {
-          const id = await repository.begin(task, new Date("2026-11-18T12:00:00Z"))
-          await repository.finish(id, { outcome: "success", itemsProcessed: 42 }, startedAt)
+          await handle.sql`insert into scheduled_task_runs
+            (task, started_at, finished_at, outcome, items_processed)
+            values (${task}, ${"2026-11-18T12:00:00Z"}, ${startedAt.toISOString()}, 'success', 42)`
         }
         const before = await handle.sql`select * from scheduled_task_runs order by id`
         await replay(handle, url)
-        expect(await handle.sql`select * from scheduled_task_runs order by id`).toEqual(before)
+        expect(
+          await handle.sql`select id, task, started_at, finished_at, outcome, items_processed, error
+          from scheduled_task_runs order by id`,
+        ).toEqual(before)
         await roundTrip(handle)
         const after = await handle.sql`select * from scheduled_task_runs order by id`
         await replay(handle, url)
