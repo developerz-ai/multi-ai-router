@@ -45,7 +45,7 @@ describe.skipIf(!ownDatabaseUrl)("replica-lease voluntary handoff", () => {
     }
   })
 
-  test("a newer request wins, a duplicate is idempotent, and a stale incumbent cannot clear it", async () => {
+  test("a pending request cannot be displaced and clearing is fenced per account", async () => {
     const repo = createAccountReplicaLeaseRepository(fixture.db())
     const accountId = crypto.randomUUID()
     const held = await repo.acquire(accountId, crypto.randomUUID(), 10_000)
@@ -54,15 +54,22 @@ describe.skipIf(!ownDatabaseUrl)("replica-lease voluntary handoff", () => {
     const first = crypto.randomUUID()
     const second = crypto.randomUUID()
     expect(await repo.requestHandoff(accountId, first)).toBe(true)
-    expect(await repo.requestHandoff(accountId, first)).toBe(true)
+    expect(await repo.requestHandoff(accountId, first)).toBe(false)
     expect((await repo.handoffOf(held))?.owner).toBe(first)
     expect(await repo.requestHandoff(accountId, second)).toBe(true)
+    expect(await repo.requestHandoff(accountId, first)).toBe(false)
     expect((await repo.handoffOf(held))?.owner).toBe(second)
-    expect(await repo.clearHandoff(held, first)).toBe(false)
-    expect((await repo.handoffOf(held))?.owner).toBe(second)
+    const other = await repo.acquire(crypto.randomUUID(), held.owner, 10_000)
+    if (!other) throw new Error("second acquire failed")
+    expect(await repo.requestHandoff(other.accountId, first)).toBe(true)
+    expect(await repo.clearHandoff({ ...held, generation: held.generation + 1n }, first)).toBe(
+      false,
+    )
+    expect(await repo.clearHandoff(held, second)).toBe(true)
+    expect((await repo.handoffOf(other))?.owner).toBe(first)
     // The incumbent cannot ask itself to hand off.
     expect(await repo.requestHandoff(accountId, held.owner)).toBe(false)
-    expect((await repo.handoffOf(held))?.owner).toBe(second)
+    expect((await repo.handoffOf(other))?.owner).toBe(first)
   })
 
   test("an expired or released row cannot be asked to hand off", async () => {

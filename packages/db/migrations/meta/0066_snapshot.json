@@ -632,21 +632,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "account_replica_leases_handoff_idx": {
-          "name": "account_replica_leases_handoff_idx",
-          "columns": [
-            {
-              "expression": "handoff_requested_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {},

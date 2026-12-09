@@ -139,10 +139,17 @@ print(json.dumps(r))
       async drainMetadata() {},
     })
     const policy = { ttlMs: 10_000, heartbeatMs: 40, batchSize: 1 }
+    const operation = Promise.withResolvers<void>()
+    const retired = Promise.withResolvers<void>()
     const incumbent = createReplicaLeaseManager(
       createAccountReplicaLeaseRepository(fixture.db()),
       attachment,
       policy,
+      undefined,
+      async () => {
+        await operation.promise
+        retired.resolve()
+      },
     )
     const successor = createReplicaLeaseManager(
       createAccountReplicaLeaseRepository(other.db),
@@ -185,10 +192,15 @@ print(json.dumps(r))
       // The incumbent sees the marker on its next heartbeat, closes admission, drains and releases.
       await incumbent.renew()
       expect(held.valid()).toBe(false)
+      expect(await successor.ensure(id)).toBeUndefined()
+      await incumbent.renew()
       // Both processes refuse invocations during the transfer: no two owners, no concurrent login.
       await expect(oldInvocation(input)).rejects.toThrow("ownership unavailable")
       await expect(newInvocation(input)).rejects.toThrow("ownership unavailable")
       expect(starts).toBe(0)
+      operation.resolve()
+      await retired.promise
+      await Bun.sleep(100)
 
       // The successor's next attempt succeeds with a strictly greater generation.
       const acquired = await successor.ensure(id)

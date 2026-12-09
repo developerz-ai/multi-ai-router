@@ -62,18 +62,20 @@ export function createAccountReplicaLeaseRepository(
         state: AccountReplicaLeaseRow["state"]
         handoffOwner: string | null
         handoffRequestedAt: string | null
+        handoffSeen: string[]
       }>(sql`
         INSERT INTO account_replica_leases (account_id, owner, generation, expires_at, state)
         VALUES (${accountId}::uuid, ${owner}::uuid, 1, clock_timestamp() + ${duration(ttlMs)}, 'attaching')
         ON CONFLICT (account_id) DO UPDATE SET owner = EXCLUDED.owner,
           generation = account_replica_leases.generation + 1,
           expires_at = clock_timestamp() + ${duration(ttlMs)}, state = 'attaching',
-          handoff_owner = NULL, handoff_requested_at = NULL
+          handoff_owner = NULL, handoff_requested_at = NULL, handoff_seen = '{}'::uuid[]
         WHERE account_replica_leases.expires_at <= clock_timestamp()
           OR account_replica_leases.state = 'released'
         RETURNING account_id AS "accountId", owner, generation::text,
           expires_at AS "expiresAt", storage_identity AS "storageIdentity", state,
-          handoff_owner AS "handoffOwner", handoff_requested_at::text AS "handoffRequestedAt"`)
+          handoff_owner AS "handoffOwner", handoff_requested_at::text AS "handoffRequestedAt",
+          handoff_seen AS "handoffSeen"`)
       return row
         ? {
             ...row,
@@ -101,9 +103,10 @@ export function createAccountReplicaLeaseRepository(
           WHERE account_id = ${accountId}::uuid FOR UPDATE`)
         const [row] = await tx.execute<{ accountId: string }>(sql`
           UPDATE account_replica_leases SET handoff_owner = ${successor}::uuid,
-            handoff_requested_at = clock_timestamp()
+            handoff_requested_at = clock_timestamp(), handoff_seen = array_append(handoff_seen, ${successor}::uuid)
           WHERE account_id = ${accountId}::uuid AND expires_at > clock_timestamp()
             AND state <> 'released' AND owner <> ${successor}::uuid
+            AND NOT (${successor}::uuid = ANY(handoff_seen))
           RETURNING account_id`)
         return row !== undefined
       }),
@@ -119,7 +122,7 @@ export function createAccountReplicaLeaseRepository(
       changed(
         token,
         sql`UPDATE account_replica_leases SET handoff_owner = NULL, handoff_requested_at = NULL
-        WHERE handoff_owner = ${successor}::uuid RETURNING account_id`,
+        WHERE ${authority(token)} AND handoff_owner = ${successor}::uuid RETURNING account_id`,
       ),
     ready(token, identity) {
       if (!identity.length || identity.length > 512)

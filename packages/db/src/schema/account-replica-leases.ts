@@ -19,10 +19,10 @@ export const accountReplicaLeases = pgTable(
     // null once the transfer completes, so the marker carries no authority on its own.
     handoffOwner: uuid("handoff_owner"),
     handoffRequestedAt: timestamp("handoff_requested_at", { withTimezone: true }),
+    handoffSeen: uuid("handoff_seen").array().notNull().default(sql`'{}'::uuid[]`),
   },
   (table) => [
     index("account_replica_leases_expiry_idx").on(table.expiresAt),
-    index("account_replica_leases_handoff_idx").on(table.handoffRequestedAt),
     check("account_replica_leases_generation", sql`${table.generation} > 0`),
     check(
       "account_replica_leases_state",

@@ -12,7 +12,8 @@ import {
   createReplicaStorage,
   createStorageAttachmentHelper,
 } from "../../src/providers/claude-sdk/replica-storage"
-import { checkReadiness, type ReadinessProbes } from "../../src/services/health/readiness"
+import { healthRoutes } from "../../src/routes/health"
+import type { ReadinessProbes } from "../../src/services/health/readiness"
 
 /**
  * Controlled two-pod rehearsal. One node, one shared RWO volume path, two processes modelled as two
@@ -20,8 +21,7 @@ import { checkReadiness, type ReadinessProbes } from "../../src/services/health/
  * the successor while the incumbent is still serving: Kubernetes may only SIGTERM the incumbent
  * after the successor answers 200, so no termination is available to break a lease deadlock.
  *
- * The probe cadence is a virtual 1 s clock driven by the test, not `Bun.sleep`, so the whole
- * rehearsal is deterministic and hits no provider. Each tick asks the same question the Service
+ * The probe cadence is one second and exercises the HTTP route. Each tick asks the question the Service
  * asks: is at least one of the two endpoints ready?
  */
 const fixture = ownDatabaseFixture("handoff_readyz_rehearsal")
@@ -64,10 +64,17 @@ print(json.dumps(r))
       async drainMetadata() {},
     })
     const policy = { ttlMs: 10_000, heartbeatMs: 100, batchSize: 1 }
+    const reconciliationStarted = Promise.withResolvers<void>()
+    const finishReconciliation = Promise.withResolvers<void>()
     const incumbent = createReplicaLeaseManager(
       createAccountReplicaLeaseRepository(fixture.db()),
       attachment,
       policy,
+      undefined,
+      async () => {
+        reconciliationStarted.resolve()
+        await finishReconciliation.promise
+      },
     )
     const successor = createReplicaLeaseManager(
       createAccountReplicaLeaseRepository(other.db),
@@ -77,6 +84,24 @@ print(json.dumps(r))
     const id = crypto.randomUUID()
     const incumbentShutdown = { value: false }
     const successorShutdown = { value: false }
+    const oldServer = Bun.serve({
+      port: 0,
+      fetch: healthRoutes(
+        probesFor(
+          () => incumbent.startupOwnership(),
+          () => incumbentShutdown.value,
+        ),
+      ).fetch,
+    })
+    const newServer = Bun.serve({
+      port: 0,
+      fetch: healthRoutes(
+        probesFor(
+          () => successor.startupOwnership(),
+          () => successorShutdown.value,
+        ),
+      ).fetch,
+    })
     try {
       // t=0: only the incumbent exists and owns the one config-dir account.
       const held = await incumbent.ensure(id, true)
@@ -87,82 +112,93 @@ print(json.dumps(r))
       let probes = 0
       let failures = 0
       let successorReadyTicks = 0
-      const serviceProbe = async (tick: number) => {
+      let phase = "startup"
+      const phases = new Set<string>()
+      let notify = () => {}
+      let probing = true
+      const serviceProbe = async () => {
+        const oldReport = await fetch(new URL("/readyz", oldServer.url))
+        const newReport = await fetch(new URL("/readyz", newServer.url))
         probes++
-        const oldReport = await checkReadiness(
-          probesFor(
-            () => incumbent.startupOwnership(),
-            () => incumbentShutdown.value,
-          ),
-        )
-        const newReport = await checkReadiness(
-          probesFor(
-            () => successor.startupOwnership(),
-            () => successorShutdown.value,
-          ),
-        )
+        phases.add(phase)
         // maxUnavailable 0: the Service keeps a ready endpoint on every tick.
-        if (!oldReport.ready && !newReport.ready) {
+        if (oldReport.status !== 200 && newReport.status !== 200) {
           failures++
           throw new Error(
-            `no ready endpoint at tick ${tick}: old=${oldReport.reason} new=${newReport.reason}`,
+            `no ready endpoint at probe ${probes}: old=${oldReport.status} new=${newReport.status}`,
           )
         }
-        if (newReport.ready) successorReadyTicks++
+        if (newReport.status === 200) successorReadyTicks++
         // The successor's pending state is visible with the exact operator-facing reason.
-        if (newReport.ready === false)
-          expect(newReport.reason).toBe("account ownership handoff pending")
+        if (newReport.status !== 200) {
+          const body = (await newReport.json()) as { reason: string }
+          expect(body.reason).toBe("account ownership handoff pending")
+        }
+        notify()
+      }
+      const probeLoop = (async () => {
+        while (probing) {
+          await serviceProbe()
+          await Bun.sleep(1000)
+        }
+      })()
+      const waitForProbe = async (count: number) => {
+        while (probes < count) {
+          await Promise.race([
+            new Promise<void>((resolve) => {
+              notify = resolve
+            }),
+            probeLoop,
+          ])
+        }
       }
 
-      // Ticks 0-2: replacement starting. It asks for a handoff on its first contention retry;
-      // until the incumbent drains it is unready, and the old pod alone serves the Service.
-      for (let tick = 0; tick < 3; tick++) {
-        if (tick === 0) expect(await successor.ensure(id)).toBeUndefined()
-        if (tick === 1)
-          expect(
-            (
-              await checkReadiness(
-                probesFor(
-                  () => successor.startupOwnership(),
-                  () => false,
-                ),
-              )
-            ).reason,
-          ).toBe("account ownership handoff pending")
-        await serviceProbe(tick)
-        await successor.renew()
-      }
-
-      // Tick 3: the incumbent sees the marker on its heartbeat and voluntarily releases.
-      // No SIGTERM was sent to it; it remains ready under the ever-ready latch.
+      expect(await successor.ensure(id)).toBeUndefined()
+      await waitForProbe(2)
+      phase = "reconciliation"
+      await successor.renew()
+      await waitForProbe(3)
       await incumbent.renew()
+      await reconciliationStarted.promise
+      try {
+        await waitForProbe(probes + 1)
+      } finally {
+        finishReconciliation.resolve()
+      }
+      await Bun.sleep(100)
       expect(held.valid()).toBe(false)
       expect(incumbent.startupOwnership()).toBe("acquired")
-      await serviceProbe(3)
-
-      // Ticks 4-6: the successor acquires, reports ready, and only then does the old pod exit.
-      let acquired = false
-      for (let tick = 4; tick <= 6; tick++) {
-        if (!acquired) {
-          const handle = await successor.ensure(id)
-          if (handle) {
-            acquired = true
-            expect(handle.generation).toBeGreaterThan(held.generation)
-          }
-        }
-        await serviceProbe(tick)
-      }
-      expect(acquired).toBe(true)
+      const handle = await successor.ensure(id)
+      expect(handle).toBeDefined()
+      if (!handle) throw new Error("successor acquire failed")
+      expect(handle.generation).toBeGreaterThan(held.generation)
+      await waitForProbe(5)
       expect(successorReadyTicks).toBeGreaterThan(0)
       expect(successorReadyTicks).toBeLessThan(probes)
 
-      // Old pod exits after the new one is ready, so the Service never loses an endpoint.
+      phase = "shutdown"
       incumbentShutdown.value = true
-      await serviceProbe(7)
+      const shutdownStarted = Promise.withResolvers<void>()
+      const finishShutdown = Promise.withResolvers<void>()
+      const stopping = incumbent.stop(async () => {
+        shutdownStarted.resolve()
+        await finishShutdown.promise
+      })
+      await shutdownStarted.promise
+      try {
+        await waitForProbe(7)
+      } finally {
+        finishShutdown.resolve()
+        await stopping
+      }
+      probing = false
+      await probeLoop
       expect(failures).toBe(0)
-      expect(probes).toBe(8)
+      expect(phases).toEqual(new Set(["startup", "reconciliation", "shutdown"]))
       // The rehearsal's zero-503 observation is recorded in docs/changelog/unreleased.md.
     } finally {
+      oldServer.stop(true)
+      newServer.stop(true)
       await incumbent.stop(async () => {})
       await successor.stop(async () => {})
       await other.close()

@@ -7,6 +7,7 @@ function fixture(safetyMarginMs = 0) {
   let acquired: () => Promise<void> = async () => {}
   let renew: () => Promise<boolean> = async () => true
   let attach: () => Promise<void> = async () => {}
+  let quiesce: () => Promise<void> = async () => {}
   let generation = 0n
   let handoffOwner: string | undefined
   let acquireAllowed = true
@@ -25,6 +26,7 @@ function fixture(safetyMarginMs = 0) {
         state: "attaching",
         handoffOwner: null,
         handoffRequestedAt: null,
+        handoffSeen: [],
       }
     },
     heartbeat: () => renew(),
@@ -67,10 +69,14 @@ function fixture(safetyMarginMs = 0) {
     },
     { ttlMs: 1000, heartbeatMs: 100, batchSize: 2, safetyMarginMs },
     () => time,
+    () => quiesce(),
   )
   return {
     manager,
     calls,
+    quiesce: (fn: () => Promise<void>) => {
+      quiesce = fn
+    },
     acquisition: (fn: () => Promise<void>) => {
       acquired = fn
     },
@@ -322,6 +328,7 @@ test("authority ends at the deadline even when nothing asks", async () => {
           state: "attaching",
           handoffOwner: null,
           handoffRequestedAt: null,
+          handoffSeen: [],
         }),
         heartbeat,
         requestHandoff: async () => true,
@@ -383,21 +390,31 @@ describe("voluntary replica handoff", () => {
     const handle = await f.manager.ensure("a")
     if (!handle) throw new Error("not acquired")
     expect(handle.valid()).toBe(true)
+    const held = Promise.withResolvers<void>()
+    f.quiesce(() => held.promise)
     // Another incarnation's id, so this entry honors the request.
     f.handoff("successor")
     await f.manager.renew()
     expect(handle.valid()).toBe(false)
+    expect(f.calls).not.toContain("release")
+    await f.manager.renew()
+    held.resolve()
+    await Bun.sleep(0)
     expect(f.calls).toEqual(expect.arrayContaining(["drain", "clearHandoff", "release"]))
   })
 
   test("the startup latch only opens after every config-dir account has been owned", async () => {
     const f = fixture()
-    expect(f.manager.startupOwnership()).toBe("none")
     f.manager.trackStartupAccounts(["a", "b"])
     expect(f.manager.startupOwnership()).toBe("pending")
     await f.manager.ensure("a")
     expect(f.manager.startupOwnership()).toBe("pending")
+    f.clock(1000)
     await f.manager.ensure("b")
+    expect(f.manager.startupOwnership()).toBe("pending")
+    await f.manager.ensure("a")
+    expect(f.manager.startupOwnership()).toBe("acquired")
+    f.manager.trackStartupAccounts(["a", "b", "c"])
     expect(f.manager.startupOwnership()).toBe("acquired")
     // latched: draining a account does not revoke readiness while the handoff runs.
     f.handoff("successor")

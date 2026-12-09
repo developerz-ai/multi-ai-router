@@ -28,6 +28,9 @@ export function createReplicaLeaseManager(
   storage: ReplicaAttachment,
   config: ReplicaLeaseConfig,
   clock: () => number = () => performance.now(),
+  quiesceAccount: (id: string) => Promise<void> = async () => {
+    throw new Error("account handoff drain unavailable")
+  },
 ) {
   const safetyMarginMs = config.safetyMarginMs ?? 0
   if (
@@ -53,11 +56,8 @@ export function createReplicaLeaseManager(
   let lastClock = clock()
   let clockFailed = !Number.isFinite(lastClock)
   let cursor = 0
-  // The set of config-dir accounts this replica has ever owned. Never cleared: once a replica
-  // has served traffic it must stay ready while it drains to a successor, and K8s keeps sending
-  // it traffic until the successor is ready. Only shutdown ends readiness for that incarnation.
   let expectedAccounts: readonly string[] = []
-  const everOwned = new Set<string>()
+  let startupComplete = false
   const now = () => {
     const value = clock()
     if (clockFailed || !Number.isFinite(value) || value < lastClock) {
@@ -148,7 +148,14 @@ export function createReplicaLeaseManager(
         return undefined
       }
       entry.ready = true
-      everOwned.add(id)
+      if (
+        !startupComplete &&
+        expectedAccounts.length > 0 &&
+        expectedAccounts.every((account) => entries.get(account)?.handle.valid())
+      ) {
+        startupComplete = true
+        expectedAccounts = []
+      }
       return handle
     } catch {
       abort.abort()
@@ -171,16 +178,16 @@ export function createReplicaLeaseManager(
    */
   async function honorHandoff(entry: Entry, successor: string) {
     // Closing admission first stops new login/refresh scopes; the existing ones hold the same
-    // generation handle and finish under the incumbent's fencing while we drain. `valid()` is no
-    // longer usable once we abort, so drain() and release() are each gated by the repository.
+    // generation handle and finish under the incumbent's fencing while heartbeats continue.
     entry.draining = true
-    entry.abort.abort()
     try {
-      if (await repository.drain(entry.handle)) {
+      await quiesceAccount(entry.handle.accountId)
+      if (valid(entry) && (await repository.drain(entry.handle))) {
         // clearHandoff still needs authority, so clear while draining before release revokes it.
         // acquire() also clears on takeover, so a missed clear here cannot strand the marker.
         await repository.clearHandoff(entry.handle, successor)
         await repository.release(entry.handle)
+        entry.abort.abort()
       }
     } catch {
       // The deadline remains the authority if the database is unreachable; the next beat or the
@@ -207,7 +214,7 @@ export function createReplicaLeaseManager(
       // shift the renewal margin measured at the start of this beat.
       if (valid(entry) && !entry.draining) {
         const handoff = await repository.handoffOf(entry.handle).catch(() => undefined)
-        if (handoff && handoff.owner !== owner) await honorHandoff(entry, handoff.owner)
+        if (handoff && handoff.owner !== owner) void honorHandoff(entry, handoff.owner)
       }
     }
   }
@@ -232,15 +239,24 @@ export function createReplicaLeaseManager(
     eligible: (id: string) => entries.get(id)?.handle.valid() ?? false,
     /** Which config-dir accounts startup must own before this replica takes traffic. */
     trackStartupAccounts(ids: readonly string[]) {
-      expectedAccounts = [...ids]
+      if (!startupComplete) expectedAccounts = [...ids]
     },
     /**
      * Never rewinds. A replica with no config-dir accounts is immediately ready; one that has
      * owned every account it knows about is ready even while it is handing them to a successor.
      */
     startupOwnership(): StartupOwnership {
-      if (expectedAccounts.length === 0) return "none"
-      return expectedAccounts.every((id) => everOwned.has(id)) ? "acquired" : "pending"
+      if (startupComplete) return "acquired"
+      if (expectedAccounts.length === 0) {
+        startupComplete = true
+        return "none"
+      }
+      if (expectedAccounts.every((id) => entries.get(id)?.handle.valid())) {
+        startupComplete = true
+        expectedAccounts = []
+        return "acquired"
+      }
+      return "pending"
     },
     /** Non-throwing counterpart to `handle`: a caller gating a login needs absence, not an exception. */
     token(id: string) {

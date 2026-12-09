@@ -56,8 +56,11 @@ takeover still requires externally enforced exclusive storage attachment and is 
 Account ownership is not general cross-node multi-replica support. On one node sharing one RWO
 volume, the voluntary handoff below permits a rolling update with one ready endpoint throughout
 (`maxSurge: 1`, `maxUnavailable: 0`). Process-local rate limits, pending login flows and in-flight
-session coordination are safe to double during the short overlap: the rate limiter is explicitly
-per-replica by design (`apps/api/src/services/dataplane/limits.ts`), pending Claude logins are
+session coordination have different overlap guarantees. The rate limiter is per replica: two
+stable replicas can accept up to twice the configured per-key limit per window, and restarts or
+cache eviction can raise that further. Operators needing a strict aggregate ceiling must enforce
+it at a shared ingress; adjust per-replica limits for the expected overlap. This trade avoids a
+database call on the request path (`apps/api/src/services/dataplane/limits.ts`). Pending Claude logins are
 row-locked in Postgres (`0056_pending_claude_logins.sql`), and session claims and credential
 refreshes each hold a Postgres advisory lock (`packages/db/src/session-advisory-lock.ts`,
 `packages/db/src/credential-refresh-lock.ts`). No shared request-path counter is used, preserving
@@ -934,6 +937,11 @@ something putting a second init above it (`docker run --init`, compose's `init: 
 needed, and neither breaks it).
 
 ## Upgrades
+
+Before switching a pre-handoff incumbent to RollingUpdate, bootstrap the handoff-capable image
+using the existing strategy, accepting its normal downtime. Verify that the incumbent runs that
+image and is ready before changing strategies: an older incumbent cannot read handoff markers
+and would leave the replacement pending indefinitely.
 
 For a Kubernetes Deployment, use `strategy: RollingUpdate` with `maxSurge: 1` and
 `maxUnavailable: 0` on the same node and the same RWO local-path volume: the two-pod handoff above

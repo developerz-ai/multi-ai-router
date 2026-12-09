@@ -49,8 +49,7 @@ export function assembleRuntimeLifecycle(
       .accounts()
       .filter((account) => account.configDir !== null)
       .map((account) => account.id)
-    // Readiness waits for these exact accounts at boot. It is only ever widened: a later catalog
-    // refresh may add an account, in which case a starting replica waits for it too.
+    // Before startup completes, track the current catalog; afterward readiness stays latched.
     replicaLease.trackStartupAccounts(ids)
     return replicaLease.reconcile(ids)
   }
