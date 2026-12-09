@@ -1,0 +1,10 @@
+#!/bin/sh
+# Every console route loaded in the Vite dev server (Solid's development build), failing on any
+# console error/warning or page error. See apps/web/ui-geometry/dev-console.ts.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+bin/lib/require-bun
+
+exec bun apps/web/ui-geometry/dev-console.ts "$@"

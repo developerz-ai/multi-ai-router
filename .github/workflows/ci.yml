@@ -265,6 +265,9 @@ jobs:
             [ -z "$missing_libs" ] || bunx playwright install-deps chromium
           fi
       - run: bin/ui-geometry
+      # Solid's development build, which only the Vite dev server serves: a signal write in an owned
+      # scope throws there and is stripped from every build the other gates load.
+      - run: bin/dev-console
 
   build:
     runs-on: ubuntu-24.04
