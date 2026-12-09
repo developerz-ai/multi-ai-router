@@ -175,6 +175,15 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     scheduler,
     metrics,
     vend,
+    ownershipReadiness: async () => {
+      cli.replicaLease.trackStartupAccounts(
+        catalog
+          .accounts()
+          .filter((account) => account.configDir !== null)
+          .map((account) => account.id),
+      )
+      return cli.replicaLease.startupOwnership()
+    },
     start: lifecycle.start,
     closeAdmission: () => {
       activeRequests.closeAdmission()

@@ -94,6 +94,7 @@ export function createAccountCliOwnership(
       ...scope,
       spawn(input) {
         if (closed) throw new Error("credential owner admission is closed")
+        generation?.assert()
         const child = scope.spawn(input)
         const entries = live.get(id) ?? new Set<OwnerLaunch>()
         live.set(id, entries)

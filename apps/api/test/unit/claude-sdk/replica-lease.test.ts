@@ -7,12 +7,18 @@ function fixture(safetyMarginMs = 0) {
   let acquired: () => Promise<void> = async () => {}
   let renew: () => Promise<boolean> = async () => true
   let attach: () => Promise<void> = async () => {}
+  let quiesce: () => Promise<void> = async () => {}
+  let release: () => Promise<boolean> = async () => true
+  let handoffRead: () => Promise<void> = async () => {}
   let generation = 0n
+  let handoffOwner: string | undefined
+  let acquireAllowed = true
   const calls: string[] = []
   const repository: AccountReplicaLeaseRepository = {
     async acquire(accountId, owner) {
       calls.push(`acquire:${accountId}`)
       await acquired()
+      if (!acquireAllowed) return undefined
       return {
         accountId,
         owner,
@@ -20,9 +26,28 @@ function fixture(safetyMarginMs = 0) {
         expiresAt: new Date(),
         storageIdentity: null,
         state: "attaching",
+        handoffOwner: null,
+        handoffRequestedAt: null,
+        handoffSeen: [],
       }
     },
     heartbeat: () => renew(),
+    async requestHandoff(_accountId, successor) {
+      calls.push(`handoff:${successor}`)
+      handoffOwner = successor
+      return true
+    },
+    async handoffOf() {
+      await handoffRead()
+      return handoffOwner === undefined
+        ? undefined
+        : { owner: handoffOwner, requestedAt: new Date() }
+    },
+    async clearHandoff() {
+      calls.push("clearHandoff")
+      handoffOwner = undefined
+      return true
+    },
     async ready() {
       calls.push("ready")
       return true
@@ -33,7 +58,7 @@ function fixture(safetyMarginMs = 0) {
     },
     async release() {
       calls.push("release")
-      return true
+      return release()
     },
   }
   const manager = createReplicaLeaseManager(
@@ -47,15 +72,31 @@ function fixture(safetyMarginMs = 0) {
     },
     { ttlMs: 1000, heartbeatMs: 100, batchSize: 2, safetyMarginMs },
     () => time,
+    () => quiesce(),
   )
   return {
     manager,
     calls,
+    quiesce: (fn: () => Promise<void>) => {
+      quiesce = fn
+    },
+    release: (fn: () => Promise<boolean>) => {
+      release = fn
+    },
+    handoffRead: (fn: () => Promise<void>) => {
+      handoffRead = fn
+    },
     acquisition: (fn: () => Promise<void>) => {
       acquired = fn
     },
     clock: (value: number) => {
       time = value
+    },
+    acquisitions: (allowed: boolean) => {
+      acquireAllowed = allowed
+    },
+    handoff: (successor: string) => {
+      handoffOwner = successor
     },
     renewal: (fn: () => Promise<boolean>) => {
       renew = fn
@@ -294,8 +335,14 @@ test("authority ends at the deadline even when nothing asks", async () => {
           expiresAt: new Date(),
           storageIdentity: null,
           state: "attaching",
+          handoffOwner: null,
+          handoffRequestedAt: null,
+          handoffSeen: [],
         }),
         heartbeat,
+        requestHandoff: async () => true,
+        handoffOf: async () => undefined,
+        clearHandoff: async () => true,
         ready: async () => true,
         drain: async () => true,
         release: async () => true,
@@ -337,4 +384,106 @@ test("a renewal moves the deadline the signal ends at", async () => {
   f.clock(1200)
   expect(handle?.valid()).toBe(false)
   expect(handle?.signal.aborted).toBe(true)
+})
+
+describe("voluntary replica handoff", () => {
+  test("contention asks the incumbent to drain without terminating it", async () => {
+    const f = fixture()
+    f.acquisitions(false)
+    expect(await f.manager.ensure("a")).toBeUndefined()
+    expect(f.calls).toContain(`handoff:${f.manager.owner}`)
+  })
+
+  test("a handoff from another owner drains and releases on the next beat", async () => {
+    const f = fixture()
+    const handle = await f.manager.ensure("a")
+    if (!handle) throw new Error("not acquired")
+    expect(handle.valid()).toBe(true)
+    const held = Promise.withResolvers<void>()
+    f.quiesce(() => held.promise)
+    // Another incarnation's id, so this entry honors the request.
+    f.handoff("successor")
+    await f.manager.renew()
+    expect(handle.valid()).toBe(false)
+    expect(f.calls).not.toContain("release")
+    await f.manager.renew()
+    held.resolve()
+    await Bun.sleep(0)
+    expect(f.calls).toEqual(expect.arrayContaining(["drain", "release"]))
+  })
+
+  test("the startup latch only opens after every config-dir account has been owned", async () => {
+    const f = fixture()
+    f.manager.trackStartupAccounts(["a", "b"])
+    expect(f.manager.startupOwnership()).toBe("pending")
+    await f.manager.ensure("a")
+    expect(f.manager.startupOwnership()).toBe("pending")
+    f.clock(1000)
+    await f.manager.ensure("b")
+    expect(f.manager.startupOwnership()).toBe("pending")
+    await f.manager.ensure("a")
+    expect(f.manager.startupOwnership()).toBe("acquired")
+    f.manager.trackStartupAccounts(["a", "b", "c"])
+    expect(f.manager.startupOwnership()).toBe("acquired")
+    // latched: draining a account does not revoke readiness while the handoff runs.
+    f.handoff("successor")
+    await f.manager.renew()
+    expect(f.manager.startupOwnership()).toBe("acquired")
+  })
+
+  test("startup does not latch during an acquisition using an obsolete catalog", async () => {
+    const f = fixture()
+    f.manager.trackStartupAccounts(["a"])
+    const held = Promise.withResolvers<void>()
+    f.attachment(() => held.promise)
+    const acquiring = f.manager.ensure("a")
+    f.manager.trackStartupAccounts(["a", "b"])
+    held.resolve()
+    await acquiring
+    expect(f.manager.startupOwnership()).toBe("pending")
+  })
+
+  test("retries release after a transient failure without repeating quiescence", async () => {
+    const f = fixture()
+    await f.manager.ensure("a")
+    let drains = 0
+    f.quiesce(async () => {
+      drains++
+    })
+    let attempts = 0
+    f.release(async () => {
+      if (++attempts === 1) throw new Error("database unavailable")
+      return true
+    })
+    f.handoff("successor")
+    await f.manager.renew()
+    await Bun.sleep(0)
+    await f.manager.renew()
+    await Bun.sleep(0)
+    expect(attempts).toBe(2)
+    expect(drains).toBe(1)
+  })
+
+  test("a delayed handoff cannot retire a replacement generation", async () => {
+    const f = fixture()
+    await f.manager.ensure("a")
+    let drains = 0
+    f.quiesce(async () => {
+      drains++
+    })
+    f.handoff("successor")
+    const held = Promise.withResolvers<void>()
+    let reads = 0
+    f.handoffRead(() => {
+      if (++reads > 1) return Promise.reject(new Error("no handoff"))
+      return held.promise
+    })
+    const beat = f.manager.renew()
+    await Bun.sleep(0)
+    f.clock(1001)
+    await f.manager.ensure("a")
+    held.resolve()
+    await beat
+    expect(drains).toBe(0)
+  })
 })

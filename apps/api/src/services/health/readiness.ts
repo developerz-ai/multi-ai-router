@@ -16,6 +16,12 @@ import type { CliSource } from "../../providers"
  * operator can act on — but a router that can serve its console is ready, because serving the
  * console is how the account problem gets fixed.
  *
+ * The one startup exception is account *ownership*: a replacement replica must own every local
+ * config-dir account before it takes traffic. Until then it reports `pending` and withholds
+ * traffic, so the incumbent stays ready through the handoff. A fresh install has no such accounts
+ * and stays ready; an incumbent that has already owned them stays ready while it drains (`none`
+ * and `acquired` do not gate).
+ *
  * The `claude` CLI is reported on the same terms, and for a second reason: it matters only to
  * Claude *subscription* accounts, so a deployment with none — or with API-key accounts only — is
  * fully functional without it. What it reports is *which rung of the resolution ladder won*,
@@ -30,9 +36,17 @@ import type { CliSource } from "../../providers"
  * Probes are injected, so the service stays free of I/O and of any Hono type.
  */
 
+export type StartupOwnership = "none" | "pending" | "acquired"
+
 export interface ReadinessProbes {
   /** True when the database answered. */
   readonly database: () => Promise<boolean>
+  /**
+   * Startup ownership state. `pending` gates readiness: a replacement must own every config-dir
+   * account before it takes traffic, so the incumbent can stay ready until the handoff completes.
+   * `none` (fresh install) and `acquired` (including the latched outgoing incumbent) do not gate.
+   */
+  readonly ownership?: () => Promise<StartupOwnership>
   /** What the routing catalog and health store currently say about the account pool. */
   readonly accounts: () => Promise<AccountReadiness>
   /** Which rung of the `claude` CLI resolution ladder won, or `missing` when none did. */
@@ -61,10 +75,11 @@ export type AccountReadiness = "ok" | "none" | "blocked"
  */
 export type ClaudeCliReadiness = CliSource | "missing"
 
-export type CheckState = "ok" | "fail" | AccountReadiness | ClaudeCliReadiness
+export type CheckState = "ok" | "fail" | AccountReadiness | ClaudeCliReadiness | StartupOwnership
 
 export interface ReadinessChecks {
   readonly database: CheckState
+  readonly ownership?: CheckState
   readonly accounts: CheckState
   readonly claudeCli: CheckState
 }
@@ -95,22 +110,29 @@ export async function checkReadiness(probes: ReadinessProbes): Promise<Readiness
     }
   }
 
-  const [database, accounts, claudeCli] = await Promise.all([
+  const [database, ownership, accounts, claudeCli] = await Promise.all([
     settleDatabase(probes.database),
+    probes.ownership === undefined ? Promise.resolve(undefined) : settleOwnership(probes.ownership),
     settleAccounts(probes.accounts),
     settleClaudeCli(probes.claudeCli),
   ])
 
   const reasons: string[] = []
   if (!database) reasons.push("database unreachable")
+  if (ownership === "pending") reasons.push("account ownership handoff pending")
   if (accounts === "none") reasons.push("no accounts configured")
   if (accounts === "blocked") reasons.push("every account is unavailable")
   if (claudeCli === "missing") reasons.push("claude cli not found")
 
   return {
-    ready: database,
+    ready: database && ownership !== "pending",
     shuttingDown: false,
-    checks: { database: database ? "ok" : "fail", accounts, claudeCli },
+    checks: {
+      database: database ? "ok" : "fail",
+      ...(ownership === undefined ? {} : { ownership }),
+      accounts,
+      claudeCli,
+    },
     reason: reasons.length > 0 ? reasons.join("; ") : null,
   }
 }
@@ -121,6 +143,18 @@ async function settleDatabase(probe: () => Promise<boolean>): Promise<boolean> {
     return await probe()
   } catch {
     return false
+  }
+}
+
+/** A probe that throws reports `pending`: never take traffic on an unknown owner. */
+async function settleOwnership(
+  probe: (() => Promise<StartupOwnership>) | undefined,
+): Promise<StartupOwnership> {
+  if (probe === undefined) return "acquired"
+  try {
+    return await probe()
+  } catch {
+    return "pending"
   }
 }
 

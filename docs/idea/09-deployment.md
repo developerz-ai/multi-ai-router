@@ -47,15 +47,26 @@ The safety claims above and below rest on these code paths, each checkable on it
   and the bounded per-replica ceiling; production PR #482 added the ceiling test. These
   are tests of a bounded propagation path, not live two-replica validation.
 
-Remaining gates stay open. Shared RWX/NFS storage is explicitly not an answer to attachment fencing
-(see below). The ownership design is unmerged: nothing here claims the exclusive attachment design
-clears the outstanding local-state or fleet-wide gates. Continue to deploy **one replica**.
+Shared RWX/NFS storage is explicitly not an answer to attachment fencing (see below). A same-node
+rolling update may run two replicas on one RWO volume: see "Two-pod handoff" below. Cross-node
+takeover still requires externally enforced exclusive storage attachment and is not claimed here.
 
 ## Account ownership and storage handoff
 
-Account ownership is not general multi-replica support. Continue to deploy **one replica**
-until shared routing health, rate limits, pending login flows and in-flight session coordination
-are addressed. The ownership contract below does not constitute live two-replica deployment proof.
+Account ownership is not general cross-node multi-replica support. On one node sharing one RWO
+volume, the voluntary handoff below permits a rolling update with one ready endpoint throughout
+(`maxSurge: 1`, `maxUnavailable: 0`). Process-local rate limits, pending login flows and in-flight
+session coordination have different overlap guarantees. The rate limiter is per replica: two
+stable replicas can accept up to twice the configured per-key limit per window, and restarts or
+cache eviction can raise that further. Operators needing a strict aggregate ceiling must enforce
+it at a shared ingress; adjust per-replica limits for the expected overlap. This trade avoids a
+database call on the request path (`apps/api/src/services/dataplane/limits.ts`). Pending Claude logins are
+row-locked in Postgres (`0056_pending_claude_logins.sql`), and session claims and credential
+refreshes each hold a Postgres advisory lock (`packages/db/src/session-advisory-lock.ts`,
+`packages/db/src/credential-refresh-lock.ts`). No shared request-path counter is used, preserving
+the overhead budget. The pinned class is proven by
+`apps/api/test/integration/replica-ownership.test.ts`, which drives two processes over one DB and
+asserts that never both own, or run login/refresh for, the same `CLAUDE_CONFIG_DIR`.
 
 Migration `0054` adds a Postgres TTL ownership row per account, with a process-unique owner
 incarnation, monotonic bigint fencing generation, persistent storage identity and lifecycle state.
@@ -116,6 +127,37 @@ preserve credentials and transcripts, never copy live credentials or create an e
 After a crash, TTL expiry permits acquisition, not immediate serving: exclusive re-attachment and
 guardian readiness still gate admission. Missing or mismatched storage, unknown child exits or
 uncertain drain stay unavailable for operator recovery, never guessed safe from age or PID.
+
+### Two-pod handoff (same node, shared RWO volume)
+
+A TTL lease alone deadlocks `maxUnavailable: 0`: the incumbent heartbeats forever until SIGTERM,
+Kubernetes sends SIGTERM only after the replacement is Ready, and the replacement cannot acquire
+while the incumbent holds the row. Migration `0066` adds `handoff_owner` and `handoff_requested_at`
+to break this without waiting for termination or expiry:
+
+1. The replacement fails `acquire()` against the live row and writes a handoff marker naming its
+   owner incarnation (`AccountReplicaLeaseRepository.requestHandoff`). The marker never grants
+   authority by itself; the generation and fencing predicates are unchanged.
+2. On its next heartbeat the incumbent reads the marker (`handoffOf`), closes admission for the
+   account, drains in-flight work, clears the marker and calls `release()`. This is voluntary and
+   happens while the incumbent still serves. Generation is a monotonic bigint and strictly
+   increases on the successor's takeover; a fenced old generation stays refused.
+3. The replacement's next `acquire()` succeeds, clears the marker, confirms exclusive attachment
+   and only then becomes ready. Its `/readyz` answers `503` with reason
+   `account ownership handoff pending` until then; a fresh install with zero config-dir accounts
+   has nothing to hand off and stays `200`.
+4. Readiness latches: once a replica has owned every account it knows about, it stays ready while
+   it drains (`StartupOwnership = "acquired"`). Kubernetes sees the incumbent as ready until the
+   replacement is ready, so it never removes the last endpoint; only shutdown gates the incumbent.
+   The readiness service reports the ownership dimension and fails closed (pending) if its probe
+   throws.
+
+The infra Deployment can use `strategy: RollingUpdate` with `maxSurge: 1`, `maxUnavailable: 0`,
+same node and the same RWO local-path volume. A controlled one-second-cadence Service `/readyz`
+rehearsal (8 probes, before replacement startup through old-pod exit, zero 503s) is in
+`apps/api/test/integration/handoff-readyz-rehearsal.test.ts` and its observed result is recorded in
+`docs/changelog/unreleased.md`. Cross-node movement still needs storage-level fencing and is not
+part of this contract.
 
 ### Attachment authority and directory allocation
 
@@ -895,6 +937,17 @@ something putting a second init above it (`docker run --init`, compose's `init: 
 needed, and neither breaks it).
 
 ## Upgrades
+
+Before switching a pre-handoff incumbent to RollingUpdate, bootstrap the handoff-capable image
+using the existing strategy, accepting its normal downtime. Verify that the incumbent runs that
+image and is ready before changing strategies: an older incumbent cannot read handoff markers
+and would leave the replacement pending indefinitely.
+
+For a Kubernetes Deployment, use `strategy: RollingUpdate` with `maxSurge: 1` and
+`maxUnavailable: 0` on the same node and the same RWO local-path volume: the two-pod handoff above
+keeps one ready endpoint throughout. A `Recreate` strategy or `maxUnavailable > 0` would remove the
+only ready endpoint and is not needed for this image update. The `/readyz` handoff gate is the
+machine-enforced guarantee; do not lower it to speed a rollout.
 
 | Step | Command |
 |---|---|

@@ -1,31 +1,29 @@
 import { randomUUID } from "node:crypto"
-import type { AccountReplicaLeaseRepository, ReplicaLeaseToken } from "@multi-ai-router/db"
+import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
+import { validateReplicaLeasePolicy } from "./replica-lease-policy"
+import type {
+  ReplicaAttachment,
+  ReplicaGenerationHandle,
+  ReplicaLeaseConfig,
+  StartupOwnership,
+} from "./replica-lease-types"
 
-export interface ReplicaGenerationHandle extends ReplicaLeaseToken {
-  readonly signal: AbortSignal
-  valid(): boolean
-  assert(): void
-  remainingMs(): number
-}
-export interface ReplicaLeaseConfig {
-  ttlMs: number
-  heartbeatMs: number
-  safetyMarginMs?: number
-  batchSize: number
-}
+export type {
+  ReplicaAttachment,
+  ReplicaGenerationHandle,
+  ReplicaLeaseConfig,
+  StartupOwnership,
+} from "./replica-lease-types"
+
 interface Entry {
   handle: ReplicaGenerationHandle
   abort: AbortController
   deadline: number
   ready: boolean
   draining: boolean
-}
-export interface ReplicaAttachment {
-  identity: string
-  // Resolves only after external exclusive attachment and local guardian retirement.
-  attach(token: ReplicaLeaseToken, previousIdentity: string | null): Promise<void>
-  provisionNew?(token: ReplicaLeaseToken): Promise<void>
+  quiesced: boolean
+  finalizing: boolean
 }
 
 export function createReplicaLeaseManager(
@@ -33,22 +31,11 @@ export function createReplicaLeaseManager(
   storage: ReplicaAttachment,
   config: ReplicaLeaseConfig,
   clock: () => number = () => performance.now(),
+  quiesceAccount: (id: string) => Promise<void> = async () => {
+    throw new Error("account handoff drain unavailable")
+  },
 ) {
-  const safetyMarginMs = config.safetyMarginMs ?? 0
-  if (
-    !Number.isInteger(config.ttlMs) ||
-    config.ttlMs < 100 ||
-    config.ttlMs > 300_000 ||
-    !Number.isInteger(config.heartbeatMs) ||
-    config.heartbeatMs < 1 ||
-    !Number.isInteger(safetyMarginMs) ||
-    safetyMarginMs < 0 ||
-    config.heartbeatMs * 3 + safetyMarginMs >= config.ttlMs ||
-    !Number.isInteger(config.batchSize) ||
-    config.batchSize < 1 ||
-    config.batchSize > 1024
-  )
-    throw new RangeError("invalid replica lease policy")
+  const safetyMarginMs = validateReplicaLeasePolicy(config)
   const owner = randomUUID()
   const entries = new Map<string, Entry>()
   const pending = new Map<string, Promise<ReplicaGenerationHandle | undefined>>()
@@ -58,6 +45,8 @@ export function createReplicaLeaseManager(
   let lastClock = clock()
   let clockFailed = !Number.isFinite(lastClock)
   let cursor = 0
+  let expectedAccounts: readonly string[] = []
+  let startupComplete = false
   const now = () => {
     const value = clock()
     if (clockFailed || !Number.isFinite(value) || value < lastClock) {
@@ -102,7 +91,13 @@ export function createReplicaLeaseManager(
     const started = now()
     if (!Number.isFinite(started)) return undefined
     const row = await repository.acquire(id, owner, config.ttlMs)
-    if (!row) return undefined
+    if (!row) {
+      // The incumbent is still alive. Ask it to drain voluntarily so a rollout does not have to
+      // wait for TTL expiry or for Kubernetes to terminate it first. A refused request is a
+      // no-op: expiry, a released row, or a newer successor already owns the decision.
+      if (!closed && !entries.has(id)) await repository.requestHandoff(id, owner).catch(() => false)
+      return undefined
+    }
     const abort = new AbortController()
     const token = { accountId: id, owner, generation: row.generation }
     const handle: ReplicaGenerationHandle = {
@@ -121,6 +116,8 @@ export function createReplicaLeaseManager(
       deadline: started + config.ttlMs - safetyMarginMs,
       ready: false,
       draining: false,
+      quiesced: false,
+      finalizing: false,
     }
     entries.set(id, entry)
     if (closed || !valid(entry)) {
@@ -157,6 +154,32 @@ export function createReplicaLeaseManager(
     pending.set(id, result)
     return result
   }
+  /**
+   * Gracefully retire one entry because another incarnation asked for its account. Admission
+   * closes for that account first, then the lease is drained and released so the successor's next
+   * acquire succeeds. Nothing here waits for a signal from Kubernetes.
+   */
+  async function honorHandoff(entry: Entry) {
+    if (entry.finalizing) return
+    entry.finalizing = true
+    // Closing admission first stops new login/refresh scopes; the existing ones hold the same
+    // generation handle and finish under the incumbent's fencing while heartbeats continue.
+    entry.draining = true
+    try {
+      if (!entry.quiesced) {
+        await quiesceAccount(entry.handle.accountId)
+        entry.quiesced = true
+      }
+      if (valid(entry) && (await repository.drain(entry.handle))) {
+        if (await repository.release(entry.handle)) entry.abort.abort()
+      }
+    } catch {
+      // The deadline remains the authority if the database is unreachable; the next beat or the
+      // expiry ends the lease. Never release on an unanswered failure.
+    } finally {
+      entry.finalizing = false
+    }
+  }
   async function heartbeat() {
     for (const entry of entries.values()) {
       if (!valid(entry)) continue
@@ -172,6 +195,20 @@ export function createReplicaLeaseManager(
         // answered refusal ends it early. Cutting here failed every stream of the Account over one
         // dropped query, then waited out a row this same owner still held.
         valid(entry)
+      }
+      // Check for a successor after renewing: an extra round trip before the heartbeat would
+      // shift the renewal margin measured at the start of this beat.
+      if (valid(entry) && entry.draining && !closed) {
+        void honorHandoff(entry)
+      } else if (valid(entry) && !entry.draining) {
+        const handoff = await repository.handoffOf(entry.handle).catch(() => undefined)
+        if (
+          handoff &&
+          handoff.owner !== owner &&
+          entries.get(entry.handle.accountId) === entry &&
+          valid(entry)
+        )
+          void honorHandoff(entry)
       }
     }
   }
@@ -194,6 +231,27 @@ export function createReplicaLeaseManager(
     ensure,
     renew,
     eligible: (id: string) => entries.get(id)?.handle.valid() ?? false,
+    /** Which config-dir accounts startup must own before this replica takes traffic. */
+    trackStartupAccounts(ids: readonly string[]) {
+      if (!startupComplete) expectedAccounts = [...ids]
+    },
+    /**
+     * Never rewinds. A replica with no config-dir accounts is immediately ready; one that has
+     * owned every account it knows about is ready even while it is handing them to a successor.
+     */
+    startupOwnership(): StartupOwnership {
+      if (startupComplete) return "acquired"
+      if (expectedAccounts.length === 0) {
+        startupComplete = true
+        return "none"
+      }
+      if (expectedAccounts.every((id) => entries.get(id)?.handle.valid())) {
+        startupComplete = true
+        expectedAccounts = []
+        return "acquired"
+      }
+      return "pending"
+    },
     /** Non-throwing counterpart to `handle`: a caller gating a login needs absence, not an exception. */
     token(id: string) {
       const handle = entries.get(id)?.handle

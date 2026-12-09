@@ -97,7 +97,16 @@ export function createCliResources(
         },
       },
     )
-  const replicaLease = createReplicaLeaseManager(replicaRepository, replicaStorage, leaseConfig)
+  const replicaLease = createReplicaLeaseManager(
+    replicaRepository,
+    replicaStorage,
+    leaseConfig,
+    undefined,
+    async (id) => {
+      await drains.retireLocalOwners(id)
+      await drains.drainMetadata(id)
+    },
+  )
   const localOwnership = createAccountCliOwnership({
     ...ownershipConfig,
     generation: (id) => replicaLease.handle(id),

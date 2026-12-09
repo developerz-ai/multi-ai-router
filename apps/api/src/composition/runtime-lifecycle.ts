@@ -49,6 +49,8 @@ export function assembleRuntimeLifecycle(
       .accounts()
       .filter((account) => account.configDir !== null)
       .map((account) => account.id)
+    // Before startup completes, track the current catalog; afterward readiness stays latched.
+    replicaLease.trackStartupAccounts(ids)
     return replicaLease.reconcile(ids)
   }
   const scheduleReconcile = () => {
