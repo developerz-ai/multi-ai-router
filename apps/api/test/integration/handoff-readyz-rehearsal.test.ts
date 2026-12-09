@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
 import { createAccountReplicaLeaseRepository, createDatabase } from "@multi-ai-router/db"
 import {
   ownDatabaseFixture,
@@ -24,6 +25,11 @@ import type { ReadinessProbes } from "../../src/services/health/readiness"
  *
  * The probe cadence is one second and exercises the HTTP route. Each tick asks the question the Service
  * asks: is at least one of the two endpoints ready?
+ *
+ * The successor's repository refuses its first two acquisitions. Production reconciles ownership on
+ * its own timer, so those refusals are real retries through `assembleRuntimeLifecycle`, not a test
+ * loop calling `ensure`. Readiness stays false while startup ownership is pending, which is the
+ * failure gate: remove the retry and the successor never answers 200 after the incumbent closes.
  */
 const fixture = ownDatabaseFixture("handoff_readyz_rehearsal")
 
@@ -37,6 +43,45 @@ function probesFor(
     accounts: () => Promise.resolve("ok"),
     claudeCli: () => Promise.resolve("platform_package"),
     shuttingDown,
+  }
+}
+
+interface FakeClock {
+  now: number
+  attempts: number
+}
+
+/**
+ * Wraps the real repository with a fake clock and two refused acquires. The first two attempts
+ * request a handoff and return no row; the third and later attempts go to Postgres. Every other
+ * operation is the production repository, so drain/release and generation fencing are real.
+ * The clock advances on every attempt so the lease manager sees a fresh instant on each retry.
+ */
+function retryingRepository(
+  inner: AccountReplicaLeaseRepository,
+  successorOwner: { value: string },
+  clock: FakeClock,
+): AccountReplicaLeaseRepository {
+  return {
+    acquire: async (id, owner, ttlMs) => {
+      if (owner !== successorOwner.value) return inner.acquire(id, owner, ttlMs)
+      clock.attempts++
+      clock.now = 1000 + clock.attempts
+      if (clock.attempts <= 2) {
+        // A live incumbent refused the lease and was asked to drain, exactly as the database
+        // repository does on contention. The third attempt is the one that must succeed.
+        await inner.requestHandoff(id, owner)
+        return undefined
+      }
+      return inner.acquire(id, owner, ttlMs)
+    },
+    heartbeat: (token, ttlMs) => inner.heartbeat(token, ttlMs),
+    requestHandoff: (id, successor) => inner.requestHandoff(id, successor),
+    handoffOf: (token) => inner.handoffOf(token),
+    clearHandoff: (token, successor) => inner.clearHandoff(token, successor),
+    ready: (token, identity) => inner.ready(token, identity),
+    drain: (token) => inner.drain(token),
+    release: (token) => inner.release(token),
   }
 }
 
@@ -109,21 +154,30 @@ print(json.dumps(r))
     const policy = { ttlMs: 10_000, heartbeatMs: 100, batchSize: 1 }
     const reconciliationStarted = Promise.withResolvers<void>()
     const finishReconciliation = Promise.withResolvers<void>()
+    let quiesceCount = 0
     const incumbent = createReplicaLeaseManager(
       createAccountReplicaLeaseRepository(fixture.db()),
       attachment,
       policy,
       undefined,
       async () => {
+        quiesceCount++
         reconciliationStarted.resolve()
         await finishReconciliation.promise
       },
     )
+    // The successor's clock is injected into its lease manager. Reconcile retries are driven by
+    // the production runtime timer, and each acquire moves the clock so the manager sees fresh
+    // authority instead of treating the retry as the same instant.
+    const clock: FakeClock = { now: 0, attempts: 0 }
+    const successorOwner = { value: "" }
     const successor = createReplicaLeaseManager(
-      createAccountReplicaLeaseRepository(other.db),
+      retryingRepository(createAccountReplicaLeaseRepository(other.db), successorOwner, clock),
       attachment,
       policy,
+      () => clock.now,
     )
+    successorOwner.value = successor.owner
     const id = crypto.randomUUID()
     const shutdownStarted = Promise.withResolvers<void>()
     const finishShutdown = Promise.withResolvers<void>()
@@ -162,6 +216,7 @@ print(json.dumps(r))
       let probeStarts = 0
       let failures = 0
       let successorReadyTicks = 0
+      let successorPendingTicks = 0
       let oldListenerClosed = false
       let closedListenerReadyTicks = 0
       let phase = "startup"
@@ -182,6 +237,7 @@ print(json.dumps(r))
           )
         }
         if (newReport.status === 200) successorReadyTicks++
+        else successorPendingTicks++
         if (oldListenerClosed && oldReport === undefined && newReport.status === 200)
           closedListenerReadyTicks++
         // The successor's pending state is visible with the exact operator-facing reason.
@@ -221,11 +277,19 @@ print(json.dumps(r))
       await waitForProbe(5)
       expect(held.valid()).toBe(false)
       expect(incumbent.startupOwnership()).toBe("acquired")
+      // A readable gate: with no retry past the two refusals this stays undefined and the
+      // assertions below name which part of the handoff failed.
+      expect(successor.token(id)).toBeDefined()
       const handle = successor.handle(id)
-      expect(handle).toBeDefined()
-      if (!handle) throw new Error("successor acquire failed")
       expect(handle.generation).toBeGreaterThan(held.generation)
-      await waitForProbe(5)
+      expect(successor.startupOwnership()).toBe("acquired")
+      // Two refusals then success. Stop retrying and the successor never acquires, so both the
+      // acquire count and the closed-listener assertion below fail.
+      expect(clock.attempts).toBeGreaterThanOrEqual(3)
+      expect(successorPendingTicks).toBeGreaterThan(0)
+      // The incumbent drains before releasing. Without quiesceAccount the incumbent would keep
+      // the lease until TTL expiry and the successor could not take over in this window.
+      expect(quiesceCount).toBeGreaterThan(0)
       expect(successorReadyTicks).toBeGreaterThan(0)
       expect(successorReadyTicks).toBeLessThan(probes)
 
@@ -248,7 +312,6 @@ print(json.dumps(r))
       expect(failures).toBe(0)
       expect(closedListenerReadyTicks).toBeGreaterThan(0)
       expect(phases).toEqual(new Set(["startup", "reconciliation", "shutdown", "closed"]))
-      // The rehearsal's zero-503 observation is recorded in docs/changelog/unreleased.md.
     } finally {
       oldServer.stop(true)
       newServer.stop(true)
