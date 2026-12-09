@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
+import { validateReplicaLeasePolicy } from "./replica-lease-policy"
 import type {
   ReplicaAttachment,
   ReplicaGenerationHandle,
@@ -32,21 +33,7 @@ export function createReplicaLeaseManager(
     throw new Error("account handoff drain unavailable")
   },
 ) {
-  const safetyMarginMs = config.safetyMarginMs ?? 0
-  if (
-    !Number.isInteger(config.ttlMs) ||
-    config.ttlMs < 100 ||
-    config.ttlMs > 300_000 ||
-    !Number.isInteger(config.heartbeatMs) ||
-    config.heartbeatMs < 1 ||
-    !Number.isInteger(safetyMarginMs) ||
-    safetyMarginMs < 0 ||
-    config.heartbeatMs * 3 + safetyMarginMs >= config.ttlMs ||
-    !Number.isInteger(config.batchSize) ||
-    config.batchSize < 1 ||
-    config.batchSize > 1024
-  )
-    throw new RangeError("invalid replica lease policy")
+  const safetyMarginMs = validateReplicaLeasePolicy(config)
   const owner = randomUUID()
   const entries = new Map<string, Entry>()
   const pending = new Map<string, Promise<ReplicaGenerationHandle | undefined>>()
