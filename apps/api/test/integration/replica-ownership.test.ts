@@ -113,4 +113,98 @@ print(json.dumps(r))
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  test("a starting owner asks for a voluntary handoff and never shares a generation with the incumbent", async () => {
+    const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
+    const root = await mkdtemp(join(tmpdir(), "replica-handoff-"))
+    const helper = join(root, "attach")
+    await writeFile(
+      helper,
+      `#!/usr/bin/env python3
+import json, os, sys
+r = json.load(sys.stdin)
+if r['operation'] == 'allocate':
+    directory = os.path.join(r['root'], r['accountId'])
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    with open(os.path.join(directory, '.storage-identity'), 'x') as marker:
+        marker.write(r['identity'])
+r['exclusive'] = True
+print(json.dumps(r))
+`,
+      { mode: 0o700 },
+    )
+    const attachment = createReplicaStorage(root, "fixture-volume", {
+      ...createStorageAttachmentHelper(helper, root, 1000),
+      async retireLocalOwners() {},
+      async drainMetadata() {},
+    })
+    const policy = { ttlMs: 10_000, heartbeatMs: 40, batchSize: 1 }
+    const incumbent = createReplicaLeaseManager(
+      createAccountReplicaLeaseRepository(fixture.db()),
+      attachment,
+      policy,
+    )
+    const successor = createReplicaLeaseManager(
+      createAccountReplicaLeaseRepository(other.db),
+      attachment,
+      policy,
+    )
+    const id = crypto.randomUUID()
+    const configDir = join(root, id)
+    const input: SdkInvocation = {
+      accountId: id,
+      configDir,
+      model: "claude-test",
+      body: null,
+      signal: new AbortController().signal,
+      session: { kind: "fresh", reason: "no-session" },
+    }
+    let starts = 0
+    const stub = async () => {
+      starts++
+      return new Response(new ReadableStream<Uint8Array>())
+    }
+    const oldInvocation = ownedInvoker(incumbent, stub)
+    const newInvocation = ownedInvoker(successor, stub)
+    try {
+      const held = await incumbent.ensure(id, true)
+      if (!held) throw new Error("incumbent acquire failed")
+      incumbent.trackStartupAccounts([id])
+      expect(incumbent.startupOwnership()).toBe("acquired")
+      successor.trackStartupAccounts([id])
+      expect(successor.startupOwnership()).toBe("pending")
+
+      // The successor cannot take the row while the incumbent heartbeats, but its attempt asks
+      // the incumbent to drain. No TTL expiry, no SIGTERM, no shutdown of the old process.
+      expect(await successor.ensure(id)).toBeUndefined()
+      expect(successor.startupOwnership()).toBe("pending")
+      const repo = createAccountReplicaLeaseRepository(fixture.db())
+      const handoff = await repo.handoffOf(held)
+      expect(handoff?.owner).toBe(successor.owner)
+
+      // The incumbent sees the marker on its next heartbeat, closes admission, drains and releases.
+      await incumbent.renew()
+      expect(held.valid()).toBe(false)
+      // Both processes refuse invocations during the transfer: no two owners, no concurrent login.
+      await expect(oldInvocation(input)).rejects.toThrow("ownership unavailable")
+      await expect(newInvocation(input)).rejects.toThrow("ownership unavailable")
+      expect(starts).toBe(0)
+
+      // The successor's next attempt succeeds with a strictly greater generation.
+      const acquired = await successor.ensure(id)
+      if (!acquired) throw new Error("handoff acquire failed")
+      expect(acquired.generation).toBeGreaterThan(held.generation)
+      expect(successor.startupOwnership()).toBe("acquired")
+      // The old generation stays fenced even though the incumbent is still alive and ready.
+      expect(incumbent.startupOwnership()).toBe("acquired")
+      await expect(oldInvocation(input)).rejects.toThrow("ownership unavailable")
+      await expect(newInvocation(input)).resolves.toBeDefined()
+      expect(starts).toBe(1)
+    } finally {
+      await incumbent.stop(async () => {})
+      await successor.stop(async () => {})
+      await other.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

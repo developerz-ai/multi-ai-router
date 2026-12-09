@@ -13,9 +13,16 @@ export const accountReplicaLeases = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     storageIdentity: text("storage_identity"),
     state: text("state").$type<ReplicaLeaseState>().notNull(),
+    // A successor writes its owner id here to ask the live incumbent to drain and release
+    // voluntarily. Without this marker a successor cannot take over until the TTL expires,
+    // and a rollout with maxUnavailable 0 never terminates the incumbent first. Both are
+    // null once the transfer completes, so the marker carries no authority on its own.
+    handoffOwner: uuid("handoff_owner"),
+    handoffRequestedAt: timestamp("handoff_requested_at", { withTimezone: true }),
   },
   (table) => [
     index("account_replica_leases_expiry_idx").on(table.expiresAt),
+    index("account_replica_leases_handoff_idx").on(table.handoffRequestedAt),
     check("account_replica_leases_generation", sql`${table.generation} > 0`),
     check(
       "account_replica_leases_state",

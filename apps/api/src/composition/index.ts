@@ -175,6 +175,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     scheduler,
     metrics,
     vend,
+    ownershipReadiness: async () => cli.replicaLease.startupOwnership(),
     start: lifecycle.start,
     closeAdmission: () => {
       activeRequests.closeAdmission()

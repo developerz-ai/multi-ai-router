@@ -17,6 +17,7 @@ import {
 function probes(overrides: Partial<ReadinessProbes> = {}): ReadinessProbes {
   return {
     database: () => Promise.resolve(true),
+    ownership: () => Promise.resolve("acquired"),
     accounts: () => Promise.resolve("ok" as AccountReadiness),
     claudeCli: () => Promise.resolve("platform_package" as ClaudeCliReadiness),
     shuttingDown: () => false,
@@ -31,9 +32,30 @@ describe("checkReadiness", () => {
     expect(report).toEqual({
       ready: true,
       shuttingDown: false,
-      checks: { database: "ok", accounts: "ok", claudeCli: "platform_package" },
+      checks: {
+        database: "ok",
+        ownership: "acquired",
+        accounts: "ok",
+        claudeCli: "platform_package",
+      },
       reason: null,
     })
+  })
+
+  test("withholds traffic while startup ownership is pending, and stays ready once latched", async () => {
+    const pending = await checkReadiness(probes({ ownership: () => Promise.resolve("pending") }))
+    expect(pending.ready).toBe(false)
+    expect(pending.reason).toBe("account ownership handoff pending")
+    expect(pending.checks?.ownership).toBe("pending")
+
+    // A fresh install has no config-dir accounts: readiness must never wait on an empty set.
+    const fresh = await checkReadiness(probes({ ownership: () => Promise.resolve("none") }))
+    expect(fresh.ready).toBe(true)
+    expect(fresh.checks?.ownership).toBe("none")
+
+    // An outgoing incumbent is still ready while it drains to its successor.
+    const acquired = await checkReadiness(probes())
+    expect(acquired.ready).toBe(true)
   })
 
   test("reports an empty and a blocked pool without withholding traffic", async () => {
@@ -52,11 +74,17 @@ describe("checkReadiness", () => {
         database: () => Promise.reject(new Error("connection refused")),
         accounts: () => Promise.reject(new Error("catalog cold")),
         claudeCli: () => Promise.reject(new Error("resolver blew up")),
+        ownership: () => Promise.reject(new Error("ownership store down")),
       }),
     )
 
     expect(report.ready).toBe(false)
-    expect(report.checks).toEqual({ database: "fail", accounts: "blocked", claudeCli: "missing" })
+    expect(report.checks).toEqual({
+      database: "fail",
+      ownership: "pending",
+      accounts: "blocked",
+      claudeCli: "missing",
+    })
   })
 
   describe("while shutting down", () => {
@@ -79,6 +107,7 @@ describe("checkReadiness", () => {
 
       const report = await checkReadiness({
         database: count(true),
+        ownership: count("acquired" as const),
         accounts: count<AccountReadiness>("ok"),
         claudeCli: count<ClaudeCliReadiness>("platform_package"),
         shuttingDown: () => true,

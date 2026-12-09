@@ -15,10 +15,12 @@ import type { AppEnv } from "../types"
  *   orchestrator to restart a working process. It also names the build, because this is the one
  *   endpoint a deploy pipeline can already reach without a credential, and "did the new image
  *   actually roll out" is otherwise a question only a log tail answers.
- * `GET /readyz` — the database is reachable, and a shutdown has not begun. `503` with a short
- *   reason otherwise. The account pool is **reported** here but does not gate the answer:
- *   requiring a healthy account would deadlock a fresh install, which has none and needs traffic
- *   routed to its console in order to get one. See `services/health/readiness.ts`.
+ * `GET /readyz` — the database is reachable, startup account ownership has been acquired (or
+ *   there are no local accounts), and a shutdown has not begun. `503` with a short reason
+ *   otherwise; a replacement reports `account ownership handoff pending` until the incumbent
+ *   drains and it owns every config-dir account. The account pool itself is **reported** but does
+ *   not gate the answer: requiring a healthy account would deadlock a fresh install, which has none
+ *   and needs traffic routed to its console in order to get one. See `services/health/readiness.ts`.
  *
  * `shutting_down` is a third status rather than a second flavour of `not_ready`, because the
  * remedy differs: not-ready wants somebody to look at the database, draining wants nothing at all

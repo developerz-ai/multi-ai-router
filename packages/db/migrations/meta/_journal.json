@@ -463,6 +463,13 @@
       "when": 1796646522267,
       "tag": "0065_pool_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796795759422,
+      "tag": "0066_replica_lease_handoff",
+      "breakpoints": true
     }
   ]
 }

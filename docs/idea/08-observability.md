@@ -1056,7 +1056,7 @@ immediately if it is healthy.
 | Endpoint | Auth | Meaning | Codes |
 |---|---|---|---|
 | `GET /healthz` | none | Liveness. The process is up and serving, and the build it is: `{"status":"ok","version":"1.0.0"}` | `200` always while serving |
-| `GET /readyz` | none | Readiness: **database reachable, and no shutdown started**. Two dimensions are reported without gating the answer: the account pool (`ok` / `none` / `blocked`) and the `claude` CLI (the resolution rung that won, or `missing`) | `200` `ready`; `503` `not_ready` with a short reason when the database is unreachable; `503` `shutting_down` while draining |
+| `GET /readyz` | none | Readiness: **database reachable, startup account ownership acquired (or no local accounts), and no shutdown started**. A third dimension, ownership (`none` / `pending` / `acquired`), gates only while `pending`: a replacement withholds traffic until it owns every config-dir account. Two dimensions are reported without gating: the account pool (`ok` / `none` / `blocked`) and the `claude` CLI (the resolution rung that won, or `missing`) | `200` `ready`; `503` `not_ready` with reason `database unreachable` or `account ownership handoff pending`; `503` `shutting_down` while draining |
 | `GET /metrics` | `METRICS_TOKEN` when set, none when not | Prometheus text exposition | `200`, `401` when the token is set and not presented |
 | `GET /v1/usage/quota` | router key or admin session | Per-Account, per-window utilization, `resetsAt`, `resetSource`, `status`, `lastCheckedAt` — the same shape the UI renders, so an operator can alert on it externally | `200` |
 | `POST /api/admin/accounts/:id/recheck` | admin session | Manual re-check. `POST /api/admin/accounts/recheck` re-checks every account (bounded concurrency, one catalog reload). A live-healthy account gets a settled generation, never a probe permit. For Claude subscriptions it also carries the credential probe, reported as `auth` | `200` always — a cooldown refusal is `rechecked: false`, not `429` |
@@ -1116,6 +1116,17 @@ account dimension is reported and not gated: `none` (nothing configured yet), `b
 exist and every one is unavailable) and `ok` are distinct, each carries a reason, and the probe
 reads the same warm snapshot the request path reads so it cannot disagree with the router about
 what is routable.
+
+**Ownership is the one startup gate.** Unlike account *health*, account *ownership* is per-process:
+a replacement must own every local config-dir account before it takes traffic, or the old and new
+pods could both run a login/refresh against the same directory. While its voluntary handoff is in
+progress it reports `503 not_ready` with reason `account ownership handoff pending`; the incumbent
+stays ready under an ever-ready latch until shutdown, so Kubernetes cannot remove the last ready
+endpoint during a `maxUnavailable: 0` rollout (`09-deployment.md#two-pod-handoff-same-node-shared-rwo-volume`).
+A fresh install has no local accounts (`none`) and stays ready. The ownership probe throws are
+reported as `pending`, never as `ok`. This is implemented in `services/health/readiness.ts` and
+pinned by `apps/api/test/unit/health/readiness.test.ts` and
+`apps/api/test/integration/handoff-readyz-rehearsal.test.ts`.
 
 **The `claude` CLI dimension is reported for a second reason:** it matters only to Claude
 subscription accounts, so a deployment with none — or with API-key accounts only — is fully
