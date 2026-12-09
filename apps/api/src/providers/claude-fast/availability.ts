@@ -44,7 +44,8 @@ export function fastProfileState(
     const manifest = z.object({ version: z.literal(CLAUDE_FAST_CLI_VERSION) })
     if (!manifest.safeParse(JSON.parse(readFileSync(manifestPath, "utf8"))).success)
       return "manifest"
-    return binaryChecksum(resolved.path) === VERIFIED_BINARY ? "verified" : "checksum"
+    if (binaryChecksum(resolved.path) !== VERIFIED_BINARY) return "checksum"
+    return "verified"
   } catch {
     return "unavailable"
   }
