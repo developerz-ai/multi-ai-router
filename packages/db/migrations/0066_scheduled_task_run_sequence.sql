@@ -1,1 +1,1 @@
-ALTER TABLE "scheduled_task_runs" ADD COLUMN "run_sequence" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (sequence name "scheduled_task_runs_run_sequence_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1);
+ALTER TABLE "scheduled_task_runs" ADD COLUMN IF NOT EXISTS "run_sequence" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (sequence name "scheduled_task_runs_run_sequence_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1);
