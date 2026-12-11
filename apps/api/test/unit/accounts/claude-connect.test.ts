@@ -617,6 +617,7 @@ describe("pasting the code back", () => {
     await h.connect.begin(id, "connect")
 
     expect(failure(await h.connect.complete(id, PASTE)).code).toBe("claude_login_login_rejected")
+    expect(failure(await h.connect.complete(id, PASTE)).code).toBe("no_pending_login")
   })
 
   test("a paste on another replica is refused before the CLI or credentials are touched", async () => {

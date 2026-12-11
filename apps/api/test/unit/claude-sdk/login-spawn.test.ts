@@ -119,13 +119,21 @@ async function started(h: Harness, output = `Open this URL:\n${URL}\n`) {
 
 test("opens a short Claude sign-in link and submits the browser paste unchanged", async () => {
   const h = harness()
-  const shortUrl = "https://claude.ai/oauth/authorize?fixture-opaque_reference"
-  const pending = h.login.start({ configDir: DIR })
-  h.child.emit(`Opening browser to sign in…\nIf the browser didn't open, visit:\n${shortUrl}`)
+  const prefix = "https://claude.ai/oauth/authorize?fixture-opaque"
+  let published = false
+  const pending = h.login.start({ configDir: DIR }).then((handle) => {
+    published = true
+    return handle
+  })
+  h.child.emit(`Opening browser to sign in…\nIf the browser didn't open, visit:\n${prefix}`)
   await tick()
+  expect(published).toBe(false)
+  h.child.emit("_reference")
+  await tick()
+  expect(published).toBe(false)
   h.child.emit("\nPaste code here if prompted > ")
   const handle = await pending
-  expect(handle.authorizeUrl).toBe(shortUrl)
+  expect(handle.authorizeUrl).toBe(`${prefix}_reference`)
   expect(handle.state).toBeNull()
   const completion = handle.submit("fixture-code#fixture-state")
   expect(h.child.written).toEqual(["fixture-code#fixture-state\n"])

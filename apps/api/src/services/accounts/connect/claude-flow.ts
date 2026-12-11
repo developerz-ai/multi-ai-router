@@ -180,6 +180,9 @@ export function createClaudeLoginFlow(deps: ClaudeConnectDeps): ClaudeConnectSer
       await record.handle.submit(`${parsed.code}#${parsed.state}`)
     } catch (error) {
       return loginFailure(error, accountId, log)
+    } finally {
+      releaseClaim(accountId)
+      release(accountId)
     }
 
     const state = await deps.credentials.settle(accountId)
@@ -223,10 +226,6 @@ export function createClaudeLoginFlow(deps: ClaudeConnectDeps): ClaudeConnectSer
       return invalid("the account changed during the login — start again", "account_changed")
     deps.health?.reset(accountId)
     const repaired = settled.repaired
-    // The completed login is consumed only now: a failed submit or missing credential keeps
-    // the pending login so the operator can retry with the same state.
-    releaseClaim(accountId)
-    release(accountId)
     log?.info("claude login completed", {
       accountId,
       mode: record.mode,
