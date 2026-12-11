@@ -428,3 +428,101 @@ describe("Claude fast invoker: forced tool choice (#370)", () => {
     expect(failure?.classification.message).not.toContain(credential.accessToken)
   })
 })
+
+describe("an SDK fallback resumes the conversation's lineage", () => {
+  // What a resolver hands back for a conversation its earlier fallback bound: not `fresh`, so a
+  // launch that ignored it would re-send the whole transcript (prod 2026-12-11).
+  const RESUME = {
+    kind: "resume",
+    sdkSessionId: "sdk-bound",
+    lineage: "continuation",
+    deltaFrom: 2,
+  } as const
+  // A billing header naming a build whose suffix does not verify: the documented "profile" fallback.
+  const FOREIGN_SYSTEM = [
+    { type: "text", text: "x-anthropic-billing-header: cc_version=9.9.9.abc;" },
+  ] as const
+
+  function lineageSetup(options: { fresh?: boolean; model?: string | null } = {}) {
+    const launched: SdkInvocation[] = []
+    const fallbacks: string[] = []
+    const invoke = createFastInvoker({
+      concurrency: createSdkConcurrency({ global: 2, perAccount: 2 }),
+      errorMaxBytes: 4096,
+      credential: async () => (options.fresh === false ? null : credential),
+      resolveModel: () => (options.model === undefined ? "claude-opus-5" : options.model),
+      sdk: async (invocation) => {
+        launched.push(invocation)
+        return new Response("sdk")
+      },
+      fetch: async () => new Response(wire, { headers: { "content-type": "text/event-stream" } }),
+      onFallback: (reason) => fallbacks.push(reason),
+    })
+    let resolved = 0
+    const signals: (AbortSignal | undefined)[] = []
+    const withResolver = (base: SdkInvocation): SdkInvocation => ({
+      ...base,
+      resolveSession: async (signal) => {
+        resolved++
+        signals.push(signal)
+        return RESUME
+      },
+    })
+    return {
+      invoke,
+      launched,
+      fallbacks,
+      withResolver,
+      get resolved() {
+        return resolved
+      },
+      signals,
+    }
+  }
+  const foreign = (): SdkInvocation => {
+    const base = input(false)
+    const body = JSON.parse(Buffer.from(base.body ?? new Uint8Array()).toString()) as object
+    return { ...base, body: Buffer.from(JSON.stringify({ ...body, system: FOREIGN_SYSTEM })) }
+  }
+
+  test("without a resolver every fallback still launches fresh, as before", async () => {
+    for (const [options, build] of [
+      [{ model: null }, () => input(false)],
+      [{ fresh: false }, () => input(false)],
+      [{}, foreign],
+    ] as const) {
+      const h = lineageSetup(options)
+      expect(await (await h.invoke(build())).text()).toBe("sdk")
+      expect(h.launched[0]?.session).toEqual({ kind: "fresh", reason: "no-session" })
+    }
+  })
+
+  test("the model, credential and profile fallbacks launch the resolved plan", async () => {
+    for (const [reason, options, build] of [
+      ["model", { model: null }, () => input(false)],
+      ["credential", { fresh: false }, () => input(false)],
+      ["profile", {}, foreign],
+    ] as const) {
+      const h = lineageSetup(options)
+      const invocation = h.withResolver(build())
+      expect(await (await h.invoke(invocation)).text()).toBe("sdk")
+      expect(h.fallbacks).toEqual([reason])
+      expect(h.resolved).toBe(1)
+      // Asked with the turn's own signal, so a client that goes away stops a pending claim.
+      expect(h.signals[0]).toBe(invocation.signal)
+      expect(h.launched).toHaveLength(1)
+      expect(h.launched[0]?.session).toEqual(RESUME)
+    }
+  })
+
+  test("a direct turn never asks for a plan", async () => {
+    for (const stream of [true, false]) {
+      const h = lineageSetup()
+      const response = await h.invoke(h.withResolver(input(stream)))
+      expect(response.status).toBe(200)
+      await response.text()
+      expect(h.launched).toHaveLength(0)
+      expect(h.resolved).toBe(0)
+    }
+  })
+})

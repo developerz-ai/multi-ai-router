@@ -6,10 +6,11 @@ import {
 } from "../../services/dataplane/translation-drop-log"
 import type { TranslationDrop } from "../../services/translate/shared/drops"
 import { CLI_REFRESH_LEAD_MS } from "../claude-sdk/credential-freshness"
-import type { SdkInvocation, SdkInvoker } from "../claude-sdk/invoke"
+import type { SdkInvoker } from "../claude-sdk/invoke"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
 import { FastTransportError, failureReason } from "./failure"
-import type { FastFallbackReason, FastInvokerDeps } from "./invoker-types"
+import { createFastFallback, createReissueNote } from "./fallback"
+import type { FastInvokerDeps } from "./invoker-types"
 import { createNativeSchemaMemo } from "./native-schema-memo"
 import { FAST_URL, fastHeaders } from "./profile"
 import { reportFastQuota } from "./quota"
@@ -37,27 +38,13 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
   const refusedSchemas = createNativeSchemaMemo(
     deps.nativeSchemaMemoSize ?? DEFAULT_NATIVE_SCHEMA_MEMO_SIZE,
   )
-  const warned = new Set<string>()
+  const noteReissue = createReissueNote(deps.logger)
   const dropLog = createTranslationDropLog({
     windowMs: deps.dropLogWindowMs,
     now: deps.now ?? Date.now,
   })
   const reportDrops = (keyId: string) => dropReporter(dropLog, deps.logger, keyId)
-  const fallback = (input: SdkInvocation, reason: FastFallbackReason) => {
-    deps.onFallback?.(reason, input.accountId)
-    // A permanent fallback (an identity-less `.claude.json`, an unresolved alias) is otherwise
-    // invisible: say so once per Account and reason, never per request.
-    const key = `${input.accountId}\0${reason}`
-    if (!warned.has(key)) {
-      warned.add(key)
-      deps.logger?.warn("Claude fast mode falls back to the SDK for this account", {
-        component: "claude-fast",
-        accountId: input.accountId,
-        reason,
-      })
-    }
-    return deps.sdk({ ...input, session: { kind: "fresh", reason: "no-session" } })
-  }
+  const fallback = createFastFallback(deps)
   return async (input) => {
     input.signal.throwIfAborted()
     const model = deps.resolveModel(input.accountId, input.model)
@@ -122,6 +109,7 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
         release()
         return fallback(input, "profile")
       }
+      if (prepared.reissuedFrom !== undefined) noteReissue(prepared.reissuedFrom, input.accountId)
       const send = async (
         meta: NonNullable<typeof prepared>,
         headerTimeoutMs?: number,

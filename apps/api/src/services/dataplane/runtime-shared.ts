@@ -29,6 +29,7 @@ export function sharedRuntimeInput(
     clock,
     timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
     ...(options.upstreamStream === undefined ? {} : { streamDeadlines: options.upstreamStream }),
+    ...(deps.sdkIsHttp === true ? { sdkIsHttp: true } : {}),
     ...(options.upstreamStream === undefined || deps.sdkIsHttp !== true
       ? {}
       : { sdkStreamDeadlines: options.upstreamStream }),

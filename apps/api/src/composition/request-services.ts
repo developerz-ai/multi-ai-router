@@ -244,8 +244,9 @@ export function createRequestServices(
     invokeSdk: fastInvoker ? ownedInvoker(cli.replicaLease, fastInvoker) : invokeSdk,
     sdkIsHttp: fastInvoker !== undefined,
     quota: sdkQuota,
-    // Direct HTTP carries each full history; SDK resume claims would serialize unrelated children.
-    ...(fastInvoker === undefined ? { sessions: sessionStore } : {}),
+    // With `sdkIsHttp` the store is read only for a turn that falls back to the SDK: a direct turn
+    // carries its full history and resolves no plan, claim or binding (`sdk-deferred-turn.ts`).
+    sessions: sessionStore,
     // Synchronous, warm, and the whole reason the book exists: an attempt is priced on the request
     // path, so a lookup that could await a query would put Postgres on it.
     prices: prices.lookup,

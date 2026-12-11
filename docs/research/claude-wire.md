@@ -583,3 +583,56 @@ with runtime `v26.12.1`.
 
 The native client varies the thinking-display beta by request shape. The router retains
 its calibrated base betas and forwards caller betas through the existing header path.
+
+## Native CLI 2.1.345 (2026-12-11)
+
+Claude Code on developer machines auto-updated to `2.1.345` while the router stayed pinned to
+`2.1.341`. v2.90.0 rejected every native request whose `cc_version` differed from the pin, so
+each one took the `profile` fallback to the Agent SDK (about 415 in 3 h). There, every turn
+launched a fresh session and re-sent the whole transcript, and Haiku 5.5 requests with
+`output_config.format` failed, because the SDK transport does not carry structured output.
+
+Offline binary diff, linux-x64 CLI `2.1.341` (SHA-256
+`7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa`, the verified pin) against
+`2.1.345` (`@anthropic-ai/claude-agent-sdk-linux-x64@0.3.345`, the same file as the local
+native install, SHA-256 `ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6`):
+
+| Check | Result |
+| --- | --- |
+| xxHash64 seed bytes (LE `68 32 2a e3 18 92 65 4d`, a `movabs` imm64) | once in each, same offset, identical surrounding bytes |
+| Suffix salt `59cf53e54c78` | once in each |
+| Billing `cc_*` template | identical apart from the version |
+| The 14 `FAST_BETAS` | present in both; no beta string added or removed |
+| Stainless package / runtime | `0.128.0` / `v26.12.1` in both |
+| `x-claude-code-*` / `x-cc-*` header names | none added or removed |
+| Embedded Bun | `1.4.6` in both |
+
+Live captures with the local CLI `2.1.345` (`bin/claude-trace` pty, conversation and
+subagents on `claude-haiku-5-5`, `--private-wire`, default login) recorded 10 Messages
+requests. All 10 checksums matched seed `0x4d659218e32a3268` under the existing projection,
+and all 10 version suffixes equal `versionSuffix(first original user text, "2.1.345")`.
+User-Agent was `claude-cli/2.1.345 (external, cli)`; Stainless values were unchanged. The
+main-turn `anthropic-beta` was the 14 `FAST_BETAS` plus `thinking-display-updates-2026-08-18`
+(with `thinking: {type: "adaptive", display: "updates"}`), and the body carried a top-level
+`diagnostics` object. Both were already recorded for earlier builds (see the 2026-11-24 and
+2026-12-11 recalibrations and the envelope keys above), and caller betas are forwarded. Two
+more shapes appeared: `role: "system"` entries inside `messages[]`, and, after compaction, the
+billing fields `cc_prev_msg`, `cc_prev_prompt_index` and `cc_prev_turn_index`. The router does
+not reproduce those three fields. No `2.1.341` capture of the same shapes exists to diff, and the
+billing template naming them is byte-identical in both binaries, so they are not evidence of
+a `2.1.345` change. The subagents scenario exits 1 on a stale harness
+expectation (`scenario ended after 2/1 results`, `sdk-scenarios.ts:133`: the background
+Agent's `task_notification` now starts a second turn); its 4 requests are complete and valid.
+
+Consequence: the router keeps its own `2.1.341` identity and re-issues native requests from
+other builds under it. Of the native billing fields, only the 3-hex version suffix depends on
+the client's build. `prepareFastRequest` first checks that the client's suffix equals
+`versionSuffix(first user text, client version)`; if it does, the suffix is recomputed for
+`2.1.341`, so `cc_version`, suffix, User-Agent and `cch` describe one build, and every other
+`cc_*` attribution field is mirrored as before. A suffix that does not verify means the router
+is not sampling the text the CLI hashed, or that build changed the algorithm; the request takes
+the `profile` fallback before inference. Same-version native requests keep their suffix
+verbatim. Each re-issued build is logged once per process at `info` (`nativeVersion`,
+`calibratedVersion`). That line is the cue to recalibrate the pin by the procedure above.
+`2.1.345` is in the integrity seed table so `inspectIntegrity` and
+`bin/claude-trace verify-bodies` can check its captures. It is not the pin.

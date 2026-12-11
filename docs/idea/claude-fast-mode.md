@@ -24,8 +24,8 @@ Client authentication headers are discarded; redirects are refused and provider 
 is replaced with safe router-authored messages.
 
 Missing identity, missing credentials, expiry within the CLI's five-minute refresh lead,
-unresolved model aliases, or an unknown native wire version cause SDK fallback **before** HTTP
-inference starts. SDK fallback answers that request; the following warm request can be direct.
+unresolved model aliases, or a native request whose version suffix does not verify cause SDK
+fallback **before** HTTP inference starts. SDK fallback answers that request; the following warm request can be direct.
 A request-preparation failure (an uncalibrated profile, a missing checksum) is the same
 pre-inference `profile` fallback, logged once with its error class. There is no SDK retry after
 direct inference begins. A transport failure (DNS, TLS, reset) throws `FastTransportError`: the
@@ -46,16 +46,35 @@ a final-image gate checks availability before publication. Boot logs distinguish
 inference from SDK fallback and include safe fallback reason codes. Recalibrate before upgrading these pins.
 The 2026-11-24 recalibration adds the observed first-party request-class header; the uncalibrated
 `x-cc-atis` header is intentionally omitted. See the wire record for measured differences.
+**Native clients on other CLI builds.** Claude Code auto-updates almost daily, ahead of the npm
+`latest` SDK the router pins. On 2026-12-11 developers on `2.1.345` sent every request of a `2.1.341`
+router to the SDK fallback, about 415 in 3 h. The router's outgoing identity is always its pinned
+build. The only field of a native billing header that depends on the client's build is the 3-hex
+version suffix: a hash of the original first user text and the version. So a native request
+from another build is checked first: its suffix must equal `versionSuffix(first user text, its
+cc_version)`. A match proves the router samples the same text the CLI hashed, under an unchanged
+algorithm. The request is then re-issued under the pinned identity, with the suffix recomputed
+for the pin and `cch` stamped with the pin's seed. A mismatch is the `profile` fallback, as
+before. The pinned build keeps its native suffix verbatim. `SEEDS` also lists builds whose own
+captures verified (`2.1.345`), so the trace tooling can check them. The router does not stamp those
+builds.
 Concrete `claude-*` model IDs pass through; aliases require a live SDK catalog resolution.
 The `[1m]` model suffix becomes the corresponding beta header, without model substitution.
 
 ## Histories, agents and caching
 
-Clients must resend complete histories, including their own compacted summaries. Fast mode does
-not resume SDK transcripts or execute an agent loop on the router. Client-managed subagents can
+Clients must resend complete histories, including their own compacted summaries. A direct turn
+does not resume SDK transcripts or execute an agent loop on the router. Client-managed subagents can
 run concurrently with independent histories; the existing global/per-account concurrency bounds
-still apply. SDK session lineage is disabled for this transport. Account selection, key scopes,
-request deadlines, usage accounting and quota cooling retain the shared router pipeline.
+still apply. A direct turn resolves no SDK session lineage. It reads no binding, takes no claim
+and does no Postgres I/O. A turn that **falls back** to the SDK resolves its lineage then: it hydrates the
+binding (cache, else one indexed read), chooses resume, fork or fresh, and records the SDK session id
+it names. The next fallback therefore sends only the delta since the last SDK turn, not the whole
+transcript. Until 2.90.0 every fallback was forced `fresh`. With the 2.1.345 profile fallback that
+meant 10–17M cache-write tokens against 2–3M reads, and windows spent about 10× faster. Selection
+reads no binding in fast mode. A fallback that lands on another account carries the transcript
+(`CLAUDE_SDK_SESSION_CARRY`) or starts fresh. Account selection, key scopes, request deadlines,
+usage accounting and quota cooling retain the shared router pipeline.
 
 Tool definitions, names, calls/results, thinking signatures, per-turn system messages and unknown
 protocol fields are preserved, except for a forced tool choice
@@ -104,7 +123,8 @@ requirements, completion checks and private artifact handling.
 The [wire record](../research/claude-wire.md) distinguishes observed TTY, print, SDK, tool,
 subagent, notification and compaction behavior from reconstruction. The checksum matched 22/22
 private captures for CLI `2.1.301`, 15/15 for `2.1.319`, 16/16 for `2.1.331`, and
-16/16 for `2.1.334` and 17/17 for `2.1.341`, using the same seed and suffix algorithm. A local CLI/Bun comparison matched ClientHello fingerprints
+16/16 for `2.1.334` and 17/17 for `2.1.341`, using the same seed and suffix algorithm, and
+10/10 native `2.1.345` captures (not pinned; served under the `2.1.341` identity). A local CLI/Bun comparison matched ClientHello fingerprints
 and header order. These results do not establish identical production behavior or
 account-enforcement outcomes.
 The initial RSS observation was about 265 MiB for the CLI process; a controlled router memory/

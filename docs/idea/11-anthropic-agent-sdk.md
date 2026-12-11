@@ -794,6 +794,16 @@ the plan), `cache.ts` (the pair, with coordinated eviction), `store.ts` (Postgre
 routing through `services/dataplane/session-binding.ts`, which populates the `SelectionRequest.binding`
 `services/routing/` already consumed.
 
+**Under fast mode** (`CLAUDE_FAST_MODE=true`) a direct-HTTP turn carries the client's full history
+and resolves no lineage at all: no binding read, no parse or hash, no claim. Only a turn that falls
+back to the SDK resolves it, lazily, through `SdkInvocation.resolveSession`
+(`services/dataplane/sdk-deferred-turn.ts`): one binding read (cache, else one indexed query), the
+usual resume / fork / fresh plan and claim, and the SDK session id it names recorded as on the SDK
+path. Selection reads no binding in fast mode, so a fallback landing on another Account carries the
+transcript (`CLAUDE_SDK_SESSION_CARRY`) or starts fresh. Through 2.90.0 every fallback launched
+`fresh/no-session` and recorded nothing, so a fleet-wide `profile` fallback re-sent each whole
+transcript every turn (prod, 2026-12-11: cache writes 10-17M against reads of 2-3M).
+
 Decisions taken while building it, each narrower than the spec text above:
 
 | Decision | Why |

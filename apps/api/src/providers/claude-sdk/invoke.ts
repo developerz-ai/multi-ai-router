@@ -61,6 +61,14 @@ export interface SdkInvocation {
    */
   readonly session: SessionPlan
   /**
+   * Direct-HTTP transport only. `session` above is then a `fresh` placeholder: lineage is resolved
+   * here instead, by the one caller that needs it, when a turn falls back to the Agent SDK — a
+   * direct turn carries its full history and pays no parse, no hash, no claim and no Postgres read
+   * for a plan it never launches (non-negotiable 8). The fallback launches with the plan this
+   * returns; `onSession` already records the SDK id it names against that same turn.
+   */
+  readonly resolveSession?: (signal?: AbortSignal) => Promise<SessionPlan>
+  /**
    * Called once the SDK names its session, which it does in `system`/`init` before any content.
    * The binding is only worth persisting from here: an Account with no session id to resume is a
    * pin with no payoff, and pinning one would cost the failover a cooling-down Account still has.
