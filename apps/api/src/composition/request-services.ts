@@ -2,6 +2,7 @@ import { createSdkInvoker, createSdkModelLister, createSdkUsageGaugeProbe } from
 import { fastProfileState } from "../providers/claude-fast/availability"
 import { readFastCredential } from "../providers/claude-fast/credential"
 import { createFastCredentialCache } from "../providers/claude-fast/credential-cache"
+import { fastUnavailable } from "../providers/claude-fast/fallback"
 import { createFastInvoker } from "../providers/claude-fast/invoker"
 import { UpstreamAdmissionRefused } from "../providers/upstream-admission"
 import { createEgressCheckNudge } from "../services/accounts/egress/nudge"
@@ -119,10 +120,12 @@ export function createRequestServices(
         }),
     }),
   )
-  const fastProfile = env.claudeFastMode ? fastProfileState(env.claudeCliPath) : "disabled"
+  const fastRequested = env.claudeFastMode || env.claudeFastOnly
+  const fastProfile = fastRequested ? fastProfileState(env.claudeCliPath) : "disabled"
   const fastEnabled = fastProfile === "verified"
-  if (env.claudeFastMode && !fastEnabled)
-    logger.warn("Claude fast mode profile is unverified for this CLI/runtime; using SDK", {
+  if (fastRequested && !fastEnabled)
+    logger.warn("Claude fast mode profile is unverified for this CLI/runtime", {
+      sdkFallback: !env.claudeFastOnly,
       component: "claude-fast",
       reason: fastProfile,
     })
@@ -143,7 +146,7 @@ export function createRequestServices(
   )
   const fastInvoker = fastEnabled
     ? createFastInvoker({
-        sdk: invokeSdk,
+        ...(env.claudeFastOnly ? {} : { sdk: invokeSdk }),
         concurrency: sdkConcurrency,
         errorMaxBytes: env.failover.upstreamErrorMaxBytes,
         now: () => now().getTime(),
@@ -169,6 +172,11 @@ export function createRequestServices(
         onFallback: (reason) => metrics.observeFastFallback(reason),
       })
     : undefined
+  const invokeSubscription = fastInvoker
+    ? ownedInvoker(cli.replicaLease, fastInvoker)
+    : env.claudeFastOnly
+      ? async () => fastUnavailable("profile")
+      : invokeSdk
   const usageGaugeProbe = createSdkUsageGaugeProbe({
     ownerLaunch: ownership.ownerLaunch,
     gauge: usageGauge,
@@ -241,8 +249,8 @@ export function createRequestServices(
     cipher,
     usage,
     limiter,
-    invokeSdk: fastInvoker ? ownedInvoker(cli.replicaLease, fastInvoker) : invokeSdk,
-    sdkIsHttp: fastInvoker !== undefined,
+    invokeSdk: invokeSubscription,
+    sdkIsHttp: fastInvoker !== undefined || env.claudeFastOnly,
     quota: sdkQuota,
     // With `sdkIsHttp` the store is read only for a turn that falls back to the SDK: a direct turn
     // carries its full history and resolves no plan, claim or binding (`sdk-deferred-turn.ts`).

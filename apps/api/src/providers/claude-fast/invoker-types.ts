@@ -8,7 +8,7 @@ export type FastFallbackReason = "credential" | "model" | "profile"
 
 export interface FastInvokerDeps {
   readonly concurrency: SdkConcurrency
-  readonly sdk: SdkInvoker
+  readonly sdk?: SdkInvoker
   /** Must read under this Account's existing metadata-owner fence (or its stat-keyed cache). */
   readonly credential: (accountId: string, configDir: string) => Promise<FastCredential | null>
   /** Drops a cached credential after Anthropic answered `401`/`403` (`credential-cache.ts`). */

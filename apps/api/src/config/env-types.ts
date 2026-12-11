@@ -142,6 +142,7 @@ export interface Env {
   readonly claudeCliPath: string | null
   /** Opt-in direct HTTP for warm Claude credentials; SDK continues to own login/refresh. */
   readonly claudeFastMode: boolean
+  readonly claudeFastOnly: boolean
   /**
    * Claude subscription turns in flight on this replica: the shared Claude concurrency limit. An
    * Agent-SDK `query()` spawns a ~245 MB native binary (measured, see

@@ -9,26 +9,42 @@ const FRESH_SESSION: SessionPlan = { kind: "fresh", reason: "no-session" }
 /** Distinct re-issued CLI builds announced per process; the version is client-supplied. */
 const REISSUED_BUILDS_LOGGED = 32
 
+const unavailableMessages = {
+  credential: "The Claude subscription credential is unavailable for direct inference",
+  model: "The Claude subscription model could not be resolved for direct inference",
+  profile: "The Claude request is incompatible with the calibrated direct transport",
+} satisfies Record<FastFallbackReason, string>
+
+export function fastUnavailable(reason: FastFallbackReason): Response {
+  return Response.json(
+    { type: "error", error: { type: "overloaded_error", message: unavailableMessages[reason] } },
+    { status: 503 },
+  )
+}
+
 /** The pre-inference hand-off to the Agent SDK, counted, warned once per Account and reason. */
 export function createFastFallback(deps: Pick<FastInvokerDeps, "sdk" | "onFallback" | "logger">) {
   const warned = new Set<string>()
   return async (input: SdkInvocation, reason: FastFallbackReason): Promise<Response> => {
-    deps.onFallback?.(reason, input.accountId)
+    const sdk = deps.sdk
     // A permanent fallback (an identity-less `.claude.json`, an unresolved alias) is otherwise
     // invisible: say so once per Account and reason, never per request.
     const key = `${input.accountId}\0${reason}`
     if (!warned.has(key)) {
       warned.add(key)
-      deps.logger?.warn("Claude fast mode falls back to the SDK for this account", {
-        component: "claude-fast",
-        accountId: input.accountId,
-        reason,
-      })
+      deps.logger?.warn(
+        sdk === undefined
+          ? "Claude direct inference unavailable for this account"
+          : "Claude fast mode falls back to the SDK for this account",
+        { component: "claude-fast", accountId: input.accountId, reason },
+      )
     }
+    if (sdk === undefined) return fastUnavailable(reason)
+    deps.onFallback?.(reason, input.accountId)
     // The lineage plan, asked for only now: a direct turn never needs one. Without it the SDK would
     // flatten and re-send the whole transcript every turn and burn the window ~10x faster.
     const session = (await input.resolveSession?.(input.signal)) ?? FRESH_SESSION
-    return deps.sdk({ ...input, session })
+    return sdk({ ...input, session })
   }
 }
 
