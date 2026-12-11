@@ -85,8 +85,29 @@ export function prepareFastRequest(input: {
       typeof entry.text === "string" && entry.text.startsWith("x-anthropic-billing-header:"),
   )
   const nativeText = typeof nativeBilling?.text === "string" ? nativeBilling.text : null
-  const nativeVersion = nativeText && /\bcc_version=(\d+\.\d+\.\d+)\./.exec(nativeText)?.[1]
-  if (nativeVersion && nativeVersion !== CLAUDE_FAST_CLI_VERSION) return null
+  // One match for both, so the version checked and the suffix verified are the same field.
+  const nativeStamp = nativeText
+    ? /\bcc_version=(\d+\.\d+\.\d+)\.(?:([0-9a-f]{3});)?/i.exec(nativeText)
+    : null
+  const nativeVersion = nativeStamp?.[1]
+  const nativeSuffix = nativeStamp?.[2]
+  const firstUser = original.messages.find((message) => message.role === "user")
+  const firstText = textOf(firstUser?.content)
+  // Another CLI build (auto-updated clients run ahead of the pin) is re-issued under the pinned
+  // identity: of the billing fields, only the version suffix depends on the client's build, so it
+  // is recomputed for the pin. First the client's own suffix must verify under its own build —
+  // otherwise this sample is not the text the CLI hashed, or that build changed the algorithm, and
+  // the request takes the pre-inference fallback rather than send a suffix the router cannot prove.
+  const reissuedFrom =
+    nativeVersion && nativeVersion !== CLAUDE_FAST_CLI_VERSION ? nativeVersion : undefined
+  if (
+    reissuedFrom !== undefined &&
+    nativeSuffix?.toLowerCase() !== versionSuffix(firstText, reissuedFrom)
+  )
+    return null
+  const suffix =
+    (reissuedFrom === undefined && nativeSuffix) ||
+    versionSuffix(firstText, CLAUDE_FAST_CLI_VERSION)
   // One report per text entry scrubbed; none at all means the scrub never ran (#509).
   const scrubbed: (readonly ScrubRuleName[])[] = []
   const clientSystem = system
@@ -104,8 +125,6 @@ export function prepareFastRequest(input: {
       scrubbed.push(rules)
       return typeof text === "string" ? [{ ...entry, text }] : []
     })
-  const firstUser = original.messages.find((message) => message.role === "user")
-  const firstText = textOf(firstUser?.content)
   const namespace = `${input.accountId}\0${input.apiKeyId}\0${input.sessionKey}`
   const sessionId = stableUuid(namespace)
   // The human prompts so far, in order: a generic client's prompt id is stable across the tool
@@ -134,9 +153,6 @@ export function prepareFastRequest(input: {
     : nativeText?.includes("cch=") || subagent
       ? null
       : "human"
-  const suffix =
-    (nativeText && /\bcc_version=\d+\.\d+\.\d+\.([0-9a-f]{3});/i.exec(nativeText)?.[1]) ||
-    versionSuffix(firstText, CLAUDE_FAST_CLI_VERSION)
   const promptIndex =
     (nativeText && /\bcc_prompt_index=(\d+);/.exec(nativeText)?.[1]) || String(prompts)
   const turnIndex =
@@ -231,6 +247,8 @@ export function prepareFastRequest(input: {
     nativeSchema: adaptation.nativeSchema,
     /** The scrub rules that changed the system text sent; absent when no text was scrubbed. */
     scrubRules: scrubbed.length === 0 ? undefined : unionScrubRules(scrubbed),
+    /** The native CLI build re-issued under the pin; absent for the pinned build and generic requests. */
+    reissuedFrom,
   }
 }
 

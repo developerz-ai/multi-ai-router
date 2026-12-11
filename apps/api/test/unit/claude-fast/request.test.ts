@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { inspectIntegrity } from "../../../src/providers/claude-fast/integrity"
+import { inspectIntegrity, versionSuffix } from "../../../src/providers/claude-fast/integrity"
 import { HUMAN_IDENTITY, SDK_IDENTITY } from "../../../src/providers/claude-fast/profile"
 import { prepareFastRequest, readFastRequest } from "../../../src/providers/claude-fast/request"
 
@@ -38,7 +38,7 @@ function native(extra: string) {
 }
 
 describe("Claude fast request", () => {
-  test("an older native wire version falls back before inference", () => {
+  test("an older native build whose suffix does not verify under that build falls back before inference", () => {
     const old = JSON.parse(JSON.stringify(native("")).replace("2.1.341", "2.1.319"))
     expect(prepare(old)).toBeNull()
   })
@@ -179,13 +179,173 @@ You are OpenCode, the best coding agent on the planet.`
     expect(body.system[0].text).toContain("x-anthropic-billing-header:")
     expect(inspectIntegrity(result.text).matches).toBe(true)
   })
-  test("unknown native CLI versions fall back instead of guessing integrity", () => {
+  test("an unknown native build whose suffix does not verify under it falls back instead of guessing", () => {
     const body = native("")
     body.system[0] = {
       type: "text",
       text: "x-anthropic-billing-header: cc_version=2.1.999.abc; cch=00000;",
     }
     expect(prepare(body)).toBeNull()
+  })
+  describe("a native request from another CLI build", () => {
+    // Prod, v2.90.0 pinned to 2.1.341: every request from an auto-updated Claude Code 2.1.345 fell
+    // back to the SDK as "profile", re-sending whole transcripts and refusing structured output.
+    const promptId = "22222222-2222-4222-8222-222222222222"
+    const attribution = `cc_prompt_id=${promptId}; cc_turn_origin=human; cc_prompt_index=3; cc_turn_index=5; cc_prev_req=req_01PrevRequest;`
+    function from(
+      version: string,
+      suffix: string,
+      extra: string,
+      messages: object[] = basic.messages,
+    ) {
+      return {
+        ...basic,
+        messages,
+        system: [
+          {
+            type: "text",
+            text: `x-anthropic-billing-header: cc_version=${version}.${suffix}; cc_entrypoint=cli; cch=12345; ${extra}`,
+          },
+          { type: "text", text: HUMAN_IDENTITY },
+        ],
+      }
+    }
+    const billingOf = (text: string) => String(JSON.parse(text).system[0].text)
+
+    test("a 2.1.345 suffix that does not verify under 2.1.345 falls back before inference", () => {
+      const wrong = versionSuffix("hello", "2.1.341")
+      expect(wrong).not.toBe(versionSuffix("hello", "2.1.345"))
+      expect(prepare(from("2.1.345", wrong, attribution))).toBeNull()
+    })
+
+    test("a 2.1.345 request is re-issued under the pinned 2.1.341 identity", () => {
+      const native345 = versionSuffix("hello", "2.1.345")
+      const result = prepare(from("2.1.345", native345, attribution))
+      if (!result) throw new Error("a verified 2.1.345 request fell back")
+      const billing = billingOf(result.text)
+      expect(
+        billing.startsWith(
+          `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+        ),
+      ).toBe(true)
+      expect(billing).not.toContain(`.${native345};`)
+      expect(result.text).not.toContain("2.1.345")
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+      for (const field of [
+        `cc_prompt_id=${promptId};`,
+        "cc_turn_origin=human;",
+        "cc_prompt_index=3;",
+        "cc_turn_index=5;",
+        "cc_prev_req=req_01PrevRequest;",
+      ])
+        expect(billing).toContain(field)
+      expect(result.promptId).toBe(promptId)
+    })
+
+    test("a 2.1.345 subagent keeps its subagent attribution", () => {
+      const result = prepare(
+        from(
+          "2.1.345",
+          versionSuffix("hello", "2.1.345"),
+          `cc_is_subagent=true; cc_prompt_id=${promptId};`,
+        ),
+      )
+      if (!result) throw new Error("a verified 2.1.345 subagent fell back")
+      const billing = billingOf(result.text)
+      expect(result.subagent).toBe(true)
+      expect(billing).toContain("cc_version=2.1.341.")
+      expect(billing).toContain("cc_is_subagent=true;")
+      expect(billing).toContain(`cc_prompt_id=${promptId};`)
+      expect(billing).not.toContain("cc_turn_origin=")
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+    })
+
+    test("the suffix samples the first prompt, not the injected context before it", () => {
+      const reminder =
+        "<system-reminder>\nAs you answer the user's questions, you can use the following context.\n</system-reminder>"
+      const prompt = "Refactor the payment retry loop so that it backs off exponentially."
+      const messages = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: reminder },
+            { type: "text", text: prompt },
+          ],
+        },
+      ]
+      // The sample must differ, or this case could not tell the two texts apart.
+      expect(versionSuffix(reminder, "2.1.345")).not.toBe(versionSuffix(prompt, "2.1.345"))
+      expect(
+        prepare(from("2.1.345", versionSuffix(reminder, "2.1.345"), attribution, messages)),
+      ).toBeNull()
+      const result = prepare(
+        from("2.1.345", versionSuffix(prompt, "2.1.345"), attribution, messages),
+      )
+      if (!result) throw new Error("a verified 2.1.345 request fell back")
+      expect(billingOf(result.text)).toStartWith(
+        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix(prompt, "2.1.341")};`,
+      )
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+    })
+
+    test("an older build with its real suffix is served too", () => {
+      const result = prepare(from("2.1.334", versionSuffix("hello", "2.1.334"), attribution))
+      if (!result) throw new Error("a verified 2.1.334 request fell back")
+      expect(billingOf(result.text)).toStartWith(
+        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+      )
+      expect(result.text).not.toContain("2.1.334")
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+    })
+
+    test("one cc_version field is both checked and verified, in any letter case", () => {
+      // Two lookups once let an uppercase key skip the check while its suffix still went out.
+      const wrong = versionSuffix("hello", "2.1.341")
+      const upper = from("2.1.345", wrong, attribution)
+      upper.system[0] = {
+        type: "text",
+        text: `x-anthropic-billing-header: CC_VERSION=2.1.345.${wrong}; cc_entrypoint=cli; cch=12345;`,
+      }
+      expect(prepare(upper)).toBeNull()
+      const served = prepare(
+        from("2.1.345", versionSuffix("hello", "2.1.345").toUpperCase(), attribution),
+      )
+      expect(served?.reissuedFrom).toBe("2.1.345")
+    })
+
+    test("a build stamped without a suffix falls back", () => {
+      const bare = from("2.1.345", "", attribution)
+      expect(String(bare.system[0]?.text)).toContain("cc_version=2.1.345.;")
+      expect(prepare(bare)).toBeNull()
+    })
+
+    test("system entries inside messages, as 2.1.345 sends them, do not move the sample", () => {
+      const messages = [
+        { role: "system", content: [{ type: "text", text: "Environment: linux" }] },
+        { role: "user", content: "hello" },
+      ]
+      const result = prepare(
+        from("2.1.345", versionSuffix("hello", "2.1.345"), attribution, messages),
+      )
+      if (!result) throw new Error("a verified 2.1.345 request fell back")
+      expect(result.reissuedFrom).toBe("2.1.345")
+      expect(billingOf(result.text)).toStartWith(
+        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+      )
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+    })
+
+    test("a same-version native request keeps its own suffix verbatim", () => {
+      // Unchanged: the pin's own build is mirrored, never second-guessed ("abc" does not verify).
+      const result = prepare(native(attribution))
+      if (!result) throw new Error("a 2.1.341 native request fell back")
+      expect(billingOf(result.text)).toStartWith(
+        "x-anthropic-billing-header: cc_version=2.1.341.abc;",
+      )
+      expect(result.reissuedFrom).toBeUndefined()
+      expect(prepare(basic)?.reissuedFrom).toBeUndefined()
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+    })
   })
   test("malformed bodies produce a generic error without request content", () => {
     expect(() => readFastRequest(Buffer.from('{"secret":"private"}'))).toThrow(

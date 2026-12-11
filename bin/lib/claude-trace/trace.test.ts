@@ -174,6 +174,8 @@ describe("captured CLI integrity projection", () => {
     { version: "2.1.331", suffix: "17a", checksum: "37adf" },
     { version: "2.1.334", suffix: "f92", checksum: "62fdc" },
     { version: "2.1.341", suffix: "57b", checksum: "f1240" },
+    // 2.1.345 (2026-12-11): the auto-updated native CLI, not the pin; same seed and salt.
+    { version: "2.1.345", suffix: "498", checksum: "cf967" },
   ])("calibrates $version against the independently verified checksum", (fixture) => {
     const current = {
       model: "claude-opus-5-5",
@@ -226,6 +228,12 @@ describe("captured CLI integrity projection", () => {
     expect(versionSuffix("Remember the marker ORCHID_42. Reply briefly.", "2.1.301")).toBe("e0b")
     expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.319")).toBe(
       "797",
+    )
+    expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.341")).toBe(
+      "57b",
+    )
+    expect(versionSuffix("Remember marker TRACE_42. Reply with only TRACE_OK.", "2.1.345")).toBe(
+      "498",
     )
   })
 })

@@ -103,8 +103,9 @@ export interface ResolveTurnInput {
 
 export interface SessionStore {
   /**
-   * The persisted binding for a session key, read through the cache. Called once per request,
-   * before selection, because selection may not overrule it.
+   * The persisted binding for a session key, read through the cache. On the SDK path, once per
+   * request before selection; in fast mode only by a turn that falls back to the SDK, to warm the
+   * cache before `resolve` (`dataplane/sdk-deferred-turn.ts`).
    */
   binding(apiKeyId: string, sessionKey: string): Promise<StoredBinding | undefined>
   /**

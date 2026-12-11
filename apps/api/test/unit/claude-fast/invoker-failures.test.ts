@@ -113,7 +113,8 @@ describe("fast transport failures carry a class and a reason (05.7)", () => {
       onFallback: (reason, accountId) => fallbacks.push(`${reason}:${accountId}`),
       logger,
     })
-    // A system block whose billing header names another CLI build cannot be stamped: "profile".
+    // A billing header from another CLI build whose suffix does not verify under that build
+    // ("abc" never does): the router cannot re-issue it under the pin, so "profile".
     const foreign = {
       system: [{ type: "text", text: "x-anthropic-billing-header: cc_version=9.9.9.abc;" }],
     }

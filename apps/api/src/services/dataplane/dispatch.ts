@@ -35,6 +35,7 @@ export async function dispatch(
       ...(rateLimitObserver === undefined ? {} : { rateLimitObserver }),
       invoke: runtime.invokeSdk,
       session: runtime.session,
+      ...(runtime.sdkIsHttp === true ? { sessionOnFallback: true } : {}),
       quota: runtime.quota,
       now: runtime.clock.now,
       ...(runtime.unknownResetRetryAfterSeconds === undefined

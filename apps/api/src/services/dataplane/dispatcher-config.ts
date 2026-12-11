@@ -159,13 +159,17 @@ export interface DispatcherDeps {
   readonly invokeSdk?: SdkInvoker
   /**
    * `invokeSdk` answers over direct HTTP (`claude-fast`), which has no pacing of its own: a streamed
-   * turn then runs on the same first-byte and idle clocks as any other streamed upstream.
+   * turn then runs on the same first-byte and idle clocks as any other streamed upstream. A direct
+   * turn carries its full history, so selection reads no binding and only a turn that falls back
+   * to the Agent SDK resolves its lineage (`sdk-deferred-turn.ts`).
    */
   readonly sdkIsHttp?: boolean
   /**
    * Session -> Account bindings. Omitted, every subscription turn starts a fresh SDK session and
    * routing places it freely — correct, and cold. Present, a bound session is where selection
-   * starts and where an SDK resume becomes possible at all (`session-binding.ts`).
+   * starts and where an SDK resume becomes possible at all (`session-binding.ts`). With
+   * `sdkIsHttp`, selection ignores it and only an SDK fallback reads it, so that fallback resumes
+   * (or carries) the conversation instead of re-sending the whole transcript.
    */
   readonly sessions?: SessionStore
   /**

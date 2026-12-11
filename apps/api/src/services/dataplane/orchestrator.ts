@@ -93,9 +93,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       options.sessionHeaders ?? DEFAULT_SESSION_HEADERS,
     )
 
-    // A bound SDK session belongs to its original account before routing selection.
+    // A bound SDK session belongs to its original account before routing selection. Direct HTTP
+    // (fast mode) reads none: its turns are placed by the policy and carry their full history, and
+    // a read here would put an indexed query on every one of them. A turn that falls back to the SDK
+    // reads its binding then (`sdk-deferred-turn.ts`).
     const binding =
-      deps.sessions && session.source !== "unbound"
+      deps.sessions && deps.sdkIsHttp !== true && session.source !== "unbound"
         ? await bindings.read(input.key.id, session.key, input.key.scope)
         : undefined
     input.request.signal.throwIfAborted()

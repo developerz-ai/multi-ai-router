@@ -22,6 +22,7 @@ import {
   releasingWith,
   truncatedTurnLog,
 } from "./sdk-attempt-response"
+import { type DeferredTurn, deferredTurn, NO_SESSION } from "./sdk-deferred-turn"
 import { type StreamDeadlines, upstreamDeadline } from "./upstream-deadline"
 
 /**
@@ -29,7 +30,8 @@ import { type StreamDeadlines, upstreamDeadline } from "./upstream-deadline"
  * Account credentials remain outside the database; the selected config directory is the boundary.
  * Client headers are provided only for the fast transport's explicit protocol allowlist.
  * SDK launch never inherits client authentication or executes host tools.
- * Session lineage brackets SDK calls; fast mode uses complete client histories without that store.
+ * Session lineage brackets SDK calls. Fast mode carries complete client histories, so it resolves
+ * lineage only for a turn that falls back to the SDK (`sessionOnFallback`).
  * Both transports feed the same failover, quota, health and accounting pipeline.
  */
 
@@ -45,8 +47,17 @@ export interface SdkAttemptInput {
    * attempt honestly rather than silently degrading a subscription request onto some other path.
    */
   readonly invoke: SdkInvoker | undefined
-  /** Session lineage for this request. Undefined leaves every turn a fresh SDK session. */
+  /**
+   * Session lineage for this request. Undefined leaves every turn a fresh SDK session. With
+   * `sessionOnFallback` it is resolved lazily, only if the transport falls back to the SDK.
+   */
   readonly session: SdkSessionContext | undefined
+  /**
+   * The transport is direct HTTP (fast mode): it resolves the lineage plan itself, through
+   * `SdkInvocation.resolveSession`, and only when it falls back to the Agent SDK. A direct turn then
+   * does no parse, hash, claim or Postgres read for a plan it never launches.
+   */
+  readonly sessionOnFallback?: boolean
   /**
    * Where a `rate_limit_event` folds into Account quota state. Undefined leaves the account's own
    * cooldown reading unwritten — the account still cools down once the next `429` classifies, just
@@ -108,14 +119,6 @@ export interface SdkSessionContext {
   readonly clientToolLoop?: boolean
 }
 
-/** No store wired: every turn is a fresh SDK session, which is correct, just cold. */
-const NO_SESSION: SessionTurn = {
-  plan: { kind: "fresh", reason: "no-session" },
-  prepare: () => Promise.resolve(NO_SESSION),
-  remember: () => {},
-  release: () => {},
-}
-
 export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutcome> {
   const { invoke, plan } = input
   // A router-side configuration fault, not the account's. `server-error` is retryable, so an HTTP
@@ -124,14 +127,26 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
 
   // Before the slot and the subprocess: a session bound on another account is carried here first,
   // or the plan turns fresh — the launch must never resume an id this account has never seen.
-  const turn = await resolveTurn(input, plan.account.id).prepare()
   // A fresh plan is invisible as an error — it still answers — and visible only as a cold prompt
   // cache and a burnt window. This line is what tells a replay-every-turn loop from a resume.
-  input.log?.debug("sdk session plan", {
-    accountId: plan.account.id,
-    plan: turn.plan.kind,
-    ...(turn.plan.kind === "fresh" ? { reason: turn.plan.reason } : {}),
-  })
+  const logPlan = (resolved: SessionTurn) =>
+    input.log?.debug("sdk session plan", {
+      accountId: plan.account.id,
+      plan: resolved.plan.kind,
+      ...(resolved.plan.kind === "fresh" ? { reason: resolved.plan.reason } : {}),
+    })
+  const lineage = input.sessionOnFallback === true ? input.session : undefined
+  const deferred: DeferredTurn | undefined =
+    lineage === undefined
+      ? undefined
+      : deferredTurn({
+          // The cache entry may have expired or never been read here: selection reads no binding
+          // for a direct-HTTP request, and `resolve` itself only looks at the cache.
+          hydrate: () => lineage.store.binding(lineage.apiKeyId, lineage.sessionKey),
+          resolve: () => resolveTurn(input, plan.account.id),
+        })
+  const turn = deferred ?? (await resolveTurn(input, plan.account.id).prepare())
+  if (deferred === undefined) logPlan(turn)
   const rateLimit = rateLimitCapture(input, plan.account.id)
   const total = attemptDeadline(input.timeoutMs, input.signal)
   const clocks =
@@ -162,6 +177,15 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
       signal: attemptSignal,
       ...(input.gateWait === undefined ? {} : { queueWait: input.gateWait.budget }),
       session: turn.plan,
+      ...(deferred === undefined
+        ? {}
+        : {
+            resolveSession: async (signal?: AbortSignal) => {
+              const taken = await deferred.take(signal)
+              logPlan(taken)
+              return taken.plan
+            },
+          }),
       onSession: (report) => turn.remember(report.sdkSessionId, report.assistantUuid),
       onRateLimit: rateLimit.capture,
       onRefusal: (failure, refused) => {

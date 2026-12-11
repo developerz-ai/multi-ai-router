@@ -64,9 +64,10 @@ export interface RuntimeInput {
    */
   readonly invokeSdk?: SdkInvoker
   /**
-   * Session lineage, when the deployment has a store for it. Only the Agent-SDK path reads it: an
+   * Session lineage, when the deployment has a store for it. Only an Agent-SDK launch reads it: an
    * HTTP session's placement is recomputed by rendezvous hashing and hopping costs a cold cache,
    * while an SDK session id resumes on exactly one account (docs/idea/11-anthropic-agent-sdk.md §4).
+   * With {@link sdkIsHttp} that launch is a fast-mode fallback, and only it reads the store.
    */
   readonly sessions?: SessionStore
   /**
@@ -87,6 +88,11 @@ export interface RuntimeInput {
   readonly timeoutMs: number
   /** A streamed HTTP attempt's clocks (`upstream-deadline.ts`). Absent: `timeoutMs` bounds it all. */
   readonly streamDeadlines?: StreamDeadlines
+  /**
+   * `DispatcherDeps.sdkIsHttp`: the subscription transport is direct HTTP, so lineage is resolved
+   * only for a turn that falls back to the Agent SDK (`SdkAttemptInput.sessionOnFallback`).
+   */
+  readonly sdkIsHttp?: boolean
   /** The same clocks for a streamed Agent-SDK attempt; set when its transport is direct HTTP. */
   readonly sdkStreamDeadlines?: StreamDeadlines
   /** Binds an upstream's encrypted reasoning to the account that issued it (`crypto/reasoning-seal.ts`). */
