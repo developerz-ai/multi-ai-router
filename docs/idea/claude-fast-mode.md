@@ -1,5 +1,9 @@
 # Claude subscription fast mode
 
+Set `CLAUDE_FAST_ONLY=true` to prevent user inference from starting the Agent SDK.
+If a credential, model, or profile is unavailable for direct HTTP, the router tries other eligible accounts.
+The CLI still owns login, background credential keepalive, and model discovery.
+
 `CLAUDE_FAST_MODE=true` is the default. Set it to `false` to force every Claude
 subscription request through the Agent SDK. Fast mode uses direct Messages HTTP
 for warm Claude subscription inference, avoiding a Claude subprocess for each request.

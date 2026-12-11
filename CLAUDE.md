@@ -6,7 +6,7 @@
 
 ## Non-negotiables (MUST / NEVER)
 
-1. **Claude subscriptions use fast mode by default.** `CLAUDE_FAST_MODE=true` uses direct HTTP inference with calibrated profile; falls back to Agent SDK for cold/unknown/uncalibrated credentials. Set `false` to keep every request on `query()` and one `CLAUDE_CONFIG_DIR` per Account.
+1. **Claude subscriptions use fast mode by default.** `CLAUDE_FAST_MODE=true` uses direct HTTP inference with calibrated profile; falls back to Agent SDK for cold/unknown/uncalibrated credentials. Set `CLAUDE_FAST_ONLY=true` to require direct HTTP and fail over when direct inference is unavailable. Set `CLAUDE_FAST_MODE=false` without fast-only mode to keep every request on `query()` and one `CLAUDE_CONFIG_DIR` per Account.
 
 2. **The SDK never executes a tool on this host.** Passthrough-only, allowlisted by name. Agent SDK built-ins run on the router — leaving them reachable is arbitrary command execution for anyone holding a router key. Disable with an **explicit allowlist that names the permitted tools** — never a blocklist or default. Launch with `settingSources: []` explicitly (omitting it slurps host `CLAUDE.md` and settings into the prompt — a cross-tenant leak). Strip inherited `ANTHROPIC_*` env. **A test asserting a host-tool invocation is rejected is a security regression gate** — it fails the build; never skip, quarantine, or relax it.
 

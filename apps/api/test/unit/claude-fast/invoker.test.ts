@@ -55,6 +55,7 @@ function input(stream = true): SdkInvocation {
 }
 function setup(
   options: {
+    fastOnly?: boolean
     fresh?: boolean
     expired?: boolean
     status?: number
@@ -76,10 +77,14 @@ function setup(
           ? { ...credential, expiresAt: Date.now() + 60_000 }
           : credential,
     resolveModel: () => (options.model === undefined ? "claude-opus-5" : options.model),
-    sdk: async () => {
-      fallback++
-      return new Response("sdk")
-    },
+    ...(options.fastOnly
+      ? {}
+      : {
+          sdk: async () => {
+            fallback++
+            return new Response("sdk")
+          },
+        }),
     fetch: async (request) => {
       requests.push(request)
       return new Response(options.body ?? wire, {
@@ -98,6 +103,25 @@ function setup(
   }
 }
 describe("Claude fast invoker", () => {
+  test("fast-only refuses cold credentials without preparing an SDK session", async () => {
+    const h = setup({ fastOnly: true, fresh: false })
+    const response = await h.invoke({
+      ...input(),
+      resolveSession: async () => {
+        throw new Error("fast-only must never prepare an SDK session")
+      },
+    })
+    expect(response.status).toBe(503)
+    expect(await response.text()).toContain("credential is unavailable for direct inference")
+    expect(h.requests).toHaveLength(0)
+    expect(h.concurrency.inFlight).toBe(0)
+  })
+  test("fast-only continues to send warm requests direct", async () => {
+    const h = setup({ fastOnly: true })
+    expect(await (await h.invoke(input())).text()).toBe(wire)
+    expect(h.requests).toHaveLength(1)
+  })
+
   test("warm streaming inference relays exact bytes with selected auth and no SDK", async () => {
     const h = setup()
     const response = await h.invoke(input())
