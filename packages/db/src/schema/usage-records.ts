@@ -86,8 +86,8 @@ export const usageRecords = pgTable(
     /** The API surface the client called. Nothing else on the row identifies it. */
     ingressDialect: text("ingress_dialect").$type<Dialect>(),
     /**
-     * How the request reached the upstream: `passthrough`, `translate`, or
-     * `agent-sdk`. The per-row twin of the `path` label on
+     * How the request reached the upstream: `passthrough`, `translate`,
+     * `claude-fast`, or `agent-sdk`. The per-row twin of the `path` label on
      * `router_overhead_seconds` — an overhead regression is only actionable once
      * it is attributed to the path that caused it.
      *

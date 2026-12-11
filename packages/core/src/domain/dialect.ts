@@ -31,9 +31,10 @@ export const DEFAULT_OPENAI_CHAT_CEILING: OpenAiChatCeiling = "max_tokens"
  *
  * - `passthrough` — same dialect. Headers swapped, body opaque, stream forwarded byte for byte.
  * - `translate` — HTTP driver, dialects differ. An explicit, documented conversion pair.
- * - `agent-sdk` — Claude subscription accounts. SDK output re-synthesized into the ingress
+ * - `claude-fast` — Claude subscription inference over direct HTTP with a calibrated request.
+ * - `agent-sdk` — Claude subscription requests served by the SDK. Output re-synthesized into the ingress
  *   dialect. Nominally same-dialect against Anthropic ingress, but still a re-synthesis and
  *   never a passthrough.
  */
-export const EgressMode = z.enum(["passthrough", "translate", "agent-sdk"])
+export const EgressMode = z.enum(["passthrough", "translate", "agent-sdk", "claude-fast"])
 export type EgressMode = z.infer<typeof EgressMode>

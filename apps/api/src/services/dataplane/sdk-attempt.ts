@@ -249,6 +249,7 @@ export async function runSdkAttempt(input: SdkAttemptInput): Promise<AttemptOutc
       turn.release()
     }),
     rateLimit: rateLimit.signal(),
+    ...evidence.successFields(),
     ...(turn.plan.kind !== "fresh" && turn.plan.carryFrom !== undefined
       ? { sessionCarried: true }
       : {}),

@@ -57,6 +57,7 @@ const EGRESS_PATH: Readonly<Record<EgressMode, string>> = {
   passthrough: "passthrough",
   translate: "translate",
   "agent-sdk": "agent_sdk",
+  "claude-fast": "claude_fast",
 }
 
 export function createMetrics(options: MetricsOptions = {}): RouterMetrics {

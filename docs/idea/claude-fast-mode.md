@@ -290,7 +290,8 @@ Before changing the CLI pin, request profile, or fallback planning:
 - After rollout, compare the rate of `claude_fast_fallback_total` by reason with
   the pre-deploy baseline on each cluster. A jump in `profile` after a CLI
   update points to calibration. Group live subscription usage by
-  `egress_mode` and model. Compare cache writes and reads per successful
+  `egress_mode` and model. Older rows can label direct Claude turns as `agent-sdk`.
+  New rows label observed direct turns `claude-fast`. Compare cache writes and reads per successful
   attempt for equivalent conversation lengths. A raw token sum can move with
   traffic volume or model mix.
 - Compare router working-set memory and peak concurrent Claude processes

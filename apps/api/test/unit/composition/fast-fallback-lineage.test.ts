@@ -108,11 +108,12 @@ function router(
     },
   } as unknown as Parameters<typeof createFastInvoker>[0])
   const leases = { handle: () => ({ assert() {}, signal: new AbortController().signal }) }
+  const usage = usageSink()
   const dispatcher = createDispatcher({
     catalog: catalog([subscriptionAccount(options.account ?? "sub")]),
     cipher: cipher(),
     health: createHealthStore(),
-    usage: usageSink(),
+    usage,
     invokeSdk: ownedInvoker(leases as never, fast),
     sdkIsHttp: true,
     sessions: store,
@@ -151,10 +152,17 @@ function router(
     await new Promise((resolve) => setTimeout(resolve, 5))
     return response.status
   }
-  return { repository, store, seen, send, sent: () => sent }
+  return { repository, store, seen, send, sent: () => sent, usage }
 }
 
 describe("a fast-mode turn that falls back to the SDK", () => {
+  test("usage distinguishes direct Claude HTTP from the Agent SDK", async () => {
+    const r = router()
+    expect(await r.send(history(1), "fast")).toBe(200)
+    expect(await r.send(history(2), "sdk")).toBe(200)
+    expect(r.usage.rows.map((row) => row.egressMode)).toEqual(["claude-fast", "agent-sdk"])
+  })
+
   test("resumes the session its earlier fallback recorded, after direct turns in between", async () => {
     const r = router()
     expect(await r.send(history(1), "sdk")).toBe(200)
