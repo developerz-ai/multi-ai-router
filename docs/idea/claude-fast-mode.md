@@ -280,7 +280,7 @@ The two regressions were fixed together in #711.
 Before changing the CLI pin, request profile, or fallback planning:
 
 - Capture the native TUI with `bin/claude-trace pty --model MODEL --type-on-keypress`.
-  Include a follow-up that reuses history. Use the SDK trace as a comparison.
+  For a follow-up that reuses history, use the manual `tty` trace. Use the SDK trace as a comparison.
   Check the observed entrypoint, request shape, and prompt cache counters. A
   matching version suffix alone cannot establish compatibility for a new build.
 - Keep the mocked transport test for a newer native CLI build and verify that
