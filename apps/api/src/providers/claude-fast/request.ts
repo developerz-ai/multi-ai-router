@@ -93,11 +93,9 @@ export function prepareFastRequest(input: {
   const nativeSuffix = nativeStamp?.[2]
   const firstUser = original.messages.find((message) => message.role === "user")
   const firstText = textOf(firstUser?.content)
-  // Another CLI build (auto-updated clients run ahead of the pin) is re-issued under the pinned
-  // identity: of the billing fields, only the version suffix depends on the client's build, so it
-  // is recomputed for the pin. First the client's own suffix must verify under its own build —
-  // otherwise this sample is not the text the CLI hashed, or that build changed the algorithm, and
-  // the request takes the pre-inference fallback rather than send a suffix the router cannot prove.
+  // An exact client-version gate turned every auto-updated 2.1.345 request into SDK work (#711).
+  // Check the client's suffix before recomputing it for the calibrated upstream identity.
+  // A suffix match tests the sampled text and hash algorithm, not the rest of the wire profile.
   const reissuedFrom =
     nativeVersion && nativeVersion !== CLAUDE_FAST_CLI_VERSION ? nativeVersion : undefined
   if (

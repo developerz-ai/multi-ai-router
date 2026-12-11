@@ -42,6 +42,7 @@ export type AttemptOutcome =
       readonly kind: "success"
       readonly response: Response
       readonly rateLimit: RateLimitSignal | null
+      readonly evidence?: AttemptEvidence
       /**
        * The SDK turn resumed a session carried over from the account it was bound to, so no
        * upstream context was lost and no session restart is surfaced (`session-restart.ts`).

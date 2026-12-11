@@ -2,6 +2,8 @@
 import importlib.util
 import json
 import os
+import pty
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -44,6 +46,48 @@ time.sleep(20)
             self.assertEqual(result['completion'], 'stop-hook')
             self.assertFalse((root / 'private-terminal.log').exists())
             self.assertEqual((root / 'pty-settings.json').stat().st_mode & 0o777, 0o600)
+
+    def test_scripted_prompt_is_written_as_keys_with_enter(self):
+        read_fd, write_fd = os.pipe()
+        try:
+            with patch.object(driver.os, 'write', wraps=os.write) as write:
+                driver.type_prompt(write_fd, 'éx')
+            self.assertEqual(os.read(read_fd, 32), 'éx\r'.encode())
+            self.assertEqual([call.args[1] for call in write.call_args_list],
+                             ['é'.encode(), b'x', b'\r'])
+        finally:
+            os.close(read_fd)
+            os.close(write_fd)
+
+    def test_hotkey_submits_prompt_to_interactive_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = self.fake(root, """import json, subprocess, sys
+assert 'keyboard trace' not in sys.argv
+assert input() == 'keyboard trace'
+settings = json.load(open(sys.argv[sys.argv.index('--settings') + 1]))
+hook = settings['hooks']['Stop'][0]['hooks'][0]['command']
+subprocess.run(hook, shell=True, input='{}', text=True, check=True)
+""")
+            master, keyboard = pty.openpty()
+            try:
+                env = {**os.environ, 'CLAUDE_TRACE_DIR': tmp, 'CLAUDE_TRACE_PRIVATE': '0'}
+                code = """import runpy, sys
+from pathlib import Path
+driver = runpy.run_path(sys.argv[1])
+sys.exit(driver['run']([sys.argv[2]], Path(sys.argv[3]), timeout=3,
+                       prompt='keyboard trace', keyboard=int(sys.argv[4])))
+"""
+                with subprocess.Popen([sys.executable, '-c', code, spec.origin, cli, tmp,
+                                       str(keyboard)], pass_fds=(keyboard,), env=env,
+                                      stdin=subprocess.DEVNULL, stderr=subprocess.PIPE) as runner:
+                    self.assertIn(b'Claude PID ', runner.stderr.readline())
+                    os.write(master, b'\x1d')
+                    self.assertEqual(runner.communicate(timeout=6)[1], b'')
+                    self.assertEqual(runner.returncode, 0)
+            finally:
+                os.close(master)
+                os.close(keyboard)
 
     def test_timeout_is_failure_and_reaps_child(self):
         with tempfile.TemporaryDirectory() as tmp:

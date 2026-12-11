@@ -41,8 +41,8 @@ export function createFastFallback(deps: Pick<FastInvokerDeps, "sdk" | "onFallba
     }
     if (sdk === undefined) return fastUnavailable(reason)
     deps.onFallback?.(reason, input.accountId)
-    // The lineage plan, asked for only now: a direct turn never needs one. Without it the SDK would
-    // flatten and re-send the whole transcript every turn and burn the window ~10x faster.
+    // Resolve lineage only on fallback. Forcing a fresh SDK session here replays the
+    // transcript and turns cache reads into repeated cache writes (#711).
     const session = (await input.resolveSession?.(input.signal)) ?? FRESH_SESSION
     return sdk({ ...input, session })
   }

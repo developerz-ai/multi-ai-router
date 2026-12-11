@@ -267,3 +267,35 @@ A Claude upstream `400` for unsupported adaptive thinking carries
 `claude-sdk:adaptive-thinking-unsupported`. An enabled thinking request missing its token budget
 carries `claude-sdk:thinking-budget-required`. Both return a request wall with the correction in
 `error.message`. The caller can choose a supported thinking mode or provide the required budget.
+
+
+## Guard against automatic SDK fallback
+
+In 2.90.0, Claude Code 2.1.345 auto-updated ahead of the router's 2.1.341 profile.
+The exact version gate diverted those requests to the Agent SDK. The fallback
+also discarded session lineage, so consecutive turns repeatedly wrote the
+transcript into the prompt cache. Each SDK turn also required a Claude process.
+The two regressions were fixed together in #711.
+
+Before changing the CLI pin, request profile, or fallback planning:
+
+- Capture the native TUI with `bin/claude-trace pty --model MODEL --type-on-keypress`.
+  For a follow-up that reuses history, use the manual `tty` trace. Use the SDK trace as a comparison.
+  Check the observed entrypoint, request shape, and prompt cache counters. A
+  matching version suffix alone cannot establish compatibility for a new build.
+- Keep the mocked transport test for a newer native CLI build and verify that
+  it reaches direct HTTP with structured output intact. Keep the consecutive
+  fallback test that resumes the prior account's SDK session, and the direct
+  turn test that reads or writes no session binding.
+- After rollout, compare the rate of `claude_fast_fallback_total` by reason with
+  the pre-deploy baseline on each cluster. A jump in `profile` after a CLI
+  update points to calibration. Group live subscription usage by
+  `egress_mode` and model. Older rows can label direct Claude turns as `agent-sdk`.
+  New rows label observed direct turns `claude-fast`. Compare cache writes and reads per successful
+  attempt for equivalent conversation lengths. A raw token sum can move with
+  traffic volume or model mix.
+- Compare router working-set memory and peak concurrent Claude processes
+  during the same window. An idle snapshot cannot measure the memory impact
+  of fallback. In fast-only mode, check the direct-inference refusal warnings
+  and request success rates as well, since blocked fallbacks do not increment
+  the SDK fallback counter.

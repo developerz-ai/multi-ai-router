@@ -21,13 +21,20 @@ def private_write(path, text):
         output.write(text)
 
 
-def run(command, root, timeout=120):
+def type_prompt(terminal, prompt):
+    # Send printable keyboard input followed by the terminal Enter key.
+    for character in prompt:
+        os.write(terminal, character.encode('utf-8'))
+    os.write(terminal, b'\r')
+
+
+def run(command, root, timeout=120, prompt=None, keyboard=None):
     marker = root / 'pty-stop'
     settings = root / 'pty-settings.json'
     hook = shlex.join([sys.executable, str(Path(__file__).resolve()), '--mark-stop'])
     private_write(settings, json.dumps({'hooks': {'Stop': [
         {'hooks': [{'type': 'command', 'command': hook, 'timeout': 5}]}]}}))
-    # Supply settings before the positional prompt; preserve Claude's native system prompt.
+    # Preserve Claude's native system prompt while installing the completion hook.
     command = [command[0], '--settings', str(settings), *command[1:]]
     env = dict(os.environ)
     for name in list(env):
@@ -51,11 +58,16 @@ def run(command, root, timeout=120):
         raise KeyboardInterrupt
 
     previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
-    keyboard = sys.stdin.fileno() if sys.stdin.isatty() else None
+    if keyboard is None and sys.stdin.isatty():
+        keyboard = sys.stdin.fileno()
+    original_keyboard = keyboard
     original_terminal = termios.tcgetattr(keyboard) if keyboard is not None else None
     try:
         if keyboard is not None:
             tty.setraw(keyboard)
+        if prompt is not None:
+            print(f'Claude PID {pid}. Attach the debugger, then press Ctrl+] when input is ready.',
+                  file=sys.stderr, flush=True)
         while time.monotonic() - started < timeout:
             if marker.exists() and stopped_at is None:
                 stopped_at = time.monotonic()
@@ -73,7 +85,16 @@ def run(command, root, timeout=120):
                 keys = os.read(keyboard, 4096)
                 if b'\x03' in keys:
                     raise KeyboardInterrupt
-                os.write(terminal, keys)
+                if not keys:
+                    keyboard = None
+                elif prompt is not None and b'\x1d' in keys:
+                    before, after = keys.split(b'\x1d', 1)
+                    os.write(terminal, before)
+                    type_prompt(terminal, prompt)
+                    prompt = None
+                    os.write(terminal, after)
+                else:
+                    os.write(terminal, keys)
             if terminal in readable:
                 try:
                     data = os.read(terminal, 65536)
@@ -92,7 +113,7 @@ def run(command, root, timeout=120):
         reason = 'interrupted'
     finally:
         if original_terminal is not None:
-            termios.tcsetattr(keyboard, termios.TCSADRAIN, original_terminal)
+            termios.tcsetattr(original_keyboard, termios.TCSADRAIN, original_terminal)
         try:
             os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -129,6 +150,18 @@ if __name__ == '__main__':
         # Drain hook JSON without persisting prompt, transcript path, or assistant text.
         sys.stdin.read()
         private_write(root / 'pty-stop', 'stop\n')
+    elif len(sys.argv) > 3 and sys.argv[1:3] == ['--type-on-keypress', '--']:
+        prompt = sys.stdin.read().rstrip('\r\n')
+        if not prompt.strip() or any(not character.isprintable() for character in prompt):
+            sys.exit('--type-on-keypress requires one line of printable text')
+        try:
+            keyboard = os.open('/dev/tty', os.O_RDONLY)
+        except OSError:
+            sys.exit('--type-on-keypress requires a controlling terminal')
+        try:
+            sys.exit(run(sys.argv[3:], root, prompt=prompt, keyboard=keyboard))
+        finally:
+            os.close(keyboard)
     elif len(sys.argv) > 2 and sys.argv[1] == '--':
         sys.exit(run(sys.argv[2:], root))
     else:

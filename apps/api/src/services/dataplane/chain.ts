@@ -95,16 +95,14 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       if (ctx.request.signal.aborted) continue
     }
 
-    const servable = byId.get(decision.candidate.account.id)
+    let servable = byId.get(decision.candidate.account.id)
     if (servable === undefined) break
-
     const accountId = servable.account.id
     const observation = runtime.health.captureAttempt(
       accountId,
       accountHealthFacts(servable.account),
     )
     const attemptStartedAt = runtime.clock.now()
-
     // A refused probe is not an attempt; another request already owns recovery.
     const probe = admitHalfOpenProbe(runtime.health, decision.candidate, attemptStartedAt)
     if (!probe.admitted) {
@@ -147,7 +145,6 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       continue
     }
 
-    // Conversion is router work; the upstream wait starts only after the body exists.
     const lifetime = attemptLifetime(
       runtime,
       servable,
@@ -197,6 +194,9 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
         continue
       }
     }
+    // The subscription adapter can use either transport. Record the one that ran.
+    if (outcome.kind !== "admission-refused" && outcome.evidence?.transport === "fast")
+      servable = { ...servable, egressMode: "claude-fast" }
     lifetime.assertRunning(outcome.kind === "success" ? outcome.response : undefined)
     assertUnstartedCancellation(outcome, lifetime.started(), ctx.request.signal)
     if (outcome.kind === "success") lifetime.onStarted()

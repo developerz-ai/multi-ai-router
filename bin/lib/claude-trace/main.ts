@@ -18,6 +18,8 @@ Live diagnostics, using your Claude login. Never runs as part of CI.
   --port PORT        Loopback proxy port (default: available ephemeral port)
   --prompt-stdin     Read one prompt from stdin (pty only); otherwise uses a synthetic prompt
 
+  --type-on-keypress  In pty mode, press Ctrl+] to type the prompt after attaching a debugger
+
 Requires bun, python3, uv, and claude. Artifacts: tmp/claude-http/runs/<timestamp>-<mode>/
 TTY scenarios: normal turn, follow-up, /context, /usage, /compact, echo MCP, arithmetic Agent.
 PTY: automated interactive Claude, native system prompt, no -p/SDK, 120s deadline.
@@ -52,7 +54,7 @@ async function main(): Promise<void> {
   if (mode === "transport") {
     const options = parse(args)
     if (!options.model) throw new Error("transport requires --model MODEL")
-    if (options.configDir || options.port)
+    if (options.configDir || options.port || options.promptStdin || options.typeOnKeypress)
       throw new Error("transport uses only an isolated stub account and available local ports")
     const { transportTrace } = await import("./transport")
     await transportTrace(options.model, options.cli, options.privateWire)
@@ -74,6 +76,8 @@ async function main(): Promise<void> {
   if (!MODES.includes(mode as Mode)) throw new Error(`unknown trace mode: ${mode}`)
   const options = parse(args)
   if (options.promptStdin && mode !== "pty") throw new Error("--prompt-stdin requires pty mode")
+  if (options.typeOnKeypress && mode !== "pty")
+    throw new Error("--type-on-keypress requires pty mode")
   if (!options.model) throw new Error("live traces require --model MODEL")
   if (mode === "fast" && !options.configDir)
     throw new Error("fast requires an explicitly selected --config-dir")
@@ -98,7 +102,12 @@ async function main(): Promise<void> {
     model: options.model,
     privateWire: options.privateWire,
     entrypointOverride: null,
-    ...(mode === "pty" ? { input: "interactive-initial-prompt", completion: "Stop-hook" } : {}),
+    ...(mode === "pty"
+      ? {
+          input: options.typeOnKeypress ? "terminal-keystrokes" : "interactive-initial-prompt",
+          completion: "Stop-hook",
+        }
+      : {}),
     startedAt: new Date().toISOString(),
     cliVersion: await version([options.cli, "--version"], env),
     sdkVersion: (
@@ -167,6 +176,7 @@ async function main(): Promise<void> {
         ? [
             "python3",
             resolve(import.meta.dir, "interactive-pty.py"),
+            ...(options.typeOnKeypress ? ["--type-on-keypress"] : []),
             "--",
             options.cli,
             "--model",
@@ -180,8 +190,7 @@ async function main(): Promise<void> {
             "dontAsk",
             "--tools",
             "",
-            "--",
-            prompt,
+            ...(options.typeOnKeypress ? [] : ["--", prompt]),
           ]
         : mode === "tty" || mode === "print"
           ? await cliCommand(mode, options.cli, options.model, root)
@@ -193,7 +202,7 @@ async function main(): Promise<void> {
     child = Bun.spawn(command, {
       cwd: resolve(root, "workspace"),
       env,
-      stdin: "inherit",
+      stdin: options.typeOnKeypress ? new Blob([prompt]) : "inherit",
       stdout: "inherit",
       stderr: "inherit",
     })
