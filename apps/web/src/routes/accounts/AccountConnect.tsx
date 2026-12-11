@@ -20,6 +20,17 @@ import { ConnectDialog, type ConnectProgress } from "./ConnectDialog"
 import { DeviceSignIn } from "./DeviceSignIn"
 import { createLoginAttempts } from "./login-attempts"
 
+const ENDED_CLAUDE_PASTE_ERRORS = new Set([
+  "claude_login_login_rejected",
+  "claude_login_timeout",
+  "no_pending_login",
+  "login_expired",
+  "state_mismatch",
+  "no_credential",
+  "authorization_superseded",
+  "account_changed",
+])
+
 export interface AccountConnectProps {
   /** Null while no account is selected. The dialog stays shut. */
   readonly account: AccountView | null
@@ -182,15 +193,15 @@ export function AccountConnect(props: AccountConnectProps) {
         if (redeeming === run) setCompleted(result)
       })
       .catch((error: unknown) => {
-        if (
-          redeeming === run &&
-          props.connectFlow === "claude-cli" &&
-          isApiError(error) &&
-          error.code !== "malformed_paste"
-        ) {
+        if (redeeming !== run || props.connectFlow !== "claude-cli" || !isApiError(error)) return
+        if (ENDED_CLAUDE_PASTE_ERRORS.has(error.code ?? "")) {
           attempts.finished(account.id, mine)
-          setStarted(null)
+        } else if (error.status >= 500) {
+          attempts.orphaned(account.id, mine)
+        } else {
+          return
         }
+        setStarted(null)
       }) // The mutation's error stays visible beside the action to start again.
       .finally(() => {
         if (redeeming === run) redeeming = null
