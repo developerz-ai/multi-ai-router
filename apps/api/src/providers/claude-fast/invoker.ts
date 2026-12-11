@@ -6,12 +6,11 @@ import {
 } from "../../services/dataplane/translation-drop-log"
 import type { TranslationDrop } from "../../services/translate/shared/drops"
 import { CLI_REFRESH_LEAD_MS } from "../claude-sdk/credential-freshness"
-import type { SdkInvocation, SdkInvoker } from "../claude-sdk/invoke"
-import type { SessionPlan } from "../claude-sdk/session"
+import type { SdkInvoker } from "../claude-sdk/invoke"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
 import { FastTransportError, failureReason } from "./failure"
-import { CLAUDE_FAST_CLI_VERSION } from "./integrity"
-import type { FastFallbackReason, FastInvokerDeps } from "./invoker-types"
+import { createFastFallback, createReissueNote } from "./fallback"
+import type { FastInvokerDeps } from "./invoker-types"
 import { createNativeSchemaMemo } from "./native-schema-memo"
 import { FAST_URL, fastHeaders } from "./profile"
 import { reportFastQuota } from "./quota"
@@ -31,10 +30,6 @@ const DEFAULT_NATIVE_SCHEMA_TIMEOUT_MS = 20_000
 /** The drop line's dialect pair: the Anthropic body, reduced to the native schema subset. */
 const NATIVE_SCHEMA_PAIR = { ingress: "anthropic", egress: "claude-native-schema" } as const
 const DEFAULT_NATIVE_SCHEMA_MEMO_SIZE = 512
-/** What the fallback launches with when the caller wired no lineage: a cold, honest session. */
-const FRESH_SESSION: SessionPlan = { kind: "fresh", reason: "no-session" }
-/** Distinct re-issued CLI builds announced per process; the version is client-supplied. */
-const REISSUED_BUILDS_LOGGED = 32
 
 /** Warm requests perform HTTP only. SDK fallback owns every credential refresh. */
 export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
@@ -43,43 +38,13 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
   const refusedSchemas = createNativeSchemaMemo(
     deps.nativeSchemaMemoSize ?? DEFAULT_NATIVE_SCHEMA_MEMO_SIZE,
   )
-  const warned = new Set<string>()
-  const reissued = new Set<string>()
-  // A native client on another CLI build is served under the pinned identity (`request.ts`). Said
-  // once per build, so an auto-update ahead of the pin is visible without a line per request.
-  const noteReissue = (nativeVersion: string, accountId: string) => {
-    if (reissued.has(nativeVersion) || reissued.size >= REISSUED_BUILDS_LOGGED) return
-    reissued.add(nativeVersion)
-    deps.logger?.info("Claude fast mode re-issues another CLI build under its calibrated profile", {
-      component: "claude-fast",
-      accountId,
-      nativeVersion,
-      calibratedVersion: CLAUDE_FAST_CLI_VERSION,
-    })
-  }
+  const noteReissue = createReissueNote(deps.logger)
   const dropLog = createTranslationDropLog({
     windowMs: deps.dropLogWindowMs,
     now: deps.now ?? Date.now,
   })
   const reportDrops = (keyId: string) => dropReporter(dropLog, deps.logger, keyId)
-  const fallback = async (input: SdkInvocation, reason: FastFallbackReason) => {
-    deps.onFallback?.(reason, input.accountId)
-    // A permanent fallback (an identity-less `.claude.json`, an unresolved alias) is otherwise
-    // invisible: say so once per Account and reason, never per request.
-    const key = `${input.accountId}\0${reason}`
-    if (!warned.has(key)) {
-      warned.add(key)
-      deps.logger?.warn("Claude fast mode falls back to the SDK for this account", {
-        component: "claude-fast",
-        accountId: input.accountId,
-        reason,
-      })
-    }
-    // The lineage plan, asked for only now: a direct turn never needs one. Without it the SDK would
-    // flatten and re-send the whole transcript every turn and burn the window ~10x faster.
-    const session = (await input.resolveSession?.(input.signal)) ?? FRESH_SESSION
-    return deps.sdk({ ...input, session })
-  }
+  const fallback = createFastFallback(deps)
   return async (input) => {
     input.signal.throwIfAborted()
     const model = deps.resolveModel(input.accountId, input.model)
