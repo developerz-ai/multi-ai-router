@@ -166,15 +166,17 @@ test("starting again drops the refused code and its message", () =>
     await settle()
     await submitPaste()
     await settle()
-    s.complete[0]?.resolve(Response.json({ error: { message: "code refused" } }, { status: 400 }))
+    s.complete[0]?.resolve(
+      Response.json(
+        { error: { code: "claude_login_login_rejected", message: "code refused" } },
+        { status: 400 },
+      ),
+    )
     await settle()
     expect(document.body.textContent).toContain("code refused")
-    s.tick(700_000)
-    // Solid 2 applies the tick on a microtask: without this the "Start again" button is not on
-    // screen yet, the press finds nothing, and the login is never restarted.
+    s.press("Start login")
     await settle()
-    s.press("Start again")
-    await settle()
+    expect(s.begin).toHaveLength(2)
     s.begin[1]?.resolve(s.started())
     await settle()
     s.tick(0)

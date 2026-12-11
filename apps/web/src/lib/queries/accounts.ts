@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
-import { type Accessor } from "../../lib/solid-compat"
+import type { Accessor } from "../../lib/solid-compat"
 import {
   type CreateAccountInput,
   createAccount,
@@ -42,6 +42,7 @@ export function useAllAccounts() {
     queryKey: queryKeys.accounts.list({}),
     queryFn: () => listAccounts({}),
     refetchInterval: LIVE_POLL_MS,
+    refetchOnWindowFocus: "always",
   }))
 }
 

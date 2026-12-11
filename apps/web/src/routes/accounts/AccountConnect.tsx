@@ -5,6 +5,7 @@ import type {
   ConnectStarted,
   DeviceConnectStarted,
 } from "../../lib/api/connect"
+import { isApiError } from "../../lib/api/errors"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../../lib/api/types"
 import {
@@ -18,6 +19,17 @@ import { connectLabel } from "./account-cells"
 import { ConnectDialog, type ConnectProgress } from "./ConnectDialog"
 import { DeviceSignIn } from "./DeviceSignIn"
 import { createLoginAttempts } from "./login-attempts"
+
+const ENDED_CLAUDE_PASTE_ERRORS = new Set([
+  "claude_login_login_rejected",
+  "claude_login_timeout",
+  "no_pending_login",
+  "login_expired",
+  "state_mismatch",
+  "no_credential",
+  "authorization_superseded",
+  "account_changed",
+])
 
 export interface AccountConnectProps {
   /** Null while no account is selected. The dialog stays shut. */
@@ -180,7 +192,12 @@ export function AccountConnect(props: AccountConnectProps) {
         attempts.finished(account.id, mine)
         if (redeeming === run) setCompleted(result)
       })
-      .catch(() => {}) // Rendered from the mutation's own `error`.
+      .catch((error: unknown) => {
+        if (redeeming !== run || props.connectFlow !== "claude-cli" || !isApiError(error)) return
+        if (!ENDED_CLAUDE_PASTE_ERRORS.has(error.code ?? "")) return
+        attempts.finished(account.id, mine)
+        setStarted(null)
+      }) // The mutation's error stays visible beside the action to start again.
       .finally(() => {
         if (redeeming === run) redeeming = null
       })

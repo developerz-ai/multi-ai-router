@@ -7,8 +7,8 @@ import { createCliProbe } from "../claude-sdk/cli-probe"
 import { resolveClaudeCli } from "../claude-sdk/resolve-cli"
 import { CLAUDE_FAST_CLI_VERSION } from "./integrity"
 
-// Independently compared with native captures and the SDK 0.3.334 manifest (Linux x64/glibc).
-const VERIFIED_BINARY = "38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05"
+// Independently compared with native captures and the SDK 0.3.341 manifest (Linux x64/glibc).
+const VERIFIED_BINARY = "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa"
 
 /**
  * The runtime whose TLS ClientHello and header framing the calibration compared, deliberately a

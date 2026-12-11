@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 
-export const CLAUDE_FAST_CLI_VERSION = "2.1.334"
-// CLI 2.1.334: 16/16 interactive/print/SDK/conversation/subagent/autocompact
-// bodies matched the existing seed on 2026-12-02. Historical captures remain verifiable.
+export const CLAUDE_FAST_CLI_VERSION = "2.1.341"
 const SEEDS: Readonly<Record<string, bigint>> = {
   "2.1.301": 0x4d659218e32a3268n,
   "2.1.319": 0x4d659218e32a3268n,
   "2.1.331": 0x4d659218e32a3268n,
+  "2.1.334": 0x4d659218e32a3268n,
   [CLAUDE_FAST_CLI_VERSION]: 0x4d659218e32a3268n,
 }
 const record = z.record(z.string(), z.unknown())

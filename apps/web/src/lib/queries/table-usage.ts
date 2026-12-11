@@ -26,7 +26,7 @@ export interface TableUsage {
  * "which account is carrying the load", and the usage screen is where a window is chosen. Two
  * window controls on two screens is how they come to disagree about what "this week" means.
  */
-const TABLE_USAGE_WINDOW: UsageWindow = "7d"
+export const TABLE_USAGE_WINDOW: UsageWindow = "7d"
 
 /**
  * The tables' usage-column header names this window. A constant, not a prop: a header threaded
