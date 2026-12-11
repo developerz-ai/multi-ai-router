@@ -22,10 +22,7 @@ export function AccountsHeader(props: AccountsHeaderProps) {
           queryKeys.providers.list(),
           queryKeys.usage.summary(TABLE_USAGE_WINDOW),
         ].map((queryKey) =>
-          client.refetchQueries(
-            { queryKey, exact: true, type: "active" },
-            { cancelRefetch: true },
-          ),
+          client.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: true }),
         ),
       ),
   }))
