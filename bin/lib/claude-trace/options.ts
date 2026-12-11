@@ -8,8 +8,13 @@ export function parse(args: string[]) {
   let port: number | undefined
   let privateWire = false
   let promptStdin = false
+  let typeOnKeypress = false
   for (let i = 0; i < args.length; i++) {
     const key = args[i]
+    if (key === "--type-on-keypress") {
+      typeOnKeypress = true
+      continue
+    }
     if (key === "--prompt-stdin") {
       promptStdin = true
       continue
@@ -39,7 +44,7 @@ export function parse(args: string[]) {
         throw new Error(`unknown trace option: ${key}`)
     }
   }
-  return { configDir, model, cli, port, privateWire, promptStdin }
+  return { configDir, model, cli, port, privateWire, promptStdin, typeOnKeypress }
 }
 
 export function availablePort(): number {

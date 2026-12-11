@@ -65,6 +65,7 @@ thinking/effort and cache TTL constant when testing an entrypoint hypothesis.
 ```sh
 bin/claude-trace pty --model claude-opus-5-5
 printf '%s\n' 'Remember TRACE_42. Reply briefly.' | bin/claude-trace pty --model claude-opus-5-5 --prompt-stdin
+printf '%s\n' 'Remember TRACE_42. Reply briefly.' | bin/claude-trace pty --model claude-opus-5-5 --prompt-stdin --type-on-keypress
 bin/claude-trace print --model claude-opus-5-5
 bin/claude-trace sdk --model claude-opus-5-5
 bin/claude-trace conversation --model claude-opus-5-5
@@ -82,6 +83,10 @@ Claude itself still sees a terminal. The default is one small synthetic marker p
 Claude's native system prompt and disables model tools and MCP servers. Only a run-local Stop
 hook is installed to detect completion; no persistent settings are changed. The process group is
 terminated after that hook, or after a 120-second deadline, and reaped on interruption too.
+With `--type-on-keypress`, the trace prints the Claude PID for debugger attachment.
+Wait until the Claude input is ready, then press Ctrl+] to send the prompt as
+terminal keystrokes followed by Enter. This mode requires a controlling terminal
+and a single printable line. It uses the same 120-second trace deadline.
 
 Inherited `CLAUDE_CODE_ENTRYPOINT` and nested-session variables are removed, rather than setting
 an interactive label on a headless process. Successful PTY captures must contain Messages requests
@@ -92,7 +97,7 @@ with observed `cc_entrypoint=cli`; an SDK label or no Messages traffic fails the
 replies, and login details. No login/trust dialog is automatically approved; a blocked startup
 times out with a failure. When launched from a terminal, the driver displays the TUI and forwards
 keyboard input so you can handle startup dialogs yourself (Ctrl-C aborts and restores the
-terminal). With piped stdin, inspect the private terminal log for blocked startup instead.
+terminal). With piped stdin and the default positional prompt, inspect the private terminal log for blocked startup.
 
 Research references: [AgentPTY](https://github.com/quietforgelabs/AgentPTY) uses PTYs and hooks for
 turn completion; [claude-tmux](https://github.com/NoahHakansson/claude-tmux) drives the native TUI
