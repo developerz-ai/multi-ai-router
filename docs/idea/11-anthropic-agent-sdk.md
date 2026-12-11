@@ -486,7 +486,8 @@ them:
 2. **`complete`** takes the pasted `code#state`, checks it against this Account's pending login, and
    writes it to the child's stdin. The CLI exchanges the code and writes `.credentials.json`. The
    live CLI handle and its subprocess stay process-local to the replica that ran `begin`; the paste
-   must land on that same replica.
+   must land on that same replica. After exchange, credential verification uses the config directory
+   retained by that login attempt and acquires ownership for that directory's account.
 
 | Rule | Why |
 |---|---|

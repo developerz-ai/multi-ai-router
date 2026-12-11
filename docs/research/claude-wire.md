@@ -569,3 +569,17 @@ The router integration test exercises the fast invoker with a stub upstream. It 
 tool call, preserves the call ID and result in the next request, then streams the final message
 and records both usage events. Native CLI traces and the stub test cover their respective
 transports. The production pod was on `2.83.1` during the log review.
+
+## Fast-mode recalibration, 2026-12-11
+
+The latest npm release, Agent SDK `0.3.341`, ships Claude Code `2.1.341`. The packaged
+Linux x64/glibc CLI has SHA-256
+`7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa`.
+Seventeen native Opus 5.5 requests across PTY, print, SDK, conversation, subagents and
+automatic compaction returned HTTP 200 and matched the existing checksum projection and
+seed. The standard synthetic prompt produced the suffix `57b`. The local TLS harness
+matched ClientHello and header order with Bun `1.4.4`. Stainless remains at `0.128.0`
+with runtime `v26.12.1`.
+
+The native client varies the thinking-display beta by request shape. The router retains
+its calibrated base betas and forwards caller betas through the existing header path.

@@ -185,7 +185,7 @@ export function createClaudeLoginFlow(deps: ClaudeConnectDeps): ClaudeConnectSer
       release(accountId)
     }
 
-    const state = await deps.credentials.settle(accountId)
+    const state = await deps.credentials.settle(record.configDir)
     // stop() may outlive its drain deadline while a metadata read is still in flight. A late
     // settle must not authorize the account write or the audit event for a closed service.
     if (!lifetime.canCommit(accountId))

@@ -27,6 +27,7 @@ export function usePools() {
     queryFn: () => listPools(),
     // Member rows carry account status, which moves on its own — see `LIVE_POLL_MS`.
     refetchInterval: LIVE_POLL_MS,
+    refetchOnWindowFocus: "always",
   }))
 }
 

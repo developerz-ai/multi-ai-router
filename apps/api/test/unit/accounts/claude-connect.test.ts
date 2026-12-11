@@ -490,7 +490,15 @@ describe("pasting the code back", () => {
   })
 
   test("a reconnect is the same call, audited as a repair rather than a first login", async () => {
-    const h = harness()
+    const settledDirs: string[] = []
+    const h = harness({
+      credentials: {
+        settle: async (configDir) => {
+          settledDirs.push(configDir)
+          return "compact"
+        },
+      },
+    })
     const id = await h.account()
     await h.connect.begin(id, "reconnect")
 
@@ -498,6 +506,7 @@ describe("pasting the code back", () => {
     if (!done.ok) throw new Error(done.failure.message)
 
     expect(done.value.mode).toBe("reconnect")
+    expect(settledDirs).toEqual([`/data/claude/${id}`])
     // Same row, same directory: nothing about a reconnect creates or replaces anything.
     expect(h.configDirs.present.has(`/data/claude/${id}`)).toBe(true)
     expect(h.store.rows.audit.at(-1)?.kind).toBe("account.reauthorized")

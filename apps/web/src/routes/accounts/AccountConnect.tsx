@@ -5,6 +5,7 @@ import type {
   ConnectStarted,
   DeviceConnectStarted,
 } from "../../lib/api/connect"
+import { isApiError } from "../../lib/api/errors"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../../lib/api/types"
 import {
@@ -180,7 +181,17 @@ export function AccountConnect(props: AccountConnectProps) {
         attempts.finished(account.id, mine)
         if (redeeming === run) setCompleted(result)
       })
-      .catch(() => {}) // Rendered from the mutation's own `error`.
+      .catch((error: unknown) => {
+        if (
+          redeeming === run &&
+          props.connectFlow === "claude-cli" &&
+          isApiError(error) &&
+          error.code !== "malformed_paste"
+        ) {
+          attempts.finished(account.id, mine)
+          setStarted(null)
+        }
+      }) // The mutation's error stays visible beside the action to start again.
       .finally(() => {
         if (redeeming === run) redeeming = null
       })

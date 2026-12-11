@@ -173,6 +173,7 @@ describe("captured CLI integrity projection", () => {
   test.each([
     { version: "2.1.331", suffix: "17a", checksum: "37adf" },
     { version: "2.1.334", suffix: "f92", checksum: "62fdc" },
+    { version: "2.1.341", suffix: "57b", checksum: "f1240" },
   ])("calibrates $version against the independently verified checksum", (fixture) => {
     const current = {
       model: "claude-opus-5-5",
