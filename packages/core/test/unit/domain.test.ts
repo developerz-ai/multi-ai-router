@@ -50,7 +50,7 @@ const enums = [
   {
     name: "EgressMode",
     schema: EgressMode,
-    valid: ["passthrough", "translate", "agent-sdk"],
+    valid: ["passthrough", "translate", "agent-sdk", "claude-fast"],
     invalid: ["translation", "agent_sdk", "sdk", "proxy", ""],
   },
   {
