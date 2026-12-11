@@ -15,6 +15,10 @@ type ValuePattern = { readonly pattern: RegExp; readonly replacement: string }
  * redacts — a scrubbed log line costs a debugging session, a leaked one costs a credential.
  */
 export const SECRET_VALUE_PATTERNS: readonly ValuePattern[] = [
+  {
+    pattern: /(https:\/\/claude\.ai\/oauth\/authorize\?)[A-Za-z0-9_-]+(?![A-Za-z0-9_=&%-])/g,
+    replacement: `$1${REDACTED}`,
+  },
   // Ambiguous unencoded userinfo: `user:1234?key=1@host` is indistinguishable from
   // a host:port with an @-bearing query. Scrub the whole URL before query redaction
   // can erase the @ evidence. Keeping diagnostics here would expose numeric passwords

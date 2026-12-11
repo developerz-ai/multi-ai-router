@@ -76,6 +76,10 @@ export const LOGIN_ENV_OVERRIDES: Readonly<Record<string, string>> = Object.free
 const AUTHORIZE_URL =
   /https:\/\/(?:claude\.com|claude\.ai|platform\.claude\.com|console\.anthropic\.com)\/[\w./-]*oauth\/authorize\S*/
 
+// Claude Code 2.1.334 and 2.1.341 print a bare opaque reference on its own line.
+// Require the newline before handing it out, since stdout can split the reference across chunks.
+const SHORT_AUTHORIZE_URL = /^https:\/\/claude\.ai\/oauth\/authorize\?[A-Za-z0-9_-]+\r?(?=\n)/m
+
 /**
  * SGR/CSI escapes, and OSC sequences — the second of which is not decoration. Claude Code wraps the
  * URL in an OSC 8 hyperlink, so the *target* copy is inside `ESC ] 8 ; ; … BEL` and the visible
@@ -96,11 +100,13 @@ const TRAILING_NOISE = /[)\]}>.,;:'"]+$/
  * the one part of it the router has any business retaining.
  */
 export function findAuthorizeUrl(output: string): string | null {
-  const match = AUTHORIZE_URL.exec(output.replace(ANSI, ""))
+  const plain = output.replace(ANSI, "")
+  const match = AUTHORIZE_URL.exec(plain)
   if (match === null) return null
   const url = cutAtControl(match[0]).replace(TRAILING_NOISE, "")
   // A URL still being written arrives truncated; requiring a `state` is also what makes it whole.
-  return readState(url) === null ? null : url
+  if (readState(url) !== null) return url
+  return SHORT_AUTHORIZE_URL.exec(plain)?.[0].trimEnd() ?? null
 }
 
 /**

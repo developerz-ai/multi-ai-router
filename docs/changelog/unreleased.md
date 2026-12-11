@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **Claude subscription reconnect accepts the CLI's short sign-in URL.** The operator can open the link and paste the browser code back to the original account's CLI. The account ID, config directory, pool membership and usage history are preserved.
+
 - **Scheduled-task run selection is deterministic.** `lastRun`, `lastSuccess` and `latestPerTask` break identical `startedAt` ties by a sequence allocated at begin, not by random run id or mutable heap position. Existing ties receive an arbitrary migration order because their original insertion order is unavailable.
 
 ### Changed
