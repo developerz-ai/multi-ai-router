@@ -117,17 +117,7 @@ export function createClaudeCliLogin(options: ClaudeCliLoginOptions): ClaudeCliL
           "the claude CLI exited without printing an authorization URL",
         )
       }
-      const state = readState(url)
-      if (state === null) {
-        throw fail(
-          child,
-          reader,
-          "unbound_state",
-          "the authorization URL carried no state, so this login cannot be bound to the account",
-        )
-      }
-
-      return handle(child, reader, url, state, exchangeTimeout)
+      return handle(child, reader, url, readState(url), exchangeTimeout)
     },
   }
 }
@@ -158,7 +148,7 @@ function handle(
   child: LoginProcess,
   reader: OutputReader,
   authorizeUrl: string,
-  state: string,
+  state: string | null,
   exchangeTimeoutMs: number,
 ): ClaudeLoginHandle {
   let spent = false

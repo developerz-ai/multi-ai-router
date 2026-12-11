@@ -117,6 +117,22 @@ async function started(h: Harness, output = `Open this URL:\n${URL}\n`) {
   return await pending
 }
 
+test("opens a short Claude sign-in link and submits the browser paste unchanged", async () => {
+  const h = harness()
+  const shortUrl = "https://claude.ai/oauth/authorize?fixture-opaque_reference"
+  const pending = h.login.start({ configDir: DIR })
+  h.child.emit(`Opening browser to sign in…\nIf the browser didn't open, visit:\n${shortUrl}`)
+  await tick()
+  h.child.emit("\nPaste code here if prompted > ")
+  const handle = await pending
+  expect(handle.authorizeUrl).toBe(shortUrl)
+  expect(handle.state).toBeNull()
+  const completion = handle.submit("fixture-code#fixture-state")
+  expect(h.child.written).toEqual(["fixture-code#fixture-state\n"])
+  h.child.exit(0)
+  await completion
+})
+
 /** Lets the reader loop drain what the fake child has queued, as a real one would as bytes land. */
 function tick(): Promise<void> {
   return new Promise((resolve) => {
@@ -293,7 +309,8 @@ describe("what the CLI's output is allowed to become", () => {
    */
   test("the tail an error carries is redacted", async () => {
     const h = harness()
-    const handle = await started(h)
+    const shortUrl = "https://claude.ai/oauth/authorize?fixture-opaque_reference"
+    const handle = await started(h, `${shortUrl}\n`)
 
     const pending = handle.submit("ac_123#s-9f2c1")
     h.child.emit("wrote sk-ant-oat01-notarealtokenvalue to disk\n")
@@ -301,6 +318,7 @@ describe("what the CLI's output is allowed to become", () => {
 
     const error = await caught(pending)
     expect(error.logDetail).not.toContain("sk-ant-oat01-notarealtokenvalue")
+    expect(error.logDetail).not.toContain("fixture-opaque_reference")
     expect(error.logDetail).toContain("[REDACTED]")
   })
 

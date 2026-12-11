@@ -68,7 +68,7 @@ interface FakeHandle extends ClaudeLoginHandle {
   readonly stats: { cancels: number }
 }
 
-function fakeLogin(state = STATE, url = URL): FakeLogin {
+function fakeLogin(state: string | null = STATE, url = URL): FakeLogin {
   const handles: FakeHandle[] = []
   const calls = { starts: 0 }
   let refusal: ClaudeLoginError | null = null
@@ -438,13 +438,13 @@ describe("starting a login", () => {
     expect(reason.code).toBe("claude_login_cli_unavailable")
   })
 
-  test("an authorize URL with no state never becomes a pending login", async () => {
+  test("an unsupported authorize URL never becomes a pending login", async () => {
     const login = fakeLogin()
-    login.refuse(new ClaudeLoginError("unbound_state", "the authorization URL carried no state"))
+    login.refuse(new ClaudeLoginError("no_authorize_url", "the CLI printed no supported URL"))
     const h = harness({ login })
     const id = await h.account()
 
-    expect(failure(await h.connect.begin(id, "connect")).code).toBe("claude_login_unbound_state")
+    expect(failure(await h.connect.begin(id, "connect")).code).toBe("claude_login_no_authorize_url")
     expect(failure(await h.connect.complete(id, PASTE)).code).toBe("no_pending_login")
     expect(h.claims.rows.size).toBe(0)
   })
@@ -703,6 +703,24 @@ describe("pasting the code back", () => {
 })
 
 describe("the checks the router owns", () => {
+  test("a short-link reconnect passes the paste to its CLI and completes on the same account", async () => {
+    const url = "https://claude.ai/oauth/authorize?fixture-opaque_reference"
+    const login = fakeLogin(null, url)
+    const h = harness({ login })
+    const id = await h.account()
+
+    expect(await h.connect.begin(id, "reconnect")).toMatchObject({
+      ok: true,
+      value: { accountId: id, authorizeUrl: url },
+    })
+    expect(await h.connect.complete(id, PASTE)).toMatchObject({
+      ok: true,
+      value: { accountId: id, mode: "reconnect", connected: true },
+    })
+    expect(login.handles[0]?.submitted).toEqual([PASTE])
+    expect(failure(await h.connect.complete(id, PASTE)).code).toBe("no_pending_login")
+  })
+
   test("a state from another login is refused", async () => {
     const h = harness()
     const id = await h.account()

@@ -12,8 +12,9 @@
  * That division is also the strongest form of the rule 07-security.md asks for. The `code_verifier`
  * is not merely kept server-side: it never exists on this side of the subprocess boundary at all,
  * so there is no field, no log, and no response that could carry it. What the router *does* own is
- * the `state` — read back out of the authorize URL's query — because one-shot, TTL-bounded,
- * bound-to-a-row are the checks nobody downstream performs for us.
+ * the one-shot, expiring handle bound to the Account row. When the URL exposes `state`, the router
+ * also compares it before writing to stdin. Short URLs leave exchange validation to the CLI's
+ * original PKCE session.
  *
  * **Two calls, one subprocess.** The CLI is interactive by design: it prints a URL and blocks on
  * stdin. So a login spans two admin requests with a live subprocess between them, which is why this
@@ -31,8 +32,6 @@ export type ClaudeLoginFailureKind =
   | "cli_unavailable"
   /** The CLI ran but never printed an authorization URL before the handshake bound elapsed. */
   | "no_authorize_url"
-  /** The URL carried no `state`, so the flow could not be bound to this account. */
-  | "unbound_state"
   /** The CLI rejected the pasted code, or exited non-zero. */
   | "login_rejected"
   /** The CLI accepted the code but left no usable credential behind. */
@@ -76,9 +75,9 @@ export interface ClaudeLoginHandle {
   readonly authorizeUrl: string
   /**
    * The `state` the CLI put in that URL. The router's only copy of it, and the value a paste is
-   * checked against before anything is handed back to the CLI.
+   * checked against before anything is handed back to the CLI. Null for an opaque short URL.
    */
-  readonly state: string
+  readonly state: string | null
   /**
    * Writes the pasted `code#state` to the CLI's stdin and waits for it to finish the exchange.
    *
@@ -103,8 +102,8 @@ export interface ClaudeLoginStartInput {
 
 export interface ClaudeCliLogin {
   /**
-   * Starts the CLI's login against `configDir` and resolves once it has printed a URL carrying a
-   * `state`. Throws {@link ClaudeLoginError} otherwise, with nothing left running.
+   * Starts the CLI's login against `configDir` and resolves once it has printed a supported
+   * authorization URL. Throws {@link ClaudeLoginError} otherwise, with nothing left running.
    */
   start(input: ClaudeLoginStartInput): Promise<ClaudeLoginHandle>
 }

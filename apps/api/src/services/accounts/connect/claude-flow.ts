@@ -165,7 +165,10 @@ export function createClaudeLoginFlow(deps: ClaudeConnectDeps): ClaudeConnectSer
     if (foreign !== undefined) return foreign
     const parsed = parsePastedCode(pasted)
     if (parsed === null) return invalid("paste must be code#state from the CLI", "malformed_paste")
-    if (!timingSafeEqualStrings(record.handle.state, parsed.state)) {
+    if (
+      record.handle.state !== null &&
+      !timingSafeEqualStrings(record.handle.state, parsed.state)
+    ) {
       // The state is one-shot: a wrong paste burns this login rather than leaving it retryable.
       record.handle.cancel()
       releaseClaim(accountId)

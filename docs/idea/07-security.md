@@ -341,6 +341,10 @@ rules:
 | At rest | The verifier is an AES-256-GCM envelope; the `state` is stored as-is, because it is the lookup key a callback presents and a value the database must match cannot also be ciphertext |
 | Uniform rejection | Unknown, consumed, expired, unbound, and bound-elsewhere all answer the same sentence. A callback that explains *why* it refused is a probe oracle |
 
+Claude subscription login uses a separate, admin-authenticated paste flow. The account-bound
+subprocess owns PKCE and performs the exchange. The router compares exposed `state` on legacy URLs
+and relies on the original subprocess's PKCE session for the CLI's opaque short URLs.
+
 **The redirect callback is unguarded, and that is the design.** A provider's redirect is a
 cross-site top-level navigation, so the `__Host-`/`SameSite=Strict` admin session cookie is not sent
 with it and a guard would refuse every real callback. The one-shot `state` is the authorization: 256
