@@ -5,6 +5,7 @@ import { createModelAutoAdder, type SupportedModelsWriter } from "../services/ac
 import { createLastLoginLookup } from "../services/accounts/last-login"
 import { describeProvider } from "../services/accounts/providers"
 import { readBalance, readPlanQuota, refreshAccountCatalog } from "../services/models"
+import { fetchOpenRouterPrices } from "../services/openrouter-prices"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
 import type { AdminServices } from "../types"
 import type { createCliResources } from "./cli-resources"
@@ -163,6 +164,24 @@ export function createRuntimeScheduler(
       intervalMs: env.egressProxy.checkIntervalMinutes * 60_000,
     },
     poolReap: { pools: repositories.pools, reaper: admin.poolReaper },
+    // Only with a price ceiling: nothing else reads the list. A free, unauthenticated GET.
+    ...(env.openRouterPriceCeiling === null
+      ? {}
+      : {
+          openRouterPriceRefresh: {
+            fetchPrices: (signal: AbortSignal) =>
+              fetchOpenRouterPrices(
+                {
+                  fetch: (url, init) => fetch(url, init),
+                  timeoutMs: env.failover.upstreamTimeoutMs,
+                  maxResponseBytes: env.modelListingMaxBytes,
+                },
+                signal,
+              ),
+            prices: repositories.openRouterPrices,
+            intervalMs: env.openRouterPriceRefreshHours * 3_600_000,
+          },
+        }),
     leaseSweep: vend.leaseSweep,
     vendRefill: vend.vendRefill,
     // Only when a roster is configured: the key is omitted entirely otherwise, so the registry sees

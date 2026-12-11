@@ -4,7 +4,8 @@ import { poolRosterCheckIntervalMs, scheduledTaskIntervals } from "../scheduler"
 
 /**
  * Every cadence the settings screen judges task health against: `scheduledTaskIntervals(env)`, plus
- * `egress_proxy_check` and, when a roster configured that task, `pool_roster_check`.
+ * `egress_proxy_check` and, when configuration built them, `pool_roster_check` and
+ * `openrouter_price_refresh`.
  *
  * Its own module so the admin plane's assembly (`composition/admin.ts`, already past the file cap)
  * does not grow for it — the same reason `composition/usage-reports.ts` exists.
@@ -22,5 +23,9 @@ export function taskHealthIntervals(env: Env): Partial<Record<ScheduledTaskName,
     // Carried by its port rather than listed (`scheduler/tasks/intervals.ts`); it always runs here.
     egress_proxy_check: env.egressProxy.checkIntervalMinutes * 60_000,
     ...(rosterIntervalMs === null ? {} : { pool_roster_check: rosterIntervalMs }),
+    // Only with a price ceiling configured, like the task itself (`runtime-scheduler.ts`).
+    ...(env.openRouterPriceCeiling === null
+      ? {}
+      : { openrouter_price_refresh: env.openRouterPriceRefreshHours * 3_600_000 }),
   }
 }

@@ -20,8 +20,9 @@ import type { AccountReasoningSeal } from "./reasoning-seal-context"
  * bytes either way.
  *
  * Last, on either path, an Account's standing `provider` preferences, for a surface that reads them
- * (`body/provider-preferences.ts`): the client's own fields win, and an Account with none is sent
- * the bytes above unchanged.
+ * (`body/provider-preferences.ts`), and the router key's price ceiling (`runtime.priceCeiling`):
+ * the client's own fields win, except over the ceiling, which a client may only tighten. With
+ * neither the bytes above go unchanged.
  *
  * @throws TranslationError when a translated body has a field with no target representation.
  */
@@ -32,12 +33,13 @@ export function bodyFor(ctx: ChainContext, servable: ServableCandidate): Uint8Ar
   // unsigned (Gemini 3). Same bytes back for a body with no tool calls or only signed ones.
   const body = servable.driver.signForeignToolCalls?.(shaped) ?? shaped
   const preferences = servable.account.driver.providerPreferences ?? null
+  const ceiling = ctx.runtime.priceCeiling ?? null
   if (
-    preferences === null ||
+    (preferences === null && ceiling === null) ||
     servable.driver.acceptsProviderPreferences?.(servable.account.driver) !== true
   )
     return body
-  return withProviderPreferences(body, preferences)
+  return withProviderPreferences(body, preferences, ceiling)
 }
 
 function shapedBodyFor(ctx: ChainContext, servable: ServableCandidate): Uint8Array | null {

@@ -231,6 +231,9 @@ export function createRequestServices(
     modelMetadata: modelCatalogStore,
     // Derived once from ENCRYPTION_KEY under its own HKDF label; never the encryption key itself.
     reasoningSealer: createReasoningSealer(env.encryptionKey),
+    ...(warm.openRouterPriceStore === undefined
+      ? {}
+      : { openRouterPrices: warm.openRouterPriceStore }),
     activeRequests,
     recovery: recoveryComponents.access,
     catalog,

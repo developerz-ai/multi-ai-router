@@ -275,6 +275,9 @@ export interface Env {
   readonly oauthRefresh: OAuthRefreshConfig
   readonly translation: TranslationConfig
   readonly openRouterPriceSort: ReturnType<typeof readRoutingEnv>["openRouterPriceSort"]
+  /** The `max_price` ceiling and the router keys it caps on OpenRouter; `null` caps none. */
+  readonly openRouterPriceCeiling: ReturnType<typeof readRoutingEnv>["openRouterPriceCeiling"]
+  readonly openRouterPriceRefreshHours: number
   /** Key vending: lease TTLs, cooldown, refill probe — `config/vend.ts`. */
   readonly vend: ReturnType<typeof readRoutingEnv>["vend"]
 }

@@ -938,18 +938,32 @@ describe("parseEnv", () => {
       expect(numericVariables).not.toContain("LOG_LEVEL")
     })
 
+    /**
+     * The variables boot refuses on their own, whatever their value: a price ceiling with no router
+     * key to cap. Each is probed beside the variable it needs, so the probe tests zero, not that.
+     */
+    const companions: Readonly<Record<string, Record<string, string>>> = {
+      OPENROUTER_MAX_PRICE_PROMPT: {
+        OPENROUTER_MAX_PRICE_KEYS: "11111111-1111-4111-8111-111111111111",
+      },
+      OPENROUTER_MAX_PRICE_COMPLETION: {
+        OPENROUTER_MAX_PRICE_KEYS: "11111111-1111-4111-8111-111111111111",
+      },
+    }
+
     for (const name of numericVariables) {
       const zeroMeansSomething = ZERO_IS_LEGAL.get(name)
+      const withZero = { ...base, ...companions[name], [name]: "0" }
 
       if (zeroMeansSomething === undefined) {
         test(`${name} refuses 0, because there it is a kill switch`, () => {
-          expect(expectEnvError({ ...base, [name]: "0" }).variables).toEqual([name])
+          expect(expectEnvError(withZero).variables).toEqual([name])
         })
         continue
       }
 
       test(`${name} accepts 0: ${zeroMeansSomething}`, () => {
-        expect(() => parseEnv({ ...base, [name]: "0" })).not.toThrow()
+        expect(() => parseEnv(withZero)).not.toThrow()
       })
     }
 

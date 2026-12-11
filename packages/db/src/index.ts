@@ -122,6 +122,7 @@ export type {
   AccountQuotaObservation,
   ObservedQuotaWindowWrite,
 } from "./repositories/observed-quota-window"
+export * from "./repositories/openrouter-model-price-repository"
 export type {
   PendingClaudeLoginRepository,
   PendingClaudeLoginToken,

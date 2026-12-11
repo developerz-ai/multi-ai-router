@@ -16,6 +16,10 @@ import {
   type HealthStoreOptions,
   type RoutableAccount,
 } from "../../src/services/dataplane"
+import type {
+  OpenRouterPriceList,
+  PriceCeilingOptions,
+} from "../../src/services/dataplane/price-ceiling"
 import type { StreamDeadlines } from "../../src/services/dataplane/upstream-deadline"
 import type { PoolSnapshot, SelectionOptions } from "../../src/services/routing"
 import type { AppEnv } from "../../src/types"
@@ -107,6 +111,10 @@ export interface HarnessOptions {
   readonly serverIdleTimeoutSeconds?: number
   /** `PUBLIC_URL`, as `app.ts` turns it into the console link a reconnect sentence names. */
   readonly publicUrl?: string | null
+  /** The per-key `OPENROUTER_MAX_PRICE_*` ceiling, as composition maps it. */
+  readonly priceCeiling?: PriceCeilingOptions
+  /** OpenRouter's warm price list, for the ceiling's pre-check. Omitted: no pre-check. */
+  readonly openRouterPrices?: OpenRouterPriceList
 }
 
 /**
@@ -184,6 +192,9 @@ export function harness(options: HarnessOptions) {
         usage: usageWithMetrics,
         fetch: upstream.fetch,
         ...(options.invokeSdk === undefined ? {} : { invokeSdk: options.invokeSdk }),
+        ...(options.openRouterPrices === undefined
+          ? {}
+          : { openRouterPrices: options.openRouterPrices }),
         ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
         ...(options.sdkQuota === undefined ? {} : { quota: options.sdkQuota }),
         ...(options.prices === undefined ? {} : { prices: options.prices }),
@@ -200,6 +211,7 @@ export function harness(options: HarnessOptions) {
           failover: { maxAttempts: options.maxAttempts ?? 3, ...options.failover },
           upstreamStream: options.upstreamStream ?? HARNESS_STREAM_DEADLINES,
           ...(options.selection === undefined ? {} : { selection: options.selection }),
+          ...(options.priceCeiling === undefined ? {} : { priceCeiling: options.priceCeiling }),
           ...(options.maxBodyBytes === undefined
             ? {}
             : { body: { maxBytes: options.maxBodyBytes } }),

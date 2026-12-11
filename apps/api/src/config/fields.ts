@@ -75,6 +75,31 @@ export const fraction = z
   .refine((v) => v >= 0 && v <= 1, "must be between 0 and 1")
 
 /**
+ * A comma-separated list of account (or router key) UUIDs. Blank entries are dropped and an empty list is valid,
+ * but every nonblank entry must be a UUID: the catalog looks these up with an exact `Set.has`, so
+ * a model-style glob would silently enable nothing.
+ */
+export const accountIdList = z
+  .string()
+  .transform((value) =>
+    value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0),
+  )
+  .refine(
+    (entries) => entries.every((entry) => z.uuid().safeParse(entry).success),
+    "must be a comma-separated list of UUIDs (blank entries are ignored)",
+  )
+
+/** A price in USD per million tokens, as OpenRouter's `max_price` states one: a plain decimal. */
+export const usdPerMillionTokens = z
+  .string()
+  .regex(/^\d+(\.\d+)?$/, "must be a non-negative decimal number (USD per million tokens)")
+  .transform(Number)
+  .refine(Number.isFinite, "must be a finite number")
+
+/**
  * A comma-separated list of exact request paths. Each must start with `/`: a bare `healthz` would
  * silently match nothing, and a knob that silently does nothing is worse than one that fails boot.
  */
@@ -156,6 +181,14 @@ export const encryptionKey = z
  */
 export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
   ["PORT", "let the kernel pick an ephemeral port; the boot log names the one it bound"],
+  [
+    "OPENROUTER_MAX_PRICE_PROMPT",
+    "the listed router keys reach only OpenRouter endpoints whose prompt tokens are free",
+  ],
+  [
+    "OPENROUTER_MAX_PRICE_COMPLETION",
+    "the listed router keys reach only OpenRouter endpoints whose completion tokens are free",
+  ],
   [
     "VEND_REFILL_MIN_BALANCE",
     "call an exhausted vend account refilled once its balance is above zero",

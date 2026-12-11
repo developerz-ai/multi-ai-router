@@ -3,6 +3,7 @@ import { DEFAULT_MAX_BODY_BYTES } from "../services/dataplane/body/read"
 import { DEFAULT_UPSTREAM_TIMEOUT_MS } from "../services/dataplane/dispatcher-config"
 import type { DataPlaneConfig, FailoverConfig, TranslationConfig } from "./env-routing-types"
 import type { ParsedEnv } from "./env-schema"
+import { type OpenRouterPriceCeiling, readOpenRouterEnv } from "./openrouter-env"
 import { readVendEnv, type VendConfig } from "./vend"
 
 /** The request path's caches, writer, failover and translation knobs — split from `env-reader.ts`. */
@@ -12,6 +13,9 @@ export function readRoutingEnv(raw: ParsedEnv): {
   readonly translation: TranslationConfig
   /** Key vending rides with the data plane's other knobs (`config/vend.ts`). */
   readonly vend: VendConfig
+  readonly openRouterPriceCeiling: OpenRouterPriceCeiling | null
+  /** `OPENROUTER_PRICE_REFRESH_HOURS`: the ceiling's price list cadence. */
+  readonly openRouterPriceRefreshHours: number
   readonly openRouterPriceSort: {
     readonly accountIds: readonly string[]
     readonly preferences: ProviderPreferences
@@ -19,6 +23,7 @@ export function readRoutingEnv(raw: ParsedEnv): {
 } {
   return {
     ...readVendEnv(raw),
+    ...readOpenRouterEnv(raw),
     // Defaults mirror the layer constants they override, so an unset variable
     // and a variable set to the default behave identically.
     dataPlane: {

@@ -240,3 +240,38 @@ describe("the balance, as limit_source states it", () => {
     expect(stated(402, "x", { limit_source: "openrouter_key_limit" })?.namesBalance).toBeUndefined()
   })
 })
+
+// Live 2026-12-11, `max_price` {prompt: 1, completion: 5} against anthropic/claude-opus-5.5, both
+// wires: the operator's ceiling (or a client's tighter one) refused, never the account or the model.
+describe("the max price filter", () => {
+  const MESSAGE = "No endpoints found that satisfy the max price for this request"
+  const funnel = { routing_funnel: [], failed_routing_step: "Filter by Max Price" }
+
+  test.each([
+    ["chat", { error: { message: MESSAGE, code: 404, metadata: funnel } }],
+    [
+      "anthropic messages",
+      {
+        type: "error",
+        error: { type: "not_found_error", message: MESSAGE, error_type: "not_found" },
+        metadata: funnel,
+      },
+    ],
+  ])("on the %s wire walks on, strikes and holds nothing, and names the ceiling", (_, body) => {
+    const result = openrouter?.classifyFailure(response(404, { body }))
+
+    expect(result?.kind).toBe("invalid-request")
+    expect(result?.signal).toBe("openrouter:max-price")
+    expect(result?.accountScoped).toBe(true)
+    expect(result?.priceCeiling).toBe(true)
+    expect(result?.modelScoped).toBeUndefined()
+    expect(result?.providerScoped).toBeUndefined()
+    expect(result?.rateLimit).toBeNull()
+  })
+
+  test("the other request filters are not the price", () => {
+    const result = classify(404, "No endpoints found that support tool use.")
+    expect(result?.signal).toBe("openrouter:request-filtered")
+    expect(result?.priceCeiling).toBeUndefined()
+  })
+})

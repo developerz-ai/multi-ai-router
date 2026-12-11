@@ -160,6 +160,21 @@ const REQUEST_FILTERED =
   /^no endpoints found (?:for the request with|that support|matching your data policy)/i
 
 /**
+ * No endpoint serves the model at or under the body's `provider.max_price`: `404 "No endpoints found
+ * that satisfy the max price for this request"`, `metadata.failed_routing_step: "Filter by Max
+ * Price"`, on the chat wire (`error.metadata`) and the messages wire (`type: not_found_error`) alike.
+ * Provenance: live OpenRouter calls with `max_price` `{prompt: 1, completion: 5}` against
+ * `anthropic/claude-opus-5.5`, 2026-12-11. The price is the operator's ceiling or a client's tighter
+ * one, never a verdict on the account, the key or the model: nothing is struck or held, and the chain
+ * walks on to an account with no such cap (a subscription serving the same model). Blast radius:
+ * without it the 404 fell to the status default, `invalid-request`, and stopped the chain at the
+ * first capped account.
+ */
+const MAX_PRICE = /^no endpoints found that satisfy the max price/i
+const priceCeiling = (rule: ClassificationRule): ClassificationRule =>
+  accountScoped({ ...rule, priceCeiling: true })
+
+/**
  * A `429` OpenRouter relays from the provider serving one model — `{"error":{"message":"Provider
  * returned error","code":429,"metadata":{"raw":"<model> is temporarily rate-limited upstream…",
  * "provider_name":…}}}` — is that model's endpoint throttling, not this key. Provenance:
@@ -263,6 +278,9 @@ export const OPENROUTER_RULES: readonly ClassificationRule[] = [
     statuses: [400, 404],
   }),
   messageRule("model-unsupported", "openrouter:no-endpoints", NO_ENDPOINTS, { statuses: [404] }),
+  priceCeiling(
+    messageRule("invalid-request", "openrouter:max-price", MAX_PRICE, { statuses: [404] }),
+  ),
   accountScoped(
     messageRule("invalid-request", "openrouter:request-filtered", REQUEST_FILTERED, {
       statuses: [404],

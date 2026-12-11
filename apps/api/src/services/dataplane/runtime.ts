@@ -1,4 +1,10 @@
-import { DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS, type Dialect } from "@multi-ai-router/core"
+import {
+  DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS,
+  type Dialect,
+  type ProviderId,
+  type ProviderPriceCeiling,
+  type RouterError,
+} from "@multi-ai-router/core"
 import {
   createSdkWaitBudget,
   type SdkInvoker,
@@ -13,6 +19,12 @@ import type { ActiveRequestLease } from "./active-requests"
 import type { SessionKeySource } from "./body/session"
 import type { HealthStore } from "./health"
 import type { ServableCandidate } from "./plan"
+import {
+  type OpenRouterPriceList,
+  overCeilingRefusal,
+  type PriceCeilingOptions,
+  priceCeilingFor,
+} from "./price-ceiling"
 import type { AttemptRecordInput, AttemptTiming } from "./records"
 import type { RecoveryAccess } from "./recovery-access"
 import type { SdkGateWait, SdkSessionContext } from "./sdk-attempt"
@@ -100,6 +112,10 @@ export interface RuntimeInput {
   /** The transport's id (`x-router-request-id`), echoed as `router.request_id` in a stream's end. */
   readonly requestId?: string
   readonly apiKeyId: string
+  /** Every capped key's OpenRouter ceiling (`OPENROUTER_MAX_PRICE_*`); resolved per key below. */
+  readonly priceCeilings?: PriceCeilingOptions
+  /** OpenRouter's warm price list (`DispatcherDeps.openRouterPrices`). */
+  readonly openRouterPrices?: OpenRouterPriceList
   readonly sessionKey: string
   /** Exactly what the client asked for. Never substituted. */
   readonly model: string
@@ -122,6 +138,13 @@ export type AttemptAttribution = Omit<
 >
 
 export interface DispatchRuntime extends RuntimeInput {
+  /** This request's key's OpenRouter `max_price` ceiling; absent for an uncapped key. */
+  readonly priceCeiling?: ProviderPriceCeiling
+  /**
+   * The capped key's pre-check (`price-ceiling.ts`): a refusal for an OpenRouter candidate listed
+   * above the ceiling, `null` otherwise. Absent for an uncapped key or with no price list.
+   */
+  readonly overCeiling?: (provider: ProviderId, upstreamModel: string) => RouterError | null
   /** This request's session identity, assembled once. Undefined when no store is wired. */
   readonly session: SdkSessionContext | undefined
   /** One per request, so every attempt and every recovery re-run of its chain shares it. */
@@ -172,8 +195,13 @@ export function createRuntime(input: RuntimeInput): DispatchRuntime {
   const queueWaitMs = input.queueWaitMs
   let gateWait: SdkGateWait | undefined
 
+  const priceCeiling = priceCeilingFor(input.priceCeilings, input.apiKeyId)
   return {
     ...input,
+    ...(priceCeiling === undefined ? {} : { priceCeiling }),
+    ...(priceCeiling === undefined || input.openRouterPrices === undefined
+      ? {}
+      : { overCeiling: overCeilingRefusal(priceCeiling, input.openRouterPrices) }),
 
     gateWait:
       queueWaitMs === undefined

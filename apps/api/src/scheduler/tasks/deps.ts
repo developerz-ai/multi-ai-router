@@ -24,6 +24,7 @@ import type { EgressProxyCheckPorts } from "./egress-proxy-check"
 import type { IdleAccountProbeDeps } from "./idle-account-probe"
 import type { LeaseSweepPorts } from "./lease-sweep"
 import type { ModelCatalogRefreshDeps } from "./model-catalog-refresh"
+import type { OpenRouterPriceRefreshPorts } from "./openrouter-price-refresh"
 import type { PlanQuotaReadPorts } from "./plan-quota-read"
 import type { PoolReapPorts } from "./pool-reap"
 import type { PoolRosterCheckPorts } from "./pool-roster-check"
@@ -143,6 +144,8 @@ export interface ScheduledTaskDeps
   readonly vendRefill?: VendRefillPorts
   /** The proxy sweep and its cadence (`services/accounts/egress`). Absent: no task is built. */
   readonly egressProxyCheck?: EgressProxyCheckPorts
+  /** OpenRouter's price list for the price ceiling's pre-check and its cadence. Absent: no task. */
+  readonly openRouterPriceRefresh?: OpenRouterPriceRefreshPorts
   /** A full `Env` satisfies this, so the composition root passes `env` straight through. */
   readonly env: Pick<
     Env,

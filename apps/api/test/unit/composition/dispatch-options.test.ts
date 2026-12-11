@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { dispatchOptionsFromEnv } from "../../../src/composition/dispatch-options"
-import { parseEnv } from "../../../src/config/env"
+import { EnvValidationError, parseEnv } from "../../../src/config/env"
+import { priceCeilingFor } from "../../../src/services/dataplane/price-ceiling"
 
 /**
  * Parsed env -> dispatcher behavior, without booting a server.
@@ -76,5 +77,59 @@ describe("dispatchOptionsFromEnv", () => {
     expect(options.failover?.maxAttempts).toBe(5)
     expect(options.upstreamTimeoutMs).toBe(120_000)
     expect(options.body?.maxBytes).toBe(1_048_576)
+  })
+
+  describe("the OpenRouter price ceiling", () => {
+    const DEV = "11111111-1111-4111-8111-111111111111"
+    const APP = "22222222-2222-4222-8222-222222222222"
+    const capped = {
+      ...base,
+      OPENROUTER_MAX_PRICE_KEYS: ` ${DEV} ,`,
+      OPENROUTER_MAX_PRICE_PROMPT: "1",
+      OPENROUTER_MAX_PRICE_COMPLETION: "5",
+    }
+
+    test("unset is today's behaviour: no rule reaches any request", () => {
+      const options = dispatchOptionsFromEnv(parseEnv(base))
+      expect(priceCeilingFor(options.priceCeiling, DEV)).toBeUndefined()
+    })
+
+    test("a listed key is capped, an unlisted one is not", () => {
+      const options = dispatchOptionsFromEnv(parseEnv(capped))
+      expect(priceCeilingFor(options.priceCeiling, DEV)).toEqual({ prompt: 1, completion: 5 })
+      expect(priceCeilingFor(options.priceCeiling, APP)).toBeUndefined()
+    })
+
+    test("one half of the ceiling alone is a ceiling on that half", () => {
+      const env = parseEnv({
+        ...base,
+        OPENROUTER_MAX_PRICE_KEYS: DEV,
+        OPENROUTER_MAX_PRICE_PROMPT: "0.25",
+      })
+      expect(env.openRouterPriceCeiling?.ceiling).toEqual({ prompt: 0.25 })
+      expect(
+        parseEnv({ ...capped, OPENROUTER_MAX_PRICE_PROMPT: "0" }).openRouterPriceCeiling?.ceiling,
+      ).toEqual({ prompt: 0, completion: 5 })
+    })
+
+    test.each([
+      ["a ceiling with no key", { OPENROUTER_MAX_PRICE_PROMPT: "1" }],
+      [
+        "a ceiling with only blank keys",
+        { OPENROUTER_MAX_PRICE_KEYS: " , ", OPENROUTER_MAX_PRICE_COMPLETION: "5" },
+      ],
+      ["keys with no ceiling", { OPENROUTER_MAX_PRICE_KEYS: DEV }],
+    ])("%s is refused at boot", (_, extra) => {
+      expect(() => parseEnv({ ...base, ...extra })).toThrow(EnvValidationError)
+    })
+
+    test.each([
+      { OPENROUTER_MAX_PRICE_PROMPT: "-1" },
+      { OPENROUTER_MAX_PRICE_PROMPT: "1e3" },
+      { OPENROUTER_MAX_PRICE_COMPLETION: "five" },
+      { OPENROUTER_MAX_PRICE_KEYS: "dev/alice" },
+    ])("a malformed value is refused at boot: %p", (extra) => {
+      expect(() => parseEnv({ ...capped, ...extra })).toThrow(EnvValidationError)
+    })
   })
 })

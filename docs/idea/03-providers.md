@@ -672,6 +672,52 @@ or quantization is actually available at that moment.
 untouched. Fallbacks stay enabled, so price sort is not a narrower provider filter. The variable is
 **empty by default**, so nothing changes for an operator who does not set it.
 
+**Price ceiling per router key.** `OPENROUTER_MAX_PRICE_PROMPT` and `OPENROUTER_MAX_PRICE_COMPLETION`
+(USD per million tokens, non-negative decimals, each optional) with `OPENROUTER_MAX_PRICE_KEYS` (router
+key ids, `api_keys.id`) put OpenRouter's own `provider.max_price` on every OpenRouter egress of a
+request authenticated by a listed key — passthrough and translated, streamed or not, whichever
+OpenRouter account in the key's scope serves it. Scoped by key rather than by account on purpose: a
+dev key reaches both its own OpenRouter account and a shared production one, and a cap on the account
+alone would let a refused request fail over to the uncapped one. Resolved once per request from the
+in-memory option (`dataplane/provider-rules.ts`, a `Set.has` on the key id); no store is read. Unlike
+every preference above, it is a **ceiling**: per field the body carries the lower of the ceiling and
+the client's own `max_price` value, so a client may tighten it and never loosen it; a client value
+that is not a finite, non-negative number, and a client `provider` that is not an object (`null`, a
+string, an array), are replaced with the ceiling. Fields the ceiling does not name (`request`,
+`image`, an unset half) stay the client's; the account's preferences and the price-sort default
+merge around it as before and never replace it. A ceiling with no key, or keys with no ceiling, is refused at boot: there is no
+implicit "every key". An unlisted key is sent exactly the bytes it was before.
+
+**The listed-price pre-check.** With a ceiling configured, the `openrouter_price_refresh` task reads
+OpenRouter's public `GET https://openrouter.ai/api/v1/models` (no key) every
+`OPENROUTER_PRICE_REFRESH_HOURS` (default `12`): `pricing.prompt` / `.completion` are USD per token,
+stored as USD per million in `openrouter_model_prices`; a variable price (`-1`) is stored unknown. An
+ordinary scheduler task — advisory lock, one GET and one transactional replace per run, a
+`scheduled_task_runs` row — on one replica; every replica holds the table warm (re-read on the
+catalog's `CATALOG_REFRESH_SECONDS`), so the request path reads only memory and a restart has the last
+list at once. Persisted rather than kept in each replica's memory because the advisory lock lets one
+replica read, and the others would otherwise never see it. For a capped key, an OpenRouter candidate
+whose upstream model (after the account's alias map) is listed above the ceiling on a half the ceiling
+names is dropped at planning: never called, never struck. Every other candidate — another vendor, a
+subscription serving the same model — is still tried in order, so the dev's own subscription serves.
+With nothing left the client hears a `400` (`invalid_request`) naming the model, the ceiling and the
+listed price. An unknown price, an unlisted model (a routing-variant suffix such as `:floor` included),
+or a list older than two refresh intervals is not pre-checked: the request goes upstream under
+`max_price`, which stays the authoritative backstop. A failed read writes nothing, keeps the last
+list, records the run `failed` with why and logs a warning; no request ever waits on it.
+
+OpenRouter answers a model priced above the ceiling with `404 No endpoints found that satisfy the max
+price for this request` (`metadata.failed_routing_step: "Filter by Max Price"`, verified live
+2026-12-11 on both the chat and the messages wire). The driver reads it `invalid-request`,
+account-scoped (`openrouter:max-price`): nothing is struck, cooled or held, and the chain walks on, so
+a subscription that serves the same model still does; another OpenRouter account in scope is asked
+under the same ceiling and refuses alike, harmlessly. With nobody left, the client hears a `400`
+(`code: price_ceiling_exceeded`) naming the model and the ceiling — "model … exceeds this router key's
+OpenRouter price ceiling ($1/M in, $5/M out)" — re-rendered in its own dialect, never the upstream's
+bare `404` and never a `5xx`. A clock-recoverable answer from another candidate (a cooling
+subscription's `429`) still outranks it. The router's own Test-now and recovery probes (one
+`max_tokens: 1` ping) carry no ceiling: they test the account, not a key.
+
 The earlier quota-aware soft-limit attempt (#501) was aimed at the wrong lever. The coding account's
 pool uses `priority-failover`, not `quota-aware`, and its `spend_limit` quota window is advisory,
 so ranking accounts by remaining headroom would neither reorder that pool nor slow the paid spend.

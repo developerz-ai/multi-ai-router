@@ -162,6 +162,13 @@ export interface FailureClassification {
    */
   readonly accountScoped?: boolean
   /**
+   * The refusal is the request's `max_price` filter: no endpoint serves the model at or under the
+   * price the body carried, which is the router key's ceiling (`OPENROUTER_MAX_PRICE_*`) or a
+   * client's tighter one. Always {@link accountScoped} too. Read by the chain only to name the
+   * ceiling in the client's answer, in place of the upstream's sentence.
+   */
+  readonly priceCeiling?: boolean
+  /**
    * A spend refusal that may be the **key's own cap**: it names the key, or it names neither the key
    * nor the prepaid balance. Only then does a near-spent key reading explain it and lend its reset
    * (`routing/plan-reset.ts`). Never set on a refusal that names the balance: no key reset refills

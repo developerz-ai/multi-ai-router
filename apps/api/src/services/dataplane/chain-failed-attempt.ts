@@ -13,6 +13,7 @@ import type { AttemptOutcome, UpstreamError } from "./attempt"
 import { logAttemptFailure } from "./attempt-log"
 import type { ChainContext } from "./chain"
 import { answeredFailure, type ChainFailure, foldChainFailure } from "./chain-error"
+import { priceCeilingFailure } from "./chain-price-ceiling"
 import { modelThrottle } from "./chain-recovery"
 import type { AttemptClock, AttemptRelay } from "./chain-relay"
 import { DEFAULT_LOG_REASON_MAX_CHARS } from "./dispatcher-config"
@@ -103,7 +104,13 @@ export function finishFailedAttempt(
       ...(outcome.verdict === undefined ? {} : { verdict: outcome.verdict }),
     },
   )
-  return foldChainFailure(held, failure === null ? null : { ...failure, winner })
+  const answered = priceCeilingFailure(
+    failure,
+    outcome.classification,
+    ctx.runtime.priceCeiling,
+    servable.upstreamModel,
+  )
+  return foldChainFailure(held, answered === null ? null : { ...answered, winner })
 }
 
 /**
