@@ -7,4 +7,4 @@
 
 ### Changed
 
-- Updated Claude Agent SDK to `0.3.341` and recalibrated fast inference for its bundled Claude Code `2.1.341`.
+- Updated Claude Agent SDK to `0.3.341` and recalibrated fast inference for its bundled Claude Code `2.1.341`. Native requests from clients pinned to `2.1.334` use the SDK fallback.

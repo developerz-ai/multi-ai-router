@@ -51,12 +51,16 @@ const buttonNamed = (name: string) =>
 
 test("Refresh reloads the account and pool reads without starting a re-check", async () => {
   let label = ACCOUNT.label
+  let poolReads = 0
   const calls: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     calls.push(init?.method ?? "GET")
     if (url.includes("/accounts")) return Response.json([{ ...ACCOUNT, label }])
-    if (url.includes("/pools")) return Response.json([POOL])
+    if (url.includes("/pools")) {
+      poolReads++
+      return Response.json([POOL])
+    }
     if (url.includes("/providers")) return Response.json({ providers: [] })
     return Response.json({ byAccount: [], byKey: [], bucket: "day" })
   }) as typeof fetch
@@ -75,10 +79,12 @@ test("Refresh reloads the account and pool reads without starting a re-check", a
   try {
     await settle()
     expect(container.textContent).toContain(ACCOUNT.label)
+    const previousPoolReads = poolReads
     label = "refreshed-member"
     buttonNamed("Refresh")?.click()
     await settle()
     expect(container.textContent).toContain(label)
+    expect(poolReads).toBeGreaterThan(previousPoolReads)
     expect(calls.every((method) => method === "GET")).toBe(true)
   } finally {
     dispose()

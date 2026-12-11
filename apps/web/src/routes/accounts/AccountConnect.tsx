@@ -194,13 +194,8 @@ export function AccountConnect(props: AccountConnectProps) {
       })
       .catch((error: unknown) => {
         if (redeeming !== run || props.connectFlow !== "claude-cli" || !isApiError(error)) return
-        if (ENDED_CLAUDE_PASTE_ERRORS.has(error.code ?? "")) {
-          attempts.finished(account.id, mine)
-        } else if (error.status >= 500) {
-          attempts.orphaned(account.id, mine)
-        } else {
-          return
-        }
+        if (!ENDED_CLAUDE_PASTE_ERRORS.has(error.code ?? "")) return
+        attempts.finished(account.id, mine)
         setStarted(null)
       }) // The mutation's error stays visible beside the action to start again.
       .finally(() => {

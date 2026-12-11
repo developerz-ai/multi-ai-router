@@ -24,7 +24,7 @@ export function AccountsHeader(props: AccountsHeaderProps) {
         ].map((queryKey) =>
           client.refetchQueries(
             { queryKey, exact: true, type: "active" },
-            { cancelRefetch: false },
+            { cancelRefetch: true },
           ),
         ),
       ),
