@@ -83,3 +83,81 @@ describe("withProviderPreferences, the merge first", () => {
     }
   })
 })
+
+/**
+ * A router key's `max_price` ceiling (`OPENROUTER_MAX_PRICE_*`). Unlike every preference above it
+ * is a cap: per field the lower of the ceiling and the client's value goes, and a client can never
+ * send a body without it. Prod 2026-12-10: one dev spent a $200 OpenRouter budget in a day on
+ * `anthropic/claude-opus-5.5` ($4/$20 per M); the deployed ceiling is $1/$5.
+ */
+describe("withProviderPreferences, the price ceiling", () => {
+  const CEILING = { prompt: 1, completion: 5 }
+  const OPUS = '{"model":"anthropic/claude-opus-5.5","messages":[]}'
+  const capped = (text: string, preferences: ProviderPreferences | null = null) =>
+    JSON.parse(decode(withProviderPreferences(encode(text), preferences, CEILING))).provider
+
+  test("a body with no provider gets an object carrying the ceiling, every other byte kept", () => {
+    const sent = decode(withProviderPreferences(encode(OPUS), null, CEILING))
+    expect(sent).toBe(`{"provider":{"max_price":{"prompt":1,"completion":5}},${OPUS.slice(1)}`)
+  })
+
+  test("a client provider without max_price keeps its fields and gains the ceiling", () => {
+    const body = JSON.stringify({ model: "m", provider: { sort: "throughput", only: ["a"] } })
+    expect(capped(body)).toEqual({ sort: "throughput", only: ["a"], max_price: CEILING })
+  })
+
+  test("a client looser than the ceiling is capped, field by field", () => {
+    const body = JSON.stringify({ provider: { max_price: { prompt: 4, completion: 20 } } })
+    expect(capped(body).max_price).toEqual(CEILING)
+  })
+
+  test("a client tighter than the ceiling keeps its own value, and its other fields", () => {
+    const body = JSON.stringify({
+      provider: { max_price: { prompt: 0.5, completion: 9, request: 0.01, image: 2 } },
+    })
+    expect(capped(body).max_price).toEqual({ prompt: 0.5, completion: 5, request: 0.01, image: 2 })
+  })
+
+  test("a max_price value that is not a finite non-negative number is replaced by the ceiling", () => {
+    for (const bad of ['"0.1"', "null", "true", "-1", "[]", "{}", "1e999"]) {
+      const body = `{"provider":{"max_price":{"prompt":${bad},"completion":${bad}}}}`
+      expect(capped(body).max_price).toEqual(CEILING)
+    }
+    for (const bad of ['"cheap"', "null", "7", "[1]"]) {
+      expect(capped(`{"provider":{"max_price":${bad}}}`).max_price).toEqual(CEILING)
+    }
+  })
+
+  test("a client provider that is not an object cannot carry the request past the cap", () => {
+    for (const bad of ["null", '"deepinfra"', '["a"]', "3"]) {
+      expect(capped(`{"provider":${bad},"model":"m"}`)).toEqual({ max_price: CEILING })
+    }
+    expect(capped('{"provider":null}', CODING)).toEqual({ ...CODING, max_price: CEILING })
+  })
+
+  test("a repeated provider key: the one JSON.parse reads is the one capped", () => {
+    const body = '{"provider":{},"model":"m","provider":{"max_price":{"prompt":100}}}'
+    expect(capped(body).max_price).toEqual(CEILING)
+  })
+
+  test("the account's preferences ride beside it and never replace it", () => {
+    expect(capped(OPUS, CODING)).toEqual({ ...CODING, max_price: CEILING })
+    const client = JSON.stringify({ provider: { sort: "latency", max_price: { prompt: 9 } } })
+    expect(capped(client, CODING)).toEqual({ ...CODING, sort: "latency", max_price: CEILING })
+  })
+
+  test("a ceiling on one half leaves the other half the client's", () => {
+    const body = JSON.stringify({ provider: { max_price: { prompt: 3, completion: 30 } } })
+    const sent = JSON.parse(
+      decode(withProviderPreferences(encode(body), null, { completion: 5 })),
+    ).provider
+    expect(sent.max_price).toEqual({ prompt: 3, completion: 5 })
+  })
+
+  test("with no ceiling configured the merge is exactly what it was", () => {
+    for (const text of ['{"provider":null,"model":"m"}', '{"provider":"deepinfra"}']) {
+      expect(decode(withProviderPreferences(encode(text), CODING, null))).toBe(text)
+    }
+    expect(decode(withProviderPreferences(encode(CLIENT), CODING, null))).toBe(edit(CLIENT))
+  })
+})

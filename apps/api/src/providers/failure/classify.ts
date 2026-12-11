@@ -33,6 +33,8 @@ export interface ClassificationRule {
   readonly providerScoped?: true
   /** Copied onto the classification: see `FailureClassification.accountScoped`. */
   readonly accountScoped?: true
+  /** Copied onto the classification: see `FailureClassification.priceCeiling`. */
+  readonly priceCeiling?: true
   /** Copied onto the classification: see `FailureClassification.keyCap`. */
   readonly keyCap?: true
   /** Copied onto the classification: see `FailureClassification.namesBalance`. */
@@ -166,6 +168,7 @@ export function classifyUpstreamFailure(
     ...(matched?.modelScoped === true ? { modelScoped: true } : {}),
     ...(matched?.providerScoped === true ? { providerScoped: true } : {}),
     ...(matched?.accountScoped === true ? { accountScoped: true } : {}),
+    ...(matched?.priceCeiling === true ? { priceCeiling: true } : {}),
     ...(matched?.keyCap === true ? { keyCap: true } : {}),
     ...(matched?.namesBalance === true ? { namesBalance: true } : {}),
   }

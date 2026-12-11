@@ -68,3 +68,14 @@ export const ProviderPreferences = z
     message: "provider preferences state no field; send null to clear them",
   })
 export type ProviderPreferences = z.infer<typeof ProviderPreferences>
+
+/**
+ * An operator's ceiling on what one request to an aggregator may cost, in USD per million tokens —
+ * OpenRouter's `provider.max_price`, spelled as on its wire, for the router keys it names
+ * (`OPENROUTER_MAX_PRICE_*`). Not a preference: a client may only tighten it
+ * (`dataplane/body/provider-preferences.ts`). A field left out is not capped.
+ */
+export interface ProviderPriceCeiling {
+  readonly prompt?: number
+  readonly completion?: number
+}

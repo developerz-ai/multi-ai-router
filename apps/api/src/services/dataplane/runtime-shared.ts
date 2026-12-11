@@ -43,6 +43,7 @@ export function sharedRuntimeInput(
     ...(options.bufferedBodyMaxBytes === undefined
       ? {}
       : { bufferedBodyMaxBytes: options.bufferedBodyMaxBytes }),
+    ...(options.priceCeiling === undefined ? {} : { priceCeilings: options.priceCeiling }),
     ...(options.maxTranslationSseFrameBytes === undefined
       ? {}
       : { translationFrameMaxBytes: options.maxTranslationSseFrameBytes }),

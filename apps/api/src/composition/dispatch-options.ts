@@ -78,5 +78,14 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
     // The same ceiling every other quoted `reason` in the process obeys, so the failed-attempt log
     // line cannot become the one line an operator cannot read.
     log: { reasonMaxChars: env.logReasonMaxChars },
+    // A `Set` built once: each request asks it one `has` for its key id.
+    ...(env.openRouterPriceCeiling === null
+      ? {}
+      : {
+          priceCeiling: {
+            keyIds: new Set(env.openRouterPriceCeiling.keyIds),
+            ceiling: env.openRouterPriceCeiling.ceiling,
+          },
+        }),
   }
 }
