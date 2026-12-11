@@ -23,7 +23,7 @@ export function priceCeilingFailure(
 ): ChainFailure | null {
   if (failure?.kind !== "upstream" || classification?.priceCeiling !== true) return failure
   if (ceiling === null || ceiling === undefined) return failure
-  const message = `model ${JSON.stringify(model)} exceeds this router key's OpenRouter price ceiling (${describe(ceiling)}): no endpoint serves it at or under that price, or under a lower max_price the request set`
+  const message = `${priceCeilingSentence(model, ceiling)}: no endpoint serves it at or under that price, or under a lower max_price the request set`
   const bodyText = JSON.stringify({
     error: { message, type: "invalid_request_error", code: "price_ceiling_exceeded" },
   })
@@ -36,6 +36,11 @@ export function priceCeilingFailure(
       contentType: "application/json",
     },
   }
+}
+
+/** The sentence both refusals open with, so a client reads one wording whichever one answered. */
+export function priceCeilingSentence(model: string, ceiling: ProviderPriceCeiling): string {
+  return `model ${JSON.stringify(model)} exceeds this router key's OpenRouter price ceiling (${describe(ceiling)})`
 }
 
 /** `$1/M in, $5/M out`: USD per million tokens, the unit `max_price` is stated in. */

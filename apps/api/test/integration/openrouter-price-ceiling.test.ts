@@ -290,3 +290,94 @@ describe("OpenRouter refusing the model over the ceiling", () => {
     },
   )
 })
+
+/**
+ * The pre-check: OpenRouter's listed prices (`openrouter_price_refresh`, held warm) refuse a capped
+ * key's over-priced model before any OpenRouter account is called. Another vendor is still tried.
+ */
+describe("the listed-price pre-check", () => {
+  const POOL = "dev"
+  const listed = (prices: Record<string, [number, number]>) => ({
+    priceOf: (model: string) => {
+      const price = prices[model]
+      return price === undefined ? null : { promptPerMtok: price[0], completionPerMtok: price[1] }
+    },
+  })
+  const setup = (
+    accounts: ReturnType<typeof account>[],
+    responses: (() => Response)[],
+    prices: Record<string, [number, number]>,
+    keyId = HARNESS_KEY_ID,
+  ) =>
+    harness({
+      accounts,
+      pools: [
+        {
+          id: POOL,
+          name: POOL,
+          policy: "priority-failover",
+          kind: "inference",
+          members: accounts.map((a, priority) => ({ accountId: a.id, priority })),
+        },
+      ],
+      scope: "pools",
+      poolIds: [POOL],
+      responses,
+      maxAttempts: 8,
+      priceCeiling: capping(keyId),
+      openRouterPrices: listed(prices),
+    })
+
+  test("an over-priced model skips every OpenRouter account and the subscription serves", async () => {
+    const { app, upstream, health } = setup(
+      [openrouter("dev-openrouter"), vendor("subscription"), openrouter("shared-openrouter")],
+      [anthropicMessage],
+      { [OPUS]: [4, 20] },
+    )
+    const res = await app.request("/v1/messages", post(MESSAGES, bearer()))
+    expect(res.status).toBe(200)
+    await res.text()
+    expect(upstream.calls.map((call) => new URL(call.url).host)).toEqual([
+      "subscription.anthropic.test",
+    ])
+    expect(health.stateOf("dev-openrouter").breaker.status).toBe("active")
+  })
+
+  test("with only OpenRouter in scope the client gets the 400 naming the ceiling, no call made", async () => {
+    const { app, upstream } = setup(
+      [openrouter("dev-openrouter"), openrouter("shared-openrouter")],
+      [chatCompletion],
+      { [OPUS]: [4, 20] },
+    )
+    const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
+    expect(res.status).toBe(400)
+    const text = await res.text()
+    expect(text).toContain("price ceiling ($1/M in, $5/M out)")
+    expect(text).toContain("OpenRouter lists it at $4/M in, $20/M out")
+    expect(upstream.calls).toHaveLength(0)
+  })
+
+  test("a model within the ceiling, or one with no listed price, goes upstream under max_price", async () => {
+    const lists: Record<string, [number, number]>[] = [{ [OPUS]: [1, 5] }, {}]
+    for (const prices of lists) {
+      const { app, upstream } = setup([openrouter("dev-openrouter")], [chatCompletion], prices)
+      const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
+      expect(res.status).toBe(200)
+      await res.text()
+      expect(JSON.parse(upstream.calls[0]?.body ?? "{}").provider).toEqual({ max_price: CEILING })
+    }
+  })
+
+  test("an unlisted key is never pre-checked", async () => {
+    const { app, upstream } = setup(
+      [openrouter("dev-openrouter")],
+      [chatCompletion],
+      { [OPUS]: [4, 20] },
+      OTHER_KEY_ID,
+    )
+    const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
+    expect(res.status).toBe(200)
+    await res.text()
+    expect(upstream.calls[0]?.body).toBe(CHAT)
+  })
+})

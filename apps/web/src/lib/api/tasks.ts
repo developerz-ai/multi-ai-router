@@ -55,6 +55,7 @@ const TASK_LABELS: Readonly<Record<string, string>> = {
   cooldown_recheck: "Cooldown recheck",
   pool_roster_check: "Pool roster check",
   egress_proxy_check: "Egress proxy check",
+  openrouter_price_refresh: "OpenRouter price refresh",
 }
 
 /** An unknown name is humanised, never dropped — a task added upstream must still render. */
@@ -81,6 +82,7 @@ const TASK_ITEMS: Readonly<Record<string, string>> = {
   cooldown_recheck: "accounts rechecked",
   pool_roster_check: "roster differences found",
   egress_proxy_check: "proxies checked",
+  openrouter_price_refresh: "model prices read",
 }
 
 /** What this task's `itemsProcessed` counts, so the sentence reads like English. */

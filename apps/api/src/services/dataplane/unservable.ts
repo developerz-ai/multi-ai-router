@@ -133,6 +133,8 @@ function healthVerdict(input: UnservableInput): RouterError | null {
 
 /** The plan's own reason, when there is one: the operation gap, or an endpoint that would not resolve. */
 function planRefusal(plan: CandidatePlan): RouterError {
+  // A price the key may not pay names the one thing the client can change: the model.
+  if (plan.priceRefusal != null) return plan.priceRefusal
   if (plan.rejection !== null) return egressRejectionError(plan.rejection)
   return plan.endpointError ?? new NoHealthyAccountError(NO_CANDIDATE)
 }

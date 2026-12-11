@@ -33,6 +33,7 @@ export function sharedRuntimeInput(
       ? {}
       : { sdkStreamDeadlines: options.upstreamStream }),
     ...(deps.reasoningSealer === undefined ? {} : { reasoningSealer: deps.reasoningSealer }),
+    ...(deps.openRouterPrices === undefined ? {} : { openRouterPrices: deps.openRouterPrices }),
     ...(options.upstreamErrorMaxBytes === undefined
       ? {}
       : { errorMaxBytes: options.upstreamErrorMaxBytes }),

@@ -11,4 +11,9 @@
   that serves the model, and with nobody left the client gets a `400` naming the ceiling. Unset is
   unchanged; half a configuration fails boot. Motivation: one dev key spent a $200 OpenRouter budget
   in a day on `anthropic/claude-opus-5.5`.
+- `openrouter_price_refresh` (only with a ceiling): reads OpenRouter's public model prices every
+  `OPENROUTER_PRICE_REFRESH_HOURS` (default 12) into `openrouter_model_prices` (migration 0070), held
+  warm on every replica. A capped key's model listed above the ceiling skips every OpenRouter
+  account without a call, still reaching a non-OpenRouter account that serves it; with none, a `400`
+  naming the ceiling. Unknown or stale prices are not pre-checked: `max_price` still decides.
   Spec: `docs/idea/03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles`.

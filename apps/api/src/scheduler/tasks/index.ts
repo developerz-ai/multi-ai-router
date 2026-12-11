@@ -13,6 +13,7 @@ import { createJanitorTask } from "./janitor"
 import { createLeaseSweepTasks } from "./lease-sweep"
 import { createModelCatalogRefreshTask } from "./model-catalog-refresh"
 import { createOauthPurgeTask } from "./oauth-purge"
+import { createOpenRouterPriceRefreshTasks } from "./openrouter-price-refresh"
 import { createPlanQuotaReadTasks } from "./plan-quota-read"
 import { createPoolReapTasks } from "./pool-reap"
 import { createPoolRosterCheckTasks } from "./pool-roster-check"
@@ -187,6 +188,8 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
       intervalMs: poolRosterCheckIntervalMs(env),
     }),
     ...createEgressProxyCheckTasks(deps.egressProxyCheck),
+    // Only with a price ceiling configured; one free GET per tick, its cadence with its port.
+    ...createOpenRouterPriceRefreshTasks(deps.openRouterPriceRefresh),
     // Free plain GETs like the plan read, with their own cadence and batch.
     ...createBalanceReadTasks(deps.balanceRead, {
       intervalMs: intervals.balance_read,

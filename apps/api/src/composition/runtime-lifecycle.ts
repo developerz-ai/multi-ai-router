@@ -26,6 +26,7 @@ export function assembleRuntimeLifecycle(
     catalog,
     prices,
     modelCatalogStore,
+    openRouterPriceStore,
     recoveryComponents,
     quotaWriter,
     statusWriter,
@@ -101,6 +102,15 @@ export function assembleRuntimeLifecycle(
         })
       })
       modelCatalogStore.start()
+      // Not awaited either: an unloaded price list only skips the pre-check, and `max_price` still
+      // rides every capped request.
+      void openRouterPriceStore?.refresh().catch((error: unknown) => {
+        logger.warn("openrouter prices did not load at boot", {
+          component: "runtime",
+          error: describeError(error, Number.POSITIVE_INFINITY),
+        })
+      })
+      openRouterPriceStore?.start()
       usage.start()
       quotaWriter.start()
       statusWriter.start()
@@ -138,6 +148,7 @@ export function assembleRuntimeLifecycle(
         { name: "catalog-timers", run: () => catalog.stop() },
         { name: "price-timers", run: () => prices.stop() },
         { name: "model-catalog-timers", run: () => modelCatalogStore.stop() },
+        { name: "openrouter-price-timers", run: () => openRouterPriceStore?.stop() },
       ],
       [
         { name: "active-requests", run: () => drain(() => activeRequests.stop()) },

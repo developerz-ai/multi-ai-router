@@ -59,28 +59,29 @@ export const USAGE_REPORT_CONFIG: UsageReportConfig = {
 }
 
 /** What `scheduledTaskIntervals(env)` returns — the same map the running tasks are built from. */
-export const INTERVALS: Readonly<Record<Exclude<ScheduledTaskName, "pool_roster_check">, number>> =
-  {
-    janitor_sweep: 60 * MINUTE_MS,
-    usage_rollup: 60 * MINUTE_MS,
-    oauth_state_purge: 5 * MINUTE_MS,
-    quota_floor_refresh: 30 * MINUTE_MS,
-    config_dir_reap: 360 * MINUTE_MS,
-    sdk_transcript_sweep: 60 * MINUTE_MS,
-    admin_session_purge: 30 * MINUTE_MS,
-    idle_account_probe: 360 * MINUTE_MS,
-    model_catalog_refresh: 60 * MINUTE_MS,
-    credential_keepalive: 180 * 1_000,
-    login_lifetime_watch: 1440 * MINUTE_MS,
-    usage_weekly_report: 60 * MINUTE_MS,
-    cooldown_recheck: 60 * MINUTE_MS,
-    plan_quota_read: 15 * MINUTE_MS,
-    pool_reap: 60 * MINUTE_MS,
-    egress_proxy_check: 5 * 60_000,
-    balance_read: 30 * MINUTE_MS,
-    lease_sweep: 5 * MINUTE_MS,
-    vend_refill: 15 * MINUTE_MS,
-  }
+export const INTERVALS: Readonly<
+  Record<Exclude<ScheduledTaskName, "pool_roster_check" | "openrouter_price_refresh">, number>
+> = {
+  janitor_sweep: 60 * MINUTE_MS,
+  usage_rollup: 60 * MINUTE_MS,
+  oauth_state_purge: 5 * MINUTE_MS,
+  quota_floor_refresh: 30 * MINUTE_MS,
+  config_dir_reap: 360 * MINUTE_MS,
+  sdk_transcript_sweep: 60 * MINUTE_MS,
+  admin_session_purge: 30 * MINUTE_MS,
+  idle_account_probe: 360 * MINUTE_MS,
+  model_catalog_refresh: 60 * MINUTE_MS,
+  credential_keepalive: 180 * 1_000,
+  login_lifetime_watch: 1440 * MINUTE_MS,
+  usage_weekly_report: 60 * MINUTE_MS,
+  cooldown_recheck: 60 * MINUTE_MS,
+  plan_quota_read: 15 * MINUTE_MS,
+  pool_reap: 60 * MINUTE_MS,
+  egress_proxy_check: 5 * 60_000,
+  balance_read: 30 * MINUTE_MS,
+  lease_sweep: 5 * MINUTE_MS,
+  vend_refill: 15 * MINUTE_MS,
+}
 
 export interface MemoryPrices {
   readonly rows: PriceOverrideRow[]

@@ -688,6 +688,24 @@ string, an array), are replaced with the ceiling. Fields the ceiling does not na
 merge around it as before and never replace it. A ceiling with no key, or keys with no ceiling, is refused at boot: there is no
 implicit "every key". An unlisted key is sent exactly the bytes it was before.
 
+**The listed-price pre-check.** With a ceiling configured, the `openrouter_price_refresh` task reads
+OpenRouter's public `GET https://openrouter.ai/api/v1/models` (no key) every
+`OPENROUTER_PRICE_REFRESH_HOURS` (default `12`): `pricing.prompt` / `.completion` are USD per token,
+stored as USD per million in `openrouter_model_prices`; a variable price (`-1`) is stored unknown. An
+ordinary scheduler task — advisory lock, one GET and one transactional replace per run, a
+`scheduled_task_runs` row — on one replica; every replica holds the table warm (re-read on the
+catalog's `CATALOG_REFRESH_SECONDS`), so the request path reads only memory and a restart has the last
+list at once. Persisted rather than kept in each replica's memory because the advisory lock lets one
+replica read, and the others would otherwise never see it. For a capped key, an OpenRouter candidate
+whose upstream model (after the account's alias map) is listed above the ceiling on a half the ceiling
+names is dropped at planning: never called, never struck. Every other candidate — another vendor, a
+subscription serving the same model — is still tried in order, so the dev's own subscription serves.
+With nothing left the client hears a `400` (`invalid_request`) naming the model, the ceiling and the
+listed price. An unknown price, an unlisted model (a routing-variant suffix such as `:floor` included),
+or a list older than two refresh intervals is not pre-checked: the request goes upstream under
+`max_price`, which stays the authoritative backstop. A failed read writes nothing, keeps the last
+list, records the run `failed` with why and logs a warning; no request ever waits on it.
+
 OpenRouter answers a model priced above the ceiling with `404 No endpoints found that satisfy the max
 price for this request` (`metadata.failed_routing_step: "Filter by Max Price"`, verified live
 2026-12-11 on both the chat and the messages wire). The driver reads it `invalid-request`,

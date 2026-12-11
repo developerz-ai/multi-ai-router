@@ -141,6 +141,7 @@ describe("documented enum values", () => {
       "balance_read",
       "lease_sweep",
       "vend_refill",
+      "openrouter_price_refresh",
     ])
     expect(scheduledTaskOutcome.enumValues).toEqual(["success", "failed", "partial"])
   })

@@ -5,9 +5,10 @@ const MINUTE_MS = 60_000
 
 /**
  * Tasks whose cadence is not read from `env` here: `pool_roster_check` exists only with a roster
- * ({@link poolRosterCheckIntervalMs}), and `egress_proxy_check` takes its interval with its port.
+ * ({@link poolRosterCheckIntervalMs}), and `egress_proxy_check` and `openrouter_price_refresh` take
+ * their interval with their port.
  */
-type PortScheduledTask = "pool_roster_check" | "egress_proxy_check"
+type PortScheduledTask = "pool_roster_check" | "egress_proxy_check" | "openrouter_price_refresh"
 
 /**
  * Every runtime task's cadence, in milliseconds, keyed by its `scheduled_task` name.

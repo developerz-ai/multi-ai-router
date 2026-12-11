@@ -10,7 +10,7 @@ import {
   type SessionStore,
 } from "../../providers"
 import type { SessionCarrier } from "../../providers/claude-sdk/session-carry"
-import type { KeyScopeSnapshot, SessionBinding } from "../routing"
+import type { BindingDecision, KeyScopeSnapshot, SessionBinding } from "../routing"
 import type { RoutingCatalog } from "./types"
 
 /**
@@ -173,5 +173,20 @@ export function sessionStoreFromEnv(deps: SessionStoreEnvDeps): SessionStore {
         reason: describeError(error, deps.env.logReasonMaxChars),
       })
     },
+  })
+}
+
+/** A session's binding refused by selection, logged once per decision. Nothing for any other. */
+export function logRefusedBinding(
+  logger: Logger | undefined,
+  requestId: string | undefined,
+  binding: BindingDecision,
+): void {
+  if (binding.state !== "invalidated") return
+  logger?.info("session binding refused", {
+    component: "dataplane",
+    requestId,
+    accountId: binding.accountId,
+    reason: binding.reason,
   })
 }

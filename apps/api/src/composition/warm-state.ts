@@ -17,6 +17,7 @@ import { createBreakerWriter } from "../services/dataplane/breaker-writer"
 import { accountHealthFacts } from "../services/dataplane/health-observation"
 import { quotaCatalogReconciler } from "../services/dataplane/quota-catalog"
 import { createModelCatalogStore } from "../services/models"
+import { createOpenRouterPriceStore } from "../services/openrouter-prices"
 import { createRecoveryComponents } from "./recovery"
 
 import type { createRuntimeRepositories } from "./runtime-repositories"
@@ -231,6 +232,20 @@ export function createWarmState(
     now,
   })
 
+  // OpenRouter's listed prices, for a capped key's pre-check; only with a ceiling to check against.
+  // The catalog's staleness bound brings another replica's read here; a price older than two refresh
+  // intervals is not trusted (`services/openrouter-prices/store.ts`).
+  const openRouterPriceStore =
+    env.openRouterPriceCeiling === null
+      ? undefined
+      : createOpenRouterPriceStore({
+          load: () => repositories.openRouterPrices.list(),
+          refreshIntervalMs: env.dataPlane.catalogRefreshSeconds * 1_000,
+          maxAgeMs: 2 * env.openRouterPriceRefreshHours * 3_600_000,
+          onRefreshError: refreshFailed("openrouter-prices"),
+          now,
+        })
+
   return {
     sdkQuota,
     quotaWriter,
@@ -241,5 +256,6 @@ export function createWarmState(
     recoveryComponents,
     prices,
     modelCatalogStore,
+    openRouterPriceStore,
   }
 }

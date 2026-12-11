@@ -9,6 +9,7 @@ import {
   createKeyLeaseRepository,
   createModelCatalogRepository,
   createOauthStateRepository,
+  createOpenRouterModelPriceRepository,
   createPoolRepository,
   createPriceOverrideRepository,
   createScheduledTaskRepository,
@@ -45,6 +46,8 @@ export interface RuntimeRepositories {
   readonly balances: ReturnType<typeof createAccountBalanceRepository>
   readonly keyLeases: ReturnType<typeof createKeyLeaseRepository>
   readonly vendAccounts: ReturnType<typeof createVendAccountRepository>
+  /** OpenRouter's listed prices: written by `openrouter_price_refresh`, read warm by the pre-check. */
+  readonly openRouterPrices: ReturnType<typeof createOpenRouterModelPriceRepository>
 }
 
 export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositories {
@@ -104,6 +107,7 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
   // Key vending: leases, and the `generic-key` accounts the routing catalog leaves out.
   const keyLeases = createKeyLeaseRepository(database)
   const vendAccounts = createVendAccountRepository(database)
+  const openRouterPrices = createOpenRouterModelPriceRepository(database)
 
   return {
     refreshLock,
@@ -126,5 +130,6 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
     balances,
     keyLeases,
     vendAccounts,
+    openRouterPrices,
   }
 }

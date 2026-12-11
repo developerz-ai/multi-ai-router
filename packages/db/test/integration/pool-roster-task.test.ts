@@ -150,6 +150,7 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
           "balance_read",
           "lease_sweep",
           "vend_refill",
+          "openrouter_price_refresh",
         ])
         const oldNames = scheduledTask.enumValues.filter((task) => !added.has(task))
         expect(await enumValues(handle)).toEqual(oldNames)

@@ -14,7 +14,7 @@ import type { VerifiedKey } from "./auth/verifier"
 import type { BodyReadOptions } from "./body/read"
 import type { HealthStore } from "./health"
 import type { RateLimiter } from "./limits"
-import type { PriceCeilingOptions } from "./price-ceiling"
+import type { OpenRouterPriceList, PriceCeilingOptions } from "./price-ceiling"
 import type { RecoveryAccess } from "./recovery-access"
 import type {
   DataPlaneClock,
@@ -133,6 +133,8 @@ export interface DispatcherDeps {
    * Omitted, no seal is offered and a translator carries no reasoning across turns.
    */
   readonly reasoningSealer?: ReasoningSealer
+  /** OpenRouter's warm price list, for a capped key's pre-check. Absent: no pre-check. */
+  readonly openRouterPrices?: OpenRouterPriceList
   /** Warm upstream-side metadata; no database lookup during dispatch. */
   readonly modelMetadata?: Pick<ModelCatalogStore, "describe">
 

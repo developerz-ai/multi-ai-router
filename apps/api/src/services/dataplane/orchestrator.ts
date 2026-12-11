@@ -24,7 +24,7 @@ import { createRotationCounters } from "./rotation"
 import { ROUTER_ATTEMPTS_HEADER, reconnectHeaders, withHeaders } from "./router-headers"
 import { createRuntime } from "./runtime"
 import { sharedRuntimeInput } from "./runtime-shared"
-import { sessionBindings } from "./session-binding"
+import { logRefusedBinding, sessionBindings } from "./session-binding"
 import { createTranslatedRequestBody } from "./translate-body"
 import { createTranslationDropLog, dropReporter } from "./translation-drop-log"
 import { SYSTEM_CLOCK } from "./types"
@@ -181,7 +181,13 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       // A `blocked` binding is kept: its account returns on a clock (`invalidated`: see below).
       if (!selection.ok) return fail(logRemovedModelRefusal(log, selection, model))
 
-      const plan = planCandidates(selection.candidates, deps.catalog, input.ingress, operation)
+      const plan = planCandidates(
+        selection.candidates,
+        deps.catalog,
+        input.ingress,
+        operation,
+        runtime.overCeiling,
+      )
       if (plan.servable.length === 0) {
         const outcome = emptyChainOutcome({
           plan,
@@ -205,14 +211,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       // Kept: the transcript follows the turn to whichever subscription serves it
       // (`claude-sdk/session-carry.ts`), whose `remember` re-points the row once it has answered.
       const decidedBinding = selection.decision.binding
-      if (decidedBinding.state === "invalidated") {
-        deps.logger?.info("session binding refused", {
-          component: "dataplane",
-          requestId: input.requestId,
-          accountId: decidedBinding.accountId,
-          reason: decidedBinding.reason,
-        })
-      }
+      logRefusedBinding(deps.logger, input.requestId, decidedBinding)
 
       // So the chain knows a mid-chain hop off the bound account (`leavingBound`).
       const failover: FailoverOptions = {

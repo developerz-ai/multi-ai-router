@@ -16,7 +16,10 @@ import {
   type HealthStoreOptions,
   type RoutableAccount,
 } from "../../src/services/dataplane"
-import type { PriceCeilingOptions } from "../../src/services/dataplane/price-ceiling"
+import type {
+  OpenRouterPriceList,
+  PriceCeilingOptions,
+} from "../../src/services/dataplane/price-ceiling"
 import type { StreamDeadlines } from "../../src/services/dataplane/upstream-deadline"
 import type { PoolSnapshot, SelectionOptions } from "../../src/services/routing"
 import type { AppEnv } from "../../src/types"
@@ -110,6 +113,8 @@ export interface HarnessOptions {
   readonly publicUrl?: string | null
   /** The per-key `OPENROUTER_MAX_PRICE_*` ceiling, as composition maps it. */
   readonly priceCeiling?: PriceCeilingOptions
+  /** OpenRouter's warm price list, for the ceiling's pre-check. Omitted: no pre-check. */
+  readonly openRouterPrices?: OpenRouterPriceList
 }
 
 /**
@@ -187,6 +192,9 @@ export function harness(options: HarnessOptions) {
         usage: usageWithMetrics,
         fetch: upstream.fetch,
         ...(options.invokeSdk === undefined ? {} : { invokeSdk: options.invokeSdk }),
+        ...(options.openRouterPrices === undefined
+          ? {}
+          : { openRouterPrices: options.openRouterPrices }),
         ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
         ...(options.sdkQuota === undefined ? {} : { quota: options.sdkQuota }),
         ...(options.prices === undefined ? {} : { prices: options.prices }),
