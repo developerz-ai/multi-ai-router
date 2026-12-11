@@ -179,6 +179,7 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
     claudeConfigRoot: raw.CLAUDE_CONFIG_ROOT ?? "/data/claude",
     claudeCliPath: raw.CLAUDE_CLI_PATH ?? null,
     claudeFastMode: raw.CLAUDE_FAST_MODE ?? true,
+    claudeFastOnly: raw.CLAUDE_FAST_ONLY ?? false,
     claudeSdkMaxConcurrency: raw.CLAUDE_SDK_MAX_CONCURRENCY ?? 10,
     claudeSdkMaxConcurrencyPerAccount: raw.CLAUDE_SDK_MAX_CONCURRENCY_PER_ACCOUNT ?? 4,
     // A Claude request waits at the shared Claude concurrency gate for at most this long in total.
