@@ -10,10 +10,8 @@ import {
 } from "../../../../packages/db/test/integration/own-database-fixture"
 import { assembleRuntimeLifecycle } from "../../src/composition/runtime-lifecycle"
 import { createReplicaLeaseManager } from "../../src/providers/claude-sdk/replica-lease"
-import {
-  createReplicaStorage,
-  createStorageAttachmentHelper,
-} from "../../src/providers/claude-sdk/replica-storage"
+import { createReplicaStorage } from "../../src/providers/claude-sdk/replica-storage"
+import { createStorageAttachmentHelper } from "../../src/providers/claude-sdk/replica-storage-helper"
 import { healthRoutes } from "../../src/routes/health"
 import type { ReadinessProbes } from "../../src/services/health/readiness"
 

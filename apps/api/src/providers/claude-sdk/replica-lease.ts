@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto"
+import { describeError } from "@multi-ai-router/core"
 import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
+import type { Logger } from "../../logging/logger"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
 import { validateReplicaLeasePolicy } from "./replica-lease-policy"
 import type {
   ReplicaAttachment,
   ReplicaGenerationHandle,
   ReplicaLeaseConfig,
-  StartupOwnership,
+  ReplicaLeaseEntry,
 } from "./replica-lease-types"
+import { createStartupLatch } from "./replica-startup"
+import { createStorageGate } from "./replica-storage-gate"
 
 export type {
   ReplicaAttachment,
@@ -15,16 +19,6 @@ export type {
   ReplicaLeaseConfig,
   StartupOwnership,
 } from "./replica-lease-types"
-
-interface Entry {
-  handle: ReplicaGenerationHandle
-  abort: AbortController
-  deadline: number
-  ready: boolean
-  draining: boolean
-  quiesced: boolean
-  finalizing: boolean
-}
 
 export function createReplicaLeaseManager(
   repository: AccountReplicaLeaseRepository,
@@ -34,19 +28,25 @@ export function createReplicaLeaseManager(
   quiesceAccount: (id: string) => Promise<void> = async () => {
     throw new Error("account handoff drain unavailable")
   },
+  logger?: Pick<Logger, "info" | "warn">,
 ) {
   const safetyMarginMs = validateReplicaLeasePolicy(config)
   const owner = randomUUID()
-  const entries = new Map<string, Entry>()
+  const entries = new Map<string, ReplicaLeaseEntry>()
   const pending = new Map<string, Promise<ReplicaGenerationHandle | undefined>>()
+  /**
+   * Accounts handed to a successor. They are claimed back only when that successor's row lapses,
+   * never by asking for them: two live replicas asking each other would trade one lease forever.
+   */
+  const yielded = new Set<string>()
+  const storageHeld = createStorageGate(storage, logger)
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let renewing: Promise<void> | undefined
   let lastClock = clock()
   let clockFailed = !Number.isFinite(lastClock)
   let cursor = 0
-  let expectedAccounts: readonly string[] = []
-  let startupComplete = false
+  const startup = createStartupLatch((id) => entries.get(id)?.handle.valid() ?? false)
   const now = () => {
     const value = clock()
     if (clockFailed || !Number.isFinite(value) || value < lastClock) {
@@ -57,7 +57,7 @@ export function createReplicaLeaseManager(
     lastClock = value
     return value
   }
-  const valid = (entry: Entry) => {
+  const valid = (entry: ReplicaLeaseEntry) => {
     if (now() >= entry.deadline) entry.abort.abort()
     return !entry.abort.signal.aborted
   }
@@ -66,7 +66,7 @@ export function createReplicaLeaseManager(
    * signal, and a heartbeat that fails or hangs asks nothing. One timer per entry; a renewal only
    * moves the deadline, so firing early re-arms. Every end of the entry aborts, which clears it.
    */
-  const watchDeadline = (entry: Entry) => {
+  const watchDeadline = (entry: ReplicaLeaseEntry) => {
     let deadline: ReturnType<typeof setTimeout>
     const check = () => {
       if (!valid(entry)) return
@@ -84,10 +84,14 @@ export function createReplicaLeaseManager(
     const existing = entries.get(id)
     if (existing) {
       if (existing.ready && !existing.draining && valid(existing)) return existing.handle
-      if (existing.draining || valid(existing)) return undefined
+      if (existing.finalizing || valid(existing) || now() < existing.standDownUntil)
+        return undefined
       // Retained handles stay aborted. Storage must independently drain and fence their writers.
+      // A drained entry leaves here too: a successor that died before attaching must not keep the
+      // account out of rotation until this process restarts.
       entries.delete(id)
     }
+    if (storage.prepare && !(await storageHeld())) return undefined
     const started = now()
     if (!Number.isFinite(started)) return undefined
     const row = await repository.acquire(id, owner, config.ttlMs)
@@ -95,7 +99,8 @@ export function createReplicaLeaseManager(
       // The incumbent is still alive. Ask it to drain voluntarily so a rollout does not have to
       // wait for TTL expiry or for Kubernetes to terminate it first. A refused request is a
       // no-op: expiry, a released row, or a newer successor already owns the decision.
-      if (!closed && !entries.has(id)) await repository.requestHandoff(id, owner).catch(() => false)
+      if (!closed && !entries.has(id) && !yielded.has(id))
+        await repository.requestHandoff(id, owner).catch(() => false)
       return undefined
     }
     const abort = new AbortController()
@@ -110,7 +115,7 @@ export function createReplicaLeaseManager(
       },
       remainingMs: () => (valid(entry) ? Math.max(0, entry.deadline - now()) : 0),
     }
-    const entry: Entry = {
+    const entry: ReplicaLeaseEntry = {
       handle,
       abort,
       deadline: started + config.ttlMs - safetyMarginMs,
@@ -118,6 +123,7 @@ export function createReplicaLeaseManager(
       draining: false,
       quiesced: false,
       finalizing: false,
+      standDownUntil: 0,
     }
     entries.set(id, entry)
     if (closed || !valid(entry)) {
@@ -139,9 +145,15 @@ export function createReplicaLeaseManager(
         return undefined
       }
       entry.ready = true
+      if (yielded.delete(id))
+        logger?.info("account lease regained after handoff", { accountId: id })
       return handle
-    } catch {
+    } catch (error) {
       abort.abort()
+      logger?.warn("account lease acquired but its storage did not attach", {
+        accountId: id,
+        error: describeError(error, 200),
+      })
       return undefined
     }
   }
@@ -159,7 +171,7 @@ export function createReplicaLeaseManager(
    * closes for that account first, then the lease is drained and released so the successor's next
    * acquire succeeds. Nothing here waits for a signal from Kubernetes.
    */
-  async function honorHandoff(entry: Entry) {
+  async function honorHandoff(entry: ReplicaLeaseEntry) {
     if (entry.finalizing) return
     entry.finalizing = true
     // Closing admission first stops new login/refresh scopes; the existing ones hold the same
@@ -171,7 +183,14 @@ export function createReplicaLeaseManager(
         entry.quiesced = true
       }
       if (valid(entry) && (await repository.drain(entry.handle))) {
-        if (await repository.release(entry.handle)) entry.abort.abort()
+        if (await repository.release(entry.handle)) {
+          entry.standDownUntil = now() + config.ttlMs
+          yielded.add(entry.handle.accountId)
+          entry.abort.abort()
+          logger?.info("account lease handed to a successor", {
+            accountId: entry.handle.accountId,
+          })
+        }
       }
     } catch {
       // The deadline remains the authority if the database is unreachable; the next beat or the
@@ -231,27 +250,8 @@ export function createReplicaLeaseManager(
     ensure,
     renew,
     eligible: (id: string) => entries.get(id)?.handle.valid() ?? false,
-    /** Which config-dir accounts startup must own before this replica takes traffic. */
-    trackStartupAccounts(ids: readonly string[]) {
-      if (!startupComplete) expectedAccounts = [...ids]
-    },
-    /**
-     * Never rewinds. A replica with no config-dir accounts is immediately ready; one that has
-     * owned every account it knows about is ready even while it is handing them to a successor.
-     */
-    startupOwnership(): StartupOwnership {
-      if (startupComplete) return "acquired"
-      if (expectedAccounts.length === 0) {
-        startupComplete = true
-        return "none"
-      }
-      if (expectedAccounts.every((id) => entries.get(id)?.handle.valid())) {
-        startupComplete = true
-        expectedAccounts = []
-        return "acquired"
-      }
-      return "pending"
-    },
+    trackStartupAccounts: startup.track,
+    startupOwnership: startup.ownership,
     /** Non-throwing counterpart to `handle`: a caller gating a login needs absence, not an exception. */
     token(id: string) {
       const handle = entries.get(id)?.handle

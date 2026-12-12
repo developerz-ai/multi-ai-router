@@ -7,9 +7,9 @@ import { Duplex } from "node:stream"
 import {
   createLocalReplicaStorage,
   createReplicaStorage,
-  createStorageAttachmentHelper,
   type ExclusiveStorageAttachment,
 } from "../../../src/providers/claude-sdk/replica-storage"
+import { createStorageAttachmentHelper } from "../../../src/providers/claude-sdk/replica-storage-helper"
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "replica-storage-"))
