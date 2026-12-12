@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Duplex } from "node:stream"
+import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
+import { createReplicaLeaseManager } from "../../../src/providers/claude-sdk/replica-lease"
 import {
   createLocalReplicaStorage,
   createReplicaStorage,
@@ -217,6 +219,41 @@ test("local replica storage retries initialization after the prior guardian rele
   } finally {
     await guardian?.release()
     await storage?.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a volume locked by another process costs its owner no lease", async () => {
+  const root = await mkdtemp(join(tmpdir(), "local-replica-storage-"))
+  const accountId = crypto.randomUUID()
+  const calls: string[] = []
+  // Any call at all is the defect; after the lock frees, the first one is the acquire.
+  const repository = new Proxy({} as AccountReplicaLeaseRepository, {
+    get: (_target, method) => async () => {
+      calls.push(String(method))
+      return undefined
+    },
+  })
+  const storage = createLocalReplicaStorage(root, resolve("native/config-owner"), {
+    async retireLocalOwners() {},
+    async drainMetadata() {},
+  })
+  const guardian = await holdLocalStorageLock(root)
+  try {
+    const manager = createReplicaLeaseManager(repository, storage, {
+      ttlMs: 1000,
+      heartbeatMs: 100,
+      batchSize: 1,
+      safetyMarginMs: 0,
+    })
+    expect(await manager.ensure(accountId)).toBeUndefined()
+    expect(calls).toEqual([])
+    await guardian.release()
+    await manager.ensure(accountId)
+    expect(calls[0]).toBe("acquire")
+  } finally {
+    await guardian.release()
+    await storage.stop()
     await rm(root, { recursive: true, force: true })
   }
 })

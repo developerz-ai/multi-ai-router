@@ -450,7 +450,7 @@ describe("voluntary replica handoff", () => {
     f.acquisitions(false)
     f.clock(5000)
     expect(await f.manager.ensure("a")).toBeUndefined()
-    expect(f.calls).toContain("acquire:a")
+    expect(f.calls.filter((call) => call === "acquire:a")).toHaveLength(2)
     expect(f.calls).not.toContain(`handoff:${f.manager.owner}`)
   })
 
