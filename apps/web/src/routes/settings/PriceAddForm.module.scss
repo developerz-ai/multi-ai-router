@@ -9,9 +9,9 @@
   padding: var(--space-4);
 
   @include bp.respond-to("sidebar") {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-4);
-    align-items: end;
+    align-items: start;
   }
 }
 

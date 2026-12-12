@@ -114,8 +114,10 @@ export function AccountCard(props: AccountCardProps) {
             <span title={props.account.provider}>
               {providerDisplayName(props.account.provider)}
             </span>
-            <span aria-hidden="true"> · </span>
-            <span title="Share of traffic within its priority tier, and the tier itself (lower is tried first).">
+            <span
+              class={styles.tier}
+              title="Share of traffic within its priority tier, and the tier itself (lower is tried first)."
+            >
               weight {props.account.weight} · priority {props.account.priority}
             </span>
           </p>
@@ -193,19 +195,6 @@ export function AccountCard(props: AccountCardProps) {
         onOpenTest={openTest}
         testOpen={testing()}
       />
-      {/* Linkable detail entry: separate from the footer's action row so a card stays one tab stop
-          per control and no button is nested inside another. */}
-      <div style="display:flex;justify-content:flex-end;padding:0 var(--space-3) var(--space-2)">
-        <Button
-          aria-label={`Open details for ${props.account.label}`}
-          data-detail-open={props.account.id}
-          onClick={() => props.onOpenDetail(props.account)}
-          size="sm"
-          tone="ghost"
-        >
-          Details
-        </Button>
-      </div>
     </article>
   )
 }

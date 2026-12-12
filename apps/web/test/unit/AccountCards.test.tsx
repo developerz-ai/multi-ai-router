@@ -588,12 +588,12 @@ describe("AccountCards", () => {
       [account({ dialect: "openai-responses", egressProxy: "eu-proxy" })],
       {},
       (container) => {
-        expect(container.textContent).toContain("dialect openai-responses")
+        expect(container.textContent).toContain("Dialectopenai-responses")
         expect(container.textContent).toContain("via eu-proxy")
       },
     )
     withMount([account({ dialect: null })], {}, (container) => {
-      expect(container.textContent).not.toContain("dialect ")
+      expect(container.textContent).not.toContain("Dialect")
     })
   })
 

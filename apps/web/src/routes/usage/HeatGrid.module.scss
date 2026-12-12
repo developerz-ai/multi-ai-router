@@ -15,6 +15,8 @@
 
 // The grid never widens the page: a long window scrolls here, inside the card.
 .scroller {
+  // Contains the cells' visually-hidden text: positioned against the page, it widened the page.
+  position: relative;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   // Room for the focus ring of an edge cell, which the scroll box would clip.

@@ -116,9 +116,17 @@
 }
 
 .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
   margin: 0;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+// Wraps as a pair, never inside "priority 5".
+.tier {
+  white-space: nowrap;
 }
 
 .plan {

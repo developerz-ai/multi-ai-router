@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import type { PriceTable } from "../../lib/api/settings"
+import styles from "./PriceCoverage.module.scss"
 
 /** Coverage is assessed against configured upstream names, never guessed from a sibling model. */
 export function PriceCoverage(props: {
@@ -8,7 +9,7 @@ export function PriceCoverage(props: {
   onPrice: (accountId: string, provider: string, model: string) => void
 }) {
   return (
-    <>
+    <div class={styles.notes}>
       <p>
         Inherited price snapshot: {props.prices.shippedAsOf}. Verification dates are
         source-specific.
@@ -67,6 +68,6 @@ export function PriceCoverage(props: {
           )}
         </For>
       </Show>
-    </>
+    </div>
   )
 }

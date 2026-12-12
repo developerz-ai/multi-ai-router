@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js"
-import { type JSX } from "../../lib/solid-compat"
+import type { JSX } from "../../lib/solid-compat"
 import styles from "./UsageFold.module.scss"
 
 export interface UsageFoldProps {
@@ -36,8 +36,11 @@ export function UsageFold(props: UsageFoldProps) {
       open={initiallyOpen}
     >
       <summary class={styles.summary}>
-        {props.summary}
-        <Show when={props.hint}>{(hint) => <span class={styles.hint}> · {hint()}</span>}</Show>
+        {/* One flex item, so a long summary and its hint wrap as one sentence. */}
+        <span>
+          {props.summary}
+          <Show when={props.hint}>{(hint) => <span class={styles.hint}> · {hint()}</span>}</Show>
+        </span>
       </summary>
       <div class={styles.body}>
         <Show fallback={props.children} when={props.lazy === true}>

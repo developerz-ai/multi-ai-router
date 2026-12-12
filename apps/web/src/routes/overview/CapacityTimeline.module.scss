@@ -214,7 +214,7 @@
 // The 5h bar's use, beside its end on the top row; the reset label owns the bottom row.
 .barLabel {
   position: absolute;
-  top: 0;
+  top: 10%;
   left: 0;
   min-width: max-content;
   color: var(--text-muted);

@@ -85,6 +85,7 @@ export default function AppLayout(props: RouteSectionProps) {
   // cache read once that screen has loaded, and moves with the same poll.
   const accounts = useAllAccounts()
   const attention = createMemo(() => attentionCount(loadedData(accounts)))
+  const urgent = () => countFor("/", attention())
 
   /**
    * **The single place a lost session becomes a redirect.** Any 401, from any
@@ -164,13 +165,23 @@ export default function AppLayout(props: RouteSectionProps) {
         <button
           aria-controls="app-nav"
           aria-expanded={drawerOpen() ? "true" : "false"}
-          aria-label={drawerOpen() ? "Close navigation" : "Open navigation"}
+          aria-label={`${drawerOpen() ? "Close navigation" : "Open navigation"}${
+            urgent() === undefined ? "" : countLabel(urgent() ?? 0)
+          }`}
           class={styles.menuButton}
           onClick={() => setDrawerOpen(!drawerOpen())}
           ref={toggleRef}
           type="button"
         >
           <Icon name={drawerOpen() ? "close" : "menu"} />
+          {/* The drawer hides Overview's count on a phone, so the press that opens it carries it. */}
+          <Show when={urgent()}>
+            {(count) => (
+              <span aria-hidden="true" class={cx(styles.countUrgent, styles.menuCount)}>
+                {count()}
+              </span>
+            )}
+          </Show>
         </button>
         <span class={styles.topbarBrand}>
           <span class={styles.brandMark}>
@@ -201,6 +212,15 @@ export default function AppLayout(props: RouteSectionProps) {
             multi-ai-router
           </span>
           <span class={styles.brandNote}>Admin console</span>
+          {/* The top bar's own toggle sits under the scrim while the drawer is open. */}
+          <button
+            aria-label="Close navigation"
+            class={styles.drawerClose}
+            onClick={close}
+            type="button"
+          >
+            <Icon name="close" />
+          </button>
         </div>
 
         <ul class={styles.navList}>
@@ -225,10 +245,12 @@ export default function AppLayout(props: RouteSectionProps) {
               </span>
             )}
           </Show>
-          <ThemeToggle />
-          <Button busy={logout.isPending} onClick={signOut} size="sm" tone="ghost">
-            Sign out
-          </Button>
+          <div class={styles.footerActions}>
+            <ThemeToggle />
+            <Button busy={logout.isPending} onClick={signOut} size="sm" tone="ghost">
+              Sign out
+            </Button>
+          </div>
           <Show when={logout.error}>
             {(error) => <span role="alert">Sign out failed: {error().message}</span>}
           </Show>

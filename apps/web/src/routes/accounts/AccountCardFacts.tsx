@@ -65,7 +65,7 @@ export function AccountCardFacts(props: AccountCardFactsProps) {
         {(dialect) => (
           <div class={styles.fact}>
             <dt>Dialect</dt>
-            <dd>dialect {dialect()}</dd>
+            <dd>{dialect()}</dd>
           </div>
         )}
       </Show>

@@ -52,3 +52,29 @@
   line-height: var(--line-snug);
   text-wrap: pretty;
 }
+
+// Eight sections deep: the ones at the bottom (tasks, audit) are the ones looked for in a hurry.
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.jumpLink {
+  @include tappable(2rem);
+
+  display: inline-flex;
+  align-items: center;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+
+  &:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+}

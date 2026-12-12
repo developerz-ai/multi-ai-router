@@ -1,4 +1,5 @@
 import { createMemo, Show } from "solid-js"
+import { Button } from "../../components/Button"
 import { loginFact } from "../../lib/account-card"
 import type { AccountRecoveryView } from "../../lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
@@ -69,6 +70,16 @@ export function AccountCardFooter(props: AccountCardFooterProps) {
       </div>
 
       <div class={styles.actions}>
+        {/* The linkable detail entry. */}
+        <Button
+          aria-label={`Open details for ${props.account.label}`}
+          data-detail-open={props.account.id}
+          onClick={() => props.onOpenDetail(props.account)}
+          size="sm"
+          tone="ghost"
+        >
+          Details
+        </Button>
         <CardActions {...props} />
       </div>
     </footer>

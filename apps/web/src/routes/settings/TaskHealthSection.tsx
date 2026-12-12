@@ -6,6 +6,7 @@ import { QueryBoundary } from "../../components/QueryBoundary"
 import { type Column, Table } from "../../components/Table"
 import { TableSkeleton } from "../../components/TableSkeleton"
 import {
+  describeInterval,
   describeTaskRun,
   needsAttention,
   type TaskHealthRow,
@@ -42,7 +43,7 @@ export function TaskHealthSection() {
       cell: (row) => (
         <div class={styles.identity}>
           <span class={styles.name}>{taskLabel(row.task)}</span>
-          <span class={styles.sub}>every {row.intervalMinutes} min</span>
+          <span class={styles.sub}>{describeInterval(row.intervalMinutes)}</span>
         </div>
       ),
     },

@@ -36,6 +36,10 @@ data/
 .claude-config/
 claude-config/
 
+# UI QA screenshots (bin/shots): pages, per-section islands, baseline, gallery. The README's images
+# in docs/assets/screenshots/ are the only committed ones.
+.shots/
+
 # Test / coverage output
 coverage/
 .nyc_output/

@@ -7,9 +7,10 @@ import type { BrowserContext } from "playwright"
 import type { AuthMethods } from "../src/lib/api/auth"
 import type { RecentPage } from "../src/lib/api/usage-recent"
 import { accounts, keys, pools, providers, session, settings } from "./demo-fixture"
+import { audit, egress, tasks } from "./demo-settings"
 import { demoUsage } from "./demo-usage"
 
-const authMethods: AuthMethods = { oidc: false, local: false }
+const authMethods: AuthMethods = { oidc: true, local: true }
 const recent: RecentPage = { attempts: [], limit: 50 }
 
 /** Every `GET /api/admin/<path>` a screenshot can trigger. */
@@ -22,6 +23,9 @@ const GET: Readonly<Record<string, (url: URL) => unknown>> = {
   "/api/admin/keys": () => keys,
   "/api/admin/pools": () => pools,
   "/api/admin/usage": (url) => demoUsage(url.searchParams.get("window") ?? "7d"),
+  "/api/admin/egress-proxies": () => egress,
+  "/api/admin/tasks": () => tasks,
+  "/api/admin/audit": () => audit,
   "/api/admin/usage/recent": () => recent,
   "/api/admin/usage/reports": () => ({ reports: [] }),
 }
@@ -30,6 +34,7 @@ const GET: Readonly<Record<string, (url: URL) => unknown>> = {
 export async function installDemoMock(
   context: BrowserContext,
   origin: string,
+  options: { readonly signedIn: boolean },
 ): Promise<() => readonly string[]> {
   const violations: string[] = []
 
@@ -45,6 +50,10 @@ export async function installDemoMock(
 
   await context.route("**/api/admin/**", (route) => {
     const url = new URL(route.request().url())
+    if (!options.signedIn && url.pathname === "/api/admin/auth/session") {
+      void route.fulfill({ status: 401, contentType: "application/json", body: "{}" })
+      return
+    }
     const answer = GET[url.pathname]
     if (url.origin !== origin || route.request().method() !== "GET" || answer === undefined) {
       // A screenshot run only reads; anything else is a fixture gap or a page acting on its own.

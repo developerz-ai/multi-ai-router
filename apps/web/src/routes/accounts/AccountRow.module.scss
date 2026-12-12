@@ -17,7 +17,8 @@
 }
 
 .row {
-  --row-columns: minmax(6rem, 1fr) minmax(7rem, 1.4fr) 7rem minmax(8.5rem, 1fr) 3.25rem 8.75rem;
+  // The name leads: cut to nine characters, every account of one provider read the same.
+  --row-columns: minmax(8.5rem, 1.4fr) minmax(6.5rem, 1fr) 7rem 7.75rem 3.25rem 8.75rem;
 
   position: relative;
   display: grid;
@@ -135,13 +136,18 @@
   min-width: 0;
 }
 
+// Narrow, the state wraps inside a row the usage column already makes three lines tall: "Needs
+// top-…" is the one phrase that must not be cut.
 .phrase {
   overflow: hidden;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   line-height: var(--line-tight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+  @container accounts (min-width: 60rem) {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 // Digits keep their width while the clock ticks.

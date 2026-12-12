@@ -1,4 +1,4 @@
-import { Show } from "solid-js"
+import { For, Show } from "solid-js"
 import { Badge } from "../components/Badge"
 import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
@@ -15,6 +15,18 @@ import { PriceOverridesSection } from "./settings/PriceOverridesSection"
 import { RetentionSection } from "./settings/RetentionSection"
 import { TaskHealthSection } from "./settings/TaskHealthSection"
 import { WeeklyReportSection } from "./settings/WeeklyReportSection"
+
+/** Every section in page order; the ids are the sections' own headings. */
+const SECTIONS = [
+  { id: "session-heading", label: "Session" },
+  { id: "providers-heading", label: "Providers" },
+  { id: "prices-heading", label: "Prices" },
+  { id: "egress-heading", label: "Egress" },
+  { id: "retention-heading", label: "Retention" },
+  { id: "weekly-report-heading", label: "Weekly report" },
+  { id: "tasks-heading", label: "Background tasks" },
+  { id: "audit-heading", label: "Audit log" },
+] as const
 
 /**
  * What the operator can see and tune about the router itself.
@@ -72,6 +84,16 @@ export default function SettingsRoute() {
         subtitle="Session, providers, pricing, egress proxies, retention, scheduler health, and audit trail."
         title="Settings"
       />
+
+      <nav aria-label="On this page" class={styles.jump}>
+        <For each={SECTIONS}>
+          {(section) => (
+            <a class={styles.jumpLink} href={`#${section.id}`}>
+              {section.label}
+            </a>
+          )}
+        </For>
+      </nav>
 
       <section aria-labelledby="session-heading" class={styles.panel}>
         <h2 class={styles.heading} id="session-heading">

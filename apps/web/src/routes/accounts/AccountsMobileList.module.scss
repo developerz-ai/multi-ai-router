@@ -15,6 +15,8 @@
 
 .toggle {
   justify-self: start;
+  // A borderless button: its words line up with the lane above, not its padding.
+  margin-inline-start: calc(-1 * var(--space-3));
 }
 
 // The collapsed metered row: what is hidden, and the one press that shows it.
