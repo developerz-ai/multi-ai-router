@@ -1,6 +1,6 @@
 {
   "name": "@multi-ai-router/web",
-  "version": "2.90.3",
+  "version": "2.91.0",
   "private": true,
   "type": "module",
   "scripts": {
