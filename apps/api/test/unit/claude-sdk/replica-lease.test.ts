@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
-import { createReplicaLeaseManager } from "../../../src/providers/claude-sdk/replica-lease"
+import {
+  createReplicaLeaseManager,
+  type ReplicaAttachment,
+} from "../../../src/providers/claude-sdk/replica-lease"
 
 function fixture(safetyMarginMs = 0) {
   let time = 0
@@ -61,15 +64,16 @@ function fixture(safetyMarginMs = 0) {
       return release()
     },
   }
+  const storage: ReplicaAttachment = {
+    identity: "fixture-volume",
+    async attach() {
+      calls.push("attach")
+      await attach()
+    },
+  }
   const manager = createReplicaLeaseManager(
     repository,
-    {
-      identity: "fixture-volume",
-      async attach() {
-        calls.push("attach")
-        await attach()
-      },
-    },
+    storage,
     { ttlMs: 1000, heartbeatMs: 100, batchSize: 2, safetyMarginMs },
     () => time,
     () => quiesce(),
@@ -95,7 +99,10 @@ function fixture(safetyMarginMs = 0) {
     acquisitions: (allowed: boolean) => {
       acquireAllowed = allowed
     },
-    handoff: (successor: string) => {
+    preparation: (fn: () => Promise<void>) => {
+      storage.prepare = fn
+    },
+    handoff: (successor: string | undefined) => {
       handoffOwner = successor
     },
     renewal: (fn: () => Promise<boolean>) => {
@@ -410,6 +417,50 @@ describe("voluntary replica handoff", () => {
     held.resolve()
     await Bun.sleep(0)
     expect(f.calls).toEqual(expect.arrayContaining(["drain", "release"]))
+  })
+
+  // Prod, 2026-12-11 22:01: a short-lived second router asked for every lease, could not attach the
+  // volume and exited. The incumbent kept serving for hours with no Claude account it could use.
+  test("a successor that dies after the handoff gives the account back", async () => {
+    const f = fixture()
+    await f.manager.ensure("a")
+    f.handoff("successor")
+    await f.manager.renew()
+    await Bun.sleep(0)
+    expect(f.calls).toContain("release")
+    f.handoff(undefined)
+
+    // Head start: the released row is the successor's to take first.
+    f.clock(999)
+    expect(await f.manager.ensure("a")).toBeUndefined()
+    expect(f.calls.filter((call) => call.startsWith("acquire"))).toHaveLength(1)
+
+    f.clock(1000)
+    const regained = await f.manager.ensure("a")
+    expect(regained?.valid()).toBe(true)
+    expect(f.manager.eligible("a")).toBe(true)
+  })
+
+  test("a replica that yielded never asks a live successor for the account back", async () => {
+    const f = fixture()
+    await f.manager.ensure("a")
+    f.handoff("successor")
+    await f.manager.renew()
+    await Bun.sleep(0)
+    f.acquisitions(false)
+    f.clock(5000)
+    expect(await f.manager.ensure("a")).toBeUndefined()
+    expect(f.calls.filter((call) => call === "acquire:a")).toHaveLength(2)
+    expect(f.calls).not.toContain(`handoff:${f.manager.owner}`)
+  })
+
+  test("storage held by another process leaves the lease row and its owner untouched", async () => {
+    const f = fixture()
+    f.preparation(() => Promise.reject(new Error("local storage admission refused")))
+    expect(await f.manager.ensure("a")).toBeUndefined()
+    expect(f.calls).toEqual([])
+    f.preparation(async () => {})
+    expect((await f.manager.ensure("a"))?.valid()).toBe(true)
   })
 
   test("the startup latch only opens after every config-dir account has been owned", async () => {

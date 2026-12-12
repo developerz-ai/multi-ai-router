@@ -152,6 +152,14 @@ to break this without waiting for termination or expiry:
    The readiness service reports the ownership dimension and fails closed (pending) if its probe
    throws.
 
+A handoff can end with no owner: the successor may exit between the release and its own attachment.
+The incumbent stands down for one TTL, then claims the row back once it is free. It never sends a
+handoff request for an account it yielded, so two live replicas cannot trade one lease. With
+`CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=local` a replica first takes the volume's local lock; a second
+process on a volume already in use touches no lease row and asks for no handoff. That lock lasts as long as
+the process, so a surge pod never becomes ready under `local`: use `strategy: Recreate` there, and
+the rolling update below only with `exclusive-reattach`.
+
 The infra Deployment can use `strategy: RollingUpdate` with `maxSurge: 1`, `maxUnavailable: 0`,
 same node and the same RWO local-path volume. A controlled one-second-cadence Service `/readyz`
 rehearsal (8 probes, before replacement startup through old-pod exit, zero 503s) is in

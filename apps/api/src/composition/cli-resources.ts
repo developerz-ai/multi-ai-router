@@ -14,9 +14,9 @@ import { createReplicaLeaseManager } from "../providers/claude-sdk/replica-lease
 import {
   createLocalReplicaStorage,
   createReplicaStorage,
-  createStorageAttachmentHelper,
   type ExclusiveStorageAttachment,
 } from "../providers/claude-sdk/replica-storage"
+import { createStorageAttachmentHelper } from "../providers/claude-sdk/replica-storage-helper"
 import { createSessionCarrier } from "../providers/claude-sdk/session-carry"
 import { createSdkTranscripts } from "../providers/claude-sdk/transcripts"
 import { ownedCredentialMetadataReader } from "./credential-ownership"
@@ -106,6 +106,7 @@ export function createCliResources(
       await drains.retireLocalOwners(id)
       await drains.drainMetadata(id)
     },
+    logger,
   )
   const localOwnership = createAccountCliOwnership({
     ...ownershipConfig,

@@ -19,10 +19,8 @@ import type { SdkInvocation } from "../../src/providers/claude-sdk/invoke"
 import { createOwnedLoginSpawn } from "../../src/providers/claude-sdk/login/owner-spawn"
 import { createClaudeCliLogin } from "../../src/providers/claude-sdk/login/spawn"
 import { createReplicaLeaseManager } from "../../src/providers/claude-sdk/replica-lease"
-import {
-  createReplicaStorage,
-  createStorageAttachmentHelper,
-} from "../../src/providers/claude-sdk/replica-storage"
+import { createReplicaStorage } from "../../src/providers/claude-sdk/replica-storage"
+import { createStorageAttachmentHelper } from "../../src/providers/claude-sdk/replica-storage-helper"
 import { UpstreamAdmissionRefused } from "../../src/providers/upstream-admission"
 import { createClaudeConnectService } from "../../src/services/accounts/connect/claude"
 import type { ClaudeConnectDeps } from "../../src/services/accounts/connect/claude-types"
