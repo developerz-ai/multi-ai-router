@@ -30,6 +30,8 @@ const ACCOUNTS = {
   laptop: CARDS,
   desktop: CARDS,
 } as const
+// Its own selector: a cost line alone is also on every card, so it would accept the wrong view.
+const ROWS = '[data-geometry="account-row"] [data-geometry="account-cost"][data-loaded="true"]'
 
 async function openDialog(page: Page, button: string): Promise<void> {
   await page.getByRole("button", { name: button }).first().click()
@@ -53,7 +55,7 @@ export const SCREENS: readonly Screen[] = [
   {
     name: "accounts-list",
     path: "/accounts",
-    ready: ACCOUNTS,
+    ready: { ...ACCOUNTS, laptop: ROWS, desktop: ROWS },
     storage: { [ACCOUNT_VIEW_STORAGE_KEY]: "list" },
   },
   {

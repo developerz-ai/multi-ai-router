@@ -37,7 +37,7 @@ const SHOTS: readonly Shot[] = [
     theme: "dark",
     width: 1280,
     height: 1160,
-    ready: LOADED_COST,
+    ready: `[data-geometry="account-row"] ${LOADED_COST}`,
     storage: { [ACCOUNT_VIEW_STORAGE_KEY]: "list" },
   },
   {

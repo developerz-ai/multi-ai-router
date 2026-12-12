@@ -18,6 +18,9 @@ const FONT_PIN = `
   }
 `
 
+/** One raster thread, whole tiles: without it an unchanged page differs by a hairline under load. */
+const RASTER_PIN = ["--num-raster-threads=1", "--disable-partial-raster"] as const
+
 export type Theme = "dark" | "light"
 
 export interface DemoPage {
@@ -33,12 +36,15 @@ export interface DemoPage {
   readonly signedIn?: boolean
 }
 
-/** Open one page, hand it to `use`, and fail on any request the demo fixture did not answer. */
+/**
+ * Open one page, hand it to `use`, and fail on any request the demo fixture did not answer.
+ * `pageErrors` covers the whole visit, the first render included.
+ */
 export async function withDemoPage(
   browser: Browser,
   origin: string,
   demo: DemoPage,
-  use: (page: Page) => Promise<void>,
+  use: (page: Page, pageErrors: () => readonly string[]) => Promise<void>,
 ): Promise<void> {
   const context = await browser.newContext({
     viewport: { width: demo.width, height: demo.height },
@@ -57,6 +63,8 @@ export async function withDemoPage(
       }, demo.storage)
     }
     const page = await context.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
     await page.goto(`${origin}${demo.path}`)
     await page.waitForSelector(demo.ready, { timeout: 15_000 })
     await page.waitForLoadState("networkidle")
@@ -64,7 +72,7 @@ export async function withDemoPage(
     await page.evaluate(async () => {
       await document.fonts.ready
     })
-    await use(page)
+    await use(page, () => errors)
     const leaks = violations()
     if (leaks.length > 0) throw new Error(leaks.join("; "))
   } finally {
@@ -98,7 +106,7 @@ export async function withBuiltConsole(
     try {
       let browser: Browser
       try {
-        browser = await chromium.launch({ headless: true })
+        browser = await chromium.launch({ headless: true, args: [...RASTER_PIN] })
       } catch (error) {
         console.error(`${tool}: headless Chromium unavailable (${String(error)}).`)
         console.error("Run: bunx playwright install chromium")

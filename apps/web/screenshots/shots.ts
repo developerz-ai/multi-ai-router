@@ -2,10 +2,10 @@
 // at phone, laptop and desktop width in both themes, written to the gitignored `.shots/` with a
 // gallery page, one cropped PNG per named section ("island"), and a list of the layout faults a
 // machine can see. `bin/screenshots` is the other tool: it owns the committed README images.
-import { mkdir, readdir, rename, rm } from "node:fs/promises"
+import { mkdir, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { Browser } from "playwright"
+import type { Browser, Page } from "playwright"
 import { type DemoPage, type Theme, withBuiltConsole, withDemoPage } from "./harness"
 import { findFaults } from "./shots-faults"
 import { galleryHtml, type ShotResult } from "./shots-gallery"
@@ -46,12 +46,28 @@ const JOBS: readonly Job[] = SCREENS.flatMap((screen) =>
   ),
 )
 
-async function sameBytes(a: string, b: string): Promise<boolean> {
-  const [left, right] = await Promise.all([Bun.file(a).bytes(), Bun.file(b).bytes()])
-  return Buffer.from(left).equals(Buffer.from(right))
+/** One shot held in memory: nothing on disk changes until every shot of the run is settled. */
+interface Capture {
+  readonly name: string
+  readonly faults: readonly string[]
+  /** Null when the shot failed: the last good image and its baseline stay as they are. */
+  readonly page: Buffer | null
+  readonly islands: readonly { readonly file: string; readonly image: Buffer }[]
 }
 
-async function shoot(browser: Browser, origin: string, out: string, job: Job): Promise<ShotResult> {
+/** The page once two frames in a row agree, so a late paint is not reported as a change. */
+async function settled(page: Page, fullPage: boolean): Promise<Buffer> {
+  const frame = () => page.screenshot({ fullPage, animations: "disabled" })
+  let last = await frame()
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const next = await frame()
+    if (next.equals(last)) return next
+    last = next
+  }
+  return last
+}
+
+async function shoot(browser: Browser, origin: string, job: Job): Promise<Capture> {
   const { screen, viewport, theme, name } = job
   const demo: DemoPage = {
     path: screen.path,
@@ -62,41 +78,49 @@ async function shoot(browser: Browser, origin: string, out: string, job: Job): P
     storage: screen.storage,
     signedIn: screen.signedIn,
   }
-  const islands: string[] = []
+  const islands: { file: string; image: Buffer }[] = []
+  let image: Buffer | null = null
   let faults: readonly string[] = []
-  await withDemoPage(browser, origin, demo, async (page) => {
-    const errors: string[] = []
-    page.on("pageerror", (error) => errors.push(`page error: ${error.message}`))
+  await withDemoPage(browser, origin, demo, async (page, pageErrors) => {
     await screen.act?.(page)
     // A dialog or drawer is judged as the operator sees it: the viewport, not the page behind it.
-    await page.screenshot({
-      path: join(out, "pages", `${name}.png`),
-      fullPage: screen.act === undefined,
-      animations: "disabled",
-    })
-    faults = [...errors, ...(await findFaults(page))]
-    if (screen.act !== undefined) return
-    const sections = page.locator(
-      "#app-nav, main section[aria-label], main section[aria-labelledby]",
-    )
-    for (const [index, section] of (await sections.all()).entries()) {
-      if (!(await section.isVisible())) continue
-      const file = `${name}--${String(index).padStart(2, "0")}.png`
-      await section.screenshot({ path: join(out, "islands", file) })
-      islands.push(file)
+    image = await settled(page, screen.act === undefined)
+    const layout = await findFaults(page)
+    if (screen.act === undefined) {
+      const sections = page.locator(
+        "#app-nav, main section[aria-label], main section[aria-labelledby]",
+      )
+      for (const [index, section] of (await sections.all()).entries()) {
+        if (!(await section.isVisible())) continue
+        const file = `${name}--${String(index).padStart(2, "0")}.png`
+        islands.push({ file, image: await section.screenshot({ animations: "disabled" }) })
+      }
     }
+    faults = [...pageErrors().map((error) => `page error: ${error}`), ...layout]
   })
-  const current = join(out, "pages", `${name}.png`)
-  const before = join(out, "baseline", `${name}.png`)
-  const known = await Bun.file(before).exists()
-  const change = !known ? "new" : (await sameBytes(current, before)) ? "same" : "changed"
-  return { name, change, faults, islands }
+  return { name, faults, page: image, islands }
 }
 
-/** The last run's pages become the baseline, file by file: a filtered run keeps the others. */
-async function rotateBaseline(out: string): Promise<void> {
-  for (const file of await readdir(join(out, "pages")))
-    await rename(join(out, "pages", file), join(out, "baseline", file))
+/**
+ * Write one settled shot. The image it replaces becomes its baseline first (unless the operator
+ * keeps the old one), so a filtered run leaves every other shot's pair alone.
+ */
+async function publish(out: string, capture: Capture, keepBaseline: boolean): Promise<ShotResult> {
+  const { name, faults } = capture
+  if (capture.page === null) return { name, change: "failed", faults, islands: [] }
+  const current = join(out, "pages", `${name}.png`)
+  const baseline = join(out, "baseline", `${name}.png`)
+  if (!keepBaseline && (await Bun.file(current).exists())) await rename(current, baseline)
+  await Bun.write(current, capture.page)
+  for (const island of capture.islands)
+    await Bun.write(join(out, "islands", island.file), island.image)
+  const before = Bun.file(baseline)
+  const change = !(await before.exists())
+    ? "new"
+    : capture.page.equals(await before.bytes())
+      ? "same"
+      : "changed"
+  return { name, change, faults, islands: capture.islands.map((island) => island.file) }
 }
 
 async function main(args: readonly string[]): Promise<number> {
@@ -121,22 +145,17 @@ async function main(args: readonly string[]): Promise<number> {
   }
 
   const out = fileURLToPath(new URL("../../../.shots/", import.meta.url))
-  for (const dir of ["pages", "baseline"]) await mkdir(join(out, dir), { recursive: true })
-  if (!flags.has("--keep")) await rotateBaseline(out)
-  await rm(join(out, "islands"), { recursive: true, force: true })
-  await mkdir(join(out, "islands"), { recursive: true })
-
-  const results: ShotResult[] = []
+  const captures: Capture[] = []
   const ran = await withBuiltConsole("shots", async (browser, origin) => {
     const queue = [...jobs]
     const worker = async () => {
       for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
         const { name } = job
-        results.push(
-          await shoot(browser, origin, out, job).catch((error: unknown) => ({
+        captures.push(
+          await shoot(browser, origin, job).catch((error: unknown) => ({
             name,
-            change: "failed" as const,
             faults: [String(error).split("\n")[0] ?? "failed"],
+            page: null,
             islands: [],
           })),
         )
@@ -145,6 +164,12 @@ async function main(args: readonly string[]): Promise<number> {
     await Promise.all(Array.from({ length: PARALLEL }, worker))
   })
   if (!ran) return 1
+
+  await rm(join(out, "islands"), { recursive: true, force: true })
+  for (const dir of ["pages", "baseline", "islands"])
+    await mkdir(join(out, dir), { recursive: true })
+  const results: ShotResult[] = []
+  for (const capture of captures) results.push(await publish(out, capture, flags.has("--keep")))
 
   const order = new Map(jobs.map((job, index) => [job.name, index]))
   results.sort((a, b) => (order.get(a.name) ?? 0) - (order.get(b.name) ?? 0))

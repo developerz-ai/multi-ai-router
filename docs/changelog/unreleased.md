@@ -8,7 +8,7 @@
 ### Changed
 
 - Console navigation: the phone drawer has its own close button, the menu button carries the count of accounts that need a person, and theme and sign-out share one row.
-- Console: account names and states are no longer cut short in the Accounts list at laptop width, a card's Details sits with its other actions, Settings has links to each section, and task intervals read "every 7 d" rather than "every 10080 min".
+- Console: the Accounts list gives names more room at laptop width and wraps an account's state instead of cutting it, a card's Details sits with its other actions, Settings has links to each section, and task intervals read "every 7 d" rather than "every 10080 min".
 
 ### Added
 
