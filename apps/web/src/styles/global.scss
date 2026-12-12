@@ -2,3 +2,8 @@
 // must be defined before the reset consumes them.
 @use "tokens";
 @use "reset";
+
+// A `#section` link lands clear of the phone's sticky top bar.
+:target {
+  scroll-margin-block-start: calc(var(--tap-target) + var(--space-5));
+}

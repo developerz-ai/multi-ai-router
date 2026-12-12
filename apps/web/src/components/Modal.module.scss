@@ -123,6 +123,9 @@
   display: grid;
   gap: var(--space-4);
   overflow-y: auto;
+  // Room for a field's focus ring, which the scroll box would clip at its edges.
+  margin: calc(-1 * (var(--focus-ring) + 2px));
+  padding: calc(var(--focus-ring) + 2px);
   // A scroll that runs out inside the dialog must not chain to the page behind.
   overscroll-behavior: contain;
 }

@@ -1,0 +1,15 @@
+#!/bin/sh
+# The console's UI QA loop: every screen, dialog and drawer, phone to desktop, dark and light, with
+# a gallery, per-section crops, a comparison with the previous run and a list of layout faults.
+# Everything lands in the gitignored .shots/. Demo data only: no router, no database.
+#
+#   bin/shots                  # everything
+#   bin/shots accounts phone   # only what matches every word
+#   bin/shots --help
+set -eu
+
+cd "$(dirname "$0")/.."
+
+bin/lib/require-bun
+
+exec bun apps/web/screenshots/shots.ts "$@"

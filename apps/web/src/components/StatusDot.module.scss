@@ -12,8 +12,9 @@
   width: 0.5rem;
   height: 0.5rem;
   border-radius: var(--radius-full);
-  // Set by the component from the status's semantic token.
-  background: var(--dot-color);
+  // Set by the component from the status's semantic token. A surface already filled with that
+  // colour sets `--dot-on-solid`, or the dot disappears into it.
+  background: var(--dot-on-solid, var(--dot-color));
 }
 
 // `needs_reauth` and `exhausted` both read as danger; the ring keeps them

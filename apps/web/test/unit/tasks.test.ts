@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  describeInterval,
   describeTaskRun,
   needsAttention,
   type TaskHealth,
@@ -23,6 +24,21 @@ test("every scheduled task the API registers has a label and an items noun", () 
   }
   expect(taskLabel("pool_roster_check")).toBe("Pool roster check")
   expect(taskLabel("egress_proxy_check")).toBe("Egress proxy check")
+})
+
+test("a count of one takes the singular noun", () => {
+  expect(taskItemsLabel("usage_weekly_report", 1)).toBe("report generated")
+  expect(taskItemsLabel("config_dir_reap", 1)).toBe("directory removed")
+  expect(taskItemsLabel("egress_proxy_check", 1)).toBe("proxy checked")
+  expect(taskItemsLabel("credential_keepalive", 1)).toBe("keepalive turn spent")
+  expect(taskItemsLabel("janitor_sweep", 0)).toBe("rows deleted")
+})
+
+test("an interval reads in the largest unit that divides it evenly", () => {
+  expect(describeInterval(15)).toBe("every 15 min")
+  expect(describeInterval(90)).toBe("every 90 min")
+  expect(describeInterval(360)).toBe("every 6 h")
+  expect(describeInterval(10_080)).toBe("every 7 d")
 })
 
 const NOW = Date.parse("2026-07-25T12:00:00.000Z")

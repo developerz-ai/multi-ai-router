@@ -94,6 +94,7 @@
 | Live check against a deployed router | `bin/smoke` — `bin/smoke --url URL --model ID --key-env NAME` |
 | Before cutting a tag: the tree agrees on one version, and the tag names it | `bin/verify-version` · `bin/verify-version v1.0.0` — `release.yml` runs the same check before it builds a layer |
 | Layout gate: real headless Chromium against the built SPA | `bin/ui-geometry` (fixture-mocked admin API, no router or DB needed; CI runs it) |
+| See every console screen (phone/laptop/desktop, dark/light) after a UI change, with before/after and layout faults | `bin/shots` · `bin/shots usage phone` · `--open` for the gallery; writes the gitignored `.shots/` |
 | Refresh the README console screenshots | `bin/screenshots` (same harness as `bin/ui-geometry`, no router or DB) |
 | Dev database shell / migrate / reset | `bin/db psql` · `bin/db migrate` · `bin/db reset` |
 | Build release image locally | `docker build -t multi-ai-router:dev .` |

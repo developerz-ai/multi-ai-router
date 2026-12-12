@@ -86,8 +86,18 @@ const TASK_ITEMS: Readonly<Record<string, string>> = {
 }
 
 /** What this task's `itemsProcessed` counts, so the sentence reads like English. */
-export function taskItemsLabel(task: string): string {
-  return TASK_ITEMS[task] ?? "items processed"
+export function taskItemsLabel(task: string, count?: number): string {
+  const label = TASK_ITEMS[task] ?? "items processed"
+  if (count !== 1) return label
+  // Every label's first plural is its noun: "rows deleted", "directories removed".
+  return label.replace(/(ie)?s\b/, (plural) => (plural === "ies" ? "y" : ""))
+}
+
+/** "every 15 min", "every 6 h", "every 7 d": the largest unit that divides the interval evenly. */
+export function describeInterval(minutes: number): string {
+  if (minutes >= 1440 && minutes % 1440 === 0) return `every ${minutes / 1440} d`
+  if (minutes >= 60 && minutes % 60 === 0) return `every ${minutes / 60} h`
+  return `every ${minutes} min`
 }
 
 export function taskHealthLabel(health: TaskHealth): string {
@@ -139,7 +149,7 @@ export function describeTaskRun(row: TaskHealthRow, nowMs: number): string {
   const when = formatRelative(run.startedAt, nowMs)
   if (run.finishedAt === null) return `${name} started ${when} and is still running.`
 
-  const items = `${run.itemsProcessed} ${taskItemsLabel(row.task)}`
+  const items = `${run.itemsProcessed} ${taskItemsLabel(row.task, run.itemsProcessed)}`
   if (run.outcome === "failed") return `${name} last ran ${when} and failed after ${items}.`
   if (run.outcome === "partial") return `${name} last ran ${when} and stopped part-way, ${items}.`
   return `${name} last ran ${when}, ${items}.`

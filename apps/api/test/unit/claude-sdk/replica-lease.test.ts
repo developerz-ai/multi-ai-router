@@ -463,6 +463,13 @@ describe("voluntary replica handoff", () => {
     expect((await f.manager.ensure("a"))?.valid()).toBe(true)
   })
 
+  test("admission closing while the storage is prepared claims no row", async () => {
+    const f = fixture()
+    f.preparation(async () => f.manager.closeAdmission())
+    expect(await f.manager.ensure("a")).toBeUndefined()
+    expect(f.calls).toEqual([])
+  })
+
   test("the startup latch only opens after every config-dir account has been owned", async () => {
     const f = fixture()
     f.manager.trackStartupAccounts(["a", "b"])

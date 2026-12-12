@@ -87,13 +87,13 @@ export function createReplicaLeaseManager(
       if (existing.finalizing || valid(existing) || now() < existing.standDownUntil)
         return undefined
       // Retained handles stay aborted. Storage must independently drain and fence their writers.
-      // A drained entry leaves here too: a successor that died before attaching must not keep the
-      // account out of rotation until this process restarts.
+      // A drained entry leaves too, or a successor that died would keep the account out for good.
       entries.delete(id)
     }
     if (storage.prepare && !(await storageHeld())) return undefined
     const started = now()
-    if (!Number.isFinite(started)) return undefined
+    // Shutdown may have begun meanwhile; a row claimed now would sit leased until it expired.
+    if (closed || !Number.isFinite(started)) return undefined
     const row = await repository.acquire(id, owner, config.ttlMs)
     if (!row) {
       // The incumbent is still alive. Ask it to drain voluntarily so a rollout does not have to

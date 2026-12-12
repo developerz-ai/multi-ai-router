@@ -8,8 +8,11 @@ import { TimelineLane } from "./TimelineLane"
 import { TimelineLegend } from "./TimelineLegend"
 import { clockTime, dayName } from "./when"
 
-/** How far (as a share of the track) a tick label must sit from "now" to be printed. */
-const NOW_LABEL_CLEARANCE = 0.06
+/**
+ * How far (as a share of the track) a tick label must sit from "now" to be printed. A phone's track
+ * is ~310px and its labels are clock times; the wider axis prints three-letter days.
+ */
+const NOW_LABEL_CLEARANCE: Readonly<Record<AxisMode, number>> = { day: 0.2, zoom: 0.11, even: 0.11 }
 
 export interface CapacityTimelineProps {
   readonly groups: readonly LaneGroup[]
@@ -65,7 +68,7 @@ export function CapacityTimeline(props: CapacityTimelineProps) {
   const nowAt = () => axisPosition(props.nowMs, props.nowMs, props.mode)
   const ticks = () =>
     axisTicks(props.nowMs, props.mode).filter(
-      (tick) => Math.abs(tick.position - nowAt()) >= NOW_LABEL_CLEARANCE,
+      (tick) => Math.abs(tick.position - nowAt()) >= NOW_LABEL_CLEARANCE[props.mode],
     )
   const tickLabel = (atMs: number) => (props.mode === "day" ? clockTime(atMs) : dayName(atMs))
 
