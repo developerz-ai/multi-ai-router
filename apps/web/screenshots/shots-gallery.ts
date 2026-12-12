@@ -13,7 +13,7 @@ function figure(shot: ShotResult): string {
   const faults = shot.faults.map((fault) => `<li>${Bun.escapeHTML(fault)}</li>`).join("")
   const before =
     shot.change === "changed"
-      ? `<img class="before" loading="lazy" src="baseline/${name}.png" alt="previous run">`
+      ? `<img class="before" src="baseline/${name}.png" alt="previous run">`
       : ""
   const image =
     shot.change === "failed"
@@ -43,10 +43,12 @@ input[type=search]{flex:1;font:inherit;padding:.4rem}
 main{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:1rem;align-items:start}
 figure{margin:0;border:1px solid GrayText;border-radius:6px;padding:.5rem}
 figure[hidden]{display:none}
-figure>a{position:relative;display:block;max-height:640px;overflow:auto}
+figure>a{display:block;max-height:640px;overflow:auto}
 img{max-width:100%;display:block}
-.before{position:absolute;inset:0;opacity:0}
-figure>a:hover .before{opacity:1}
+/* One image at a time, in a box that keeps its height: the two can differ in length. */
+figure>a:has(.before){height:640px}
+.before,figure>a:hover img:has(+.before){display:none}
+figure>a:hover .before{display:block}
 [data-change=changed] i{color:orange}
 ul{color:tomato;margin:.5rem 0;padding-left:1.2rem}
 .islands{display:grid;gap:.5rem;margin-top:.5rem}

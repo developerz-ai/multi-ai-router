@@ -5,6 +5,7 @@
 import { mkdir, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { Glob } from "bun"
 import type { Browser, Page } from "playwright"
 import { type DemoPage, type Theme, withBuiltConsole, withDemoPage } from "./harness"
 import { findFaults } from "./shots-faults"
@@ -110,7 +111,11 @@ async function publish(out: string, capture: Capture, keepBaseline: boolean): Pr
   if (capture.page === null) return { name, change: "failed", faults, islands: [] }
   const current = join(out, "pages", `${name}.png`)
   const baseline = join(out, "baseline", `${name}.png`)
-  if (!keepBaseline && (await Bun.file(current).exists())) await rename(current, baseline)
+  // Nothing to keep yet: the image about to be replaced is the only "before" there is.
+  const keep = keepBaseline && (await Bun.file(baseline).exists())
+  if (!keep && (await Bun.file(current).exists())) await rename(current, baseline)
+  for await (const stale of new Glob(`${name}--*.png`).scan(join(out, "islands")))
+    await rm(join(out, "islands", stale))
   await Bun.write(current, capture.page)
   for (const island of capture.islands)
     await Bun.write(join(out, "islands", island.file), island.image)
@@ -165,7 +170,6 @@ async function main(args: readonly string[]): Promise<number> {
   })
   if (!ran) return 1
 
-  await rm(join(out, "islands"), { recursive: true, force: true })
   for (const dir of ["pages", "baseline", "islands"])
     await mkdir(join(out, dir), { recursive: true })
   const results: ShotResult[] = []
