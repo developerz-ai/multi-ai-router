@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test"
 import { TranslationError } from "@multi-ai-router/core"
 import {
+  anthropicToOpenAiResponsesRequest,
   dropSignature,
   openAiChatToOpenAiResponsesRequest,
   openAiResponsesToAnthropicRequest,
@@ -90,7 +91,10 @@ describe("`strict` between the OpenAI dialects", () => {
     expect(out.tools?.[0]?.function.strict).toBe(true)
   })
 
-  test("chat → responses carries it, and absent stays absent", () => {
+  // A Responses request that omits `strict` is normalized into strict mode when the schema allows:
+  // every property required, an omitted optional one answered `null`. Neither ingress dialect
+  // defaults that way, and Claude Code refuses the `null`. Codex itself always sends `false`.
+  test("chat → responses carries it, and absent is stated as the chat default, false", () => {
     const out = openAiChatToOpenAiResponsesRequest({
       model: "m",
       messages: [{ role: "user", content: "hi" }],
@@ -100,7 +104,58 @@ describe("`strict` between the OpenAI dialects", () => {
       ],
     })
     expect(out.tools?.[0]?.strict).toBe(true)
-    expect(out.tools?.[1] && "strict" in out.tools[1]).toBe(false)
+    expect(out.tools?.[1]?.strict).toBe(false)
+  })
+
+  // Live, Claude Code 2.1.346 on gpt-6.3-astra against 2.92.0 (2026-12-14): with no `strict` on
+  // the wire the model filled every optional parameter — each Agent call carried a `model`,
+  // `isolation: "worktree"` and `run_in_background`, so subagents ran elsewhere than asked.
+  test("anthropic → responses states `strict: false` on the wire, whatever the caller said", () => {
+    const schema = {
+      type: "object",
+      properties: { file_path: { type: "string" }, limit: { type: "number" } },
+      required: ["file_path"],
+      additionalProperties: false,
+    }
+    const out = anthropicToOpenAiResponsesRequest({
+      model: "m",
+      max_tokens: 16,
+      messages: [{ role: "user", content: "hi" }],
+      tools: [
+        { name: "Unstated", input_schema: schema },
+        { name: "False", strict: false, input_schema: schema },
+        // Anthropic's strict mode has its own schema rules; OpenAI's would refuse this schema.
+        { name: "True", strict: true, input_schema: schema },
+        // A tool the client defers behind tool search is sent up front, and is no exception.
+        { name: "mcp__db__query", defer_loading: true, input_schema: schema },
+      ],
+    })
+    const wire = JSON.parse(JSON.stringify(out)) as { tools: Record<string, unknown>[] }
+    expect(wire.tools.map((tool) => [tool.name, tool.strict])).toEqual([
+      ["Unstated", false],
+      ["False", false],
+      ["True", false],
+      ["mcp__db__query", false],
+    ])
+    expect(wire.tools.every((tool) => !("defer_loading" in tool))).toBe(true)
+  })
+
+  test("chat → responses states it on the wire for unstated, false, null and true", () => {
+    const tool = (name: string, strict?: boolean | null) => ({
+      type: "function",
+      function: {
+        name,
+        parameters: { type: "object" },
+        ...(strict === undefined ? {} : { strict }),
+      },
+    })
+    const out = openAiChatToOpenAiResponsesRequest({
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [tool("unstated"), tool("false", false), tool("null", null), tool("true", true)],
+    })
+    const wire = JSON.parse(JSON.stringify(out)) as { tools: Record<string, unknown>[] }
+    expect(wire.tools.map((item) => item.strict)).toEqual([false, false, false, true])
   })
 
   test("toward anthropic it is not carried", () => {

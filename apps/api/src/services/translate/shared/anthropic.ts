@@ -95,20 +95,36 @@ const toolUseBlock = z.object({
 })
 
 /**
- * Inside a `tool_result`, the same rule as the top level: text and images are carried, and anything
- * else — a `document`, a `search_result`, a `tool_reference` from tool search — is reduced to its
- * type name so the translator can drop it by name rather than trip over it.
+ * A tool-search hit: the deferred tool a client-side search (Claude Code's `ToolSearch`) loaded.
+ * Anthropic expands it into the tool's definition; every other target is told the name as text
+ * (`anthropic-blocks.ts`), since it was handed every deferred tool up front.
+ */
+const toolReferenceBlock = z.object({
+  type: z.literal("tool_reference"),
+  tool_name: z.string(),
+})
+
+const CARRIED_TOOL_RESULT_CONTENT: ReadonlySet<string> = new Set([
+  "text",
+  "image",
+  "tool_reference",
+])
+
+/**
+ * Inside a `tool_result`, the same rule as the top level: text, images and tool references are
+ * carried, and anything else — a `document`, a `search_result` — is reduced to its type name so
+ * the translator can drop it by name rather than trip over it.
  */
 const unsupportedToolResultContent = z
   .looseObject({ type: z.string() })
-  .refine((block) => block.type !== "text" && block.type !== "image", {
+  .refine((block) => !CARRIED_TOOL_RESULT_CONTENT.has(block.type), {
     message: "malformed tool_result content block",
   })
   .transform((block) => ({ type: UNSUPPORTED_BLOCK, actual: block.type }) as const)
 
 // Dispatched on `type` first, so a block pays for its own parser only, not every failing branch.
 const toolResultContent = z.union([
-  z.discriminatedUnion("type", [textBlock, imageBlock]),
+  z.discriminatedUnion("type", [textBlock, imageBlock, toolReferenceBlock]),
   unsupportedToolResultContent,
 ])
 

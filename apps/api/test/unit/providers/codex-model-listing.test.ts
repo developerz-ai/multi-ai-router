@@ -106,3 +106,39 @@ describe("the Codex listing's reasoning levels", () => {
     ])
   })
 })
+
+/**
+ * Which number is the window. Codex's `context_window` is the default budget its own client keeps
+ * a session under and `max_context_window` the most `model_context_window` may raise it to
+ * (codex-rs `models-manager/src/model_info.rs` `with_config_overrides`); neither goes on the wire,
+ * and the backend enforces neither. Prod 2026-12-14 served gpt-6.1-sol 806,981 input tokens against
+ * a reported 500,000. Every number is the listing's: nothing here names a model.
+ */
+describe("the Codex listing's context window", () => {
+  const read = (model: Record<string, unknown>) =>
+    codexModelListing.read({ models: [model] })?.[0]?.contextTokens
+
+  test("is the listing's ceiling, not the client's default", () => {
+    expect(
+      read({ slug: "gpt-6.3-astra", context_window: 272_000, max_context_window: 872_000 }),
+    ).toBe(872_000)
+  })
+
+  test("falls back to the default when the listing states no ceiling", () => {
+    expect(read({ slug: "gpt-6.3-astra", context_window: 272_000 })).toBe(272_000)
+    expect(read({ slug: "gpt-6.3-astra", max_context_window: "872000" })).toBeNull()
+  })
+
+  test("a slug this build has never seen, and a changed number, are read as stated", () => {
+    const listed = codexModelListing.read({
+      models: [
+        { slug: "gpt-9-nova", context_window: 400_000, max_context_window: 2_000_000 },
+        { slug: "gpt-6.3-astra", context_window: 272_000, max_context_window: 1_500_000 },
+      ],
+    })
+    expect(listed?.map((model) => [model.id, model.contextTokens, model.maxOutputTokens])).toEqual([
+      ["gpt-9-nova", 2_000_000, null],
+      ["gpt-6.3-astra", 1_500_000, null],
+    ])
+  })
+})

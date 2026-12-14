@@ -26,7 +26,7 @@ function input(overrides: Partial<AutoAddInput> = {}): AutoAddInput {
   return {
     autoAddModels: true,
     transport: "http",
-    catalogSweep: "hourly",
+    catalogSweep: "all",
     supportedModels: ["a"],
     supportedModelsRemoved: null,
     listed: ["a", "b"],
@@ -44,8 +44,8 @@ describe("planAutoAdd declines", () => {
     expect(planAutoAdd(input({ autoAddModels: false }))).toEqual([])
   })
 
-  test("a provider whose listing is manual-only", () => {
-    expect(planAutoAdd(input({ catalogSweep: "manual" }))).toEqual([])
+  test("an aggregator, whose models the operator picks", () => {
+    expect(planAutoAdd(input({ catalogSweep: "declared" }))).toEqual([])
   })
 
   test("a Claude subscription, whose catalog the SDK owns", () => {

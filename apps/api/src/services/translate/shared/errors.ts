@@ -87,6 +87,40 @@ export function translateUpstreamError(body: unknown, status: number, ingress: D
   return renderErrorBody(ingress, status, detail.message, detail.code ?? detail.type)
 }
 
+/** Codes and types an OpenAI- or Anthropic-shaped error names a busy backend or a spent rate with. */
+const OVERLOADED_CODES: ReadonlySet<string> = new Set([
+  "server_is_overloaded",
+  "overloaded",
+  "overloaded_error",
+])
+const RATE_LIMITED_CODES: ReadonlySet<string> = new Set(["rate_limit_exceeded", "rate_limit_error"])
+/** OpenAI's sentence, sent with no code at all inside a `200` stream (prod 2026-11-23). */
+const OVERLOADED_WORDING = /\bservers are currently overloaded\b/i
+
+/**
+ * The status an error that arrived **inside a stream** stands for. The stream's own status line
+ * went out as `200` long before, so the rendered error `type` — derived from a status
+ * (`errors/render.ts`) — is the only place the kind survives. An overload and a spent rate are the
+ * two a client acts on differently (it waits and retries); everything else stays the `500` it was.
+ */
+function streamErrorStatus(detail: UpstreamErrorDetail): number {
+  const named = [detail.code, detail.type]
+  if (named.some((name) => name !== null && OVERLOADED_CODES.has(name))) return 503
+  if (named.some((name) => name !== null && RATE_LIMITED_CODES.has(name))) return 429
+  return OVERLOADED_WORDING.test(detail.message) ? 503 : 500
+}
+
+/** An error event read off an upstream stream, rendered for the client's dialect with its kind kept. */
+export function streamErrorBody(payload: unknown, ingress: Dialect): ErrorBody {
+  const detail = parseUpstreamError(payload, 500)
+  return renderErrorBody(
+    ingress,
+    streamErrorStatus(detail),
+    detail.message,
+    detail.code ?? detail.type,
+  )
+}
+
 interface RawDetail {
   readonly message: string | null
   readonly type: string | null

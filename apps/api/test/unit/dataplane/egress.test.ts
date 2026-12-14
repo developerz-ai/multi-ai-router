@@ -86,14 +86,12 @@ describe("counting tokens", () => {
       "translate",
     )
   })
-  test("an openai account cannot count, and is never estimated for", () => {
+  // Prod 2026-12-14: Claude Code counts before it compacts, and every count for a gpt-* model was a
+  // 503 (62 in one day on one router, 138 on another), which it retries.
+  test("an openai account states no counting endpoint, so the router's estimate answers", () => {
     const openAi = account("o", { provider: "openai-api" })
     const decision = resolveEgress("anthropic", openAi, "count-tokens")
-    expect(decision.mode).toBe("rejected")
-    if (decision.mode !== "rejected") return
-    expect(decision.reason).toBe("unsupported-operation")
-    expect(decision.message).toContain("openai-chat")
-    expect(egressRejectionError(decision)).toBeInstanceOf(NoHealthyAccountError)
+    expect(decision.mode).toBe("estimate")
   })
   test("a Claude subscription cannot count, so the router's own estimate answers instead", () => {
     // The Agent SDK exposes no token-count call, so there is nothing upstream to address. That is
@@ -114,15 +112,13 @@ describe("counting tokens", () => {
     expect(decision.reason).toBe("unsupported-operation")
     expect(decision.message).toContain("Claude Agent SDK")
   })
-  test("a gemini account cannot count either — Google's surface states no such endpoint", () => {
+  test("a gemini account is estimated for too — Google's surface states no such endpoint", () => {
     const decision = resolveEgress(
       "anthropic",
       account("g", { provider: "gemini" }),
       "count-tokens",
     )
-    expect(decision.mode).toBe("rejected")
-    if (decision.mode !== "rejected") return
-    expect(decision.reason).toBe("unsupported-operation")
+    expect(decision.mode).toBe("estimate")
   })
 })
 describe("embeddings", () => {

@@ -158,11 +158,11 @@ export function providerCarriesSession(id: ProviderId): boolean {
 }
 
 /**
- * Whether the hourly catalog sweep lists this provider. False for a `manual` one (an aggregator),
- * and for anything not served over HTTP — a subscription's catalog has its own refresh path.
+ * What the hourly catalog sweep keeps of this provider's listing: all of it, or (`declared`, an
+ * aggregator) only the models the account names.
  */
-export function providerCatalogSweep(id: ProviderId): "hourly" | "manual" {
-  return httpDriver(id)?.catalogSweep ?? "hourly"
+export function providerCatalogSweep(id: ProviderId): "all" | "declared" {
+  return httpDriver(id)?.catalogSweep ?? "all"
 }
 
 /** The model the idle-account probe spends its turn on, or `undefined`: never probed idle. */
