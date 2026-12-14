@@ -256,6 +256,7 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     setProcess: (sample) => self.setProcess(sample),
     observeFastFallback: (reason) => self.fastFallback(reason),
     observeClientReleaseLookup: (release, outcome) => self.clientReleaseLookup(release, outcome),
+    seedClientReleaseLookups: (releases) => self.seedClientReleaseLookups(releases),
     setSnapshotLoadedAt: (store, at) => self.snapshotLoadedAt(store, at),
 
     setDbPool(sample) {

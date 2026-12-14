@@ -1,4 +1,9 @@
-import { createSdkInvoker, createSdkModelLister, createSdkUsageGaugeProbe } from "../providers"
+import {
+  createSdkInvoker,
+  createSdkModelLister,
+  createSdkUsageGaugeProbe,
+  HTTP_DRIVERS,
+} from "../providers"
 import { fastProfileState } from "../providers/claude-fast/availability"
 import { readFastCredential } from "../providers/claude-fast/credential"
 import { createFastCredentialCache } from "../providers/claude-fast/credential-cache"
@@ -208,11 +213,16 @@ export function createRequestServices(
   // `model_catalog` alone — the sweep's add-only `supported_models` step is separate.
   // One per process, shared with "Discover models" (`admin.ts`): the Codex CLI release its listing
   // is gated on, looked up instead of pinned (`services/models/client-release.ts`).
+  // Each release's failed series exists at 0 from boot, so the first failure is an increase.
+  metrics.seedClientReleaseLookups(
+    HTTP_DRIVERS.flatMap((driver) => driver.modelListing?.clientRelease?.name ?? []),
+  )
   const clientRelease = createClientReleaseLookup({
     fetch: (url, init) => fetch(url, init),
-    timeoutMs: env.failover.upstreamTimeoutMs,
+    timeoutMs: env.clientReleaseTimeoutSeconds * 1_000,
     maxResponseBytes: env.modelListingMaxBytes,
     refreshMs: env.clientReleaseRefreshMinutes * 60_000,
+    reasonMaxChars: env.logReasonMaxChars,
     now,
     logger: logger.child({ component: "model-catalog" }),
     observe: (release, outcome) => metrics.observeClientReleaseLookup(release, outcome),

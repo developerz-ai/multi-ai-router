@@ -54,6 +54,7 @@ function harness(): Harness {
     timeoutMs: 5_000,
     maxResponseBytes: 1_000_000,
     refreshMs: 60 * MINUTE,
+    reasonMaxChars: 200,
     now: () => new Date(clock),
     logger: {
       info: () => {},
@@ -105,11 +106,18 @@ describe("a failed release lookup", () => {
     expect(thrown.ok).toBe(false)
     if (!thrown.ok) expect(thrown.message).toContain("ENOTFOUND")
 
+    h.answer(async () => {
+      throw new Error(`fetch failed: ${"cause ".repeat(100)}`)
+    })
+    const long = await h.lookup.version(RELEASE)
+    expect(long.ok).toBe(false)
+    expect(String(h.warnings.at(-1)?.fields?.reason).length).toBeLessThanOrEqual(200)
+
     h.answer(async () => json(200, { name: "@openai/codex" }))
     const unreadable = await h.lookup.version(RELEASE)
     expect(unreadable.ok).toBe(false)
     if (!unreadable.ok) expect(unreadable.message).toContain("no release version")
-    expect(h.observed).toEqual(["codex-cli:failed", "codex-cli:failed"])
+    expect(h.observed).toEqual(["codex-cli:failed", "codex-cli:failed", "codex-cli:failed"])
   })
 
   test("is not remembered: the next ask goes upstream again and recovers", async () => {
@@ -144,6 +152,7 @@ describe("a release lookup", () => {
     expect(h.asked[0]?.url).toBe(RELEASE.url)
     const headers = new Headers(h.asked[0]?.init.headers)
     expect(headers.get("authorization")).toBeNull()
+    expect(h.asked[0]?.init.redirect).toBe("error")
     expect(h.observed).toEqual(["codex-cli:success"])
   })
 

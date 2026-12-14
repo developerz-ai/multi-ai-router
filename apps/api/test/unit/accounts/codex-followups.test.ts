@@ -175,6 +175,25 @@ describe("A. the Codex model listing", () => {
     expect(String(warnings[0]?.fields?.upstreamMessage).length).toBeLessThanOrEqual(60)
     expect(line).not.toContain(ACCESS)
   })
+
+  test("Discover models answers a failed release lookup 503, retryable, and asks no upstream", async () => {
+    const seen: string[] = []
+    const service = createDiscoverModelsService({
+      accounts: { findById: async () => codexRow() },
+      models: { write: async () => ({ ok: true, value: {} }) as never },
+      cipher: { decrypt: (value) => value },
+      audit: { record: async () => {} },
+      timeoutMs: 5_000,
+      clientRelease: { version: async () => ({ ok: false, message: "registry answered 503" }) },
+      fetch: gatedBackend(seen),
+    })
+    const result = await service.discover("acc-c")
+    expect(seen).toEqual([])
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { status: 503, code: "client_release_unresolved" },
+    })
+  })
 })
 
 function sse(events: ReadonlyArray<readonly [string, unknown]>): Response {

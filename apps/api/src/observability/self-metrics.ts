@@ -107,6 +107,11 @@ export function createSelfMetrics(registry: Registry) {
     clientReleaseLookup(release: string, outcome: "success" | "failed"): void {
       clientReleaseLookups.inc({ release, outcome })
     },
+    seedClientReleaseLookups(releases: readonly string[]): void {
+      for (const release of releases)
+        for (const outcome of ["success", "failed"])
+          clientReleaseLookups.inc({ release, outcome }, 0)
+    },
     seriesDropped(metric: string): void {
       // Its own refusal would re-enter here without end; one series per metric name never fills
       // a sane ceiling, so the case is only reachable with a ceiling below the metric count.

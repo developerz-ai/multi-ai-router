@@ -34,7 +34,10 @@ export interface ClientReleaseLookup {
 
 export interface ClientReleaseLookupDeps {
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>
-  /** `UPSTREAM_TIMEOUT_MS`: the GET gives up past it. */
+  /**
+   * `CLIENT_RELEASE_TIMEOUT_SECONDS`, in ms. Its own bound, not `UPSTREAM_TIMEOUT_MS`: that one is
+   * sized for inference (10 min), and a silent registry must not hold "Discover models" that long.
+   */
   readonly timeoutMs: number
   /** `MODEL_LISTING_MAX_BYTES`: the npm `latest` document is about 4 KB. */
   readonly maxResponseBytes: number
@@ -42,6 +45,8 @@ export interface ClientReleaseLookupDeps {
   readonly refreshMs: number
   readonly now: () => Date
   readonly logger: Pick<Logger, "info" | "warn">
+  /** `LOG_REASON_MAX_CHARS`: how much of a failure's cause chain one line and one message quote. */
+  readonly reasonMaxChars: number
   /** `router_client_release_lookups_total`. Absent in a runtime without metrics. */
   readonly observe?: (release: string, outcome: "success" | "failed") => void
 }
@@ -57,7 +62,7 @@ export function createClientReleaseLookup(deps: ClientReleaseLookupDeps): Client
     try {
       version = await fetchVersion(deps, release)
     } catch (error) {
-      const reason = describeError(error, Number.POSITIVE_INFINITY)
+      const reason = describeError(error, deps.reasonMaxChars)
       const fix = `check that this router can reach ${release.url} (egress, DNS) and that it still answers a JSON body with a "version"; the next listing asks again`
       deps.logger.warn("client release lookup failed; the model listing gated on it fails", {
         release: release.name,
@@ -105,6 +110,8 @@ async function fetchVersion(
 ): Promise<string> {
   const response = await deps.fetch(release.url, {
     headers: { accept: "application/json" },
+    // The driver names the one host it trusts; a redirect elsewhere is a failure, never followed.
+    redirect: "error",
     signal: AbortSignal.timeout(deps.timeoutMs),
   })
   if (!response.ok) {

@@ -63,3 +63,19 @@ describe("router_client_release_lookups_total", () => {
     )
   })
 })
+
+describe("router_client_release_lookups_total seeding", () => {
+  test("each known release's series exists at 0 before any lookup, so a first failure is an increase", () => {
+    const registry = createRegistry()
+    const self = createSelfMetrics(registry)
+    self.seedClientReleaseLookups(["codex-cli"])
+
+    const body = registry.expose()
+    expect(body).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="failed"} 0',
+    )
+    expect(body).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="success"} 0',
+    )
+  })
+})
