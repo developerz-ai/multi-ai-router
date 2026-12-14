@@ -335,6 +335,47 @@ You are OpenCode, the best coding agent on the planet.`
       expect(inspectIntegrity(result.text).matches).toBe(true)
     })
 
+    // Captured from Claude Code 2.1.346 (2026-12-14, a local stand-in endpoint): when `/context` is
+    // a session's first action, the first user turn opens with a `<local-command-caveat>` the CLI
+    // injected, and the stamp is sampled from the `<command-name>` text after it. Sampling the
+    // caveat failed the check, so every later request of that conversation fell back — a `503`
+    // "upstream dispatch could not be prepared" under fast-only, for good, across `--resume`.
+    test("a session opened by a local command is sampled from the text the client stamped", () => {
+      const caveat =
+        "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>"
+      const command =
+        "<command-name>/context</command-name>\n<command-message>context</command-message>"
+      const messages = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "<system-reminder>\n# Environment\n</system-reminder>" },
+            { type: "text", text: caveat },
+            { type: "text", text: command },
+            { type: "text", text: "<local-command-stdout>## Context Usage</local-command-stdout>" },
+            { type: "text", text: "Say hi in three words." },
+          ],
+        },
+      ]
+      expect(versionSuffix(caveat, "2.1.345")).not.toBe(versionSuffix(command, "2.1.345"))
+      const result = prepare(
+        from("2.1.345", versionSuffix(command, "2.1.345"), attribution, messages),
+      )
+      if (!result) throw new Error("a verified 2.1.345 request fell back")
+      // Re-stamped for the pinned build from the same text the client sampled.
+      expect(billingOf(result.text)).toStartWith(
+        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix(command, "2.1.341")};`,
+      )
+      expect(inspectIntegrity(result.text).matches).toBe(true)
+      // A stamp no text of the turn accounts for still falls back.
+      const stamps = (messages[0]?.content ?? []).map(({ text }) => versionSuffix(text, "2.1.345"))
+      const unaccounted = ["000", "111", "222", "333", "444", "555"].find(
+        (suffix) => !stamps.includes(suffix),
+      )
+      if (unaccounted === undefined) throw new Error("every candidate stamp is taken")
+      expect(prepare(from("2.1.345", unaccounted, attribution, messages))).toBeNull()
+    })
+
     test("a same-version native request keeps its own suffix verbatim", () => {
       // Unchanged: the pin's own build is mirrored, never second-guessed ("abc" does not verify).
       const result = prepare(native(attribution))

@@ -24,6 +24,7 @@ import {
   foldClass,
   spendOrdered,
 } from "./model-billing"
+import { servingResolution } from "./model-resolution"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -62,8 +63,10 @@ export interface ReachableModel {
   /** The first in-scope provider offering it. Listings want an owner, not the whole set. */
   readonly owner: ProviderId
   /**
-   * For an alias (`sonnet`), what it resolves to today under the first account that says so.
-   * Information only — the request path still sends the client's own string (non-negotiable 4).
+   * For an alias (`sonnet`), what it resolves to today. Where the accounts serving the name
+   * disagree — one serves it under its own name, another aliases it — the word of the account
+   * that would take a request now, as `GET /v1/models/:id` answers. Information only — the
+   * request path still sends the client's own string (non-negotiable 4).
    */
   readonly resolvedModel: string | null
   /**
@@ -114,6 +117,8 @@ export function reachableModels(
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
   const merged = new Map<string, Omit<ReachableModel, "id">>()
   const classes = new Map<string, Cheapest>()
+  // What each account says a name resolves to; a name any of them aliases is settled below.
+  const words = new Map<string, Map<string, string | null>>()
 
   for (const account of catalog.accounts()) {
     if (!inScope.has(account.id)) continue
@@ -133,6 +138,8 @@ export function reachableModels(
       // request may land on any account serving the name, so only the minimum is safe to plan by
       // (13.15). A known number beats an unknown one.
       const reasoning = current?.reasoning ?? model.reasoning
+      const said = words.get(model.id) ?? new Map<string, string | null>()
+      words.set(model.id, said.set(account.id, model.resolvedModel))
       merged.set(model.id, {
         ...(reasoning === undefined ? {} : { reasoning }),
         owner: current?.owner ?? account.driver.provider,
@@ -143,6 +150,12 @@ export function reachableModels(
         billingClasses: spendOrdered(seen),
       })
     }
+  }
+
+  for (const [id, row] of merged) {
+    if (row.resolvedModel === null) continue
+    const serving = servingResolution(snapshot, key, id, words)
+    if (serving !== undefined) merged.set(id, { ...row, resolvedModel: serving })
   }
 
   return [...merged]

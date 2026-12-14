@@ -1,11 +1,12 @@
 import { renderErrorBody } from "../../../errors/render"
 import type { SseEvent } from "../sse/emit"
-import { parseUpstreamError } from "./errors"
+import { streamErrorBody } from "./errors"
 import { createPendingStreamBlocks } from "./pending-stream-blocks"
 import type { ResponsesRecoveryOptions } from "./responses-snapshot-recovery"
 import { ROUTER_THINKING_SIGNATURE } from "./router-thinking"
 import type { AnthropicStopReason } from "./stop-reason"
 import { TranslationStreamError } from "./stream-error"
+import type { AnthropicUsageCounts } from "./usage"
 
 /** Anthropic output retains one open block. Only interleaved fragments which cannot enter
  * that block wait in a bounded first-sighting queue; live tool arguments leave immediately.
@@ -18,7 +19,7 @@ export interface AnthropicStreamEmitterOptions extends ResponsesRecoveryOptions 
 
 export interface AnthropicStreamEnd {
   readonly stopReason: AnthropicStopReason | null
-  readonly usage: Record<string, number>
+  readonly usage: AnthropicUsageCounts
 }
 
 export interface AnthropicStreamEmitter {
@@ -292,9 +293,7 @@ export function createAnthropicStreamEmitter(
 
     fail(out, payload) {
       terminated = true
-      const detail = parseUpstreamError(payload, 500)
-      const body = renderErrorBody("anthropic", 500, detail.message, detail.code ?? detail.type)
-      out.push({ event: "error", data: JSON.stringify(body) })
+      out.push({ event: "error", data: JSON.stringify(streamErrorBody(payload, "anthropic")) })
     },
   }
 }

@@ -262,9 +262,10 @@ describe("the three-way decision for a chain that could not be planned", () => {
     expect(outcome.kind).toBe("estimate")
   })
 
-  test("answers with the health verdict when a capable account was held back", () => {
-    // The same estimable plan, and the same order of questions — but an account that could have
-    // counted is cooling down. The estimate sits *below* the health verdict, never beside it.
+  test("answers with the estimate even when an account that could count is held back", () => {
+    // The estimate addresses no account, so no account's health stands between the client and it.
+    // Prod 2026-12-14: one exhausted account's verdict answered counts with a 429 while healthy
+    // subscriptions were serving the same key.
     const outcome = unservableOutcome({
       plan: ESTIMABLE,
       decision: decision([reject("anthropic", "cooling-down", RESET)]),
@@ -272,11 +273,7 @@ describe("the three-way decision for a chain that could not be planned", () => {
       now: NOW,
     })
 
-    expect(outcome.kind).toBe("refusal")
-    if (outcome.kind !== "refusal") throw new Error("expected a refusal")
-    expect(outcome.error).toBeInstanceOf(QuotaExhaustedError)
-    expect(outcome.error.status).toBe(429)
-    expect(quotaError(outcome.error).retryAfterSeconds).toBe(90)
+    expect(outcome.kind).toBe("estimate")
   })
 
   test("still answers with the estimate when the held-back account could not have counted", () => {

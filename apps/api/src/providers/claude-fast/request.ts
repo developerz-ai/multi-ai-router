@@ -92,17 +92,26 @@ export function prepareFastRequest(input: {
   const nativeVersion = nativeStamp?.[1]
   const nativeSuffix = nativeStamp?.[2]
   const firstUser = original.messages.find((message) => message.role === "user")
-  const firstText = textOf(firstUser?.content)
   // An exact client-version gate turned every auto-updated 2.1.345 request into SDK work (#711).
   // Check the client's suffix before recomputing it for the calibrated upstream identity.
   // A suffix match tests the sampled text and hash algorithm, not the rest of the wire profile.
   const reissuedFrom =
     nativeVersion && nativeVersion !== CLAUDE_FAST_CLI_VERSION ? nativeVersion : undefined
-  if (
-    reissuedFrom !== undefined &&
-    nativeSuffix?.toLowerCase() !== versionSuffix(firstText, reissuedFrom)
-  )
-    return null
+  // The text the client sampled: on another build, the one its own stamp verifies. It is not
+  // always the turn's first — a session opened by a local command (`/context`) leads with a
+  // `<local-command-caveat>` the CLI injected, and the stamp is of the text after it. None
+  // verifying is the fallback, as before.
+  let firstText: string | undefined
+  for (const text of textsOf(firstUser?.content)) {
+    if (
+      reissuedFrom !== undefined &&
+      versionSuffix(text, reissuedFrom) !== nativeSuffix?.toLowerCase()
+    )
+      continue
+    firstText = text
+    break
+  }
+  if (firstText === undefined) return null
   const suffix =
     (reissuedFrom === undefined && nativeSuffix) ||
     versionSuffix(firstText, CLAUDE_FAST_CLI_VERSION)
@@ -250,13 +259,27 @@ export function prepareFastRequest(input: {
   }
 }
 
-function textOf(value: FastRequest["messages"][number]["content"] | undefined): string {
-  if (typeof value === "string") return value
-  const text = value?.find(
-    (entry) =>
-      entry.type === "text" &&
-      typeof entry.text === "string" &&
-      !entry.text.startsWith("<system-reminder>"),
-  )?.text
-  return typeof text === "string" ? text : ""
+/**
+ * A turn's own texts in order, CLI-injected `<system-reminder>` entries left out; one empty text for
+ * none. Lazy: the caller nearly always stops at the first of what may be thousands of entries.
+ */
+function* textsOf(
+  value: FastRequest["messages"][number]["content"] | undefined,
+): Generator<string> {
+  if (typeof value === "string") {
+    yield value
+    return
+  }
+  let none = true
+  for (const entry of value ?? []) {
+    if (
+      entry.type !== "text" ||
+      typeof entry.text !== "string" ||
+      entry.text.startsWith("<system-reminder>")
+    )
+      continue
+    none = false
+    yield entry.text
+  }
+  if (none) yield ""
 }

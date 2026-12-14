@@ -8,6 +8,7 @@ import {
   anthropicUsageCounts,
   parseAnthropicUsage,
   parseOpenAiChatUsage,
+  responsesUsageToOpenAiChat,
   usageToAnthropic,
   usageToOpenAiChat,
 } from "../../../src/services/translate"
@@ -242,5 +243,24 @@ describe("cache writes and cache hits an openai-chat upstream reports", () => {
         prompt_tokens_details: { cached_tokens: 40 },
       }),
     ).toEqual({ output_tokens: 5, input_tokens: 60, cache_read_input_tokens: 40 })
+  })
+
+  // Live, Claude Code 2.1.346 on gpt-6.3-astra (2026-12-14): every result read
+  // `output_tokens_details.thinking_tokens: 0`, because the upstream's reasoning count was dropped.
+  test("the upstream's reasoning count is stated as Anthropic's thinking_tokens", () => {
+    const counts = anthropicUsageCounts(
+      responsesUsageToOpenAiChat({
+        input_tokens: 100,
+        output_tokens: 50,
+        total_tokens: 150,
+        output_tokens_details: { reasoning_tokens: 32 },
+      }),
+    )
+    // A subset of `output_tokens`, as on both sides: the total is unchanged.
+    expect(counts).toEqual({
+      output_tokens: 50,
+      input_tokens: 100,
+      output_tokens_details: { thinking_tokens: 32 },
+    })
   })
 })

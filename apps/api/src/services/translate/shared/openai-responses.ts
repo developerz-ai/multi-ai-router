@@ -219,7 +219,7 @@ export interface OpenAiResponsesTool {
   readonly name: string
   readonly description?: string | undefined
   readonly parameters: Record<string, unknown>
-  /** Carried from openai-chat's `function.strict`; absent means the upstream's default. */
+  /** Always stated on a tool this router writes: absent, Responses normalizes into strict mode. */
   readonly strict?: boolean | undefined
 }
 

@@ -155,4 +155,35 @@ describe("a Codex wall behind a preamble larger than the wall bound", () => {
     expect(res.status).toBe(400)
     expect(upstream.calls).toHaveLength(1)
   })
+
+  /**
+   * The context overflow, as Claude Code meets it. Captured against the real client (2.1.346,
+   * 2026-12-14, a local stand-in endpoint): an `error` event inside a stream makes it ask again
+   * without streaming; a `400` there whose message begins "prompt is too long" is what it compacts
+   * on, and a `500` is merely retried. So both asks must answer the typed `400`.
+   */
+  test.each([
+    ["the stream", true],
+    ["the non-streaming retry", false],
+  ] as const)("a context overflow is the Anthropic client's 400 on %s", async (_ask, stream) => {
+    const { app } = harness({
+      accounts: [codexAccount("codex")],
+      responses: [walled("context_length_exceeded")],
+    })
+    const body = JSON.stringify({
+      model: "gpt-5.6-terra",
+      max_tokens: 64,
+      stream,
+      messages: [{ role: "user", content: "hi" }],
+    })
+
+    const res = await app.request("/v1/messages", post(body, bearer()))
+    const answer = (await res.json()) as { type: string; error: { type: string; message: string } }
+    await settle()
+
+    expect(res.status).toBe(400)
+    expect(answer.type).toBe("error")
+    expect(answer.error.type).toBe("invalid_request_error")
+    expect(answer.error.message.startsWith("prompt is too long")).toBe(true)
+  })
 })

@@ -26,6 +26,14 @@ import type { DropSink } from "./drops"
 const TOOL_ERROR_PREFIX = "Error: "
 
 /**
+ * What a run of `tool_reference` blocks reads as. A tool-search result is often nothing else, and
+ * dropped it reached the model as an empty string: it searched, was told nothing, and searched
+ * again (prod 2026-12-14). The named tools are already declared — a target with no tool search is
+ * sent every deferred tool up front (`shared/tools.ts`) — so their names are the whole answer.
+ */
+const LOADED_TOOLS_PREFIX = "Loaded tools: "
+
+/**
  * Claude Code opens `system` with a block of its own billing attribution whose `cch=` checksum
  * changes every request. Translated toward an OpenAI dialect it would sit at the very start of
  * `instructions` / the system message and break every prefix-keyed upstream cache. Anthropic
@@ -85,8 +93,8 @@ export interface ToolResultParts {
  * exactly a tool result carrying one. Refusing it was a `400` on a turn the agent could not rewrite;
  * dropping it would answer a question about an image the model never saw. So the image is
  * **hoisted**: returned separately, for the caller to place as user content after the entire tool-result
- * run, preserving all call/result adjacency before the additional image turn. Any other nested block
- * type is dropped and reported by name.
+ * run, preserving all call/result adjacency before the additional image turn. `tool_reference` blocks
+ * become one line of text naming the tools; any other nested block type is dropped and reported.
  *
  * @param at the block's path in the client's dialect, so a report names a field the caller can find.
  */
@@ -98,6 +106,7 @@ export function toolResultParts(
   const content = block.content
   const texts: string[] = []
   const images: RepresentableAnthropicImageSource[] = []
+  const loaded: string[] = []
   if (typeof content === "string") {
     texts.push(content)
   } else if (content !== undefined) {
@@ -106,9 +115,11 @@ export function toolResultParts(
       else if (nested.type === "image") {
         const source = readImageSource(nested.source, `${at}.content[${index}]`, onDrop)
         if (source !== null) images.push(source)
-      } else dropBlock(onDrop, `${at}.content[${index}]`, nested.actual, "a tool result")
+      } else if (nested.type === "tool_reference") loaded.push(nested.tool_name)
+      else dropBlock(onDrop, `${at}.content[${index}]`, nested.actual, "a tool result")
     }
   }
+  if (loaded.length > 0) texts.push(`${LOADED_TOOLS_PREFIX}${loaded.join(", ")}`)
   const text = texts.join(BLOCK_JOIN)
   return { text: block.is_error === true ? `${TOOL_ERROR_PREFIX}${text}` : text, images }
 }

@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { ModelDescriptor } from "@multi-ai-router/core"
 import { isRouterError, ModelNotFoundError } from "@multi-ai-router/core"
+import {
+  CODEX_MODEL_FAMILY,
+  codexModelListing,
+} from "../../../src/providers/drivers/openai-oauth-models"
 import type { ReachableModelsCatalog, VerifiedKey } from "../../../src/services/dataplane"
 import { reachableModel, reachableModels } from "../../../src/services/dataplane"
+import { catalogEntry } from "../../../src/services/models/entries"
 import type { PoolSnapshot } from "../../../src/services/routing"
 import { account, catalog, health, NOW } from "./fixtures"
 
@@ -83,8 +88,9 @@ describe("reachableModels", () => {
         id: "sonnet",
         owner: "zai",
         resolvedModel: "glm-4.7",
-        contextTokens: null,
-        maxOutputTokens: null,
+        // No sweep yet: the shipped table's size for what the alias is sent as.
+        contextTokens: 204_800,
+        maxOutputTokens: 131_072,
         billingClass: "metered",
         billingClasses: ["metered"],
       },
@@ -120,8 +126,9 @@ describe("reachableModels", () => {
         id: "claude-opus-5",
         owner: "anthropic-api",
         resolvedModel: null,
-        contextTokens: null,
-        maxOutputTokens: null,
+        // No sweep yet, and the shipped table has a row for this id (none for the haiku above).
+        contextTokens: 1_000_000,
+        maxOutputTokens: 128_000,
         billingClass: "metered",
         billingClasses: ["metered"],
       },
@@ -250,8 +257,8 @@ describe("reachableModel", () => {
       id: "sonnet",
       owner: "zai",
       resolvedModel: "glm-4.7",
-      contextTokens: null,
-      maxOutputTokens: null,
+      contextTokens: 204_800,
+      maxOutputTokens: 131_072,
       billingClass: "metered",
       billingClasses: ["metered"],
     })
@@ -367,5 +374,144 @@ describe("a pool's overflow and the catalog", () => {
       NOW,
     )
     expect(models.map((model) => model.id)).toEqual(["corp-only-model", "sonnet"])
+  })
+})
+
+/**
+ * Prod 2026-12-14: `gpt-6.2-astra` was listed as resolving to a DeepSeek model because a last-rung
+ * metered account aliased the name, while the ChatGPT subscriptions serving it under its own name
+ * took all but 2 of 132,400 attempts. A picker that collapses an alias onto what it names then
+ * shows the wrong model.
+ */
+describe("what a name resolves to when the accounts serving it disagree", () => {
+  const native = () =>
+    account("native", {
+      provider: "openai-oauth",
+      snapshot: { supportedModels: ["gpt-6.2-astra"], priority: 0 },
+    })
+  const aliased = () =>
+    account("aliased", {
+      provider: "openrouter",
+      modelAliases: { "gpt-6.2-astra": "deepseek/deepseek-v4.1-flash" },
+      snapshot: { priority: 9 },
+    })
+
+  test.each([
+    ["native first in the catalog", () => [native(), aliased()]],
+    ["the alias first in the catalog", () => [aliased(), native()]],
+  ] as const)("is the serving account's word: %s", (_order, accounts) => {
+    const args = [catalog(accounts()), health(), keyWithFullScope()] as const
+    const listed = reachableModels(...args, NOW).find((model) => model.id === "gpt-6.2-astra")
+    const probed = reachableModel(...args, "gpt-6.2-astra", NOW)
+
+    expect(probed.resolvedModel).toBeNull()
+    expect(listed?.resolvedModel).toBeNull()
+  })
+
+  test("an account that serves the name without listing it still sends it as itself", () => {
+    const unlisted = account("native", {
+      provider: "openai-oauth",
+      snapshot: { priority: 0 },
+    })
+    const args = [catalog([unlisted, aliased()]), health(), keyWithFullScope()] as const
+    const listed = reachableModels(...args, NOW).find((model) => model.id === "gpt-6.2-astra")
+    expect(listed?.resolvedModel).toBeNull()
+  })
+
+  test("an alias every serving account agrees on is still stated", () => {
+    const models = reachableModels(
+      catalog([
+        account("a", { modelAliases: { sonnet: "glm-4.7" } }),
+        account("b", { modelAliases: { sonnet: "glm-4.7" }, provider: "zai" }),
+      ]),
+      health(),
+      keyWithFullScope(),
+      NOW,
+    )
+    expect(models[0]?.resolvedModel).toBe("glm-4.7")
+  })
+})
+
+/**
+ * Owner direction, 2026-12-14: model ids and their numbers come from the provider's live listing,
+ * so a new model or a changed size needs no router release. Through 2.92 a ChatGPT subscription
+ * listed only the names an operator had written into `supportedModels`, and a model OpenAI added
+ * waited for a person to promote it.
+ */
+describe("a flat-plan account lists what its provider's listing says", () => {
+  // As `catalog/load.ts` builds it: the provider's own model family rides the snapshot.
+  const codex = () =>
+    account("codex", {
+      provider: "openai-oauth",
+      billing: "subscription",
+      snapshot: { modelFamily: CODEX_MODEL_FAMILY },
+    })
+  /** The sweep's own path: the driver's reader, then the catalog row it becomes. */
+  const swept = (models: readonly Record<string, unknown>[]): readonly ModelDescriptor[] =>
+    (codexModelListing.read({ models }) ?? []).map((entry) => {
+      const stored = catalogEntry("openai-oauth", entry)
+      return { ...stored, id: stored.modelId }
+    })
+  const listing = (rows: readonly ModelDescriptor[]) =>
+    reachableModels(
+      catalog([codex()]),
+      health(),
+      keyWithFullScope(),
+      NOW,
+      warm({ codex: rows }),
+    ).map((model) => [
+      model.id,
+      model.contextTokens,
+      model.maxOutputTokens,
+      model.reasoning?.effort,
+    ])
+
+  test("an id this build has never seen, and a changed number, appear with no code change", () => {
+    const levels = [{ effort: "low" }, { effort: "extreme" }]
+    const first = swept([
+      { slug: "gpt-6.3-astra", context_window: 272_000, max_context_window: 872_000 },
+    ])
+    expect(listing(first)).toEqual([["gpt-6.3-astra", 872_000, null, undefined]])
+
+    const next = swept([
+      { slug: "gpt-6.3-astra", context_window: 272_000, max_context_window: 1_500_000 },
+      { slug: "gpt-9-nova", context_window: 2_000_000, supported_reasoning_levels: levels },
+    ])
+    expect(listing(next)).toEqual([
+      ["gpt-6.3-astra", 1_500_000, null, undefined],
+      ["gpt-9-nova", 2_000_000, null, ["low", "extreme"]],
+    ])
+  })
+
+  test("a listed id outside the provider's own family is not offered", () => {
+    expect(listing(swept([{ slug: "text-embedding-9", context_window: 8_000 }]))).toEqual([])
+  })
+
+  test("an operator's declared model set still narrows it", () => {
+    const narrowed = account("codex", {
+      provider: "openai-oauth",
+      billing: "subscription",
+      snapshot: { supportedModels: ["gpt-6.3-astra"] },
+    })
+    const rows = swept([
+      { slug: "gpt-6.3-astra", max_context_window: 872_000 },
+      { slug: "gpt-9-nova", max_context_window: 2_000_000 },
+    ])
+    const models = reachableModels(
+      catalog([narrowed]),
+      health(),
+      keyWithFullScope(),
+      NOW,
+      warm({ codex: rows }),
+    )
+    expect(models.map((model) => model.id)).toEqual(["gpt-6.3-astra"])
+  })
+
+  test("a metered passthrough's discovered models stay on /v1/catalog", () => {
+    const metered = account("codex", { provider: "openai-oauth", billing: "metered" })
+    const rows = swept([{ slug: "gpt-9-nova", max_context_window: 2_000_000 }])
+    expect(
+      reachableModels(catalog([metered]), health(), keyWithFullScope(), NOW, warm({ codex: rows })),
+    ).toEqual([])
   })
 })

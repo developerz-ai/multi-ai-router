@@ -19,7 +19,7 @@ import type { SupportedModelsWriter } from "./supported-models-writer"
  *   list would narrow the account to what one listing said.
  * - **Bring back an id the operator removed** while the removal is remembered
  *   (`supported_models_removed`, `MODEL_REMOVAL_MEMORY_DAYS`).
- * - **Touch a Claude subscription** (the SDK owns that catalog), **a `manual`-sweep provider** (an
+ * - **Touch a Claude subscription** (the SDK owns that catalog), **a `declared`-sweep provider** (an
  *   aggregator the operator curates by hand), or **an Account whose `auto_add_models` is off**.
  *
  * Listed ids and `supportedModels` are both upstream-side, so the alias map is not consulted.
@@ -31,7 +31,7 @@ export interface AutoAddInput extends SupportedModelsState {
   readonly autoAddModels: boolean
   /** The provider's transport: only `http` Accounts have a listing this applies to. */
   readonly transport: ProviderTransport
-  readonly catalogSweep: "hourly" | "manual"
+  readonly catalogSweep: "all" | "declared"
   /** Upstream-side ids from this tick's listing. */
   readonly listed: readonly string[]
 }
@@ -39,7 +39,7 @@ export interface AutoAddInput extends SupportedModelsState {
 /** The ids to add; empty means no write at all. */
 export function planAutoAdd(input: AutoAddInput): readonly string[] {
   if (!input.autoAddModels) return []
-  if (input.transport !== "http" || input.catalogSweep === "manual") return []
+  if (input.transport !== "http" || input.catalogSweep === "declared") return []
   return extensionOf(input, input.listed)
 }
 

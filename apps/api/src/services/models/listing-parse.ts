@@ -72,6 +72,21 @@ const anthropicCapabilities = z
   .nullish()
   .catch(undefined)
 
+/**
+ * OpenRouter's `reasoning` block on a model row. Provenance: `GET https://openrouter.ai/api/v1/models`,
+ * read 2026-12-14 — `{mandatory, default_enabled, supported_efforts?, default_effort?}`, e.g.
+ * `deepseek/deepseek-v4.1-flash-1017`: `["max","high","low","none"]`, default `high`. `none` is its
+ * word for thinking switched off, so it is the `toggle`, not a level. A host that spells `reasoning`
+ * otherwise (a bare boolean) is "not stated". Blast radius as `anthropicCapabilities`.
+ */
+const openRouterReasoning = z
+  .looseObject({
+    supported_efforts: z.array(z.string().min(1)),
+    default_effort: z.string().min(1).nullish().catch(undefined),
+  })
+  .nullish()
+  .catch(undefined)
+
 /** Anthropic's effort levels, in its own ascending order (the `EffortCapability` keys). */
 const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
@@ -94,6 +109,7 @@ const entrySchema = z.looseObject({
     })
     .nullish(),
   capabilities: anthropicCapabilities,
+  reasoning: openRouterReasoning,
 })
 
 export const listingSchema = z.object({
@@ -127,6 +143,7 @@ export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
       // Last: Anthropic's spelling of the output ceiling, and the most generic-sounding name here.
       entry.max_tokens ??
       null,
+    ...openRouterReasoningOf(entry.reasoning),
     ...reasoningOf(entry.capabilities),
   }
 }
@@ -152,6 +169,25 @@ function reasoningOf(
     effort.length === 0 ? { supported: true } : { supported: true, effort }
   return { reasoning }
 }
+
+function openRouterReasoningOf(
+  block: ParsedEntry["reasoning"],
+): Pick<UpstreamModelEntry, "reasoning"> {
+  if (block === null || block === undefined) return {}
+  const effort = block.supported_efforts.filter((level) => level !== OFF)
+  const preset = block.default_effort
+  return {
+    reasoning: {
+      supported: true,
+      ...(effort.length < block.supported_efforts.length ? { toggle: true } : {}),
+      ...(effort.length === 0 ? {} : { effort }),
+      ...(preset === null || preset === undefined || preset === OFF ? {} : { default: preset }),
+    },
+  }
+}
+
+/** OpenRouter's effort level that means no thinking at all. */
+const OFF = "none"
 
 /**
  * Deduplicated by id and sorted. An entry with no usable id is dropped rather than failing the
