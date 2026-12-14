@@ -127,7 +127,7 @@ services:
     # PostgreSQL 19, the only major CI tests against. Pinned, not `latest`.
     # 19 cannot start on an 18 data directory, so this service reads a FRESH
     # `postgres-data-19` volume (below), never the `postgres-data-18` one earlier
-    # releases shipped. Upgrading an existing deployment: stop the stack and
+    # releases shipped. Upgrading an existing deployment: bring the legacy stack down and
     # run bin/pg-upgrade-18-to-19, which dumps the 18 volume and restores it here.
     image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
 

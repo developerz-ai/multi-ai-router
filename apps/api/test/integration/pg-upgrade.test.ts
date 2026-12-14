@@ -37,6 +37,7 @@ case "$*" in
     exit 0 ;;
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
+    if [[ "$*" == *'server_version_num'* ]]; then echo 19; exit 0; fi
     if [[ "$*" == *'FROM pg_database'* ]]; then echo 1; exit 0; fi
     if [[ "$*" == *'FROM pg_class'* ]]; then
       if [[ -f "$FIXTURE_DIR/large-object" && "$*" == *'pg_largeobject_metadata'* ]]; then echo 1; else echo 0; fi
@@ -176,7 +177,7 @@ describe("PostgreSQL major upgrade", () => {
     expect(result.commands).toContain("pg_dump -U router --clean --if-exists --create router")
     expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(2)
     expect(result.commands.indexOf("create --name multi-ai-router-pg-upgrade-lock")).toBeLessThan(
-      result.commands.indexOf("compose -f docker-compose.yml down"),
+      result.commands.indexOf("compose -f docker-compose.yml stop router"),
     )
     expect(result.commands.indexOf("rm -f multi-ai-router-pg-upgrade-lock")).toBeGreaterThan(
       result.commands.indexOf("compose -f docker-compose.yml up -d\n"),

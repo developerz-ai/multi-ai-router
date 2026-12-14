@@ -11,11 +11,10 @@
 #   LEGACY_VOLUME  set it when the old `postgres-data` volume cannot be looked
 #                  up unambiguously (a host running several compose projects)
 #
-# Steps: stop the stack (volumes kept) -> start the bundled server on the fresh
-# volume -> drop the fresh `router` database (the fresh volume is disposable; the
-# 16 volume is the data of record) -> restore roles and the router database from
-# a throwaway postgres:16 container on the old volume into the bundled server
-# -> restart the stack and print what to verify.
+# Stop the legacy stack before running this helper. It checks that the bundled
+# 19 target is disposable before stopping the router, then restores roles and
+# the router database using an isolated postgres:16 container and starts the
+# stack. Do not run any other writers against the target during migration.
 #
 # Safety: the old volume is never removed — the throwaway 16 server mounts it
 # read-write (PostgreSQL cannot run on a read-only data directory) but nothing
@@ -57,7 +56,11 @@ trap cleanup EXIT
 # one candidate; anything else is the operator's call, not ours to guess.
 old_volume="${LEGACY_VOLUME:-}"
 if [ -z "$old_volume" ]; then
-  candidates="$(docker volume ls --format '{{.Name}}' | grep -E '(^|_)postgres-data$' || true)"
+  if ! volumes="$(docker volume ls --format '{{.Name}}')"; then
+    echo "cannot list Docker volumes; refusing to assume a fresh installation" >&2
+    exit 1
+  fi
+  candidates="$(printf '%s\n' "$volumes" | grep -E '(^|_)postgres-data$' || true)"
   count="$(printf '%s' "$candidates" | grep -c . || true)"
   if [ "$count" -eq 1 ]; then
     old_volume="$candidates"
@@ -73,7 +76,9 @@ if [ -z "$old_volume" ]; then
   fi
 fi
 
-printf 'This stops the stack and REPLACES the fresh bundled database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
+case "$old_volume" in *[!a-zA-Z0-9_.-]*|'') echo "invalid legacy volume name" >&2; exit 1 ;; esac
+
+printf 'This stops the router and REPLACES the fresh bundled database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
 read -r confirm
 [ "$confirm" = "migrate" ] || { echo "aborted"; exit 1; }
 
@@ -85,14 +90,19 @@ if ! docker create --name "$LOCK_NAME" "$LEGACY_IMAGE" >/dev/null; then
 fi
 lock_acquired=true
 
-# The old server must be fully stopped before anything else touches its volume.
-$COMPOSE down
+# Do not mount the same data directory in two running servers.
+legacy_users="$(docker ps --filter "volume=$old_volume" --format '{{.Names}}')"
+if [ -n "$legacy_users" ]; then
+  echo "legacy volume is in use; stop the legacy stack before migrating" >&2
+  exit 1
+fi
 
-$COMPOSE up -d postgres
+# Starting only Postgres without recreation leaves any live deployment intact.
+$COMPOSE up -d --no-deps --no-recreate postgres
 printf 'waiting for the 19 server'
 ready=false
 for _ in $(seq 1 60); do
-  if $COMPOSE exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select 1" >/dev/null' >/dev/null 2>&1; then
+  if $COMPOSE exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -tAc "select 1" >/dev/null' >/dev/null 2>&1; then
     ready=true
     break
   fi
@@ -105,9 +115,15 @@ if [ "$ready" = false ]; then
   exit 1
 fi
 
+# An existing container may still run the previous release under this service name.
+target_major="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT current_setting('server_version_num')::integer / 10000")"
+if [ "$target_major" != "19" ]; then
+  echo "expected a PostgreSQL 19 target; refusing to overwrite it" >&2
+  exit 1
+fi
+
 # A marker lives on the target volume, outside the restored database. A pre-existing
 # database is never disposable merely because the operator confirmed the prompt.
-case "$old_volume" in *[!a-zA-Z0-9_.-]*|'') echo "invalid legacy volume name" >&2; exit 1 ;; esac
 marker="/var/lib/postgresql/.router-upgrade-state"
 state="$($COMPOSE exec -T postgres sh -c 'if [ -f "$1" ]; then cat "$1"; fi' sh "$marker")"
 if [ -n "$state" ] && [ "$state" != "incomplete:$old_volume" ]; then
@@ -118,7 +134,7 @@ fi
 # arise after a failed DROP and is the only other safely retryable state.
 db_exists="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router'")"
 if [ "$db_exists" = "1" ]; then
-  objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%') + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_largeobject_metadata)")"
+  objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname <> 'pg_toast' AND NOT starts_with(nspname, 'pg_toast_temp_') AND NOT starts_with(nspname, 'pg_temp_')) + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_largeobject_metadata)")"
   if [ "$objects" != "0" ]; then
     echo "target database is not empty; refusing to overwrite it" >&2
     exit 1
@@ -127,12 +143,13 @@ elif [ "$db_exists" != "0" ] || [ -z "$state" ]; then
   echo "cannot verify an incomplete target; refusing to overwrite it" >&2
   exit 1
 fi
+$COMPOSE stop router
 $COMPOSE exec -T postgres sh -c 'printf "%s\n" "$2" > "$1"' sh "$marker" "incomplete:$old_volume"
 
-# Throwaway 16 server on the old volume: no published ports, so it is reachable
+# Throwaway 16 server on the old volume: no network, so it is reachable
 # only via docker exec, and the official image trusts local-socket connections,
 # so the dump needs no credentials.
-docker run -d --name "$CONTAINER" -v "$old_volume:/var/lib/postgresql/data" "$LEGACY_IMAGE" >/dev/null
+docker run -d --network none --name "$CONTAINER" -v "$old_volume:/var/lib/postgresql/data" "$LEGACY_IMAGE" >/dev/null
 printf 'waiting for the 16 server'
 ready=false
 for _ in $(seq 1 60); do
