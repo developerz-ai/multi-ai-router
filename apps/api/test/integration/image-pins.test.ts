@@ -66,18 +66,15 @@ describe("the container base image", () => {
     const pin = /image: (postgres:19\.\d+@sha256:[a-f0-9]{64})/
     expect(COMPOSE.match(pin)?.[1]).toBeDefined()
     expect(development.match(pin)?.[1]).toBe(COMPOSE.match(pin)?.[1])
-    // The CI workflow pin is updated separately (tracked in #722) — the test job still
-    // runs against PostgreSQL 18 while the compose files have migrated to 19. When the CI
-    // workflow is updated, it must match the compose files exactly (same tag + digest).
+    // The CI workflow must pin the same PostgreSQL build the compose files ship:
+    // a different tag or digest means the suite proves nothing about the server
+    // an operator gets. A missing pin fails too, rather than falling back.
     const ciPin = /image: (postgres:19\.\d+@sha256:[a-f0-9]{64})/
     const ciMatch = CI_WORKFLOW.match(ciPin)?.[1]
     const composeMatch = COMPOSE.match(pin)?.[1]
-    if (ciMatch && composeMatch) {
-      expect(ciMatch).toBe(composeMatch)
-    } else {
-      // CI workflow still on 18 — external dependency tracked separately
-      expect(CI_WORKFLOW).toMatch(/image: postgres:18\.\d+@sha256:[a-f0-9]{64}/)
-    }
+    expect(ciMatch).toBeDefined()
+    expect(composeMatch).toBeDefined()
+    expect(ciMatch).toBe(composeMatch)
   })
 
   test("mounts PostgreSQL 19 above a fresh, major-specific data volume", () => {
