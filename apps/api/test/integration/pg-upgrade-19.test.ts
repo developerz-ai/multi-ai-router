@@ -17,6 +17,13 @@ set -eu
 printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
   *volume*) printf '%s\\n' "$FIXTURE_VOLUME" ;;
+  *'.router-upgrade-state'* )
+    if [[ "$*" == *'printf'* ]]; then
+      printf '%s' "\${!#}" > "$FIXTURE_DIR/state"
+    elif [[ -f "$FIXTURE_DIR/state" ]]; then
+      cat "$FIXTURE_DIR/state"
+    fi
+    exit 0 ;;
   *pg_isready*) exit 0 ;;
   *pg_dumpall*)
     if [[ -f "$FIXTURE_DIR/quoted-role.sql" ]]; then
@@ -30,6 +37,8 @@ case "$*" in
     exit 0 ;;
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
+    if [[ "$*" == *'FROM pg_database'* ]]; then echo "\${FIXTURE_DB_EXISTS:-1}"; exit 0; fi
+    if [[ "$*" == *'FROM pg_class'* ]]; then echo "\${FIXTURE_OBJECTS:-0}"; exit 0; fi
     if [[ "$*" == *-Atc* ]]; then echo "$FIXTURE_TABLE_COUNT"; exit 0; fi
     body="$(cat)"
     if [[ "$body" == *'DROP DATABASE IF EXISTS router;'* ]]; then
@@ -83,10 +92,13 @@ function runScript(
     tableCount?: string
     volume?: string
     discoverVolume?: boolean
+    scriptPath?: string
+    objects?: string
+    dbExists?: string
   } = {},
 ) {
   const volume = options.volume ?? "fixture-postgres-data-18"
-  return spawnSync("bash", [script], {
+  return spawnSync("bash", [options.scriptPath ?? script], {
     input: "migrate\n",
     encoding: "utf8",
     env: {
@@ -98,6 +110,8 @@ function runScript(
       FIXTURE_EXTRA_ROLE: options.extraRole ? "1" : "0",
       FIXTURE_TABLE_COUNT: options.tableCount ?? "1",
       FIXTURE_VOLUME: volume,
+      FIXTURE_OBJECTS: options.objects ?? "0",
+      FIXTURE_DB_EXISTS: options.dbExists ?? "1",
     },
   })
 }
@@ -119,6 +133,143 @@ function run(options: { failCopy?: boolean; tableCount?: string } = {}) {
 }
 
 describe("PostgreSQL 18 to 19 major upgrade", () => {
+  for (const scriptPath of [
+    script,
+    fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url)),
+  ]) {
+    describe(scriptPath, () => {
+      test("never overwrites a populated target", () => {
+        const dir = makeFixture()
+        try {
+          const result = runScript(dir, { scriptPath, objects: "1" })
+          expect(result.status).not.toBe(0)
+          expect(result.stderr).toContain("target database is not empty")
+          expect(readFileSync(join(dir, "rows"), "utf8")).toBe("legacy,stale-target-row")
+          expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("pg_dump -U")
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+      test("never overwrites a completed migration", () => {
+        const dir = makeFixture()
+        try {
+          expect(runScript(dir, { scriptPath }).status).toBe(0)
+          writeFileSync(join(dir, "rows"), "new-live-data")
+          const retry = runScript(dir, { scriptPath })
+          expect(retry.status).not.toBe(0)
+          expect(retry.stderr).toContain("completed or different migration")
+          expect(readFileSync(join(dir, "rows"), "utf8")).toBe("new-live-data")
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+      test("retries only an incomplete restore with an empty target and matching source", () => {
+        const dir = makeFixture()
+        try {
+          const first = runScript(dir, { scriptPath, failCopy: true })
+          expect(first.status).not.toBe(0)
+          expect(readFileSync(join(dir, "state"), "utf8")).toBe(
+            "incomplete:fixture-postgres-data-18",
+          )
+          expect(runScript(dir, { scriptPath, objects: "1" }).status).not.toBe(0)
+          expect(runScript(dir, { scriptPath, volume: "another-source" }).status).not.toBe(0)
+          expect(runScript(dir, { scriptPath, dbExists: "0" }).status).toBe(0)
+          expect(readFileSync(join(dir, "rows"), "utf8")).toBe("legacy")
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+    })
+  }
+  test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
+    "restores real PostgreSQL 18 rows into a fresh 19 volume",
+    () => {
+      const project = `pgupgrade${process.pid}`
+      const volume = `${project}_dev-postgres-data-18`
+      const legacy = `${project}-seed`
+      const env = {
+        ...process.env,
+        COMPOSE_PROJECT_NAME: project,
+        DEV_DB_PORT: "25439",
+        LEGACY_VOLUME: volume,
+      }
+      const dockerRun = (...args: string[]) => {
+        const result = spawnSync("docker", args, { env, encoding: "utf8", timeout: 120_000 })
+        if (result.status !== 0) throw new Error(`docker ${args[0]} failed: ${result.stderr}`)
+        return result.stdout
+      }
+      try {
+        dockerRun("volume", "create", volume)
+        dockerRun(
+          "run",
+          "-d",
+          "--name",
+          legacy,
+          "-e",
+          "POSTGRES_PASSWORD=router",
+          "-e",
+          "POSTGRES_USER=router",
+          "-e",
+          "POSTGRES_DB=router",
+          "-v",
+          `${volume}:/var/lib/postgresql`,
+          "postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+        )
+        const seed = spawnSync(
+          "docker",
+          [
+            "exec",
+            legacy,
+            "bash",
+            "-c",
+            "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 1; done; exit 1",
+          ],
+          { env, encoding: "utf8", timeout: 90_000 },
+        )
+        expect(seed.status).toBe(0)
+        dockerRun("rm", "-f", legacy)
+        const upgrade = spawnSync("bash", [script, "--dev"], {
+          env,
+          input: "migrate\n",
+          encoding: "utf8",
+          timeout: 180_000,
+        })
+        expect(upgrade.status).toBe(0)
+        expect(
+          dockerRun(
+            "compose",
+            "-f",
+            "docker-compose.dev.yml",
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-U",
+            "router",
+            "-d",
+            "router",
+            "-Atc",
+            "SELECT value FROM upgrade_fixture",
+          ).trim(),
+        ).toBe("seeded")
+      } finally {
+        spawnSync("docker", ["rm", "-f", legacy], { env })
+        spawnSync("docker", ["compose", "-f", "docker-compose.dev.yml", "down", "-v"], { env })
+        spawnSync("docker", ["volume", "rm", volume], { env })
+      }
+    },
+    300_000,
+  )
+  test("refuses to replace a completed migration", () => {
+    const dir = makeFixture()
+    try {
+      expect(runScript(dir).status).toBe(0)
+      const retry = runScript(dir)
+      expect(retry.status).not.toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
   test.each([
     ["o'reilly", "o''reilly", "$r$"],
     ['a"b', 'a"b', "$r$"],
@@ -148,8 +299,8 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     expect(result.rows).toBe("legacy")
     expect(result.commands).toContain("compose -f docker-compose.yml down")
     expect(result.commands).toContain("compose -f docker-compose.yml up -d postgres")
-    expect(result.commands).toContain(
-      "run -d --name pg-upgrade-18-legacy -v fixture-postgres-data-18:/var/lib/postgresql postgres:18.6",
+    expect(result.commands).toMatch(
+      /run -d --name pg-upgrade-18-legacy-\d+ -v fixture-postgres-data-18:\/var\/lib\/postgresql postgres:18\.6/,
     )
     expect(result.commands).toContain("pg_dump -U router --clean --if-exists --create router")
     expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(2)
@@ -165,8 +316,8 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         discoverVolume: true,
       })
       expect(fromLookup.status).toBe(0)
-      expect(readFileSync(join(dir, "commands"), "utf8")).toContain(
-        "run -d --name pg-upgrade-18-legacy -v project_postgres-data-18:/var/lib/postgresql postgres:18.6",
+      expect(readFileSync(join(dir, "commands"), "utf8")).toMatch(
+        /run -d --name pg-upgrade-18-legacy-\d+ -v project_postgres-data-18:\/var\/lib\/postgresql postgres:18\.6/,
       )
       expect(fromLookup.stdout).toContain("user tables: 18 volume: 1 -> 19 volume: 1")
     } finally {
@@ -212,7 +363,7 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     expect(result.stderr).toContain("ERROR: invalid input syntax in COPY")
     expect(result.commands).not.toMatch(/compose -f docker-compose.yml up -d\n/)
     expect(result.stdout).not.toContain("docker volume rm")
-    expect(result.commands).toContain("rm -f pg-upgrade-18-legacy")
+    expect(result.commands).toMatch(/rm -f pg-upgrade-18-legacy-\d+/)
   })
 
   test("a rerun after a failed import reuses the roles the first attempt restored", () => {

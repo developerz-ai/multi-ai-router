@@ -37,7 +37,7 @@ services:
     # Fresh per major: 19 cannot read the 18 `dev-postgres-data-18` volume, so this
     # is a new volume, not a reuse, dev data is expendable, `bin/db reset`
     # rebuilds it (or migrate a volume you care about with
-    # bin/pg-upgrade-18-to-19). PostgreSQL 19 stores data under 19/docker;
+    # bin/pg-upgrade-18-to-19 --dev). PostgreSQL 19 stores data under 19/docker;
     # mount its parent, not the old data path.
     volumes:
       - dev-postgres-data-19:/var/lib/postgresql

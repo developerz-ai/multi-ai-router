@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url"
 
 const script = fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))
 
-// Model Docker's process boundary: a populated target conflicts unless the dump
-// replaces it, psql hides COPY errors unless ON_ERROR_STOP is enabled, and role
+// Model Docker's process boundary: psql hides COPY errors unless ON_ERROR_STOP is enabled, and role
 // state persists on the target across runs — $FIXTURE_DIR/roles seeds the
 // initdb-created router role and records what a restore created, so a second
 // run sees the first run's roles exactly like a rerun after a failed import.
@@ -16,6 +15,13 @@ const docker = `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
+  *'.router-upgrade-state'*)
+    if [[ "$*" == *'printf'* ]]; then
+      printf '%s' "\${!#}" > "$FIXTURE_DIR/state"
+    elif [[ -f "$FIXTURE_DIR/state" ]]; then
+      cat "$FIXTURE_DIR/state"
+    fi
+    exit 0 ;;
   *pg_isready*) exit 0 ;;
   *pg_dumpall*)
     if [[ -f "$FIXTURE_DIR/quoted-role.sql" ]]; then
@@ -29,6 +35,8 @@ case "$*" in
     exit 0 ;;
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
+    if [[ "$*" == *'FROM pg_database'* ]]; then echo 1; exit 0; fi
+    if [[ "$*" == *'FROM pg_class'* ]]; then echo 0; exit 0; fi
     if [[ "$*" == *-Atc* ]]; then echo 1; exit 0; fi
     body="$(cat)"
     if [[ "$body" == *'DROP DATABASE IF EXISTS router;'* ]]; then
@@ -68,7 +76,7 @@ esac
 function makeFixture() {
   const dir = mkdtempSync(join(tmpdir(), "router-pg-upgrade-"))
   writeFileSync(join(dir, "docker"), docker, { mode: 0o755 })
-  writeFileSync(join(dir, "rows"), "legacy,stale-target-row")
+  writeFileSync(join(dir, "rows"), "")
   // The fresh postgres-data-18 cluster's initdb has already created router.
   writeFileSync(join(dir, "roles"), "router\n")
   return dir
@@ -129,7 +137,7 @@ describe("PostgreSQL major upgrade", () => {
     }
   })
 
-  test("replaces a populated target and restores roles without a bootstrap collision", () => {
+  test("restores into an empty target without a bootstrap collision", () => {
     const result = run(false)
     expect(result.status).toBe(0)
     expect(result.rows).toBe("legacy")
