@@ -123,3 +123,80 @@ describe("billing class on the listing", () => {
     expect(model.billingClass).toBe("subscription")
   })
 })
+
+/**
+ * `billing_class` is the cheapest class only, so a model a subscription serves with a metered
+ * OpenRouter account behind it read `subscription` (claudes 0.5.0): nothing told the user a request
+ * could be billed per token. `billing_classes` names every class that may serve it.
+ */
+const allClasses = (models: readonly { id: string; billingClasses: readonly string[] }[]) =>
+  Object.fromEntries(models.map((model) => [model.id, model.billingClasses]))
+
+describe("every billing class on the listing", () => {
+  test("a subscription with a metered fallback names both, in spend order", () => {
+    const models = reachableModels(
+      catalog([
+        serving("api", "metered", ["glm-5"]),
+        serving("sub", "subscription", ["glm-5"]),
+        serving("gift", "free", ["glm-5-flash"]),
+      ]),
+      health(),
+      KEY_ALL,
+      NOW,
+    )
+    expect(classes(models)).toEqual({ "glm-5": "subscription", "glm-5-flash": "free" })
+    expect(allClasses(models)).toEqual({
+      "glm-5": ["subscription", "metered"],
+      "glm-5-flash": ["free"],
+    })
+  })
+
+  test("a cooling account still counts: it serves again when its clock runs out", () => {
+    const models = reachableModels(
+      catalog([
+        serving("sub", "subscription", ["glm-5"]),
+        serving("api", "metered", ["glm-5"], "cooling_down"),
+        serving("api-2", "metered", ["glm-5"]),
+      ]),
+      health(),
+      KEY_ALL,
+      NOW,
+    )
+    expect(allClasses(models)).toEqual({ "glm-5": ["subscription", "metered"] })
+  })
+
+  test("an account outside the key's scope adds no class", () => {
+    const team: PoolSnapshot = {
+      id: "team",
+      name: "team",
+      policy: "priority-failover",
+      kind: "inference",
+      members: [{ accountId: "sub" }],
+    }
+    const models = reachableModels(
+      catalog(
+        [serving("sub", "subscription", ["glm-5"]), serving("api", "metered", ["glm-5"])],
+        [team],
+      ),
+      health(),
+      KEY_TEAM,
+      NOW,
+    )
+    expect(allClasses(models)).toEqual({ "glm-5": ["subscription"] })
+  })
+
+  test("the single-model probe names the cooling metered fallback too, not only today's candidates", () => {
+    const model = reachableModel(
+      catalog([
+        serving("sub", "subscription", ["glm-5"]),
+        serving("api", "metered", ["glm-5"], "cooling_down"),
+      ]),
+      health(),
+      KEY_ALL,
+      "glm-5",
+      NOW,
+    )
+    expect(model.billingClass).toBe("subscription")
+    expect(model.billingClasses).toEqual(["subscription", "metered"])
+  })
+})
