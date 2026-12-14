@@ -112,6 +112,16 @@ fi
 
 # Starting only Postgres without recreation leaves any live deployment intact.
 $COMPOSE up -d --no-deps --no-recreate postgres
+project="$($COMPOSE config | awk '/^name: / { print $2 }')"
+case "$project" in *[!a-z0-9_-]*|'') echo "cannot determine compose project name" >&2; exit 1 ;; esac
+target_suffix="postgres-data-19"
+[ "$COMPOSE_FILE" != "docker-compose.dev.yml" ] || target_suffix="dev-postgres-data-19"
+target_container="$($COMPOSE ps -q postgres)"
+target_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$target_container")"
+if [ "$target_volume" != "${project}_${target_suffix}" ]; then
+  echo "target volume does not match the selected compose project; refusing to overwrite it" >&2
+  exit 1
+fi
 printf 'waiting for the 19 server'
 ready=false
 for _ in $(seq 1 60); do
@@ -235,12 +245,23 @@ old_tables="$(user_tables "$(docker exec -u postgres "$CONTAINER" psql -U "$PG_U
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")")"
 
 printf 'restoring roles and the router database from "%s" into postgres-data-19\n' "$old_volume"
-# Existence-aware CREATE: initdb already created router, and a rerun after a
-# failed database import has already restored every other role — a bare CREATE
-# ROLE aborts both. Each guard wraps only its own CREATE, so the ALTER (which
-# restores attributes/password) and every other SQL error remain fatal under
-# ON_ERROR_STOP.
-docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only |
+role_query="SELECT encode(convert_to(rolname, 'UTF8'), 'base64') FROM pg_roles WHERE rolname <> 'router' AND rolname !~ '^pg_' ORDER BY 1"
+source_roles="$(docker exec -u postgres "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U "$PG_USER" -d postgres -Atc "$role_query")"
+target_roles="$($COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres -Atc "$role_query")"
+if [ -n "$source_roles" ] && [ -n "$target_roles" ] &&
+  [ -n "$(comm -12 <(printf '%s\n' "$source_roles" | LC_ALL=C sort) <(printf '%s\n' "$target_roles" | LC_ALL=C sort))" ]; then
+  echo "role collision on target; refusing to alter existing roles" >&2
+  exit 1
+fi
+# Initdb already created router, so guard CREATE while keeping all ALTER errors
+# fatal. A retry with other restored roles must first resolve those collisions.
+{ printf '%s\n' "CREATE TEMP TABLE upgrade_bootstrap_password AS SELECT rolpassword FROM pg_authid WHERE rolname = 'router';"
+docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only || {
+  printf '\n%s\n' 'SELECT 1 / 0;'
+  exit 1
+}
+printf '%s\n' "DO \$\$ DECLARE p text; BEGIN SELECT rolpassword INTO p FROM upgrade_bootstrap_password; EXECUTE format('ALTER ROLE router PASSWORD %L', p); END \$\$;"
+} |
   # Keep pg_dumpall's identifier quoting; decode it only for the name literal.
   # E strings escape backslashes independently of standard_conforming_strings.
   awk -v quote="'" '
@@ -272,7 +293,7 @@ docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only |
     }
     { print }
   ' |
-  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres
+  $COMPOSE exec -T postgres psql -X -1 -v ON_ERROR_STOP=1 -U router -d postgres
 
 # Connect to the maintenance database: the dump drops/recreates router, even on
 # a verified empty-target retry. Unlike pg_dumpall this has no bootstrap database or
@@ -288,6 +309,10 @@ if [ "$new_tables" -eq 0 ]; then
   exit 1
 fi
 
+if ! $COMPOSE exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d router -tAc "select 1" >/dev/null'; then
+  echo "target TCP authentication failed; migration remains incomplete" >&2
+  exit 1
+fi
 $COMPOSE exec -T postgres sh -c 'printf "%s\n" "$2" > "$1"' sh "$marker" "complete:$old_volume"
 $COMPOSE up -d
 echo "stack restarted on the migrated data. Verify the deployment (admin UI: accounts,"

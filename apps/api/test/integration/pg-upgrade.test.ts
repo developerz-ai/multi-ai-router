@@ -17,6 +17,7 @@ printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
   *'compose -f docker-compose.yml config'*) echo 'name: fixture'; exit 0 ;;
   *'volume ls'*) printf '%s\\n' "\${FIXTURE_VOLUMES:-}"; exit 0 ;;
+  *'inspect'*) if [[ -f "$FIXTURE_DIR/wrong-mount" ]]; then echo wrong-project_postgres-data-19; else echo fixture_postgres-data-19; fi; exit 0 ;;
   *'create --name multi-ai-router-pg-upgrade-lock'*)
     if [[ -f "$FIXTURE_DIR/locked" ]]; then echo 'lock already held' >&2; exit 1; fi ;;
   *'.router-upgrade-state'*)
@@ -39,6 +40,7 @@ case "$*" in
     exit 0 ;;
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
+    if [[ "$*" == *'encode(convert_to(rolname'* ]]; then exit 0; fi
     if [[ "$*" == *'server_version_num'* ]]; then echo 19; exit 0; fi
     if [[ "$*" == *'FROM pg_db_role_setting'* ]]; then echo 0; exit 0; fi
     if [[ "$*" == *'shobj_description'* ]]; then echo 0; exit 0; fi
@@ -62,7 +64,7 @@ case "$*" in
       fi
       exit 0
     fi
-    printf '%s' "$body" > "$FIXTURE_DIR/restored-roles.sql"
+    [[ -z "$body" ]] || printf '%s' "$body" > "$FIXTURE_DIR/restored-roles.sql"
     if [[ -f "$FIXTURE_DIR/quoted-role.sql" ]]; then exit 0; fi
     # Roles pass. A guarded CREATE runs only for roles the cluster lacks; a
     # bare CREATE for an existing role is the server's fatal duplicate error.
@@ -128,6 +130,19 @@ function run(failCopy: boolean) {
 }
 
 describe("PostgreSQL major upgrade", () => {
+  test("refuses a running target mounted on a different project's volume", () => {
+    const dir = makeFixture()
+    try {
+      writeFileSync(join(dir, "wrong-mount"), "")
+      const result = runScript(dir, false, false)
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toMatch(/volume|mount/i)
+      expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("pg_dumpall")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("refuses an occupied shared upgrade lock before stopping the stack", () => {
     const dir = makeFixture()
     try {
@@ -219,7 +234,7 @@ describe("PostgreSQL major upgrade", () => {
       writeFileSync(join(dir, "quoted-role.sql"), `${create}\n${alter}\n`)
       const result = runScript(dir, false, false)
       expect(result.status).toBe(0)
-      expect(readFileSync(join(dir, "restored-roles.sql"), "utf8")).toBe(
+      expect(readFileSync(join(dir, "restored-roles.sql"), "utf8")).toContain(
         `DO ${tag} BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = E'${literal}') THEN ${create} END IF; END ${tag};\n${alter}`,
       )
     } finally {
@@ -232,7 +247,7 @@ describe("PostgreSQL major upgrade", () => {
     expect(result.status).toBe(0)
     expect(result.rows).toBe("legacy")
     expect(result.commands).toContain("pg_dump -U router --clean --if-exists --create router")
-    expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(2)
+    expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(4)
     expect(result.commands.indexOf("create --name multi-ai-router-pg-upgrade-lock")).toBeLessThan(
       result.commands.indexOf("compose -f docker-compose.yml stop router"),
     )

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,6 +20,7 @@ case "$*" in
   *'create --name multi-ai-router-pg-upgrade-lock'*)
     if [[ -f "$FIXTURE_DIR/locked" ]]; then exit 1; fi ;;
   *'compose -f'*' config'*) echo 'name: project'; exit 0 ;;
+  *'inspect'*) if [[ -f "$FIXTURE_DIR/wrong-mount" ]]; then echo wrong_postgres-data-19; else echo project_postgres-data-19; fi; exit 0 ;;
   'volume ls'*)
     if [[ -f "$FIXTURE_DIR/list-failed" ]]; then echo 'Docker daemon unavailable' >&2; exit 1; fi
     printf '%s\\n' "$FIXTURE_VOLUME" ;;
@@ -34,6 +35,7 @@ case "$*" in
     exit 0 ;;
   *pg_isready*) exit 0 ;;
   *pg_dumpall*)
+    if [[ -f "$FIXTURE_DIR/fail-roles" ]]; then echo 'role dump failed' >&2; exit 1; fi
     if [[ -f "$FIXTURE_DIR/quoted-role.sql" ]]; then
       cat "$FIXTURE_DIR/quoted-role.sql"
       exit 0
@@ -45,6 +47,7 @@ case "$*" in
     exit 0 ;;
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
+    if [[ "$*" == *'encode(convert_to(rolname'* ]]; then exit 0; fi
     if [[ "$*" == *'server_version_num'* ]]; then echo "\${FIXTURE_MAJOR:-19}"; exit 0; fi
     if [[ "$*" == *'FROM pg_db_role_setting'* ]]; then echo 0; exit 0; fi
     if [[ "$*" == *'shobj_description'* ]]; then echo 0; exit 0; fi
@@ -74,7 +77,7 @@ case "$*" in
       fi
       exit 0
     fi
-    printf '%s' "$body" > "$FIXTURE_DIR/restored-roles.sql"
+    [[ -z "$body" ]] || printf '%s' "$body" > "$FIXTURE_DIR/restored-roles.sql"
     if [[ -f "$FIXTURE_DIR/quoted-role.sql" ]]; then exit 0; fi
     # Roles pass. A guarded CREATE runs only for roles the cluster lacks; a
     # bare CREATE for an existing role is the server's fatal duplicate error.
@@ -164,6 +167,32 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url)),
   ]) {
     describe(scriptPath, () => {
+      test("fails without restoring the database when the role dump fails", () => {
+        const dir = makeFixture()
+        try {
+          writeFileSync(join(dir, "fail-roles"), "")
+          const result = runScript(dir, { scriptPath })
+          expect(result.status).not.toBe(0)
+          expect(result.stderr).toContain("role dump failed")
+          expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain(
+            "--clean --if-exists --create",
+          )
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+      test("refuses a container mounted on the wrong target volume", () => {
+        const dir = makeFixture()
+        try {
+          writeFileSync(join(dir, "wrong-mount"), "")
+          const result = runScript(dir, { scriptPath })
+          expect(result.status).not.toBe(0)
+          expect(result.stderr).toContain("target volume")
+          expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("pg_dumpall")
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
       test("refuses a target containing only a large object", () => {
         const dir = makeFixture()
         try {
@@ -305,6 +334,155 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     })
   }
   test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
+    "16-to-18 refuses a deployment target containing a collation",
+    () => {
+      const project = `pgupgrade16${process.pid}`
+      const env = {
+        ...process.env,
+        COMPOSE_PROJECT_NAME: project,
+        LEGACY_VOLUME: `${project}_postgres-data`,
+      }
+      const compose = (...args: string[]) => {
+        const result = spawnSync("docker", ["compose", "-f", "docker-compose.yml", ...args], {
+          cwd: root,
+          env,
+          encoding: "utf8",
+          timeout: 120_000,
+        })
+        if (result.status !== 0) throw new Error(`compose failed: ${result.stderr}`)
+        return result.stdout
+      }
+      const sql = (query: string) =>
+        compose(
+          "exec",
+          "-T",
+          "postgres",
+          "psql",
+          "-X",
+          "-U",
+          "router",
+          "-d",
+          "router",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-Atc",
+          query,
+        ).trim()
+      try {
+        compose("up", "-d", "--wait", "postgres")
+        sql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
+        const result = spawnSync(
+          "bash",
+          [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
+          {
+            cwd: root,
+            env,
+            input: "migrate\n",
+            encoding: "utf8",
+            timeout: 120_000,
+          },
+        )
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain("target database is not empty")
+        expect(sql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'")).toBe(
+          "1",
+        )
+        compose("down", "-v")
+        const volume = `${project}_postgres-data`
+        const seed = spawnSync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "-e",
+            "POSTGRES_PASSWORD=legacy-password",
+            "-e",
+            "POSTGRES_USER=router",
+            "-e",
+            "POSTGRES_DB=router",
+            "-v",
+            `${volume}:/var/lib/postgresql/data`,
+            "--entrypoint",
+            "sh",
+            "postgres:16-alpine",
+            "-c",
+            "docker-entrypoint.sh postgres >/dev/null 2>&1 & for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE ROLE upgrade_collision LOGIN; CREATE TABLE legacy_data (value text); INSERT INTO legacy_data VALUES ('migrated');\" && exit 0; sleep 1; done; exit 1",
+          ],
+          { encoding: "utf8", timeout: 120_000 },
+        )
+        expect(seed.status).toBe(0)
+        compose("up", "-d", "--wait", "postgres")
+        sql("CREATE ROLE upgrade_collision NOLOGIN")
+        const migrate = () =>
+          spawnSync(
+            "bash",
+            [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
+            { cwd: root, env, input: "migrate\n", encoding: "utf8", timeout: 180_000 },
+          )
+        const collision = migrate()
+        expect(collision.status).not.toBe(0)
+        expect(collision.stderr).toContain("role collision")
+        expect(sql("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'upgrade_collision'")).toBe(
+          "f",
+        )
+        sql("DROP ROLE upgrade_collision")
+        const wrapperDir = mkdtempSync(join(tmpdir(), "upgrade-dump-failure-"))
+        try {
+          const realDocker = spawnSync("which", ["docker"], { encoding: "utf8" }).stdout.trim()
+          const wrapper = join(wrapperDir, "docker")
+          writeFileSync(
+            wrapper,
+            `#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = pg_dumpall ]; then
+    printf '%s\n' 'CREATE ROLE partial_dump_role;' 'ALTER ROLE partial_dump_role WITH LOGIN;'
+    exit 1
+  fi
+done
+exec ${JSON.stringify(realDocker)} "$@"
+`,
+          )
+          chmodSync(wrapper, 0o755)
+          const partial = spawnSync(
+            "bash",
+            [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
+            {
+              cwd: root,
+              env: { ...env, PATH: `${wrapperDir}:${process.env.PATH}` },
+              input: "migrate\n",
+              encoding: "utf8",
+              timeout: 180_000,
+            },
+          )
+          expect(partial.status).not.toBe(0)
+          expect(partial.stderr).toContain("division by zero")
+          expect(sql("SELECT count(*) FROM pg_roles WHERE rolname = 'partial_dump_role'")).toBe("0")
+        } finally {
+          rmSync(wrapperDir, { recursive: true, force: true })
+        }
+        const success = migrate()
+        expect(success.status).toBe(0)
+        expect(sql("SELECT value FROM legacy_data")).toBe("migrated")
+        expect(
+          compose(
+            "exec",
+            "-T",
+            "postgres",
+            "sh",
+            "-c",
+            'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U router -d router -Atc "select 1"',
+          ).trim(),
+        ).toBe("1")
+      } finally {
+        spawnSync("docker", ["compose", "-f", "docker-compose.yml", "down", "-v"], {
+          cwd: root,
+          env,
+        })
+      }
+    },
+    180_000,
+  )
+  test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
     "restores real PostgreSQL 18 rows into a fresh 19 volume",
     () => {
       const project = `pgupgrade${process.pid}`
@@ -377,7 +555,7 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
             legacy,
             "bash",
             "-c",
-            "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 1; done; exit 1",
+            "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"ALTER ROLE router PASSWORD 'legacy-fixture-password'; CREATE ROLE upgrade_collision LOGIN; CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 1; done; exit 1",
           ],
           { env, encoding: "utf8", timeout: 90_000 },
         )
@@ -420,17 +598,12 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         ).not.toContain("=U/")
         targetSql("GRANT USAGE ON SCHEMA public TO PUBLIC")
         targetSql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
-        for (const helper of [
-          script,
-          fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url)),
-        ]) {
-          const refusal = migrate(helper)
-          expect(refusal.status).toBe(1)
-          expect(refusal.stderr).toContain("target database is not empty")
-          expect(
-            targetSql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'"),
-          ).toBe("1")
-        }
+        const refusal = migrate()
+        expect(refusal.status).toBe(1)
+        expect(refusal.stderr).toContain("target database is not empty")
+        expect(
+          targetSql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'"),
+        ).toBe("1")
         targetSql("DROP COLLATION public.preserve_collation")
         for (const schema of ["pgXtempY", "pgXtoastY"]) {
           targetSql(
@@ -448,6 +621,16 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         expect(
           targetSql("SELECT datacl IS NOT NULL FROM pg_database WHERE datname = 'router'"),
         ).toBe("t")
+        compose("down", "-v")
+        compose("up", "-d", "--wait", "postgres")
+        targetSql("CREATE ROLE upgrade_collision NOLOGIN")
+        const roleRefusal = migrate()
+        expect(roleRefusal.status).not.toBe(0)
+        expect(roleRefusal.stderr).toContain("role collision")
+        expect(
+          targetSql("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'upgrade_collision'"),
+        ).toBe("f")
+        targetSql("DROP ROLE upgrade_collision")
         // Exercise the helper's own target startup, not the already running
         // target needed for the populated-schema refusal checks above.
         compose("down", "-v")
@@ -458,6 +641,16 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           )
         }
         expect(targetSql("SELECT value FROM upgrade_fixture")).toBe("seeded")
+        expect(
+          compose(
+            "exec",
+            "-T",
+            "postgres",
+            "sh",
+            "-c",
+            'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U router -d router -Atc "select 1"',
+          ).trim(),
+        ).toBe("1")
       } finally {
         spawnSync("docker", ["rm", "-f", legacy], { env })
         spawnSync("docker", ["compose", "-f", "docker-compose.dev.yml", "down", "-v"], {
@@ -494,7 +687,7 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
       writeFileSync(join(dir, "quoted-role.sql"), `${create}\n${alter}\n`)
       const result = runScript(dir)
       expect(result.status).toBe(0)
-      expect(readFileSync(join(dir, "restored-roles.sql"), "utf8")).toBe(
+      expect(readFileSync(join(dir, "restored-roles.sql"), "utf8")).toContain(
         `DO ${tag} BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = E'${literal}') THEN ${create} END IF; END ${tag};\n${alter}`,
       )
     } finally {
@@ -517,7 +710,7 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
       /run -d --network none --name pg-upgrade-18-legacy-\d+ -v fixture-postgres-data-18:\/var\/lib\/postgresql postgres:18\.6/,
     )
     expect(result.commands).toContain("pg_dump -U router --clean --if-exists --create router")
-    expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(2)
+    expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(4)
     expect(result.stdout).toContain("user tables: 18 volume: 1 -> 19 volume: 1")
     expect(result.stdout).toContain("stack restarted on the migrated data")
   })
