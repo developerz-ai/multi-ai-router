@@ -193,15 +193,14 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         const outcome = emptyChainOutcome({
           plan,
           decision: selection.decision,
-          candidates: selection.candidates,
           catalog: deps.catalog,
           operation,
           ingress: input.ingress,
           now: clock.now(),
         })
         if (outcome.kind !== "estimate") return fail(outcome.error)
-        // A scope holding nothing but Claude subscriptions has no provider to ask for a count: the
-        // Agent SDK states no such call. The router answers for itself, and says so in the body.
+        // No candidate states a counting endpoint (a subscription, an OpenAI-dialect account), so
+        // there is no provider to ask. The router answers for itself, and says so in the body.
         // No relay owns this response, so the request's lease ends here — the held wrapper would
         // keep it, since no chain ever settled it (02.3).
         const estimate = countTokensEstimateResponse(body.bytes, runtime, startedAt, requestStarted)

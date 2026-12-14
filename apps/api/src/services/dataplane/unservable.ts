@@ -36,13 +36,12 @@ import type { CandidatePlan } from "./plan"
  *
  * **Three answers, in this order**, and the order is the whole point:
  *
- *  1. **A health verdict on an account that could have served the request.** `429` with a
- *     `Retry-After` for a rate-limited or spent window, `402` for exhausted credits. Never an
- *     estimate over a clock-recoverable condition: the operator is one coffee away from a working
- *     account, and telling the client "no account can do this" is a lie that outlives the coffee.
- *  2. **The router's own labelled estimate**, when the scope holds nothing but Claude
- *     subscriptions. The Agent SDK states no token-count call, so there is no provider in such a
- *     scope to ask; the router answers with its own number and says so (`count-estimate.ts`).
+ *  1. **The router's own labelled estimate**, when every candidate left is one that states no
+ *     counting endpoint (`plan.estimable`). The estimate addresses no account, so no account's
+ *     health stands in its way: a held-back account is not a reason to withhold it (prod
+ *     2026-12-14: an exhausted account's `429` answered counts while healthy subscriptions served).
+ *  2. **A health verdict on an account that could have served the request.** `429` with a
+ *     `Retry-After` for a rate-limited or spent window, `402` for exhausted credits.
  *  3. **The named refusal** — the plan's own message, which says which operation no account in
  *     this scope could perform and why.
  *
@@ -91,19 +90,11 @@ export function unservableError(input: UnservableInput): RouterError {
   return planRefusal(input.plan)
 }
 
-/**
- * The three-way decision for a chain that could not be planned.
- *
- * The order below is the order in {@link UnservableOutcome}'s docblock, and it is load-bearing:
- * the health verdict is taken first because a condition a clock resolves must never be reported as
- * a permanent gap, and the estimate is taken before the refusal because a scope holding only
- * Claude subscriptions can be answered — just not by a provider.
- */
+/** The three-way decision for a chain that could not be planned, in the order stated above. */
 export function unservableOutcome(input: UnservableInput): UnservableOutcome {
+  if (input.plan.estimable === true) return { kind: "estimate" }
   const health = healthVerdict(input)
   if (health !== null) return { kind: "refusal", error: health }
-  // A scope of nothing but subscriptions: the router answers for itself, labelled.
-  if (input.plan.estimable === true) return { kind: "estimate" }
   return { kind: "refusal", error: planRefusal(input.plan) }
 }
 

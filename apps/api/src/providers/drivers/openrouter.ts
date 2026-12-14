@@ -112,9 +112,9 @@ export const openRouterDriver: ProviderDriver = {
   modelFamily: { patterns: [NAMESPACED_MODEL_ID] },
   routingVariants: ROUTING_VARIANTS,
   // An aggregator of several hundred models it does not itself serve: mirroring its catalog hourly
-  // would make this router's listing mostly a stale copy of someone else's. The discover button
-  // still asks it whenever an operator wants the answer.
-  catalogSweep: "manual",
+  // would make this router's listing mostly a copy of someone else's. The models an account names
+  // keep their live sizes; the discover button still shows the whole listing.
+  catalogSweep: "declared",
   freeTier: {
     access: "free-key",
     url: "https://openrouter.ai/workspaces/default/keys",

@@ -273,6 +273,7 @@ export {
   providerIdleProbeModel,
   providerIsVend,
   providerReportsCost,
+  providerRoutingVariants,
   providerShippedPrices,
 } from "./registry"
 export type {

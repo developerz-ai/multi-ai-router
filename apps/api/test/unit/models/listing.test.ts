@@ -161,6 +161,44 @@ describe("reading a provider's model listing", () => {
     expect(listed[1]?.maxOutputTokens).toBe(65_536)
   })
 
+  test("OpenRouter's reasoning block is its levels, its default, and `none` as the off switch", async () => {
+    // Rows as `GET https://openrouter.ai/api/v1/models` answered on 2026-12-14, trimmed.
+    const listed = await entries(
+      {
+        data: [
+          {
+            id: "deepseek/deepseek-v4.1-flash-1017",
+            reasoning: {
+              mandatory: false,
+              default_enabled: true,
+              supported_efforts: ["max", "high", "low", "none"],
+              default_effort: "high",
+            },
+          },
+          {
+            id: "z-ai/glm-5.4",
+            reasoning: { supported_efforts: ["max", "high", "low"], default_effort: "max" },
+          },
+          { id: "tencent/hy4-flash", reasoning: { mandatory: false, default_enabled: true } },
+          { id: "vendor/boolean", reasoning: true },
+        ],
+      },
+      accountRow({ provider: "openrouter" }),
+    )
+
+    expect(Object.fromEntries(listed.map((entry) => [entry.id, entry.reasoning]))).toEqual({
+      "deepseek/deepseek-v4.1-flash-1017": {
+        supported: true,
+        toggle: true,
+        effort: ["max", "high", "low"],
+        default: "high",
+      },
+      "z-ai/glm-5.4": { supported: true, effort: ["max", "high", "low"], default: "max" },
+      "tencent/hy4-flash": undefined,
+      "vendor/boolean": undefined,
+    })
+  })
+
   test("Anthropic's listing states both numbers as max_input_tokens and max_tokens", async () => {
     // Shape of `ModelInfo` in @anthropic-ai/sdk 0.131 (`resources/models.d.ts`): both fields are
     // always present and `number | null`.

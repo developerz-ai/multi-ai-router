@@ -49,17 +49,15 @@ describe("the estimable flag", () => {
     expect(plan.estimable).toBe(true)
   })
 
-  test("a subscription beside an OpenAI account is not estimable", () => {
-    // The scope is not one of subscriptions, so there is a provider-shaped gap in it. An estimate
-    // here would hide that gap behind a plausible number.
+  test("a subscription beside an OpenAI account is estimable: neither states a count", () => {
     const plan = planOf(
       [subscriptionAccount("sub"), account("oai", { provider: "openai-api" })],
       "count-tokens",
     )
 
-    expect(plan.estimable).toBe(false)
-    // And the gap is named, so the refusal can say what is missing.
-    expect(plan.rejection?.reason).toBe("unsupported-operation")
+    expect(plan.estimable).toBe(true)
+    expect(plan.servable).toHaveLength(0)
+    expect(plan.rejection).toBeNull()
   })
 
   test("an Anthropic-dialect account beside a subscription is not estimable either", () => {
@@ -82,10 +80,10 @@ describe("the estimable flag", () => {
     expect(plan.servable).toHaveLength(0)
   })
 
-  test("an OpenAI-only scope is not estimable", () => {
+  test("an OpenAI-only scope is estimable", () => {
     const plan = planOf([account("oai", { provider: "openai-api" })], "count-tokens")
 
-    expect(plan.estimable).toBe(false)
+    expect(plan.estimable).toBe(true)
     expect(plan.servable).toHaveLength(0)
   })
 })

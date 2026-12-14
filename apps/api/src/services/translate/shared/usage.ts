@@ -226,17 +226,23 @@ export function usageToAnthropic(usage: OpenAiChatUsage): AnthropicUsage {
  * here — a zero written for a number nobody measured is invented data — and one helper rather than
  * two, because the streaming and non-streaming halves of one dialect must agree about it.
  */
-export function anthropicUsageCounts(usage: OpenAiChatUsage | null): Record<string, number> {
+export function anthropicUsageCounts(usage: OpenAiChatUsage | null): AnthropicUsageCounts {
   const mapped = usage === null ? null : usageToAnthropic(usage)
-  const counts: Record<string, number> = { output_tokens: mapped?.output_tokens ?? 0 }
+  const counts: AnthropicUsageCounts = { output_tokens: mapped?.output_tokens ?? 0 }
   const input = mapped?.input_tokens ?? null
   if (input !== null) counts.input_tokens = input
   const cached = mapped?.cache_read_input_tokens ?? null
   if (cached !== null) counts.cache_read_input_tokens = cached
   const written = mapped?.cache_creation_input_tokens ?? null
   if (written !== null) counts.cache_creation_input_tokens = written
+  // Anthropic's own spelling of the reasoning share of `output_tokens`; Claude Code reports it.
+  const reasoning = usage?.completion_tokens_details?.reasoning_tokens ?? null
+  if (reasoning !== null) counts.output_tokens_details = { thinking_tokens: reasoning }
   return counts
 }
+
+/** The `usage` an Anthropic response states: flat counts, and the thinking share where reported. */
+export type AnthropicUsageCounts = Record<string, number | { readonly thinking_tokens: number }>
 
 /** Absent when neither count was reported; `cache_write_tokens` stays off the wire when unreported. */
 function promptTokensDetails(
