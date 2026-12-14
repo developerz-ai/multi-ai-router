@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One-shot migration of an existing PostgreSQL 16 deployment onto the bundled
-# PostgreSQL 18 compose file. PostgreSQL cannot start a new major on an old data
-# directory, so the bundled compose file now mounts a fresh `postgres-data-18`
-# volume; this script fills that fresh volume from the old 16 one.
+# compose file. PostgreSQL cannot start a new major on an old data directory, so
+# this script writes into the bundled fresh volume, postgres-data-19 when run
+# from this checkout (the 16-to-18 release mounted postgres-data-18; the 19
+# bundle mounts postgres-data-19).
 #
 #   bin/pg-upgrade-16-to-18 [pg-user]
 #
@@ -10,17 +11,17 @@
 #   LEGACY_VOLUME  set it when the old `postgres-data` volume cannot be looked
 #                  up unambiguously (a host running several compose projects)
 #
-# Steps: stop the stack (volumes kept) -> start the 18 server on the fresh
-# volume -> drop the fresh `router` database (everything in postgres-data-18 is
-# disposable; the 16 volume is the data of record) -> restore roles and the
-# router database from a throwaway postgres:16 container on the old volume into 18
-# -> restart the stack and print what to verify.
+# Stop the legacy stack before running this helper. It checks that the bundled
+# 19 target is disposable before stopping the router, then restores roles and
+# the router database using an isolated postgres:16 container and starts the
+# stack. Do not run any other writers against the target during migration.
 #
 # Safety: the old volume is never removed — the throwaway 16 server mounts it
 # read-write (PostgreSQL cannot run on a read-only data directory) but nothing
 # else writes it, and deleting it is left to the operator, by hand, only after
-# the deployment is verified. The script is idempotent: rerunning drops and
-# re-restores the fresh database, so an interrupted run is fixed by rerunning.
+# the deployment is verified. A completed migration is never overwritten.
+# Only an incomplete attempt with an empty target may be retried. A partial
+# restore with objects must be inspected and cleared manually before retrying.
 # Run it from a checkout of the release being deployed (it drives
 # docker-compose.yml in the repository root), with the same ENCRYPTION_KEY the
 # 16 rows were written under — restored rows are ciphertext only that key
@@ -33,23 +34,39 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   exit 0
 fi
 
-COMPOSE="docker compose -f docker-compose.yml"
-CONTAINER="pg-upgrade-16-legacy"
+COMPOSE_FILE="docker-compose.yml"
+COMPOSE="docker compose -f $COMPOSE_FILE"
+CONTAINER="pg-upgrade-16-legacy-$$"
 # The exact image this bundle shipped while it ran PostgreSQL 16. A 16.x server
-# reads the old data directory; 15.x or the new 18 image may not.
+# reads the old data directory; 15.x or the new 19 image may not.
 LEGACY_IMAGE="postgres:16.15@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54"
 PG_USER="${1:-router}"
+LOCK_NAME="multi-ai-router-pg-upgrade-lock"
+lock_acquired=false
+baseline_created=false
+baseline_db="router_upgrade_baseline_$$"
 
 cleanup() {
+  if [ "$baseline_created" = true ]; then
+    $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres -c "DROP DATABASE \"$baseline_db\"" >/dev/null || echo "could not remove temporary baseline database $baseline_db" >&2
+  fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  if [ "$lock_acquired" = true ]; then
+    docker rm -f "$LOCK_NAME" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
-# Physical volume names are "<compose project>_postgres-data". Accept exactly
-# one candidate; anything else is the operator's call, not ours to guess.
+# Resolve the active Compose project. Other projects require an explicit override.
 old_volume="${LEGACY_VOLUME:-}"
 if [ -z "$old_volume" ]; then
-  candidates="$(docker volume ls --format '{{.Name}}' | grep -E '(^|_)postgres-data$' || true)"
+  project="$($COMPOSE config | awk '/^name: / { print $2 }')"
+  case "$project" in *[!a-z0-9_-]*|'') echo "cannot determine compose project name" >&2; exit 1 ;; esac
+  if ! volumes="$(docker volume ls --format '{{.Name}}')"; then
+    echo "cannot list Docker volumes; refusing to assume a fresh installation" >&2
+    exit 1
+  fi
+  candidates="$(printf '%s\n' "$volumes" | grep -Fx "${project}_postgres-data" || true)"
   count="$(printf '%s' "$candidates" | grep -c . || true)"
   if [ "$count" -eq 1 ]; then
     old_volume="$candidates"
@@ -65,18 +82,41 @@ if [ -z "$old_volume" ]; then
   fi
 fi
 
-printf 'This stops the stack and REPLACES the fresh postgres-data-18 database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
+case "$old_volume" in *[!a-zA-Z0-9_.-]*|'') echo "invalid legacy volume name" >&2; exit 1 ;; esac
+
+printf 'This stops the router and REPLACES the fresh bundled database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
 read -r confirm
 [ "$confirm" = "migrate" ] || { echo "aborted"; exit 1; }
 
-# The old server must be fully stopped before anything else touches its volume.
-$COMPOSE down
+# A Docker container name is allocated atomically across both upgrade scripts.
+# Keep it until cleanup after restart, including on failed restores.
+if ! docker create --name "$LOCK_NAME" "$LEGACY_IMAGE" >/dev/null; then
+  echo "cannot acquire upgrade lock; another upgrade may be running" >&2
+  exit 1
+fi
+lock_acquired=true
 
-$COMPOSE up -d postgres
-printf 'waiting for the 18 server'
+# Do not mount the same data directory in two running servers.
+legacy_users="$(docker ps --filter "volume=$old_volume" --format '{{.Names}}')"
+if [ -n "$legacy_users" ]; then
+  echo "legacy volume is in use; stop the legacy stack before migrating" >&2
+  exit 1
+fi
+
+# Starting only Postgres without recreation leaves any live deployment intact.
+$COMPOSE up -d --no-deps --no-recreate postgres
+project="$($COMPOSE config | awk '/^name: / { print $2 }')"
+case "$project" in *[!a-z0-9_-]*|'') echo "cannot determine compose project name" >&2; exit 1 ;; esac
+target_container="$($COMPOSE ps -q postgres)"
+target_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$target_container")"
+if [ "$target_volume" != "${project}_postgres-data-19" ]; then
+  echo "target volume does not match the selected compose project; refusing to overwrite it" >&2
+  exit 1
+fi
+printf 'waiting for the 19 server'
 ready=false
 for _ in $(seq 1 60); do
-  if $COMPOSE exec -T postgres pg_isready -U router -d router >/dev/null 2>&1; then
+  if $COMPOSE exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -tAc "select 1" >/dev/null' >/dev/null 2>&1; then
     ready=true
     break
   fi
@@ -85,14 +125,87 @@ for _ in $(seq 1 60); do
 done
 printf '\n'
 if [ "$ready" = false ]; then
-  echo "the 18 server never became ready; check: docker compose logs postgres" >&2
+  echo "the 19 server never became ready; check: docker compose logs postgres" >&2
   exit 1
 fi
 
-# Throwaway 16 server on the old volume: no published ports, so it is reachable
+# An existing container may still run the previous release under this service name.
+target_major="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT current_setting('server_version_num')::integer / 10000")"
+if [ "$target_major" != "19" ]; then
+  echo "expected a PostgreSQL 19 target; refusing to overwrite it" >&2
+  exit 1
+fi
+
+# A marker lives on the target volume, outside the restored database. A pre-existing
+# database is never disposable merely because the operator confirmed the prompt.
+marker="/var/lib/postgresql/.router-upgrade-state"
+state="$($COMPOSE exec -T postgres sh -c 'if [ -f "$1" ]; then cat "$1"; fi' sh "$marker")"
+if [ -n "$state" ] && [ "$state" != "incomplete:$old_volume" ]; then
+  echo "target has a completed or different migration; refusing to overwrite it" >&2
+  exit 1
+fi
+# Count all user-owned objects, not only tables. An absent router database can
+# arise after a failed DROP and is the only other safely retryable state.
+db_exists="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router'")"
+if [ "$db_exists" = "1" ]; then
+  baseline="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database d CROSS JOIN pg_database t WHERE d.datname = 'router' AND t.datname = 'template0' AND d.datdba = t.datdba AND d.encoding = t.encoding AND d.datlocprovider = t.datlocprovider AND d.datcollate = t.datcollate AND d.datctype = t.datctype AND d.datlocale IS NOT DISTINCT FROM t.datlocale AND d.daticurules IS NOT DISTINCT FROM t.daticurules AND d.datconnlimit = -1 AND d.dattablespace = t.dattablespace AND NOT d.datistemplate AND d.datallowconn")"
+  if [ "$baseline" != "1" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  settings="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_db_role_setting WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = 'router')")"
+  if [ "$settings" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  db_comment="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router' AND shobj_description(oid, 'pg_database') IS NOT NULL")"
+  if [ "$db_comment" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  db_acl="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router' AND datacl IS NOT NULL")"
+  if [ "$db_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  public_acl="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT count(*) FROM pg_namespace WHERE nspname = 'public' AND (nspowner <> 'pg_database_owner'::regrole OR nspacl IS DISTINCT FROM ARRAY['pg_database_owner=UC/pg_database_owner', '=U/pg_database_owner']::aclitem[])")"
+  if [ "$public_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  default_acl="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT count(*) FROM pg_default_acl")"
+  if [ "$default_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname <> 'pg_toast' AND NOT starts_with(nspname, 'pg_toast_temp_') AND NOT starts_with(nspname, 'pg_temp_')) + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_largeobject_metadata)")"
+  if [ "$objects" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  # Compare pg_dump's complete user-visible schema with a database cloned from
+  # the pristine template, rather than guessing every catalog of user objects.
+  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=on -U router -d postgres -c "CREATE DATABASE \"$baseline_db\" TEMPLATE template0" >/dev/null
+  baseline_created=true
+  fresh_schema="$($COMPOSE exec -T postgres pg_dump -U router --schema-only --restrict-key=routerUpgradeBaseline "$baseline_db")"
+  target_schema="$($COMPOSE exec -T postgres pg_dump -U router --schema-only --restrict-key=routerUpgradeBaseline router)"
+  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=on -U router -d postgres -c "DROP DATABASE \"$baseline_db\"" >/dev/null
+  baseline_created=false
+  if [ "$target_schema" != "$fresh_schema" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+elif [ "$db_exists" != "0" ] || [ -z "$state" ]; then
+  echo "cannot verify an incomplete target; refusing to overwrite it" >&2
+  exit 1
+fi
+$COMPOSE stop router
+$COMPOSE exec -T postgres sh -c 'printf "%s\n" "$2" > "$1"' sh "$marker" "incomplete:$old_volume"
+
+# Throwaway 16 server on the old volume: no network, so it is reachable
 # only via docker exec, and the official image trusts local-socket connections,
 # so the dump needs no credentials.
-docker run -d --name "$CONTAINER" -v "$old_volume:/var/lib/postgresql/data" "$LEGACY_IMAGE" >/dev/null
+docker run -d --network none --name "$CONTAINER" -v "$old_volume:/var/lib/postgresql/data" "$LEGACY_IMAGE" >/dev/null
 printf 'waiting for the 16 server'
 ready=false
 for _ in $(seq 1 60); do
@@ -118,13 +231,24 @@ user_tables() { # <psql output> — user tables in a router database, or 0
 old_tables="$(user_tables "$(docker exec -u postgres "$CONTAINER" psql -U "$PG_USER" -d router -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")")"
 
-printf 'restoring roles and the router database from "%s" into postgres-data-18\n' "$old_volume"
-# Existence-aware CREATE: initdb already created router, and a rerun after a
-# failed database import has already restored every other role — a bare CREATE
-# ROLE aborts both. Each guard wraps only its own CREATE, so the ALTER (which
-# restores attributes/password) and every other SQL error remain fatal under
-# ON_ERROR_STOP.
-docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only |
+printf 'restoring roles and the router database from "%s" into the bundled fresh volume\n' "$old_volume"
+role_query="SELECT encode(convert_to(rolname, 'UTF8'), 'base64') FROM pg_roles WHERE rolname <> 'router' AND rolname !~ '^pg_' ORDER BY 1"
+source_roles="$(docker exec -u postgres "$CONTAINER" psql -X -v ON_ERROR_STOP=1 -U "$PG_USER" -d postgres -Atc "$role_query")"
+target_roles="$($COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres -Atc "$role_query")"
+if [ -n "$source_roles" ] && [ -n "$target_roles" ] &&
+  [ -n "$(comm -12 <(printf '%s\n' "$source_roles" | LC_ALL=C sort) <(printf '%s\n' "$target_roles" | LC_ALL=C sort))" ]; then
+  echo "role collision on target; refusing to alter existing roles" >&2
+  exit 1
+fi
+# Initdb already created router, so guard CREATE while keeping all ALTER errors
+# fatal. A retry with other restored roles must first resolve those collisions.
+{ printf '%s\n' "CREATE TEMP TABLE upgrade_bootstrap_password AS SELECT rolpassword FROM pg_authid WHERE rolname = 'router';"
+docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only || {
+  printf '\n%s\n' 'SELECT 1 / 0;'
+  exit 1
+}
+printf '%s\n' "DO \$\$ DECLARE p text; BEGIN SELECT rolpassword INTO p FROM upgrade_bootstrap_password; EXECUTE format('ALTER ROLE router PASSWORD %L', p); END \$\$;"
+} |
   # Keep pg_dumpall's identifier quoting; decode it only for the name literal.
   # E strings escape backslashes independently of standard_conforming_strings.
   awk -v quote="'" '
@@ -156,22 +280,27 @@ docker exec -u postgres "$CONTAINER" pg_dumpall -U "$PG_USER" --roles-only |
     }
     { print }
   ' |
-  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres
+  $COMPOSE exec -T postgres psql -X -1 -v ON_ERROR_STOP=1 -U router -d postgres
 
 # Connect to the maintenance database: the dump drops/recreates router, even on
-# a populated-target rerun. Unlike pg_dumpall this has no bootstrap database or
+# a verified empty-target retry. Unlike pg_dumpall this has no bootstrap database or
 # role collisions that would require tolerating errors during the COPY phase.
 docker exec -u postgres "$CONTAINER" pg_dump -U "$PG_USER" --clean --if-exists --create router |
   $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres
 
 new_tables="$(user_tables "$($COMPOSE exec -T postgres psql -U router -d router -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")")"
-echo "user tables: 16 volume: $old_tables -> 18 volume: $new_tables"
+echo "user tables: 16 volume: $old_tables -> 19 volume: $new_tables"
 if [ "$new_tables" -eq 0 ]; then
-  echo "the restore produced no tables; check the output above and rerun this script." >&2
+  echo "the restore produced no tables; inspect the target before retrying." >&2
   exit 1
 fi
 
+if ! $COMPOSE exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d router -tAc "select 1" >/dev/null'; then
+  echo "target TCP authentication failed; migration remains incomplete" >&2
+  exit 1
+fi
+$COMPOSE exec -T postgres sh -c 'printf "%s\n" "$2" > "$1"' sh "$marker" "complete:$old_volume"
 $COMPOSE up -d
 echo "stack restarted on the migrated data. Verify the deployment (admin UI: accounts,"
 echo "keys, usage history), then delete the old volume by hand:"

@@ -239,11 +239,11 @@ Artifact upload and download move together: keep `archive: true` on digest uploa
 
 The Dockerfile frontend and PostgreSQL images also carry version and index digest pins.
 CI's service container and both Compose files pin the same PostgreSQL build, tag and digest
-(`image-pins.test.ts` fails when the three disagree), on a fresh per-major volume (`postgres-data-18` / `dev-postgres-data-18`) mounted at
+(`image-pins.test.ts` fails when the three disagree), on a fresh per-major volume (`postgres-data-19` / `dev-postgres-data-19`) mounted at
 `/var/lib/postgresql`. Move the three pins in one commit and let the suite run on the new
 build before merging. A Compose database major bump requires a separate data
-migration, including the newer image's data-directory layout — the 16 → 18 move is
-`bin/pg-upgrade-16-to-18`, which dumps the 16 volume and restores it into the 18 one.
+migration, including the newer image's data-directory layout — the 18 → 19 move is
+`bin/pg-upgrade-18-to-19`, which dumps the `postgres-data-18` volume and restores it into `postgres-data-19`.
 
 Validate updated build actions and the frontend with native amd64 and arm64 builds.
 Keep release publishing restricted to `v*` tags, with provenance and SBOM attestations;
