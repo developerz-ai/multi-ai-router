@@ -38,6 +38,10 @@ export interface Env {
   readonly routingLimits: RuntimeLimitsConfig["routingLimits"]
   readonly usageRetryBufferMax: number
   readonly modelListingMaxBytes: number
+  /** `CLIENT_RELEASE_REFRESH_MINUTES`: how long a looked-up client release version is used. */
+  readonly clientReleaseRefreshMinutes: number
+  /** `CLIENT_RELEASE_TIMEOUT_SECONDS`: how long one release lookup may take. */
+  readonly clientReleaseTimeoutSeconds: number
   readonly upstreamBufferedBodyMaxBytes: number
   readonly upstreamStreamCapMinSeconds: number
   readonly migrationLockTimeoutMs: number

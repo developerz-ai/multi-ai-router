@@ -13,10 +13,31 @@ export interface ProviderModelListing {
    * no size and no `reasoning` on any). Absent: the Account's own surface.
    */
   readonly dialect?: Dialect
-  /** Query parameters the listing requires, sent instead of the stock page-size parameter. */
-  query(): Readonly<Record<string, string>>
+  /**
+   * The published client release the listing is gated on, when it is: the upstream lists only the
+   * models that release knows, so the listing service looks its version up
+   * (`services/models/client-release.ts`) and hands it to {@link query}. Absent: no gate.
+   */
+  readonly clientRelease?: ClientRelease
+  /**
+   * Query parameters the listing requires, sent instead of the stock page-size parameter.
+   * `clientVersion` is {@link clientRelease}'s looked-up version, `null` for a listing without one.
+   */
+  query(clientVersion: string | null): Readonly<Record<string, string>>
   /** Zod at the boundary: `null` for a shape this build cannot read, never a partial list. */
   read(body: unknown): readonly ListedModel[] | null
+}
+
+/**
+ * Where a client's latest published release is read: one public, unauthenticated GET. Pure; the
+ * asking, caching and failure reporting live in `services/models/client-release.ts`.
+ */
+export interface ClientRelease {
+  /** Stable, closed-set name: the `release` label on logs and `router_client_release_lookups_total`. */
+  readonly name: string
+  readonly url: string
+  /** Zod at the boundary: the version, or `null` for a body that names no release. */
+  read(body: unknown): string | null
 }
 
 export interface ListedModel {

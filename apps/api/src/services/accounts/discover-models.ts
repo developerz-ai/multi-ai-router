@@ -5,7 +5,7 @@ import { type AdminResult, invalid, notFound, ok, unavailable } from "../admin/r
 import type { CredentialCipher } from "../crypto/cipher"
 import type { FetchLike } from "../dataplane"
 import { bounded } from "../dataplane/attempt-log"
-import { listUpstreamModels, type UpstreamListing } from "../models"
+import { type ClientReleaseLookup, listUpstreamModels, type UpstreamListing } from "../models"
 import { describeProvider } from "./providers"
 import type { SupportedModelsWriter } from "./supported-models-writer"
 
@@ -84,6 +84,8 @@ export interface DiscoverModelsServiceDeps {
   readonly fetch?: FetchLike
   /** Ceiling on the listing body (`MODEL_LISTING_MAX_BYTES`); absent keeps the listing default. */
   readonly maxResponseBytes?: number
+  /** The process's one release lookup, shared with the catalog sweep (`services/models`). */
+  readonly clientRelease?: ClientReleaseLookup
   /** Where a failed listing is reported, with the upstream's own (scrubbed, bounded) words. */
   readonly log?: Pick<Logger, "warn">
   /** `LOG_REASON_MAX_CHARS`: how much of the upstream's message one line quotes. */
@@ -191,6 +193,7 @@ async function listModels(
       timeoutMs: deps.timeoutMs,
       fetch: call,
       ...(deps.maxResponseBytes === undefined ? {} : { maxResponseBytes: deps.maxResponseBytes }),
+      ...(deps.clientRelease === undefined ? {} : { clientRelease: deps.clientRelease }),
     },
     account,
   )
@@ -217,6 +220,8 @@ async function listModels(
 
 /** A listing that can answer on the next ask. A 4xx is this account's to fix, not the clock's. */
 function transient(listed: Extract<UpstreamListing, { ok: false }>): boolean {
+  // The release lookup answers again on the next ask; nothing about this account needs fixing.
+  if (listed.code === "client_release_unresolved") return true
   if (listed.code !== "discovery_failed") return false
   return listed.status === undefined || listed.status === 429 || listed.status >= 500
 }
