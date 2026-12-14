@@ -155,8 +155,8 @@ describe("every billing class on the listing", () => {
     const models = reachableModels(
       catalog([
         serving("sub", "subscription", ["glm-5"]),
+        // The only metered account, and it is cooling: dropping cooling accounts loses `metered`.
         serving("api", "metered", ["glm-5"], "cooling_down"),
-        serving("api-2", "metered", ["glm-5"]),
       ]),
       health(),
       KEY_ALL,
