@@ -1,7 +1,5 @@
 import {
   type AccountBilling,
-  BILLING_SPEND_ORDER,
-  DEFAULT_ACCOUNT_BILLING,
   isStandingBlock,
   ModelNotFoundError,
   type ModelReasoning,
@@ -10,7 +8,6 @@ import {
 import { listableModels, type ModelCatalogStore, mergeResolution } from "../models"
 import {
   type AccountSnapshot,
-  type Candidate,
   evaluateCandidate,
   resolveScope,
   type ScopeGroup,
@@ -19,8 +16,16 @@ import {
 } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
+import {
+  billingIn,
+  type Cheapest,
+  cheapestOf,
+  classOf,
+  foldClass,
+  spendOrdered,
+} from "./model-billing"
 import { buildSnapshot } from "./snapshot"
-import { accountLookup, type RoutingCatalog } from "./types"
+import type { RoutingCatalog } from "./types"
 
 /**
  * The models reachable by the presenting key.
@@ -77,6 +82,12 @@ export interface ReachableModel {
    * fallbacks by cost reads this instead of guessing from the key (rendered as `billing_class`).
    */
   readonly billingClass: AccountBilling
+  /**
+   * Every class among the in-scope accounts that may serve the model — available now or cooling
+   * down — in `BILLING_SPEND_ORDER`. `billingClass` alone hid a metered fallback behind a
+   * subscription (claudes 0.5.0); this is what tells a user a request could be billed per token.
+   */
+  readonly billingClasses: readonly AccountBilling[]
 }
 
 /** The warm model catalog, or nothing: a runtime built without one lists routing's view alone. */
@@ -97,6 +108,7 @@ export function reachableModels(
   })
 
   const inScope = namedServers(groups)
+  const every = new Map<string, Set<AccountBilling>>()
   // Live view, not the catalog's stored one: the health store is what knows an account went
   // `exhausted` thirty seconds ago, and the catalog only knows what the operator last saved.
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
@@ -114,6 +126,8 @@ export function reachableModels(
         servesNow(view, model.id, now),
       )
       classes.set(model.id, cheapest)
+      const seen = every.get(model.id) ?? new Set<AccountBilling>()
+      every.set(model.id, seen.add(account.billing))
       const current = merged.get(model.id)
       // Sizes fold to the smallest known, as `/v1/catalog` does (`catalog-listing.ts` `fold`): a
       // request may land on any account serving the name, so only the minimum is safe to plan by
@@ -126,6 +140,7 @@ export function reachableModels(
         contextTokens: smallest(current?.contextTokens, model.contextTokens),
         maxOutputTokens: smallest(current?.maxOutputTokens, model.maxOutputTokens),
         billingClass: classOf(cheapest),
+        billingClasses: spendOrdered(seen),
       })
     }
   }
@@ -190,7 +205,41 @@ export function reachableModel(
     maxOutputTokens: listed?.maxOutputTokens ?? described?.maxOutputTokens ?? null,
     // The candidates are exactly the accounts that would take this request now.
     billingClass: cheapestOf(selection.candidates.map(billingIn(catalog))),
+    // The candidates plus every listing account that is only cooling: it will take one again.
+    billingClasses: spendOrdered(
+      new Set([
+        ...selection.candidates.map(billingIn(catalog)),
+        ...listingClasses(catalog, snapshot, key, id, models),
+      ]),
+    ),
   }
+}
+
+/**
+ * The billing of each in-scope account that lists `id` and is not under a standing block — the
+ * same accounts {@link reachableModels} folds for that id, cooling ones included.
+ */
+function listingClasses(
+  catalog: RoutingCatalog,
+  snapshot: ReturnType<typeof buildSnapshot>,
+  key: VerifiedKey,
+  id: string,
+  models: ReachableModelsCatalog,
+): AccountBilling[] {
+  const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
+  const inScope = namedServers(groups)
+  const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
+  return catalog
+    .accounts()
+    .filter(
+      (account) =>
+        inScope.has(account.id) &&
+        !isStandingBlock((live.get(account.id) ?? account.snapshot).status) &&
+        listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).some(
+          (model) => model.id === id,
+        ),
+    )
+    .map((account) => account.billing)
 }
 
 /**
@@ -219,42 +268,6 @@ function servesNow(account: AccountSnapshot, model: string, now: Date): boolean 
     order: 0,
   }
   return evaluateCandidate(member, model, now).ok
-}
-
-interface Cheapest {
-  /** Among the accounts that serve the model right now. */
-  readonly live?: AccountBilling
-  /** Among every account listing it, live or not. */
-  readonly any: AccountBilling
-}
-
-function foldClass(
-  current: Cheapest | undefined,
-  billing: AccountBilling,
-  live: boolean,
-): Cheapest {
-  const any = current === undefined ? billing : cheapestOf([current.any, billing])
-  const liveClass = live
-    ? current?.live === undefined
-      ? billing
-      : cheapestOf([current.live, billing])
-    : current?.live
-  return liveClass === undefined ? { any } : { live: liveClass, any }
-}
-
-function classOf(cheapest: Cheapest): AccountBilling {
-  return cheapest.live ?? cheapest.any
-}
-
-/** The earliest in `BILLING_SPEND_ORDER`. Never called empty: a listed model has an account. */
-function cheapestOf(classes: readonly AccountBilling[]): AccountBilling {
-  return BILLING_SPEND_ORDER.find((billing) => classes.includes(billing)) ?? DEFAULT_ACCOUNT_BILLING
-}
-
-/** How the catalog says a candidate is billed — the column usage is priced by. */
-function billingIn(catalog: RoutingCatalog): (candidate: Candidate) => AccountBilling {
-  const lookup = accountLookup(catalog)
-  return (candidate) => lookup(candidate.account.id)?.billing ?? DEFAULT_ACCOUNT_BILLING
 }
 
 /** The smaller of two sizes, where an unknown (`null`) never wins over a known one. */

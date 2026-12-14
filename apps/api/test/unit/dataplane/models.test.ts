@@ -86,6 +86,7 @@ describe("reachableModels", () => {
         contextTokens: null,
         maxOutputTokens: null,
         billingClass: "metered",
+        billingClasses: ["metered"],
       },
     ])
   })
@@ -113,6 +114,7 @@ describe("reachableModels", () => {
         contextTokens: null,
         maxOutputTokens: null,
         billingClass: "metered",
+        billingClasses: ["metered"],
       },
       {
         id: "claude-opus-5",
@@ -121,6 +123,7 @@ describe("reachableModels", () => {
         contextTokens: null,
         maxOutputTokens: null,
         billingClass: "metered",
+        billingClasses: ["metered"],
       },
     ])
   })
@@ -188,6 +191,7 @@ describe("model sizes on the listing", () => {
         contextTokens: 200_000,
         maxOutputTokens: 128_000,
         billingClass: "metered",
+        billingClasses: ["metered"],
       },
     ])
   })
@@ -249,6 +253,7 @@ describe("reachableModel", () => {
       contextTokens: null,
       maxOutputTokens: null,
       billingClass: "metered",
+      billingClasses: ["metered"],
     })
   })
 
@@ -269,6 +274,7 @@ describe("reachableModel", () => {
       contextTokens: null,
       maxOutputTokens: null,
       billingClass: "metered",
+      billingClasses: ["metered"],
     })
   })
 
