@@ -69,6 +69,18 @@ describe("the shipped table is only ever a fallback", () => {
     expect(sizes([row("glm-5.4")])["glm-5.4"]).toEqual([200_000, 64_000])
   })
 
+  test("a routing variant is as big as the base model its listing names", () => {
+    const routed = account("openrouter", {
+      provider: "openrouter",
+      snapshot: { supportedModels: ["vendor/routed:floor"], routingVariants: [":floor"] },
+    }).snapshot
+    const base = { ...row("vendor/routed"), contextTokens: 524_288, maxOutputTokens: 32_768 }
+    const listed = listableModels(routed, [base])
+    expect(listed.map((model) => [model.id, model.contextTokens, model.maxOutputTokens])).toEqual([
+      ["vendor/routed:floor", 524_288, 32_768],
+    ])
+  })
+
   test("a name a swept account's listing does not carry stays unknown", () => {
     // The upstream said what it serves; a shipped size for a model it left out would describe a
     // model this account no longer answers for.
