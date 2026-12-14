@@ -32,7 +32,7 @@ import type { RoutingCatalogStore } from "../services/catalog"
 import type { PriceBook } from "../services/cost"
 import type { CredentialCipher } from "../services/crypto/cipher"
 import type { HealthStore } from "../services/dataplane"
-import type { RefreshSubscriptionModels } from "../services/models"
+import type { ClientReleaseLookup, RefreshSubscriptionModels } from "../services/models"
 import type { AdminServices } from "../types"
 import type { VendPlane } from "./vend"
 
@@ -114,6 +114,8 @@ export interface AdminPlaneDeps {
    * than answering `data: []` for up to an hour.
    */
   readonly refreshSubscriptionModels: RefreshSubscriptionModels
+  /** The process's one client release lookup, shared with the catalog sweep. */
+  readonly clientRelease: ClientReleaseLookup
   /** The dispatch path's usage gauge, so a "Test now" turn also reads the plan's percentages. */
   readonly usageGauge?: SdkUsageGauge
 }

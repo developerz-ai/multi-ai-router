@@ -15,6 +15,12 @@
 
 export type { BalanceReadDeps, BalanceReadOutcome } from "./balance-read"
 export { isBalanceReadable, readBalance } from "./balance-read"
+export type {
+  ClientReleaseLookup,
+  ClientReleaseLookupDeps,
+  ClientReleaseVersion,
+} from "./client-release"
+export { createClientReleaseLookup } from "./client-release"
 export { catalogEntry } from "./entries"
 export type { FreeModelRow } from "./free-ranking"
 export { FREE_MODEL_RANKING, FREE_RANKING_AS_OF, ownsFreeId } from "./free-ranking"

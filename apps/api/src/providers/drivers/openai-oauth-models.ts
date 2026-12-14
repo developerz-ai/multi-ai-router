@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { ModelFamily } from "../../services/routing/model-family"
-import type { ListedModel, ProviderModelListing } from "../model-listing"
+import type { ClientRelease, ListedModel, ProviderModelListing } from "../model-listing"
 
 /**
  * The ChatGPT/Codex model listing — `GET {codex base}/models?client_version=…`, answering
@@ -18,19 +18,29 @@ import type { ListedModel, ProviderModelListing } from "../model-listing"
  */
 
 // `client_version_to_whole()` is the running Codex CLI's `MAJOR.MINOR.PATCH`; the backend gates
-// newer models on it (each `ModelInfo` names a `minimal_client_version`; `gpt-6.2-sol` /
-// `gpt-6.2-astra` say `0.166.0` in codex-rs/models-manager/models.json, main 2026-11-20), so it
-// names a released CLI: `rust-v0.171.0`, the newest stable tag of openai/codex on 2026-11-20 (the
-// first release defaulting to `gpt-6.2-sol`). The value feeds this query parameter only: the
-// router sends no Codex `version` or user-agent header. A stale value lists fewer models, never an
-// error. "Discover models", and the hourly sweep on an Account with `autoAddModels` and a non-empty
-// list, add the listing to `supportedModels`, so a model the listing omits is refused
-// `model_not_found` before any request leaves. Measured 2026-11-19: the account
-// discovered at `0.160.0` held exactly the four gpt-6 slugs of that CLI's bundled models.json, so
-// `gpt-6.1-terra` and `gpt-6.2-*` were unreachable. When a model ships: bump this pin and release;
-// the next hourly sweep adds it to accounts with `autoAddModels` on, "Discover models" to the rest;
-// `docs/idea/03-providers.md` names the check.
-export const CODEX_CLIENT_VERSION = "0.171.0"
+// each model on it (every `ModelInfo` names a `minimal_client_version` in
+// codex-rs/models-manager/models.json: `gpt-6.2-*` `0.166.0`, `gpt-6.3-astra` `0.177.0` @
+// rust-v0.177.4), so an old value lists fewer models and answers no error. Until 2.92 this was a
+// hand pin, and every model OpenAI shipped waited for a bump and a release (prod 2026-12-14: pinned
+// at `0.171.0`, neither router listed `gpt-6.3-astra`). The version is now the latest published
+// `@openai/codex` on npm — what a Codex user installing today runs — looked up and cached by
+// `services/models/client-release.ts` (`CLIENT_RELEASE_REFRESH_MINUTES`). npm over the GitHub
+// release API: the same version (`rust-v0.177.4` = npm `latest` on 2026-12-13), a 3.5 KB document,
+// and no 60-an-hour unauthenticated rate limit. A failed lookup fails the listing: no catalog
+// changes, the console says why, and `router_client_release_lookups_total{outcome="failed"}`
+// counts it. The value feeds this query parameter only: the router sends no Codex `version` or
+// user-agent header. Blast radius of npm changing `latest`'s shape: the Codex listing fails
+// `client_release_unresolved` until this reader follows it.
+const STABLE_VERSION = z.string().regex(/^\d+\.\d+\.\d+$/)
+
+export const CODEX_CLI_RELEASE: ClientRelease = {
+  name: "codex-cli",
+  url: "https://registry.npmjs.org/@openai/codex/latest",
+  read: (body) => {
+    const parsed = z.object({ version: STABLE_VERSION }).safeParse(body)
+    return parsed.success ? parsed.data.version : null
+  },
+}
 
 const size = z
   .unknown()
@@ -86,7 +96,13 @@ function reasoningOf(model: ListingModel): Pick<ListedModel, "reasoning"> {
 }
 
 export const codexModelListing: ProviderModelListing = {
-  query: () => ({ client_version: CODEX_CLIENT_VERSION }),
+  clientRelease: CODEX_CLI_RELEASE,
+  query: (clientVersion) => {
+    // The listing service resolves the release before asking; without it the backend answers 400.
+    if (clientVersion === null)
+      throw new Error("the Codex model listing needs a client version and was handed none")
+    return { client_version: clientVersion }
+  },
   read: (body): readonly ListedModel[] | null => {
     const parsed = Listing.safeParse(body)
     if (!parsed.success) return null

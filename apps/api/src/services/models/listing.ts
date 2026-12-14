@@ -6,9 +6,11 @@ import {
 } from "@multi-ai-router/core"
 import type { AccountRow } from "@multi-ai-router/db"
 import { type DriverAccount, httpDriver } from "../../providers"
+import type { ProviderModelListing } from "../../providers/model-listing"
 import type { CredentialCipher } from "../crypto/cipher"
 import { type FetchLike, routableStandIn, runAttempt, upstreamModelsUrl } from "../dataplane"
 import { DEFAULT_LISTING_MAX_BYTES, readJsonCapped } from "./capped-json"
+import type { ClientReleaseLookup } from "./client-release"
 import { dedupe, listingSchema, toEntry } from "./listing-parse"
 
 /**
@@ -52,6 +54,7 @@ export type ListingFailureCode =
   | "endpoint_unresolved"
   | "discovery_failed"
   | "discovery_unreadable"
+  | "client_release_unresolved"
 
 export type UpstreamListing =
   | {
@@ -85,6 +88,11 @@ export interface UpstreamListingDeps {
   readonly fetch: FetchLike
   /** Ceiling on the listing body (`MODEL_LISTING_MAX_BYTES`). Default {@link DEFAULT_LISTING_MAX_BYTES}. */
   readonly maxResponseBytes?: number
+  /**
+   * Looks up the client release a gated listing names (`ProviderModelListing.clientRelease`, the
+   * Codex CLI). Absent: a gated listing fails `client_release_unresolved` rather than guess one.
+   */
+  readonly clientRelease?: ClientReleaseLookup
 }
 
 /**
@@ -144,8 +152,12 @@ async function ask(deps: UpstreamListingDeps, account: AccountRow): Promise<Upst
   // A driver with its own listing states its own query (`providers/model-listing.ts`).
   const listing = driver.modelListing
   if (listing === undefined) url.searchParams.set("limit", PAGE_LIMIT)
-  else
-    for (const [name, value] of Object.entries(listing.query())) url.searchParams.set(name, value)
+  else {
+    const clientVersion = await resolveClientVersion(deps, listing)
+    if (!clientVersion.ok) return fail("client_release_unresolved", clientVersion.message)
+    const query = listing.query(clientVersion.version)
+    for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value)
+  }
 
   const outcome = await runAttempt({
     plan: {
@@ -212,6 +224,21 @@ async function ask(deps: UpstreamListingDeps, account: AccountRow): Promise<Upst
   return parsed.data.has_more === true
     ? { ok: true, entries, truncated: true }
     : { ok: true, entries }
+}
+
+/** The gated listing's client version, or why there is none. `null` for an ungated listing. */
+async function resolveClientVersion(
+  deps: UpstreamListingDeps,
+  listing: ProviderModelListing,
+): Promise<{ ok: true; version: string | null } | { ok: false; message: string }> {
+  const release = listing.clientRelease
+  if (release === undefined) return { ok: true, version: null }
+  if (deps.clientRelease === undefined)
+    return {
+      ok: false,
+      message: `this listing is gated on the ${release.name} release and this runtime has no release lookup to ask ${release.url}`,
+    }
+  return deps.clientRelease.version(release)
 }
 
 function fail(
