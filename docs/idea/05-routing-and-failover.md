@@ -332,7 +332,7 @@ That timer is **add-only**: a catalog that *replaced* the set would move traffic
 moment a provider retired one name, so the sweep never removes an id, never re-adds one an operator
 removed (while `supported_models_removed` remembers it), and never writes onto an **empty** set —
 empty is passthrough (or the provider's model family), and a first list would narrow it. Claude
-subscriptions, `manual`-listing providers (OpenRouter) and any Account whose `auto_add_models` toggle
+subscriptions, `declared`-sweep providers (OpenRouter, where the operator picks the models) and any Account whose `auto_add_models` toggle
 is off ("Add new models the provider lists", default on) are skipped.
 
 ### The model name `free`
@@ -1188,37 +1188,38 @@ answer is the request's own `400` (wall `request`), never a `429` a retry would 
 The table above is only half the ways a chain empties. Selection drops an account for its **health**
 ("cooling down until 14:32"); planning then drops one for its **shape** — no translator for the
 dialect pair, no driver for the provider, or no endpoint for the operation the route performs
-(`POST /v1/messages/count_tokens` on an OpenAI-dialect account). Selection can hand planning a
+(`POST /v1/embeddings` on an Anthropic-dialect account). Selection can hand planning a
 candidate and planning can drop it, and neither layer sees the other's answer. So a request can end
 with candidates found, none planned, and two competing explanations for it:
 
-    pool = [ anthropic-api (cooling down, 90s), openai-api (active) ]
-    POST /v1/messages/count_tokens
+    pool = [ anthropic-api (cooling down, 90s), gemini (active) ]
+    POST /v1/embeddings
 
 **The verdict on an account that could have served the operation wins.** Reporting the plan's
-reason here — `503`, "no account can count tokens" — is wrong twice over: it tells the operator to
-add an Anthropic-dialect account they already have, and it hands the client a permanent-looking
-refusal for a condition a clock fixes in ninety seconds. That is non-negotiable 7's
-`cooling_down` ≠ `exhausted` rule, made one layer above where it usually is. So the answer is the
-`429` and `Retry-After` from the table above, naming the cooling account.
+reason here — `503`, "no account can embed" — is wrong twice over: it tells the operator to add an
+account they already have, and it hands the client a permanent-looking refusal for a condition a
+clock fixes in ninety seconds. That is non-negotiable 7's `cooling_down` ≠ `exhausted` rule, made
+one layer above where it usually is. So the answer is the `429` and `Retry-After` from the table
+above, naming the cooling account.
 
 Only a verdict a clock or a human resolves takes precedence — `cooling_down`, a spent quota window,
 a probe in flight, `exhausted`. A capable account dropped as `disabled`, `needs_reauth`, or
 `model-unsupported` leaves the plan's own message standing, because that message is the more useful
 of the two.
 
-**An empty chain has three answers, and the order is the whole point.**
+**An empty chain has three answers, in this order.**
 
 | | Answer | When |
 |---|---|---|
-| 1 | The **health verdict** — `429` + `Retry-After`, or `402` | An account that could have served the request was held back. Never an estimate over a clock-recoverable condition: the operator is one coffee away from a working account, and "no account can do this" is a lie that outlives the coffee |
-| 2 | The router's own **labelled estimate** | The scope holds nothing but Claude subscriptions and nothing was held back. The Agent SDK states no token-count call, so there is no provider in such a scope to ask; the router answers with its own number and says so — `estimated: true` beside `input_tokens`, plus `estimate_basis` ([06-protocol-translation.md](06-protocol-translation.md#counting-tokens)). No upstream is addressed and no account is disturbed |
-| 3 | The **named refusal** — `503` | Every other scope that cannot count, such as a healthy OpenAI-only pool. The shape gap is the whole truth and is reported as such: what is missing is an Anthropic-dialect account, which only the operator can add |
+| 1 | The router's own **labelled estimate** | A token count whose every remaining candidate states no counting endpoint — Claude subscriptions, OpenAI-dialect accounts, or both. There is no provider to ask; the router answers with its own number and says so — `estimated: true` beside `input_tokens`, plus `estimate_basis` ([06-protocol-translation.md](06-protocol-translation.md#counting-tokens)). No upstream is addressed and no account is disturbed, so no account's health withholds it |
+| 2 | The **health verdict** — `429` + `Retry-After`, or `402` | An account that could have served the request was held back, and nothing can be estimated |
+| 3 | The **named refusal** | Every other scope that cannot perform the operation. The shape gap is the whole truth and is reported as such |
 
-So the precedence over a shape gap now has a third answer, and **the health-verdict-outranks rule is
-unchanged by it**: the estimate sits *below* the health verdict, never beside it. A scope whose
-only subscription is cooling down is still a `429`, because a condition a clock fixes must never be
-reported as a permanent gap — nor softened into a number the client would compact against.
+The estimate was once second, below the health verdict, and reserved for subscription-only scopes.
+Production (2026-12-14) showed both halves wrong for a client that counts before it compacts: every
+gpt-* count was a `503`, and one exhausted account's `429` answered counts while healthy
+subscriptions were serving the same key. A scope where **no** account is left at all is still
+selection's own `429`/`402`: the estimate needs a candidate to answer for.
 
 ### Which failure the client hears
 

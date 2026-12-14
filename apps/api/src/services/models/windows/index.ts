@@ -20,9 +20,14 @@ import { ZAI_WINDOWS } from "./zai"
  * rather than a default. Cost and context are two facts about the same model published by the same
  * vendor page, and answering them two different ways would be one more thing to keep in step.
  *
- * A provider appears here only if its own listing states no size. That is the entry condition, and
+ * A provider appears here only if its own listing states no size, and a live number always
+ * outranks a row (`entries.ts`). That is the entry condition, and
  * it is why several providers with drivers are absent:
  *
+ * - `openai-oauth` — a ChatGPT subscription's listing states its window live
+ *   (`providers/drivers/openai-oauth-models.ts`), and the same model id is a different size there
+ *   than on the API, so it must never read `OPENAI_WINDOWS`: `gpt-5.5` is 272,000 on the
+ *   subscription and 1,050,000 on the API. Its listing states no output ceiling; that stays null.
  * - `mistral` — its listing carries `max_context_length`, so the parser reads a **live** number per
  *   account and a shipped row would only be a staler copy of it.
  * - `gemini` — absent for want of a verified table, not because its listing is sized: the
@@ -31,7 +36,7 @@ import { ZAI_WINDOWS } from "./zai"
  * - `groq`, `together`, `cerebras` — the same: these hosts publish `context_window` /
  *   `context_length` beside each model they serve.
  * - `kilo` — its listing states `context_length`; `nvidia` states no size and no table is verified.
- * - `openrouter` — states `context_length` per model, and is not swept at all besides.
+ * - `openrouter` — states `context_length` per model; the sweep keeps the models an account names.
  * - `ollama`, `openai-compatible`, `anthropic-compatible` — whatever the operator pointed them at.
  *   A shipped window for an endpoint this router has never seen would be a fiction, not a fact.
  */
@@ -43,7 +48,7 @@ import { ZAI_WINDOWS } from "./zai"
  * cannot age visibly is one a reader has no way to judge. Update it in the same commit as any edit
  * under `windows/`, and never without one.
  */
-export const CONTEXT_TABLE_AS_OF = "2026-11-02"
+export const CONTEXT_TABLE_AS_OF = "2026-12-14"
 
 const WINDOWS: Partial<Record<ProviderId, ContextTable>> = {
   "anthropic-api": ANTHROPIC_WINDOWS,
@@ -51,7 +56,6 @@ const WINDOWS: Partial<Record<ProviderId, ContextTable>> = {
   // where the shared table is an *attribution* — this is simply the same fact.
   "anthropic-oauth": ANTHROPIC_WINDOWS,
   "openai-api": OPENAI_WINDOWS,
-  "openai-oauth": OPENAI_WINDOWS,
   zai: ZAI_WINDOWS,
   kimi: MOONSHOT_WINDOWS,
   minimax: MINIMAX_WINDOWS,

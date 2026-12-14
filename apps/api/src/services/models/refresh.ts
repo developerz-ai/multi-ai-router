@@ -58,6 +58,14 @@ export type CatalogRefreshOutcome =
       readonly detail?: string
     }
 
+type SweptAccount = Pick<AccountRow, "provider" | "status" | "supportedModels" | "modelAliases">
+
+/** The upstream ids whose rows are kept, for a `declared` provider; null keeps the whole listing. */
+function keptModels(account: SweptAccount): ReadonlySet<string> | null {
+  if (providerCatalogSweep(account.provider) !== "declared") return null
+  return new Set([...(account.supportedModels ?? []), ...Object.values(account.modelAliases ?? {})])
+}
+
 /**
  * Whether this Account is one the sweep asks at all.
  *
@@ -68,18 +76,19 @@ export type CatalogRefreshOutcome =
  *   and `needs_reauth` accounts still have a catalog, and a listing costs no tokens and spends no
  *   quota window, so there is nothing to save by skipping them and a recovered credential shows up
  *   sooner.
- * - **A `manual` provider** (`ProviderDriver.catalogSweep`, an aggregator such as OpenRouter) is
- *   asked only by the discover button: mirroring another aggregator's catalog hourly would make this
- *   router's listing mostly a stale copy of someone else's. The driver says so; this file names no
- *   provider (non-negotiable 12).
+ * - **A `declared` provider's account that names no model** (`ProviderDriver.catalogSweep`, an
+ *   aggregator such as OpenRouter): only the rows of models an account names are kept, since
+ *   mirroring the whole listing would make this router's mostly a copy of someone else's. With
+ *   none named there is nothing to keep. The driver says so; this file names no provider
+ *   (non-negotiable 12).
  * - **A `needs_reauth` subscription** is excluded where a `needs_reauth` HTTP account is not,
  *   because asking it is not free: it spawns the `claude` CLI against a directory whose credential
  *   is already known to be dead, to be told so again. The catalog it has stands until a human
  *   reconnects it, and the reconnect refreshes it on the spot.
  */
-export function isRefreshable(account: Pick<AccountRow, "provider" | "status">): boolean {
+export function isRefreshable(account: SweptAccount): boolean {
   if (account.status === "disabled") return false
-  if (providerCatalogSweep(account.provider) === "manual") return false
+  if (keptModels(account)?.size === 0) return false
   const { transport } = describeProvider(account.provider)
   if (transport === "agent-sdk") return account.status !== "needs_reauth"
   return transport === "http"
@@ -131,7 +140,10 @@ export async function refreshAccountCatalog(
   // An empty listing is written, unlike on the discover button. There, `[]` would mean "this
   // account serves nothing" to routing and is refused for it; here the table only describes, so an
   // upstream that now lists nothing is a fact worth recording rather than one to suppress.
-  const entries = listed.entries.map((entry) => catalogEntry(account.provider, entry))
+  const kept = keptModels(account)
+  const entries = listed.entries
+    .filter((entry) => kept === null || kept.has(entry.id))
+    .map((entry) => catalogEntry(account.provider, entry))
   await deps.catalog.replaceForAccount(account.id, entries, now)
 
   const ids = listed.entries.map((entry) => entry.id)
@@ -146,10 +158,10 @@ export async function refreshAccountCatalog(
 }
 
 /** In the same order {@link isRefreshable} checks, so the reason names the rule that actually fired. */
-function skipReason(account: Pick<AccountRow, "provider" | "status">): string {
+function skipReason(account: SweptAccount): string {
   if (account.status === "disabled") return "account:disabled"
   const { transport } = describeProvider(account.provider)
-  if (providerCatalogSweep(account.provider) === "manual") return `${transport}:manual-listing`
+  if (keptModels(account)?.size === 0) return `${transport}:no-declared-models`
   if (transport === "agent-sdk") return "agent-sdk:needs-reauth"
   return `${transport}:no-driver`
 }

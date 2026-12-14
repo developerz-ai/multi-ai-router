@@ -5,7 +5,11 @@
 
 import { describe, expect, test } from "bun:test"
 import { TranslationError } from "@multi-ai-router/core"
-import { anthropicToOpenAiChatRequest, type TranslationDrop } from "../../../src/services/translate"
+import {
+  anthropicToOpenAiChatRequest,
+  anthropicToOpenAiResponsesRequest,
+  type TranslationDrop,
+} from "../../../src/services/translate"
 import { anthropicRequest, anthropicTool } from "./fixtures"
 
 describe("sampling parameters and passthrough fields", () => {
@@ -366,7 +370,7 @@ describe("tool_use and tool_result", () => {
                 type: "tool_result",
                 tool_use_id: "call_1",
                 content: [
-                  { type: "tool_reference", tool_name: "mcp__db__query" },
+                  { type: "search_result", source: "https://example.test", title: "t" },
                   { type: "text", text: "found one" },
                 ],
               },
@@ -378,7 +382,65 @@ describe("tool_use and tool_result", () => {
     )
     expect(out.messages[0]?.content).toBe("found one")
     expect(drops[0]?.field).toBe("messages[0].content[0].content[0]")
-    expect(drops[0]?.reason).toContain("tool_reference")
+    expect(drops[0]?.reason).toContain("search_result")
+  })
+
+  // Prod, 2026-12-14: Claude Code's ToolSearch answers with `tool_reference` blocks alone, so
+  // a GPT model read its tool-search result as an empty string (26 of 139 GPT sessions on one key).
+  test.each([
+    ["openai-chat", (body: unknown) => anthropicToOpenAiChatRequest(body).messages[0]?.content],
+    [
+      "openai-responses",
+      (body: unknown) => {
+        const item = anthropicToOpenAiResponsesRequest(body).input[0]
+        return item?.type === "function_call_output" ? item.output : undefined
+      },
+    ],
+  ] as const)("a tool-search result of `tool_reference` blocks reaches %s as text", (_to, read) => {
+    const body = anthropicRequest({
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "call_1",
+              content: [
+                { type: "tool_reference", tool_name: "mcp__db__query" },
+                { type: "tool_reference", tool_name: "mcp__db__schema" },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(read(body)).toBe("Loaded tools: mcp__db__query, mcp__db__schema")
+  })
+
+  test("references beside text follow it, and are not reported as dropped", () => {
+    const drops: TranslationDrop[] = []
+    const out = anthropicToOpenAiChatRequest(
+      anthropicRequest({
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "call_1",
+                content: [
+                  { type: "tool_reference", tool_name: "mcp__db__query" },
+                  { type: "text", text: "found one" },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      { onDrop: (drop) => void drops.push(drop) },
+    )
+    expect(out.messages[0]?.content).toBe("found one\n\nLoaded tools: mcp__db__query")
+    expect(drops).toEqual([])
   })
 })
 

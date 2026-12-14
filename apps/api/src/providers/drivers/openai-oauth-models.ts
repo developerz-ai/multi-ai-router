@@ -80,6 +80,27 @@ const Listing = z.object({
 type ListingModel = z.infer<typeof Listing>["models"][number]
 
 /**
+ * The most input a request may carry, from a listing row: `max_context_window`, else
+ * `context_window`. Live, per account, every sweep — no model or number is named in this file.
+ *
+ * Neither field is a server limit. `context_window` is the budget Codex's own client keeps a
+ * session under by default (272,000 for Astra: the size above which OpenAI's long-context rates
+ * begin), and `max_context_window` is the most a user's `model_context_window` may raise that
+ * budget to — "Maximum context window allowed for config overrides", clamped client-side in
+ * codex-rs `models-manager/src/model_info.rs` `with_config_overrides` (openai/codex 8b7448bd,
+ * 2026-12-14); "The setting supports up to 872,000 tokens" (developers.openai.com/codex/models).
+ * Neither is sent on the wire. Until 2.92 the default was published, so a client was told 272,000
+ * or 500,000 for models production served 806,981 and 920,089 input tokens. The ceiling is still
+ * below what the backend enforces (docs/idea/03-providers.md has the measurement), so it is safe.
+ *
+ * Blast radius of the listing dropping `max_context_window`: the window reads the default again —
+ * smaller, never wrong in the unsafe direction.
+ */
+function inputLimit(model: ListingModel): number | null {
+  return model.max_context_window ?? model.context_window ?? null
+}
+
+/**
  * `supported_reasoning_levels` → the levels a request may name, in the listing's order, with
  * `default_reasoning_level` beside them. No wire level stated is "nobody said", never "does not
  * think": absent, not `supported: false`.
@@ -108,8 +129,7 @@ export const codexModelListing: ProviderModelListing = {
     if (!parsed.success) return null
     return parsed.data.models.map((model) => ({
       id: model.slug,
-      // The default window is what a request gets; the max is an opt-in larger tier.
-      contextTokens: model.context_window ?? model.max_context_window ?? null,
+      contextTokens: inputLimit(model),
       maxOutputTokens: null,
       ...reasoningOf(model),
     }))

@@ -1844,13 +1844,14 @@ describe("GET /v1/models/:id", () => {
     }
 
     expect(res.status).toBe(200)
-    // Anthropic's `ModelInfo` always carries both sizes, null when unknown — and nothing swept here.
+    // Anthropic's `ModelInfo` always carries both sizes. Nothing swept here, so they are the
+    // shipped table's for this id; an id it has no row for is `null` (`models.test.ts`).
     expect(body).toEqual({
       type: "model",
       id: "claude-opus-5",
       display_name: "claude-opus-5",
-      max_input_tokens: null,
-      max_tokens: null,
+      max_input_tokens: 1_000_000,
+      max_tokens: 128_000,
       billing_class: "metered",
       billing_classes: ["metered"],
     })

@@ -219,15 +219,51 @@ describe("refreshing one account's catalog", () => {
     expect(writes).toEqual([])
   })
 
-  test("a provider whose driver declares a manual listing is skipped, and says which rule fired", async () => {
+  test("an aggregator's account that names no model is skipped, and says which rule fired", async () => {
     const { deps, calls } = harness({ data: [] })
 
-    expect(httpDriver("openrouter")?.catalogSweep).toBe("manual")
+    expect(httpDriver("openrouter")?.catalogSweep).toBe("declared")
     expect(await refreshAccountCatalog(deps, accountRow({ provider: "openrouter" }), NOW)).toEqual({
       kind: "skipped",
-      reason: "http:manual-listing",
+      reason: "http:no-declared-models",
     })
     expect(calls()).toBe(0)
+  })
+
+  test("an aggregator's account keeps only the models it names, at their live sizes", async () => {
+    const row = (id: string, context: number, output: number) => ({
+      id,
+      context_length: 1,
+      top_provider: { context_length: context, max_completion_tokens: output },
+    })
+    const { deps, writes } = harness({
+      data: [
+        row("vendor/declared", 1_048_576, 393_216),
+        row("vendor/alias-target", 262_144, 65_536),
+        row("vendor/never-chosen", 8_192, 4_096),
+      ],
+    })
+
+    await refreshAccountCatalog(
+      deps,
+      accountRow({
+        provider: "openrouter",
+        supportedModels: ["vendor/declared", "vendor/retired"],
+        modelAliases: { cheap: "vendor/alias-target" },
+      }),
+      NOW,
+    )
+
+    const sizes = writes[0]?.rows.map((kept) => [
+      kept.modelId,
+      kept.contextTokens,
+      kept.maxOutputTokens,
+      kept.contextSource,
+    ])
+    expect(sizes).toEqual([
+      ["vendor/alias-target", 262_144, 65_536, "upstream"],
+      ["vendor/declared", 1_048_576, 393_216, "upstream"],
+    ])
   })
 
   // Non-negotiable 12: the sweep's eligibility is the driver's word, never a provider id here.
@@ -289,19 +325,19 @@ describe("an account holding nothing to ask with", () => {
 
 describe("which accounts are refreshable at all", () => {
   test("an ordinary HTTP account is", () => {
-    expect(isRefreshable({ provider: "zai", status: "active" })).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "active" }))).toBe(true)
   })
 
   test("a blocked credential still has a catalog — only `disabled` is excluded", () => {
-    expect(isRefreshable({ provider: "zai", status: "exhausted" })).toBe(true)
-    expect(isRefreshable({ provider: "zai", status: "needs_reauth" })).toBe(true)
-    expect(isRefreshable({ provider: "zai", status: "cooling_down" })).toBe(true)
-    expect(isRefreshable({ provider: "zai", status: "disabled" })).toBe(false)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "exhausted" }))).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "needs_reauth" }))).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "cooling_down" }))).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "disabled" }))).toBe(false)
   })
 
   test("the exclusions", () => {
-    expect(isRefreshable({ provider: "openrouter", status: "active" })).toBe(false)
-    expect(isRefreshable({ provider: "zai", status: "disabled" })).toBe(false)
+    expect(isRefreshable(accountRow({ provider: "openrouter", status: "active" }))).toBe(false)
+    expect(isRefreshable(accountRow({ provider: "zai", status: "disabled" }))).toBe(false)
   })
 
   /**
@@ -310,10 +346,18 @@ describe("which accounts are refreshable at all", () => {
    * reconnects it, where an HTTP account's listing is a GET cheap enough to keep trying.
    */
   test("a Claude subscription is refreshable unless it needs re-auth or is disabled", () => {
-    expect(isRefreshable({ provider: "anthropic-oauth", status: "active" })).toBe(true)
-    expect(isRefreshable({ provider: "anthropic-oauth", status: "cooling_down" })).toBe(true)
-    expect(isRefreshable({ provider: "anthropic-oauth", status: "exhausted" })).toBe(true)
-    expect(isRefreshable({ provider: "anthropic-oauth", status: "needs_reauth" })).toBe(false)
-    expect(isRefreshable({ provider: "anthropic-oauth", status: "disabled" })).toBe(false)
+    expect(isRefreshable(accountRow({ provider: "anthropic-oauth", status: "active" }))).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "anthropic-oauth", status: "cooling_down" }))).toBe(
+      true,
+    )
+    expect(isRefreshable(accountRow({ provider: "anthropic-oauth", status: "exhausted" }))).toBe(
+      true,
+    )
+    expect(isRefreshable(accountRow({ provider: "anthropic-oauth", status: "needs_reauth" }))).toBe(
+      false,
+    )
+    expect(isRefreshable(accountRow({ provider: "anthropic-oauth", status: "disabled" }))).toBe(
+      false,
+    )
   })
 })
