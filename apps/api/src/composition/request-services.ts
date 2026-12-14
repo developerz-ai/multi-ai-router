@@ -1,9 +1,4 @@
-import {
-  createSdkInvoker,
-  createSdkModelLister,
-  createSdkUsageGaugeProbe,
-  HTTP_DRIVERS,
-} from "../providers"
+import { createSdkInvoker, createSdkModelLister, createSdkUsageGaugeProbe } from "../providers"
 import { fastProfileState } from "../providers/claude-fast/availability"
 import { readFastCredential } from "../providers/claude-fast/credential"
 import { createFastCredentialCache } from "../providers/claude-fast/credential-cache"
@@ -24,13 +19,13 @@ import { createActiveRequestRegistry } from "../services/dataplane/active-reques
 import { repositoryCandidateLoader } from "../services/dataplane/auth/scope"
 import {
   type CatalogRefreshDeps,
-  createClientReleaseLookup,
   createSubscriptionModelRefresh,
   refreshAccountCatalog,
 } from "../services/models"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
 import { createWarmBackgroundStartGuard } from "./background-admission"
 import type { createCliResources } from "./cli-resources"
+import { createClientReleaseLookupFromEnv } from "./client-release"
 import { generationOwnedCredentials } from "./credential-ownership"
 import { dispatchOptionsFromEnv } from "./dispatch-options"
 import { ownedInvoker } from "./owned-invoker"
@@ -208,25 +203,10 @@ export function createRequestServices(
         ...(detail === "" ? {} : { detail }),
       }),
   })
+  const clientRelease = createClientReleaseLookupFromEnv(env, logger, metrics, now)
   // One refresh for both transports, built once so the sweep and the login-completion hook can
   // never disagree about what a refresh is. Free, off the request path, and it writes
   // `model_catalog` alone — the sweep's add-only `supported_models` step is separate.
-  // One per process, shared with "Discover models" (`admin.ts`): the Codex CLI release its listing
-  // is gated on, looked up instead of pinned (`services/models/client-release.ts`).
-  // Each release's failed series exists at 0 from boot, so the first failure is an increase.
-  metrics.seedClientReleaseLookups(
-    HTTP_DRIVERS.flatMap((driver) => driver.modelListing?.clientRelease?.name ?? []),
-  )
-  const clientRelease = createClientReleaseLookup({
-    fetch: (url, init) => fetch(url, init),
-    timeoutMs: env.clientReleaseTimeoutSeconds * 1_000,
-    maxResponseBytes: env.modelListingMaxBytes,
-    refreshMs: env.clientReleaseRefreshMinutes * 60_000,
-    reasonMaxChars: env.logReasonMaxChars,
-    now,
-    logger: logger.child({ component: "model-catalog" }),
-    observe: (release, outcome) => metrics.observeClientReleaseLookup(release, outcome),
-  })
   const catalogRefreshDeps: CatalogRefreshDeps = {
     catalog: modelCatalog,
     cipher,
