@@ -1775,15 +1775,26 @@ describe("GET /v1/models", () => {
 
     for (const headers of [bearer(), { "x-api-key": KEY }]) {
       const res = await app.request("/v1/models", { headers })
-      const body = (await res.json()) as { data: { id: string; billing_class: string }[] }
+      const body = (await res.json()) as {
+        data: { id: string; billing_class: string; billing_classes: string[] }[]
+      }
       expect(body.data.map((model) => [model.id, model.billing_class])).toEqual([
         ["glm-5", "metered"],
         ["glm-5-air", "metered"],
         ["glm-5-flash", "free"],
       ])
+      // Every class that may serve it, so a metered fallback behind a cheaper one is visible.
+      expect(body.data.map((model) => [model.id, model.billing_classes])).toEqual([
+        ["glm-5", ["metered"]],
+        ["glm-5-air", ["metered", "free"]],
+        ["glm-5-flash", ["free"]],
+      ])
     }
-    const one = await app.request("/v1/models/glm-5-flash", { headers: bearer() })
-    expect(((await one.json()) as { billing_class: string }).billing_class).toBe("free")
+    const one = await app.request("/v1/models/glm-5-air", { headers: bearer() })
+    expect(await one.json()).toMatchObject({
+      billing_class: "metered",
+      billing_classes: ["metered", "free"],
+    })
   })
 
   test("requires a key like every other data-plane route", async () => {
@@ -1828,6 +1839,7 @@ describe("GET /v1/models/:id", () => {
       display_name: string
       max_input_tokens: number | null
       billing_class: string
+      billing_classes: string[]
       max_tokens: number | null
     }
 
@@ -1840,6 +1852,7 @@ describe("GET /v1/models/:id", () => {
       max_input_tokens: null,
       max_tokens: null,
       billing_class: "metered",
+      billing_classes: ["metered"],
     })
   })
 

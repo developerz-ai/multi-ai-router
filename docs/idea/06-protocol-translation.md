@@ -166,6 +166,14 @@ for it at this instant (health, spent windows and per-model holds as routing jud
 one of them is cooling, the cheapest among those listing it. Always present, on both shapes and on
 `GET /v1/models/:id`, which reads it off the same selection a request would make. For a client that
 orders its own fallbacks by cost — developerz.ai's ladder — instead of guessing from the key.
+**Every row also carries `billing_classes`**: every distinct class among the accounts in the key's
+scope that may serve the model, available now or cooling down, in the same spend order
+(`["subscription", "metered"]` for a subscription with a metered fallback). `billing_class` names
+only the cheapest, so on its own it read `subscription` for a model a request could still bill per
+token once the subscription cools (claudes 0.5.0); a client shows the user that risk from this list.
+Accounts under a standing block (`disabled`, `exhausted`, `needs_reauth`) are not counted, as they are
+not listed. On `GET /v1/models/:id` it is the request's candidates plus every in-scope account that
+lists the id and is only cooling. Always present, never empty, on both shapes.
 
 Both shapes are served on the one path, chosen by the credential style the client presented
 (`x-api-key` → Anthropic, bearer → OpenAI); `GET /v1/models/:id` resolves the same way. **Resolution

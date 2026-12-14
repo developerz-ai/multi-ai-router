@@ -80,6 +80,8 @@ describe("an account that cannot be asked", () => {
           asked.push(request)
           return new Response("{}")
         },
+        // The ChatGPT row's listing is gated on the Codex release; answered, so the credential fails.
+        clientRelease: { version: async () => ({ ok: true, version: "0.177.4" }) },
       },
       account,
     )

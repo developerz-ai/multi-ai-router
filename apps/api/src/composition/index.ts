@@ -53,6 +53,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     backgroundStartGuard,
     sessionStore,
     refreshSubscriptionModels,
+    clientRelease,
     verifier,
     limiter,
     activeRequests,
@@ -111,6 +112,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     // The connect flow's login-completion hook: a subscription lists its models the moment it is
     // connected, through the same refresh the hourly sweep runs.
     refreshSubscriptionModels,
+    clientRelease,
     sessionStore: adminSessions,
     coherence: {
       refreshCatalog: () => catalog.refreshAfterMutation(),

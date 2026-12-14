@@ -25,6 +25,7 @@ import {
 import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
 import { createWarmBackgroundStartGuard } from "./background-admission"
 import type { createCliResources } from "./cli-resources"
+import { createClientReleaseLookupFromEnv } from "./client-release"
 import { generationOwnedCredentials } from "./credential-ownership"
 import { dispatchOptionsFromEnv } from "./dispatch-options"
 import { ownedInvoker } from "./owned-invoker"
@@ -202,6 +203,7 @@ export function createRequestServices(
         ...(detail === "" ? {} : { detail }),
       }),
   })
+  const clientRelease = createClientReleaseLookupFromEnv(env, logger, metrics, now)
   // One refresh for both transports, built once so the sweep and the login-completion hook can
   // never disagree about what a refresh is. Free, off the request path, and it writes
   // `model_catalog` alone — the sweep's add-only `supported_models` step is separate.
@@ -210,6 +212,7 @@ export function createRequestServices(
     cipher,
     timeoutMs: env.failover.upstreamTimeoutMs,
     maxResponseBytes: env.modelListingMaxBytes,
+    clientRelease,
     fetch: (request, init) => fetch(request, init),
     subscription: {
       lister: sdkModelLister,
@@ -275,6 +278,7 @@ export function createRequestServices(
     invokeSdk,
     usageGaugeProbe,
     catalogRefreshDeps,
+    clientRelease,
     refreshSubscriptionModels,
     activeRequests,
     dispatcher,
