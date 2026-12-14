@@ -1,6 +1,11 @@
 import type { ModelDescriptor, ModelReasoning } from "@multi-ai-router/core"
 import { PROVIDER_REGISTRY } from "../../providers"
-import { type AccountSnapshot, advertisedModels, resolveModel } from "../routing"
+import {
+  type AccountSnapshot,
+  advertisedModels,
+  resolveModel,
+  routingVariantBase,
+} from "../routing"
 import { shippedSubscriptionModels } from "./subscription"
 import { lookupContextWindow } from "./windows"
 
@@ -180,10 +185,17 @@ function rowLookup<T>(
     if (byId.has(key) || fact === null) continue
     byId.set(key, fact)
   }
-  return (name, resolvedModel) =>
-    byId.get(normalize(resolveModel(account, name).upstreamModel)) ??
-    byId.get(normalize(name)) ??
-    (resolvedModel === null ? undefined : byId.get(normalize(resolvedModel)))
+  return (name, resolvedModel) => {
+    const { upstreamModel } = resolveModel(account, name)
+    // A routing variant (`x:floor`) is the base model, routed differently: the base's row sizes it.
+    const base = routingVariantBase(account, upstreamModel)
+    return (
+      byId.get(normalize(upstreamModel)) ??
+      (base === null ? undefined : byId.get(normalize(base))) ??
+      byId.get(normalize(name)) ??
+      (resolvedModel === null ? undefined : byId.get(normalize(resolvedModel)))
+    )
+  }
 }
 
 function normalize(id: string): string {

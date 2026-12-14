@@ -1,7 +1,8 @@
 import type { ModelListingSource } from "@multi-ai-router/core"
 import type { AccountRow, ModelCatalogRepository } from "@multi-ai-router/db"
-import { httpDriver, providerCatalogSweep } from "../../providers"
+import { httpDriver, providerCatalogSweep, providerRoutingVariants } from "../../providers"
 import { describeProvider } from "../accounts/providers"
+import { routingVariantBase } from "../routing"
 import { catalogEntry } from "./entries"
 import { listUpstreamModels, type UpstreamListingDeps } from "./listing"
 import { refreshSubscriptionCatalog, type SubscriptionListingDeps } from "./subscription-refresh"
@@ -60,10 +61,18 @@ export type CatalogRefreshOutcome =
 
 type SweptAccount = Pick<AccountRow, "provider" | "status" | "supportedModels" | "modelAliases">
 
-/** The upstream ids whose rows are kept, for a `declared` provider; null keeps the whole listing. */
+/**
+ * The upstream ids whose rows are kept, for a `declared` provider; null keeps the whole listing. A
+ * routing variant (`x:floor`) is never listed itself, so it keeps its base's row.
+ */
 function keptModels(account: SweptAccount): ReadonlySet<string> | null {
   if (providerCatalogSweep(account.provider) !== "declared") return null
-  return new Set([...(account.supportedModels ?? []), ...Object.values(account.modelAliases ?? {})])
+  const variants = { routingVariants: providerRoutingVariants(account.provider) }
+  return new Set(
+    [...(account.supportedModels ?? []), ...Object.values(account.modelAliases ?? {})].map(
+      (id) => routingVariantBase(variants, id) ?? id,
+    ),
+  )
 }
 
 /**

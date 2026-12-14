@@ -101,12 +101,16 @@ export function prepareFastRequest(input: {
   // always the turn's first — a session opened by a local command (`/context`) leads with a
   // `<local-command-caveat>` the CLI injected, and the stamp is of the text after it. None
   // verifying is the fallback, as before.
-  const firstText =
-    reissuedFrom === undefined
-      ? textsOf(firstUser?.content)[0]
-      : textsOf(firstUser?.content).find(
-          (text) => versionSuffix(text, reissuedFrom) === nativeSuffix?.toLowerCase(),
-        )
+  let firstText: string | undefined
+  for (const text of textsOf(firstUser?.content)) {
+    if (
+      reissuedFrom !== undefined &&
+      versionSuffix(text, reissuedFrom) !== nativeSuffix?.toLowerCase()
+    )
+      continue
+    firstText = text
+    break
+  }
   if (firstText === undefined) return null
   const suffix =
     (reissuedFrom === undefined && nativeSuffix) ||
@@ -255,15 +259,27 @@ export function prepareFastRequest(input: {
   }
 }
 
-/** A turn's own texts in order, CLI-injected `<system-reminder>` entries left out; `[""]` for none. */
-function textsOf(value: FastRequest["messages"][number]["content"] | undefined): string[] {
-  if (typeof value === "string") return [value]
-  const texts = (value ?? []).flatMap((entry) =>
-    entry.type === "text" &&
-    typeof entry.text === "string" &&
-    !entry.text.startsWith("<system-reminder>")
-      ? [entry.text]
-      : [],
-  )
-  return texts.length === 0 ? [""] : texts
+/**
+ * A turn's own texts in order, CLI-injected `<system-reminder>` entries left out; one empty text for
+ * none. Lazy: the caller nearly always stops at the first of what may be thousands of entries.
+ */
+function* textsOf(
+  value: FastRequest["messages"][number]["content"] | undefined,
+): Generator<string> {
+  if (typeof value === "string") {
+    yield value
+    return
+  }
+  let none = true
+  for (const entry of value ?? []) {
+    if (
+      entry.type !== "text" ||
+      typeof entry.text !== "string" ||
+      entry.text.startsWith("<system-reminder>")
+    )
+      continue
+    none = false
+    yield entry.text
+  }
+  if (none) yield ""
 }

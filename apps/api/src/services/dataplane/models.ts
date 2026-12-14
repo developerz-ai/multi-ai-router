@@ -117,8 +117,8 @@ export function reachableModels(
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
   const merged = new Map<string, Omit<ReachableModel, "id">>()
   const classes = new Map<string, Cheapest>()
-  // Names whose serving accounts gave different resolutions; settled by selection below.
-  const disputed = new Set<string>()
+  // What each account says a name resolves to; a name any of them aliases is settled below.
+  const words = new Map<string, Map<string, string | null>>()
 
   for (const account of catalog.accounts()) {
     if (!inScope.has(account.id)) continue
@@ -138,8 +138,8 @@ export function reachableModels(
       // request may land on any account serving the name, so only the minimum is safe to plan by
       // (13.15). A known number beats an unknown one.
       const reasoning = current?.reasoning ?? model.reasoning
-      if (current !== undefined && current.resolvedModel !== model.resolvedModel)
-        disputed.add(model.id)
+      const said = words.get(model.id) ?? new Map<string, string | null>()
+      words.set(model.id, said.set(account.id, model.resolvedModel))
       merged.set(model.id, {
         ...(reasoning === undefined ? {} : { reasoning }),
         owner: current?.owner ?? account.driver.provider,
@@ -152,11 +152,10 @@ export function reachableModels(
     }
   }
 
-  for (const id of disputed) {
-    const row = merged.get(id)
-    const serving = servingResolution(snapshot, key, id, models)
-    if (row !== undefined && serving !== undefined)
-      merged.set(id, { ...row, resolvedModel: serving })
+  for (const [id, row] of merged) {
+    if (row.resolvedModel === null) continue
+    const serving = servingResolution(snapshot, key, id, words)
+    if (serving !== undefined) merged.set(id, { ...row, resolvedModel: serving })
   }
 
   return [...merged]

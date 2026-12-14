@@ -270,23 +270,16 @@ does) and **no egress mode** — there was no egress path.
 
 **The precedence is three-way, and the order is the point.**
 
-1. **A health verdict on an account that could have counted wins.** `429` with a `Retry-After`
-   (cooling down, spent window, probe in flight) or `402` (exhausted). Never an estimate over a
-   clock-recoverable condition: the operator is one coffee away from a working account, and "no
-   account can do this" is a lie that outlives the coffee. A pool holding one Anthropic account
-   that is cooling down and one OpenAI account that is fine has not run out of counters; it has
-   one, and it is back at 14:32. Answering `503` there would tell the operator to add an account
-   they already have, and hand the client a permanent-looking refusal for a condition a clock fixes
-   — the `cooling_down` versus `exhausted` conflation non-negotiable 7 forbids, one layer above
-   where it is usually made. See
-   [05-routing-and-failover.md](05-routing-and-failover.md#when-the-chain-is-empty).
-2. **Then the labelled estimate**, for a scope holding nothing but Claude subscriptions with
-   nothing held back.
-3. **Then the named refusal** — a **`503`** — for every other scope that cannot count, such as an
-   OpenAI-only pool. The body was a valid Anthropic request and there is no other ingress path to
-   send it down, so what is missing is an Anthropic-dialect account, which only the operator can
-   add. That is the same reasoning that makes an unimplemented provider a `503` rather than the
-   `400` a missing *translator* gets.
+1. **The labelled estimate**, when every candidate left is an account that states no counting
+   endpoint (a Claude subscription, any OpenAI-dialect account). The estimate addresses no account,
+   so a held-back one does not stand in its way: until 2.92 an exhausted account's `429` answered
+   counts while healthy subscriptions were serving messages.
+2. **Then a health verdict on an account that could have counted**, when no candidate is left at
+   all: `429` with a `Retry-After` (cooling down, spent window, probe in flight) or `402`
+   (exhausted). A condition a clock fixes is never reported as a permanent gap
+   ([05-routing-and-failover.md](05-routing-and-failover.md#when-the-chain-is-empty)).
+3. **Then the named refusal**, a **`503`**, when a candidate was dropped for another reason, such
+   as a base URL that cannot be resolved.
 
 **Its `input_tokens` is never accounted, and it is never priced.** The response measures a prompt
 that was never run, so the relay observes bytes and no tokens on this path: the `UsageRecord`
@@ -536,7 +529,7 @@ ordinary user/tool boundaries still end that group.
 | Direction | Shape |
 |---|---|
 | Anthropic → OpenAI | `tools[].{name, description, input_schema}` → `tools[].function.{name, description, parameters}`; `tool_choice: {type:"auto"\|"any"\|"tool", name}` → `"auto"\|"required"\|{type:"function",function:{name}}` |
-| OpenAI → Anthropic | inverse; `strict` is not carried toward Anthropic (a compatible vendor may refuse it). Between the two OpenAI dialects a stated `strict` is **carried** (`function.strict` ⇄ flat `strict`). A Responses tool the router writes always states it, `false` unless the caller said `true`: a Responses request that omits `strict` is normalized into strict mode when the schema allows — every property required, an omitted optional one answered `null` — which neither openai-chat nor Anthropic defaults to, and Claude Code's own tool validation refuses the `null` (OpenAI function-calling guide, "Strict mode"; codex-rs sends `strict: false` on every tool) |
+| OpenAI → Anthropic | inverse; `strict` is not carried toward Anthropic (a compatible vendor may refuse it). Between the two OpenAI dialects a stated `strict` is **carried** (`function.strict` ⇄ flat `strict`). A Responses tool the router writes always states it, `false` unless an openai-chat caller said `true` (an Anthropic tool's `strict` is not read, so it is always `false`): a Responses request that omits `strict` is normalized into strict mode when the schema allows — every property required, an omitted optional one answered `null` — which neither openai-chat nor Anthropic defaults to, and Claude Code's own tool validation refuses the `null` (OpenAI function-calling guide, "Strict mode"; codex-rs sends `strict: false` on every tool) |
 | Calls | Anthropic `tool_use` block `{id, name, input}` ⇄ OpenAI `tool_calls[].{id, function.{name, arguments}}` — `input` is an object, `arguments` is a **JSON string**; both directions parse/serialize |
 | Results | Anthropic `tool_result` `{tool_use_id, content, is_error}` ⇄ one `role:"tool"` message per call; `is_error` has no OpenAI field and is folded into the result text |
 | Clean | Name, description, JSON Schema parameters (on a surface with `stripLookaroundPatterns`, lookaround `pattern`s excepted — see below), call ids, parallel calls (Anthropic emits several `tool_use` blocks; OpenAI emits several `tool_calls` entries). Ids and parallel call order are preserved; result messages retain their own call IDs. |

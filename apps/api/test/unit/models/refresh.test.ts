@@ -240,6 +240,7 @@ describe("refreshing one account's catalog", () => {
       data: [
         row("vendor/declared", 1_048_576, 393_216),
         row("vendor/alias-target", 262_144, 65_536),
+        row("vendor/routed", 524_288, 32_768),
         row("vendor/never-chosen", 8_192, 4_096),
       ],
     })
@@ -248,7 +249,7 @@ describe("refreshing one account's catalog", () => {
       deps,
       accountRow({
         provider: "openrouter",
-        supportedModels: ["vendor/declared", "vendor/retired"],
+        supportedModels: ["vendor/declared", "vendor/retired", "vendor/routed:floor"],
         modelAliases: { cheap: "vendor/alias-target" },
       }),
       NOW,
@@ -263,6 +264,8 @@ describe("refreshing one account's catalog", () => {
     expect(sizes).toEqual([
       ["vendor/alias-target", 262_144, 65_536, "upstream"],
       ["vendor/declared", 1_048_576, 393_216, "upstream"],
+      // `:floor` is never listed: the base's row is what sizes it.
+      ["vendor/routed", 524_288, 32_768, "upstream"],
     ])
   })
 

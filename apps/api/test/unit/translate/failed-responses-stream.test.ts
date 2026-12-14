@@ -75,10 +75,10 @@ describe("an in-stream upstream failure keeps its kind toward an Anthropic clien
       "a coded response.failed",
       {
         type: "response.failed",
-        response: { error: { code: "server_is_overloaded", message: OVERLOADED } },
+        response: { error: { code: "server_is_overloaded", message: "Try again." } },
       },
     ],
-    ["a flat error event", { type: "error", code: "server_is_overloaded", message: OVERLOADED }],
+    ["a flat error event", { type: "error", code: "server_is_overloaded", message: "Try again." }],
     [
       "the sentence with no code",
       { type: "response.failed", response: { error: { message: OVERLOADED } } },

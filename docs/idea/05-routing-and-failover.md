@@ -1192,7 +1192,7 @@ dialect pair, no driver for the provider, or no endpoint for the operation the r
 candidate and planning can drop it, and neither layer sees the other's answer. So a request can end
 with candidates found, none planned, and two competing explanations for it:
 
-    pool = [ anthropic-api (cooling down, 90s), gemini (active) ]
+    pool = [ gemini (cooling down, 90s), anthropic-api (active) ]
     POST /v1/embeddings
 
 **The verdict on an account that could have served the operation wins.** Reporting the plan's

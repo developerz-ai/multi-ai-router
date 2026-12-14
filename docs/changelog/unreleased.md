@@ -5,8 +5,8 @@
 - **Claude Code's tools on ChatGPT models no longer come back with `null` for parameters the model
   left out.** A Responses request that omits `strict` is normalized into strict mode — every
   property required, an optional one answered `null` — and Claude Code refuses the `null`. Every
-  tool the router writes toward `openai-responses` now states `strict: false` unless the caller
-  asked for `true`, as the Codex CLI does.
+  tool the router writes toward `openai-responses` now states `strict: false` unless an
+  openai-chat caller asked for `true`, as the Codex CLI does.
 - **A tool-search result reaches a GPT model.** Claude Code's ToolSearch answers with
   `tool_reference` blocks; they were dropped, so the model read an empty result and searched again.
   They are now carried as text (`Loaded tools: a, b`).

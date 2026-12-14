@@ -408,6 +408,16 @@ describe("what a name resolves to when the accounts serving it disagree", () => 
     expect(listed?.resolvedModel).toBeNull()
   })
 
+  test("an account that serves the name without listing it still sends it as itself", () => {
+    const unlisted = account("native", {
+      provider: "openai-oauth",
+      snapshot: { priority: 0 },
+    })
+    const args = [catalog([unlisted, aliased()]), health(), keyWithFullScope()] as const
+    const listed = reachableModels(...args, NOW).find((model) => model.id === "gpt-6.2-astra")
+    expect(listed?.resolvedModel).toBeNull()
+  })
+
   test("an alias every serving account agrees on is still stated", () => {
     const models = reachableModels(
       catalog([

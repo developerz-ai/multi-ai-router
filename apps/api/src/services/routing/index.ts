@@ -91,6 +91,7 @@ export {
   type ModelRemoval,
   type ModelResolution,
   resolveModel,
+  routingVariantBase,
 } from "./model"
 export { inModelFamily, type ModelFamily } from "./model-family"
 export {

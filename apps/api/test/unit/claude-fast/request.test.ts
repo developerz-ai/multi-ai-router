@@ -368,7 +368,12 @@ You are OpenCode, the best coding agent on the planet.`
       )
       expect(inspectIntegrity(result.text).matches).toBe(true)
       // A stamp no text of the turn accounts for still falls back.
-      expect(prepare(from("2.1.345", "zzz", attribution, messages))).toBeNull()
+      const stamps = (messages[0]?.content ?? []).map(({ text }) => versionSuffix(text, "2.1.345"))
+      const unaccounted = ["000", "111", "222", "333", "444", "555"].find(
+        (suffix) => !stamps.includes(suffix),
+      )
+      if (unaccounted === undefined) throw new Error("every candidate stamp is taken")
+      expect(prepare(from("2.1.345", unaccounted, attribution, messages))).toBeNull()
     })
 
     test("a same-version native request keeps its own suffix verbatim", () => {
