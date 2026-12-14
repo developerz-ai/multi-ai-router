@@ -1,7 +1,5 @@
 import {
   type AccountBilling,
-  BILLING_SPEND_ORDER,
-  DEFAULT_ACCOUNT_BILLING,
   isStandingBlock,
   ModelNotFoundError,
   type ModelReasoning,
@@ -10,7 +8,6 @@ import {
 import { listableModels, type ModelCatalogStore, mergeResolution } from "../models"
 import {
   type AccountSnapshot,
-  type Candidate,
   evaluateCandidate,
   resolveScope,
   type ScopeGroup,
@@ -19,8 +16,16 @@ import {
 } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
+import {
+  billingIn,
+  type Cheapest,
+  cheapestOf,
+  classOf,
+  foldClass,
+  spendOrdered,
+} from "./model-billing"
 import { buildSnapshot } from "./snapshot"
-import { accountLookup, type RoutingCatalog } from "./types"
+import type { RoutingCatalog } from "./types"
 
 /**
  * The models reachable by the presenting key.
@@ -237,11 +242,6 @@ function listingClasses(
     .map((account) => account.billing)
 }
 
-/** The distinct classes, in `BILLING_SPEND_ORDER`. */
-function spendOrdered(classes: ReadonlySet<AccountBilling>): AccountBilling[] {
-  return BILLING_SPEND_ORDER.filter((billing) => classes.has(billing))
-}
-
 /**
  * The accounts in scope that may serve a **named** model: a `cost-tier` pool without a free tail
  * keeps its free members for the `free` model name alone (`routing/free-tail.ts`), so listing their
@@ -268,42 +268,6 @@ function servesNow(account: AccountSnapshot, model: string, now: Date): boolean 
     order: 0,
   }
   return evaluateCandidate(member, model, now).ok
-}
-
-interface Cheapest {
-  /** Among the accounts that serve the model right now. */
-  readonly live?: AccountBilling
-  /** Among every account listing it, live or not. */
-  readonly any: AccountBilling
-}
-
-function foldClass(
-  current: Cheapest | undefined,
-  billing: AccountBilling,
-  live: boolean,
-): Cheapest {
-  const any = current === undefined ? billing : cheapestOf([current.any, billing])
-  const liveClass = live
-    ? current?.live === undefined
-      ? billing
-      : cheapestOf([current.live, billing])
-    : current?.live
-  return liveClass === undefined ? { any } : { live: liveClass, any }
-}
-
-function classOf(cheapest: Cheapest): AccountBilling {
-  return cheapest.live ?? cheapest.any
-}
-
-/** The earliest in `BILLING_SPEND_ORDER`. Never called empty: a listed model has an account. */
-function cheapestOf(classes: readonly AccountBilling[]): AccountBilling {
-  return BILLING_SPEND_ORDER.find((billing) => classes.includes(billing)) ?? DEFAULT_ACCOUNT_BILLING
-}
-
-/** How the catalog says a candidate is billed — the column usage is priced by. */
-function billingIn(catalog: RoutingCatalog): (candidate: Candidate) => AccountBilling {
-  const lookup = accountLookup(catalog)
-  return (candidate) => lookup(candidate.account.id)?.billing ?? DEFAULT_ACCOUNT_BILLING
 }
 
 /** The smaller of two sizes, where an unknown (`null`) never wins over a known one. */
