@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
-  CODEX_CLIENT_VERSION,
+  CODEX_CLI_RELEASE,
   codexModelListing,
 } from "../../../src/providers/drivers/openai-oauth-models"
 
@@ -16,10 +16,26 @@ import {
 const levels = (...efforts: string[]) =>
   efforts.map((effort) => ({ effort, description: `${effort} effort` }))
 
-describe("the Codex client version pin", () => {
-  test("names a Codex CLI release that lists GPT-6.2 (minimal_client_version 0.166.0)", () => {
-    expect(CODEX_CLIENT_VERSION).toBe("0.171.0")
-    expect(codexModelListing.query()).toEqual({ client_version: "0.171.0" })
+describe("the Codex client version", () => {
+  // Production, 2026-12-14: a hand pin of `0.171.0` hid `gpt-6.3-astra` (`minimal_client_version`
+  // `0.177.0`) from both routers. The version is now the latest published CLI, looked up.
+  test("is looked up from the npm registry's latest @openai/codex, never pinned", () => {
+    expect(codexModelListing.clientRelease).toBe(CODEX_CLI_RELEASE)
+    expect(CODEX_CLI_RELEASE.url).toBe("https://registry.npmjs.org/@openai/codex/latest")
+    expect(codexModelListing.query("0.177.4")).toEqual({ client_version: "0.177.4" })
+  })
+
+  test("reads a stable MAJOR.MINOR.PATCH and nothing else", () => {
+    expect(CODEX_CLI_RELEASE.read({ name: "@openai/codex", version: "0.177.4" })).toBe("0.177.4")
+    // `client_version_to_whole()` is the CLI's MAJOR.MINOR.PATCH; a prerelease is not a release.
+    expect(CODEX_CLI_RELEASE.read({ version: "0.178.0-alpha.5" })).toBeNull()
+    expect(CODEX_CLI_RELEASE.read({ version: "latest" })).toBeNull()
+    expect(CODEX_CLI_RELEASE.read({ name: "@openai/codex" })).toBeNull()
+    expect(CODEX_CLI_RELEASE.read("0.177.4")).toBeNull()
+  })
+
+  test("refuses to ask without a version rather than send the listing a 400", () => {
+    expect(() => codexModelListing.query(null)).toThrow(/client version/)
   })
 })
 

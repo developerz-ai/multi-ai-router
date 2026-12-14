@@ -37,7 +37,9 @@ import { credentialStyle, type ReachableModel } from "../../services/dataplane"
  *
  * Both carry `billing_class`, always: `subscription` | `metered` | `free`, the cheapest way this key
  * is served the model right now (`ReachableModel.billingClass`). Another extra field, for a client
- * that orders its own fallbacks by cost.
+ * that orders its own fallbacks by cost. Beside it, `billing_classes`, always: every class among the
+ * in-scope accounts that may serve the model, available or cooling, in spend order
+ * (`ReachableModel.billingClasses`) — so a metered fallback behind a subscription is visible.
  */
 interface AnthropicModel {
   readonly type: "model"
@@ -48,6 +50,7 @@ interface AnthropicModel {
   readonly resolved_model?: string
   readonly reasoning?: ModelReasoning
   readonly billing_class: AccountBilling
+  readonly billing_classes: readonly AccountBilling[]
 }
 
 interface OpenAiModel {
@@ -60,6 +63,7 @@ interface OpenAiModel {
   readonly resolved_model?: string
   readonly reasoning?: ModelReasoning
   readonly billing_class: AccountBilling
+  readonly billing_classes: readonly AccountBilling[]
 }
 
 export function renderModels(
@@ -91,6 +95,7 @@ function anthropicModel(model: ReachableModel): AnthropicModel {
     ...resolution(model),
     ...reasoning(model),
     billing_class: model.billingClass,
+    billing_classes: model.billingClasses,
   }
 }
 
@@ -105,6 +110,7 @@ function openAiModel(model: ReachableModel, created: number): OpenAiModel {
     ...resolution(model),
     ...reasoning(model),
     billing_class: model.billingClass,
+    billing_classes: model.billingClasses,
   }
 }
 

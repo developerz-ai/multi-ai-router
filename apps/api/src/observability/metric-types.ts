@@ -88,6 +88,10 @@ export interface RouterMetrics {
   setProbeAdmissions(sample: ProbeAdmissionSample): void
   /** Per scrape: resident memory and event-loop delay since the previous scrape. */
   setProcess(sample: ProcessSample): void
+  /** One client release lookup for a gated model listing (`services/models/client-release.ts`). */
+  observeClientReleaseLookup(release: string, outcome: "success" | "failed"): void
+  /** Creates each release's series at 0, so an alert on `increase` sees the first failure. */
+  seedClientReleaseLookups(releases: readonly string[]): void
   /** One Claude subscription request fast mode sent to the Agent SDK instead (05.12). */
   observeFastFallback(reason: string): void
   /** When a warm snapshot last loaded, from its store's own `loadedAt()` (04.5). */
