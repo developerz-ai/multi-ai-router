@@ -48,8 +48,13 @@ LEGACY_IMAGE="postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd
 PG_USER="${1:-router}"
 LOCK_NAME="multi-ai-router-pg-upgrade-lock"
 lock_acquired=false
+baseline_created=false
+baseline_db="router_upgrade_baseline_$$"
 
 cleanup() {
+  if [ "$baseline_created" = true ]; then
+    $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=1 -U router -d postgres -c "DROP DATABASE \"$baseline_db\"" >/dev/null || echo "could not remove temporary baseline database $baseline_db" >&2
+  fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   if [ "$lock_acquired" = true ]; then
     docker rm -f "$LOCK_NAME" >/dev/null 2>&1 || true
@@ -142,8 +147,50 @@ fi
 # arise after a failed DROP and is the only other safely retryable state.
 db_exists="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router'")"
 if [ "$db_exists" = "1" ]; then
+  baseline="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database d CROSS JOIN pg_database t WHERE d.datname = 'router' AND t.datname = 'template0' AND d.datdba = t.datdba AND d.encoding = t.encoding AND d.datlocprovider = t.datlocprovider AND d.datcollate = t.datcollate AND d.datctype = t.datctype AND d.datlocale IS NOT DISTINCT FROM t.datlocale AND d.daticurules IS NOT DISTINCT FROM t.daticurules AND d.datconnlimit = -1 AND d.dattablespace = t.dattablespace AND NOT d.datistemplate AND d.datallowconn")"
+  if [ "$baseline" != "1" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  settings="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_db_role_setting WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = 'router')")"
+  if [ "$settings" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  db_comment="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router' AND shobj_description(oid, 'pg_database') IS NOT NULL")"
+  if [ "$db_comment" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  db_acl="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router' AND datacl IS NOT NULL")"
+  if [ "$db_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  public_acl="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT count(*) FROM pg_namespace WHERE nspname = 'public' AND (nspowner <> 'pg_database_owner'::regrole OR nspacl IS DISTINCT FROM ARRAY['pg_database_owner=UC/pg_database_owner', '=U/pg_database_owner']::aclitem[])")"
+  if [ "$public_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  default_acl="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT count(*) FROM pg_default_acl")"
+  if [ "$default_acl" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
   objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname <> 'pg_toast' AND NOT starts_with(nspname, 'pg_toast_temp_') AND NOT starts_with(nspname, 'pg_temp_')) + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_largeobject_metadata)")"
   if [ "$objects" != "0" ]; then
+    echo "target database is not empty; refusing to overwrite it" >&2
+    exit 1
+  fi
+  # Compare pg_dump's complete user-visible schema with a database cloned from
+  # the pristine template, rather than guessing every catalog of user objects.
+  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=on -U router -d postgres -c "CREATE DATABASE \"$baseline_db\" TEMPLATE template0" >/dev/null
+  baseline_created=true
+  fresh_schema="$($COMPOSE exec -T postgres pg_dump -U router --schema-only --restrict-key=routerUpgradeBaseline "$baseline_db")"
+  target_schema="$($COMPOSE exec -T postgres pg_dump -U router --schema-only --restrict-key=routerUpgradeBaseline router)"
+  $COMPOSE exec -T postgres psql -X -v ON_ERROR_STOP=on -U router -d postgres -c "DROP DATABASE \"$baseline_db\"" >/dev/null
+  baseline_created=false
+  if [ "$target_schema" != "$fresh_schema" ]; then
     echo "target database is not empty; refusing to overwrite it" >&2
     exit 1
   fi

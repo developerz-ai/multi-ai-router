@@ -15,6 +15,8 @@ const docker = `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
+  *'compose -f docker-compose.yml config'*) echo 'name: fixture'; exit 0 ;;
+  *'volume ls'*) printf '%s\\n' "\${FIXTURE_VOLUMES:-}"; exit 0 ;;
   *'create --name multi-ai-router-pg-upgrade-lock'*)
     if [[ -f "$FIXTURE_DIR/locked" ]]; then echo 'lock already held' >&2; exit 1; fi ;;
   *'.router-upgrade-state'*)
@@ -38,6 +40,12 @@ case "$*" in
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
     if [[ "$*" == *'server_version_num'* ]]; then echo 19; exit 0; fi
+    if [[ "$*" == *'FROM pg_db_role_setting'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'shobj_description'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'datacl IS NOT NULL'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'pg_database_owner'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'CROSS JOIN pg_database'* ]]; then echo 1; exit 0; fi
+    if [[ "$*" == *'FROM pg_default_acl'* ]]; then echo 0; exit 0; fi
     if [[ "$*" == *'FROM pg_database'* ]]; then echo 1; exit 0; fi
     if [[ "$*" == *'FROM pg_class'* ]]; then
       if [[ -f "$FIXTURE_DIR/large-object" && "$*" == *'pg_largeobject_metadata'* ]]; then echo 1; else echo 0; fi
@@ -142,6 +150,55 @@ describe("PostgreSQL major upgrade", () => {
       expect(result.status).not.toBe(0)
       expect(result.stderr).toContain("target database is not empty")
       expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("pg_dump -U")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("automatic discovery ignores legacy volumes belonging to other projects", () => {
+    const dir = makeFixture()
+    try {
+      const result = spawnSync("bash", [script], {
+        input: "migrate\n",
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH}`,
+          LEGACY_VOLUME: "",
+          FIXTURE_DIR: dir,
+          FIXTURE_VOLUMES: "other_postgres-data",
+          FIXTURE_FAIL_COPY: "0",
+          FIXTURE_EXTRA_ROLE: "0",
+        },
+      })
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain("no legacy")
+      expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("stop router")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("automatic discovery selects the current project when other projects also have volumes", () => {
+    const dir = makeFixture()
+    try {
+      const result = spawnSync("bash", [script], {
+        input: "migrate\n",
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH}`,
+          LEGACY_VOLUME: "",
+          FIXTURE_DIR: dir,
+          FIXTURE_VOLUMES: "other_postgres-data\nfixture_postgres-data",
+          FIXTURE_FAIL_COPY: "0",
+          FIXTURE_EXTRA_ROLE: "0",
+        },
+      })
+      expect(result.status).toBe(0)
+      const commands = readFileSync(join(dir, "commands"), "utf8")
+      expect(commands).toContain("fixture_postgres-data:/var/lib/postgresql/data")
+      expect(commands).not.toContain("other_postgres-data:/var/lib/postgresql/data")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

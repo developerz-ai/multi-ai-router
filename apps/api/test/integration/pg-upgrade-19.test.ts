@@ -46,6 +46,12 @@ case "$*" in
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
     if [[ "$*" == *'server_version_num'* ]]; then echo "\${FIXTURE_MAJOR:-19}"; exit 0; fi
+    if [[ "$*" == *'FROM pg_db_role_setting'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'shobj_description'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'datacl IS NOT NULL'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'pg_database_owner'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'CROSS JOIN pg_database'* ]]; then echo 1; exit 0; fi
+    if [[ "$*" == *'FROM pg_default_acl'* ]]; then echo 0; exit 0; fi
     if [[ "$*" == *'FROM pg_database'* ]]; then echo "\${FIXTURE_DB_EXISTS:-1}"; exit 0; fi
     if [[ "$*" == *'FROM pg_class'* ]]; then
       # Model which schemas match the old LIKE patterns: each underscore
@@ -338,8 +344,8 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           "-Atc",
           sql,
         ).trim()
-      const migrate = () =>
-        spawnSync("bash", [script, "--dev"], {
+      const migrate = (helper = script) =>
+        spawnSync("bash", [helper, "--dev"], {
           env,
           input: "migrate\n",
           encoding: "utf8",
@@ -378,6 +384,54 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         expect(seed.status).toBe(0)
         dockerRun("rm", "-f", legacy)
         compose("up", "-d", "--wait", "postgres")
+        targetSql("ALTER DATABASE router SET application_name = 'preserve-me'")
+        const configuredRefusal = migrate()
+        expect(configuredRefusal.status).toBe(1)
+        expect(
+          targetSql(
+            "SELECT setconfig::text FROM pg_db_role_setting WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = 'router')",
+          ),
+        ).toContain("preserve-me")
+        targetSql("ALTER DATABASE router RESET application_name")
+        targetSql("ALTER DATABASE router CONNECTION LIMIT 17")
+        expect(migrate().status).toBe(1)
+        expect(targetSql("SELECT datconnlimit FROM pg_database WHERE datname = 'router'")).toBe(
+          "17",
+        )
+        targetSql("ALTER DATABASE router CONNECTION LIMIT -1")
+        targetSql("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
+        expect(migrate().status).toBe(1)
+        expect(targetSql("SELECT count(*) FROM pg_default_acl")).toBe("1")
+        targetSql("ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM PUBLIC")
+        targetSql("COMMENT ON DATABASE router IS 'preserve-comment'")
+        const commentRefusal = migrate()
+        expect(commentRefusal.status).toBe(1)
+        expect(
+          targetSql(
+            "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'router'",
+          ),
+        ).toBe("preserve-comment")
+        targetSql("COMMENT ON DATABASE router IS NULL")
+        targetSql("REVOKE USAGE ON SCHEMA public FROM PUBLIC")
+        const schemaAclRefusal = migrate()
+        expect(schemaAclRefusal.status).toBe(1)
+        expect(
+          targetSql("SELECT nspacl::text FROM pg_namespace WHERE nspname = 'public'"),
+        ).not.toContain("=U/")
+        targetSql("GRANT USAGE ON SCHEMA public TO PUBLIC")
+        targetSql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
+        for (const helper of [
+          script,
+          fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url)),
+        ]) {
+          const refusal = migrate(helper)
+          expect(refusal.status).toBe(1)
+          expect(refusal.stderr).toContain("target database is not empty")
+          expect(
+            targetSql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'"),
+          ).toBe("1")
+        }
+        targetSql("DROP COLLATION public.preserve_collation")
         for (const schema of ["pgXtempY", "pgXtoastY"]) {
           targetSql(
             `CREATE SCHEMA "${schema}"; CREATE TABLE "${schema}".items (value text); INSERT INTO "${schema}".items VALUES ('keep')`,
@@ -388,6 +442,15 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           expect(targetSql(`SELECT value FROM "${schema}".items`)).toBe("keep")
           targetSql(`DROP SCHEMA "${schema}" CASCADE`)
         }
+        targetSql("REVOKE CONNECT ON DATABASE router FROM PUBLIC")
+        const aclRefusal = migrate()
+        expect(aclRefusal.status).toBe(1)
+        expect(
+          targetSql("SELECT datacl IS NOT NULL FROM pg_database WHERE datname = 'router'"),
+        ).toBe("t")
+        // Exercise the helper's own target startup, not the already running
+        // target needed for the populated-schema refusal checks above.
+        compose("down", "-v")
         const upgrade = migrate()
         if (upgrade.status !== 0) {
           throw new Error(
