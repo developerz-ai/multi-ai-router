@@ -2,7 +2,7 @@ import { Portal } from "@solidjs/web"
 import { createSignal, createUniqueId, Show } from "solid-js"
 import { createFocusTrap } from "../lib/focus-trap"
 import { createScrollLock } from "../lib/scroll-lock"
-import { type JSX } from "../lib/solid-compat"
+import type { JSX } from "../lib/solid-compat"
 import { Icon } from "./Icon"
 import styles from "./Modal.module.scss"
 

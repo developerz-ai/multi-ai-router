@@ -30,6 +30,7 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   MODEL_REMOVAL_MEMORY_DAYS: atLeastOne.optional(),
   // Upstream model listings and plan-quota reads.
   MODEL_LISTING_MAX_BYTES: atLeastOne.optional(),
+  CLIENT_RELEASE_REFRESH_MINUTES: atLeastOne.optional(),
   UPSTREAM_BUFFERED_BODY_MAX_BYTES: atLeastOne.optional(),
   UPSTREAM_STREAM_CAP_MIN_SECONDS: atLeastOne.optional(),
   // Database housekeeping.
@@ -78,6 +79,9 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
     },
     // A provider's model listing or plan-quota body read past this is refused, never buffered.
     modelListingMaxBytes: raw.MODEL_LISTING_MAX_BYTES ?? 8_388_608,
+    // How long a looked-up client release (the Codex CLI a gated listing names) is used before it
+    // is asked again. The catalog sweep's own hourly cadence: a model ships, the next sweep lists it.
+    clientReleaseRefreshMinutes: raw.CLIENT_RELEASE_REFRESH_MINUTES ?? 60,
     // An upstream body the router must read whole (translated JSON, folded or coerced streams).
     upstreamBufferedBodyMaxBytes: raw.UPSTREAM_BUFFERED_BODY_MAX_BYTES ?? 33_554_432,
     // An upstream-dropped, never-completed stream at least this old is the provider's own cap

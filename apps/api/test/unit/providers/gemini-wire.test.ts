@@ -342,7 +342,7 @@ describe("gemini limits and listing", () => {
 
   test("the listing sends no query parameter and drops the resource prefix", () => {
     expect(gemini?.modelListing).toBe(geminiModelListing)
-    expect(geminiModelListing.query()).toEqual({})
+    expect(geminiModelListing.query(null)).toEqual({})
     const body = { data: [{ id: "models/gemini-3.8-flash" }, { id: "gemini-3.6-flash" }] }
     expect(geminiModelListing.read(body)?.map(({ id }) => id)).toEqual([
       "gemini-3.8-flash",

@@ -74,6 +74,11 @@ export function createSelfMetrics(registry: Registry) {
     help: "Claude subscription requests fast mode handed to the Agent SDK, by reason. A steady count for one reason means an account never takes the fast path.",
     labels: ["reason"],
   })
+  const clientReleaseLookups = registry.counter({
+    name: "router_client_release_lookups_total",
+    help: "Lookups of the client release a gated model listing names (the Codex CLI on npm), by outcome. A failed one fails that listing; catalogs stay as they were.",
+    labels: ["release", "outcome"],
+  })
   const routingCatalogLoadedAt = registry.gauge({
     name: "routing_catalog_loaded_at_seconds",
     help: "Unix time the warm routing catalog last loaded. Falling behind CATALOG_REFRESH_SECONDS means refreshes are failing and routing serves an old snapshot.",
@@ -98,6 +103,9 @@ export function createSelfMetrics(registry: Registry) {
     },
     fastFallback(reason: string): void {
       fastFallbacks.inc({ reason })
+    },
+    clientReleaseLookup(release: string, outcome: "success" | "failed"): void {
+      clientReleaseLookups.inc({ release, outcome })
     },
     seriesDropped(metric: string): void {
       // Its own refusal would re-enter here without end; one series per metric name never fills

@@ -22,7 +22,10 @@ export interface AccountModelPlane {
 
 /** Everything that writes an account's model list, built around one writer so the rule holds. */
 export function createAccountModelPlane(
-  deps: Pick<AdminPlaneDeps, "env" | "logger" | "now" | "accounts" | "cipher" | "coherence">,
+  deps: Pick<
+    AdminPlaneDeps,
+    "env" | "logger" | "now" | "accounts" | "cipher" | "coherence" | "clientRelease"
+  >,
   audit: AuditRecorder,
 ): AccountModelPlane {
   const { env, logger, accounts } = deps
@@ -41,6 +44,7 @@ export function createAccountModelPlane(
     audit,
     timeoutMs: env.failover.upstreamTimeoutMs,
     maxResponseBytes: env.modelListingMaxBytes,
+    clientRelease: deps.clientRelease,
     log: logger,
     reasonMaxChars: env.logReasonMaxChars,
   })

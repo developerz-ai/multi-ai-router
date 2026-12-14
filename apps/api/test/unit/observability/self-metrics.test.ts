@@ -45,3 +45,21 @@ describe("flushSentry", () => {
     expect(await flushSentry(10)).toBe(true)
   })
 })
+
+describe("router_client_release_lookups_total", () => {
+  test("counts a gated listing's release lookups by release and outcome", () => {
+    const registry = createRegistry()
+    const self = createSelfMetrics(registry)
+    self.clientReleaseLookup("codex-cli", "failed")
+    self.clientReleaseLookup("codex-cli", "success")
+    self.clientReleaseLookup("codex-cli", "failed")
+
+    const body = registry.expose()
+    expect(body).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="failed"} 2',
+    )
+    expect(body).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="success"} 1',
+    )
+  })
+})

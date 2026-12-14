@@ -19,6 +19,7 @@ import { createActiveRequestRegistry } from "../services/dataplane/active-reques
 import { repositoryCandidateLoader } from "../services/dataplane/auth/scope"
 import {
   type CatalogRefreshDeps,
+  createClientReleaseLookup,
   createSubscriptionModelRefresh,
   refreshAccountCatalog,
 } from "../services/models"
@@ -205,11 +206,23 @@ export function createRequestServices(
   // One refresh for both transports, built once so the sweep and the login-completion hook can
   // never disagree about what a refresh is. Free, off the request path, and it writes
   // `model_catalog` alone — the sweep's add-only `supported_models` step is separate.
+  // One per process, shared with "Discover models" (`admin.ts`): the Codex CLI release its listing
+  // is gated on, looked up instead of pinned (`services/models/client-release.ts`).
+  const clientRelease = createClientReleaseLookup({
+    fetch: (url, init) => fetch(url, init),
+    timeoutMs: env.failover.upstreamTimeoutMs,
+    maxResponseBytes: env.modelListingMaxBytes,
+    refreshMs: env.clientReleaseRefreshMinutes * 60_000,
+    now,
+    logger: logger.child({ component: "model-catalog" }),
+    observe: (release, outcome) => metrics.observeClientReleaseLookup(release, outcome),
+  })
   const catalogRefreshDeps: CatalogRefreshDeps = {
     catalog: modelCatalog,
     cipher,
     timeoutMs: env.failover.upstreamTimeoutMs,
     maxResponseBytes: env.modelListingMaxBytes,
+    clientRelease,
     fetch: (request, init) => fetch(request, init),
     subscription: {
       lister: sdkModelLister,
@@ -275,6 +288,7 @@ export function createRequestServices(
     invokeSdk,
     usageGaugeProbe,
     catalogRefreshDeps,
+    clientRelease,
     refreshSubscriptionModels,
     activeRequests,
     dispatcher,
