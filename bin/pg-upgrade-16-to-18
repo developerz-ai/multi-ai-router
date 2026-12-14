@@ -42,9 +42,14 @@ CONTAINER="pg-upgrade-16-legacy-$$"
 # reads the old data directory; 15.x or the new 19 image may not.
 LEGACY_IMAGE="postgres:16.15@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54"
 PG_USER="${1:-router}"
+LOCK_NAME="multi-ai-router-pg-upgrade-lock"
+lock_acquired=false
 
 cleanup() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  if [ "$lock_acquired" = true ]; then
+    docker rm -f "$LOCK_NAME" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
@@ -71,6 +76,14 @@ fi
 printf 'This stops the stack and REPLACES the fresh bundled database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
 read -r confirm
 [ "$confirm" = "migrate" ] || { echo "aborted"; exit 1; }
+
+# A Docker container name is allocated atomically across both upgrade scripts.
+# Keep it until cleanup after restart, including on failed restores.
+if ! docker create --name "$LOCK_NAME" "$LEGACY_IMAGE" >/dev/null; then
+  echo "cannot acquire upgrade lock; another upgrade may be running" >&2
+  exit 1
+fi
+lock_acquired=true
 
 # The old server must be fully stopped before anything else touches its volume.
 $COMPOSE down
@@ -105,7 +118,7 @@ fi
 # arise after a failed DROP and is the only other safely retryable state.
 db_exists="$($COMPOSE exec -T postgres psql -X -U router -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'router'")"
 if [ "$db_exists" = "1" ]; then
-  objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%') + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public')")"
+  objects="$($COMPOSE exec -T postgres psql -X -U router -d router -Atc "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public') AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp_%') + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public') + (SELECT count(*) FROM pg_largeobject_metadata)")"
   if [ "$objects" != "0" ]; then
     echo "target database is not empty; refusing to overwrite it" >&2
     exit 1

@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const script = fileURLToPath(new URL("../../../../bin/pg-upgrade-18-to-19", import.meta.url))
+const root = fileURLToPath(new URL("../../../../", import.meta.url))
 
 // Model Docker's process boundary: a populated target conflicts unless the dump
 // replaces it, psql hides COPY errors unless ON_ERROR_STOP is enabled, and role
@@ -16,6 +17,9 @@ const docker = `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
+  *'create --name multi-ai-router-pg-upgrade-lock'*)
+    if [[ -f "$FIXTURE_DIR/locked" ]]; then exit 1; fi ;;
+  *'compose -f'*' config'*) echo 'name: project'; exit 0 ;;
   *volume*) printf '%s\\n' "$FIXTURE_VOLUME" ;;
   *'.router-upgrade-state'* )
     if [[ "$*" == *'printf'* ]]; then
@@ -38,7 +42,10 @@ case "$*" in
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
     if [[ "$*" == *'FROM pg_database'* ]]; then echo "\${FIXTURE_DB_EXISTS:-1}"; exit 0; fi
-    if [[ "$*" == *'FROM pg_class'* ]]; then echo "\${FIXTURE_OBJECTS:-0}"; exit 0; fi
+    if [[ "$*" == *'FROM pg_class'* ]]; then
+      if [[ -f "$FIXTURE_DIR/large-object" && "$*" == *'pg_largeobject_metadata'* ]]; then echo 1; else echo "\${FIXTURE_OBJECTS:-0}"; fi
+      exit 0
+    fi
     if [[ "$*" == *-Atc* ]]; then echo "$FIXTURE_TABLE_COUNT"; exit 0; fi
     body="$(cat)"
     if [[ "$body" == *'DROP DATABASE IF EXISTS router;'* ]]; then
@@ -138,6 +145,31 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url)),
   ]) {
     describe(scriptPath, () => {
+      test("refuses a target containing only a large object", () => {
+        const dir = makeFixture()
+        try {
+          writeFileSync(join(dir, "large-object"), "")
+          const result = runScript(dir, { scriptPath })
+          expect(result.status).not.toBe(0)
+          expect(result.stderr).toContain("target database is not empty")
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
+      test("refuses an occupied upgrade lock before stopping the stack", () => {
+        const dir = makeFixture()
+        try {
+          writeFileSync(join(dir, "locked"), "")
+          const result = runScript(dir, { scriptPath })
+          expect(result.status).not.toBe(0)
+          expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain(" down")
+          expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain(
+            "rm -f multi-ai-router-pg-upgrade-lock",
+          )
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      })
       test("never overwrites a populated target", () => {
         const dir = makeFixture()
         try {
@@ -194,7 +226,12 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         LEGACY_VOLUME: volume,
       }
       const dockerRun = (...args: string[]) => {
-        const result = spawnSync("docker", args, { env, encoding: "utf8", timeout: 120_000 })
+        const result = spawnSync("docker", args, {
+          cwd: root,
+          env,
+          encoding: "utf8",
+          timeout: 120_000,
+        })
         if (result.status !== 0) throw new Error(`docker ${args[0]} failed: ${result.stderr}`)
         return result.stdout
       }
@@ -234,7 +271,11 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           encoding: "utf8",
           timeout: 180_000,
         })
-        expect(upgrade.status).toBe(0)
+        if (upgrade.status !== 0) {
+          throw new Error(
+            `upgrade failed (${upgrade.status}): ${upgrade.stderr}\n${upgrade.stdout}`,
+          )
+        }
         expect(
           dockerRun(
             "compose",
@@ -254,7 +295,10 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
         ).toBe("seeded")
       } finally {
         spawnSync("docker", ["rm", "-f", legacy], { env })
-        spawnSync("docker", ["compose", "-f", "docker-compose.dev.yml", "down", "-v"], { env })
+        spawnSync("docker", ["compose", "-f", "docker-compose.dev.yml", "down", "-v"], {
+          cwd: root,
+          env,
+        })
         spawnSync("docker", ["volume", "rm", volume], { env })
       }
     },
@@ -325,10 +369,10 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     }
   })
 
-  test("stops when the legacy volume lookup is ambiguous", () => {
+  test("does not discover another project's legacy dev volume", () => {
     const dir = makeFixture()
     try {
-      const result = spawnSync("bash", [script], {
+      const result = spawnSync("bash", [script, "--dev"], {
         input: "migrate\n",
         encoding: "utf8",
         env: {
@@ -336,14 +380,12 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           PATH: `${dir}:${process.env.PATH}`,
           LEGACY_VOLUME: "",
           FIXTURE_DIR: dir,
-          FIXTURE_VOLUME: "project_a_postgres-data-18\nproject_b_postgres-data-18",
+          FIXTURE_VOLUME: "other_dev-postgres-data-18",
         },
       })
-      expect(result.status).not.toBe(0)
-      expect(result.stderr).toContain(
-        "expected exactly one legacy 'postgres-data-18' volume, found 2",
-      )
-      expect(result.stderr).toContain("set LEGACY_VOLUME=<name> to pick one")
+      expect(result.status).toBe(0)
+      expect(result.stderr).toContain("no legacy 'dev-postgres-data-18' volume found")
+      expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain(" down")
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

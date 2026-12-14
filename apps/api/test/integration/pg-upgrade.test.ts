@@ -15,6 +15,8 @@ const docker = `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$FIXTURE_DIR/commands"
 case "$*" in
+  *'create --name multi-ai-router-pg-upgrade-lock'*)
+    if [[ -f "$FIXTURE_DIR/locked" ]]; then echo 'lock already held' >&2; exit 1; fi ;;
   *'.router-upgrade-state'*)
     if [[ "$*" == *'printf'* ]]; then
       printf '%s' "\${!#}" > "$FIXTURE_DIR/state"
@@ -36,7 +38,10 @@ case "$*" in
   *pg_dump*) printf 'DROP DATABASE IF EXISTS router;\\nCREATE DATABASE router;\\nCOPY fixture FROM stdin;\\nlegacy\\n'; exit 0 ;;
   *psql*)
     if [[ "$*" == *'FROM pg_database'* ]]; then echo 1; exit 0; fi
-    if [[ "$*" == *'FROM pg_class'* ]]; then echo 0; exit 0; fi
+    if [[ "$*" == *'FROM pg_class'* ]]; then
+      if [[ -f "$FIXTURE_DIR/large-object" && "$*" == *'pg_largeobject_metadata'* ]]; then echo 1; else echo 0; fi
+      exit 0
+    fi
     if [[ "$*" == *-Atc* ]]; then echo 1; exit 0; fi
     body="$(cat)"
     if [[ "$body" == *'DROP DATABASE IF EXISTS router;'* ]]; then
@@ -114,6 +119,33 @@ function run(failCopy: boolean) {
 }
 
 describe("PostgreSQL major upgrade", () => {
+  test("refuses an occupied shared upgrade lock before stopping the stack", () => {
+    const dir = makeFixture()
+    try {
+      writeFileSync(join(dir, "locked"), "")
+      const result = runScript(dir, false, false)
+      expect(result.status).not.toBe(0)
+      const commands = readFileSync(join(dir, "commands"), "utf8")
+      expect(commands).not.toContain(" down")
+      expect(commands).not.toContain("rm -f multi-ai-router-pg-upgrade-lock")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("refuses a target containing only a PostgreSQL large object", () => {
+    const dir = makeFixture()
+    try {
+      writeFileSync(join(dir, "large-object"), "")
+      const result = runScript(dir, false, false)
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain("target database is not empty")
+      expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("pg_dump -U")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test.each([
     ["o'reilly", "o''reilly", "$r$"],
     ['a"b', 'a"b', "$r$"],
@@ -143,6 +175,12 @@ describe("PostgreSQL major upgrade", () => {
     expect(result.rows).toBe("legacy")
     expect(result.commands).toContain("pg_dump -U router --clean --if-exists --create router")
     expect(result.commands.match(/psql .*ON_ERROR_STOP=1/g)).toHaveLength(2)
+    expect(result.commands.indexOf("create --name multi-ai-router-pg-upgrade-lock")).toBeLessThan(
+      result.commands.indexOf("compose -f docker-compose.yml down"),
+    )
+    expect(result.commands.indexOf("rm -f multi-ai-router-pg-upgrade-lock")).toBeGreaterThan(
+      result.commands.indexOf("compose -f docker-compose.yml up -d\n"),
+    )
     expect(result.stdout).toContain("stack restarted on the migrated data")
   })
 
