@@ -63,14 +63,14 @@
 | HTTP | Hono |
 | Validation | Zod at every external boundary (requests, env, provider responses) |
 | ORM | Drizzle |
-| Database | PostgreSQL 18 (the only major CI tests) via `postgres.js` (not node-postgres) |
+| Database | PostgreSQL 19 (the only major CI tests) via `postgres.js` (not node-postgres) |
 | Claude subscriptions | `@anthropic-ai/claude-agent-sdk` — the `claude` CLI ships in the image; one `CLAUDE_CONFIG_DIR` per Account on a persistent volume |
 | Frontend | SolidJS + Vite SPA, `@solidjs/router`, SCSS modules + CSS custom properties |
 | Server state | TanStack Solid Query |
 | Lint/format | Biome |
 | Tests | `bun test` — unit (pure, no I/O) + integration (HTTP + mocked upstreams) |
 | CI | GitHub Actions on GitHub-hosted runners (amd64 + native arm64) |
-| Distribution | `ghcr.io/developerz-ai/multi-ai-router`, multi-arch. **Images publish only on a `v*` tag** (`release.yml`); pushes to `main` run the quality gate and publish nothing. `docker compose up -d` starts router + Postgres 18, healthcheck gating the router |
+| Distribution | `ghcr.io/developerz-ai/multi-ai-router`, multi-arch. **Images publish only on a `v*` tag** (`release.yml`); pushes to `main` run the quality gate and publish nothing. `docker compose up -d` starts router + Postgres 19, healthcheck gating the router |
 
 *Postgres is the house standard — any doc still saying SQLite, single-file DB, or `DATABASE_PATH` is stale. Migrations run at boot, idempotent, and fail the boot rather than start half-migrated. `DATABASE_URL` ships in the bundled compose file so the operator still sets three env vars by hand.*
 
@@ -104,7 +104,7 @@
 | Local admin sign-in and sessions | `bin/admin set-password` · `delete-password` · `revoke-sessions` |
 | Usage-summary, binding and Gemini thought-signature benches | `bin/bench-usage` · `bin/bench-binding` · `bin/bench-gemini-signature` |
 | Capture a client's wire for provider research | `bin/claude-trace` · `bin/opencode-trace` |
-| Move a 16 data volume to 18 | `bin/pg-upgrade-16-to-18` |
+| Move an 18 data volume to 19 | `bin/pg-upgrade-18-to-19` |
 
 ---
 

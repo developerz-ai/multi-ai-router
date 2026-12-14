@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One-shot migration of an existing PostgreSQL 16 deployment onto the bundled
-# PostgreSQL 18 compose file. PostgreSQL cannot start a new major on an old data
-# directory, so the bundled compose file now mounts a fresh `postgres-data-18`
-# volume; this script fills that fresh volume from the old 16 one.
+# compose file. PostgreSQL cannot start a new major on an old data directory, so
+# this script writes into the bundled fresh volume, postgres-data-19 when run
+# from this checkout (the 16-to-18 release mounted postgres-data-18; the 19
+# bundle mounts postgres-data-19).
 #
 #   bin/pg-upgrade-16-to-18 [pg-user]
 #
@@ -10,10 +11,10 @@
 #   LEGACY_VOLUME  set it when the old `postgres-data` volume cannot be looked
 #                  up unambiguously (a host running several compose projects)
 #
-# Steps: stop the stack (volumes kept) -> start the 18 server on the fresh
-# volume -> drop the fresh `router` database (everything in postgres-data-18 is
-# disposable; the 16 volume is the data of record) -> restore roles and the
-# router database from a throwaway postgres:16 container on the old volume into 18
+# Steps: stop the stack (volumes kept) -> start the bundled server on the fresh
+# volume -> drop the fresh `router` database (the fresh volume is disposable; the
+# 16 volume is the data of record) -> restore roles and the router database from
+# a throwaway postgres:16 container on the old volume into the bundled server
 # -> restart the stack and print what to verify.
 #
 # Safety: the old volume is never removed — the throwaway 16 server mounts it
@@ -36,7 +37,7 @@ fi
 COMPOSE="docker compose -f docker-compose.yml"
 CONTAINER="pg-upgrade-16-legacy"
 # The exact image this bundle shipped while it ran PostgreSQL 16. A 16.x server
-# reads the old data directory; 15.x or the new 18 image may not.
+# reads the old data directory; 15.x or the new 19 image may not.
 LEGACY_IMAGE="postgres:16.15@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54"
 PG_USER="${1:-router}"
 
@@ -65,7 +66,7 @@ if [ -z "$old_volume" ]; then
   fi
 fi
 
-printf 'This stops the stack and REPLACES the fresh postgres-data-18 database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
+printf 'This stops the stack and REPLACES the fresh bundled database with the\ndata of the "%s" volume. The 16 volume is not modified or removed.\nType "migrate" to confirm: ' "$old_volume"
 read -r confirm
 [ "$confirm" = "migrate" ] || { echo "aborted"; exit 1; }
 
@@ -73,7 +74,7 @@ read -r confirm
 $COMPOSE down
 
 $COMPOSE up -d postgres
-printf 'waiting for the 18 server'
+printf 'waiting for the 19 server'
 ready=false
 for _ in $(seq 1 60); do
   if $COMPOSE exec -T postgres pg_isready -U router -d router >/dev/null 2>&1; then
@@ -85,7 +86,7 @@ for _ in $(seq 1 60); do
 done
 printf '\n'
 if [ "$ready" = false ]; then
-  echo "the 18 server never became ready; check: docker compose logs postgres" >&2
+  echo "the 19 server never became ready; check: docker compose logs postgres" >&2
   exit 1
 fi
 
@@ -118,7 +119,7 @@ user_tables() { # <psql output> — user tables in a router database, or 0
 old_tables="$(user_tables "$(docker exec -u postgres "$CONTAINER" psql -U "$PG_USER" -d router -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")")"
 
-printf 'restoring roles and the router database from "%s" into postgres-data-18\n' "$old_volume"
+printf 'restoring roles and the router database from "%s" into the bundled fresh volume\n' "$old_volume"
 # Existence-aware CREATE: initdb already created router, and a rerun after a
 # failed database import has already restored every other role — a bare CREATE
 # ROLE aborts both. Each guard wraps only its own CREATE, so the ALTER (which
@@ -166,7 +167,7 @@ docker exec -u postgres "$CONTAINER" pg_dump -U "$PG_USER" --clean --if-exists -
 
 new_tables="$(user_tables "$($COMPOSE exec -T postgres psql -U router -d router -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")")"
-echo "user tables: 16 volume: $old_tables -> 18 volume: $new_tables"
+echo "user tables: 16 volume: $old_tables -> 19 volume: $new_tables"
 if [ "$new_tables" -eq 0 ]; then
   echo "the restore produced no tables; check the output above and rerun this script." >&2
   exit 1

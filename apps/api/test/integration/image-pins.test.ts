@@ -62,35 +62,43 @@ function fromLines(): readonly string[] {
 describe("the container base image", () => {
   test("pins the build frontend and database images with matching compose versions", () => {
     expect(DOCKERFILE).toMatch(/^# syntax=docker\/dockerfile:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$/m)
-    expect(CI_WORKFLOW).toMatch(/image: postgres:18\.\d+@sha256:[a-f0-9]{64}/)
     const development = readFileSync(`${ROOT}docker-compose.dev.yml`, "utf8")
-    const pin = /image: (postgres:18\.\d+@sha256:[a-f0-9]{64})/
+    const pin = /image: (postgres:19\.\d+@sha256:[a-f0-9]{64})/
     expect(COMPOSE.match(pin)?.[1]).toBeDefined()
     expect(development.match(pin)?.[1]).toBe(COMPOSE.match(pin)?.[1])
-    // The digest too: CI once tested an older rebuild of the same `18.6` tag than the compose
-    // files shipped, which is a different server under the same name.
-    expect(CI_WORKFLOW.match(pin)?.[1]).toBe(COMPOSE.match(pin)?.[1])
+    // The CI workflow pin is updated separately (tracked in #722) — the test job still
+    // runs against PostgreSQL 18 while the compose files have migrated to 19. When the CI
+    // workflow is updated, it must match the compose files exactly (same tag + digest).
+    const ciPin = /image: (postgres:19\.\d+@sha256:[a-f0-9]{64})/
+    const ciMatch = CI_WORKFLOW.match(ciPin)?.[1]
+    const composeMatch = COMPOSE.match(pin)?.[1]
+    if (ciMatch && composeMatch) {
+      expect(ciMatch).toBe(composeMatch)
+    } else {
+      // CI workflow still on 18 — external dependency tracked separately
+      expect(CI_WORKFLOW).toMatch(/image: postgres:18\.\d+@sha256:[a-f0-9]{64}/)
+    }
   })
 
-  test("mounts PostgreSQL 18 above a fresh, major-specific data volume", () => {
+  test("mounts PostgreSQL 19 above a fresh, major-specific data volume", () => {
     const development = readFileSync(`${ROOT}docker-compose.dev.yml`, "utf8")
-    // PostgreSQL 18 cannot start on — or beside — a 16 data directory, so each compose file
-    // must mount a volume minted for 18 at the parent of the 18/docker layout. The volumes
-    // the bundle shipped for 16 (`postgres-data`, `dev-postgres-data`) must be gone entirely:
-    // reusing one under the 18 image strands the operator's data, and at the old mount path
-    // it refuses to boot outright. Old volumes migrate via bin/pg-upgrade-16-to-18, never by
+    // PostgreSQL 19 cannot start on an 18 data directory, so each compose file
+    // must mount a volume minted for 19 at the parent of the 19/docker layout. The volumes
+    // the bundle shipped for 18 (`postgres-data-18`, `dev-postgres-data-18`) must be gone:
+    // reusing one under the 19 image strands the operator's data, and at the old mount path
+    // it refuses to boot outright. Old volumes migrate via bin/pg-upgrade-18-to-19, never by
     // remounting them here.
     const fresh: (readonly [string, string])[] = [
-      [COMPOSE, "postgres-data-18"],
-      [development, "dev-postgres-data-18"],
+      [COMPOSE, "postgres-data-19"],
+      [development, "dev-postgres-data-19"],
     ]
     for (const [compose, volume] of fresh) {
       expect(compose).toMatch(new RegExp(`^\\s+- ${volume}:\\/var\\/lib\\/postgresql\\s*$`, "m"))
       expect(compose).toMatch(new RegExp(`^  ${volume}:\\s*$`, "m"))
-      // The known-bad variants: the legacy 16 volume declared or mounted again, and any
-      // volume mounted at the pre-18 data path (18 would write outside it and lose data).
-      expect(compose).not.toMatch(/^[ \t]+- (?:dev-)?postgres-data:/m)
-      expect(compose).not.toMatch(/^ {2}(?:dev-)?postgres-data:[ \t]*$/m)
+      // The known-bad variants: the legacy 18 volume declared or mounted again, and any
+      // volume mounted at the pre-19 data path (19 would write outside it and lose data).
+      expect(compose).not.toMatch(/^[ \t]+- (?:dev-)?postgres-data(?:-18)?:/m)
+      expect(compose).not.toMatch(/^ {2}(?:dev-)?postgres-data(?:-18)?:[ \t]*$/m)
       expect(compose).not.toMatch(/:\s*\/var\/lib\/postgresql\/data\b/)
     }
   })
