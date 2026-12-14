@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/solid-query"
-import type { Accessor } from "../../lib/solid-compat"
+import { type Accessor } from "../../lib/solid-compat"
 import { fetchRecentAttempts, type RecentQuery } from "../api/usage-recent"
 import { queryKeys } from "./query-keys"
 

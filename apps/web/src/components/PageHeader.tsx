@@ -1,5 +1,5 @@
 import { Show } from "solid-js"
-import type { JSX } from "../lib/solid-compat"
+import { type JSX } from "../lib/solid-compat"
 import styles from "./PageHeader.module.scss"
 
 export interface PageHeaderProps {

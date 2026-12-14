@@ -1,7 +1,7 @@
 import { createRouter, defineRoutes, type RouteSectionProps } from "@solidjs/router"
 import { lazy } from "solid-js"
 import type { IconName } from "../components/Icon"
-import type { Component } from "../lib/solid-compat"
+import { type Component } from "../lib/solid-compat"
 
 // The lazy route table. Every screen is a separate chunk, so the login page
 // ships the shell and nothing else — an operator console that hands the whole
