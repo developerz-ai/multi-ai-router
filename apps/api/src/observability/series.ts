@@ -1,4 +1,5 @@
 import { createRegistry, type Registry, type RegistryOptions } from "./registry"
+import { LATENCY_BUCKETS, OVERHEAD_BUCKETS, TASK_BUCKETS } from "./series-buckets"
 
 /**
  * Every series this router exports, declared in one place.
@@ -14,19 +15,6 @@ import { createRegistry, type Registry, type RegistryOptions } from "./registry"
  * pools. `session_id`, `request_id`, model text supplied by a caller for a model that does not
  * exist, and any other client-controlled string stay on the `UsageRecord` and in the logs.
  */
-
-/** Client-facing and upstream latency, seconds. Wide: a long completion is a normal response. */
-const LATENCY_BUCKETS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600] as const
-
-/**
- * Router overhead, seconds. Dense up to and through the 5 ms p99 budget, with a 20ms ceiling to
- * catch severe regressions (4x budget) before hitting +Inf. This histogram exists to defend
- * CLAUDE.md non-negotiable 8 — buckets need to report every regression as distinct, not as "ok".
- */
-const OVERHEAD_BUCKETS = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1] as const
-
-/** Background task run time, seconds. A sweep is bounded-batch, so minutes are the outlier. */
-const TASK_BUCKETS = [0.01, 0.05, 0.1, 0.5, 1, 5, 15, 60, 300] as const
 
 /**
  * The handles, with their label sets inferred rather than declared. Widening them to a shared
@@ -74,6 +62,19 @@ export function createSeries(options: RegistryOptions = {}) {
       name: "router_overhead_seconds",
       help: "Time spent inside the router, excluding upstream. Budgeted at under 5 ms p99.",
       labels: ["ingress_dialect", "path"],
+      buckets: OVERHEAD_BUCKETS,
+    }),
+
+    /**
+     * Router overhead split by request size. A parallel series, not a new label on `overhead`:
+     * bin/bench selects that histogram by its exact `path` label, so fragmenting it would undercount
+     * the budget gate. The bucket label is derived from a byte count alone and is closed, so this
+     * stays bounded and carries no transcript content, session or credential.
+     */
+    overheadBySize: registry.histogram({
+      name: "router_overhead_by_size_seconds",
+      help: "Router overhead by request size bucket. Bounded, non-sensitive; body size only.",
+      labels: ["ingress_dialect", "path", "body_size_bucket"],
       buckets: OVERHEAD_BUCKETS,
     }),
 

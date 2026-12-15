@@ -13,15 +13,15 @@ export type {
   UsageQueueSample,
 } from "./metric-types"
 
-import type { EgressMode, ProviderId } from "@multi-ai-router/core"
-import { UNKNOWN_REVISION, USAGE_OUTCOME_SUCCESS, VERSION } from "@multi-ai-router/core"
+import { UNKNOWN_REVISION, VERSION } from "@multi-ai-router/core"
 import { PRICE_TABLE_AS_OF } from "../services/cost"
-import type { UsageRecord } from "../services/usage"
 import { createFailoverTracker } from "./failovers"
 import { createInventoryMetrics } from "./inventory"
+import { labelText } from "./label"
 import { createSelfMetrics } from "./self-metrics"
 import { createSeries } from "./series"
 import { createUpstreamTtfb } from "./upstream-ttfb"
+import { createUsageObservations } from "./usage-observations"
 
 /**
  * The router's metrics, expressed as a mapping from things that already happen onto the series in
@@ -36,29 +36,6 @@ import { createUpstreamTtfb } from "./upstream-ttfb"
  *
  * `router_failovers_total` is exact; `failovers.ts` holds the one piece of state that costs.
  */
-
-/**
- * Ceiling on label text taken from a request body. Not an operator knob: a model name is a
- * client-supplied string, and an unbounded one would put a kilobyte into an exposition line.
- */
-const MAX_LABEL_CHARS = 64
-
-const UNKNOWN = "unknown"
-
-/**
- * The `model` label for a requested name the routing catalog did not resolve. Every caller with a
- * key can type any string; labelling it verbatim let a typo loop fill the series ceiling and lock
- * every later key and model out of the request series until restart.
- */
-const OTHER_MODEL = "other"
-
-/** `path` on `router_overhead_seconds`, as the spec spells it. */
-const EGRESS_PATH: Readonly<Record<EgressMode, string>> = {
-  passthrough: "passthrough",
-  translate: "translate",
-  "agent-sdk": "agent_sdk",
-  "claude-fast": "claude_fast",
-}
 
 export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
   const now = options.now ?? (() => new Date())
@@ -93,10 +70,14 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     help: "Desired-versus-live pool roster drift items, by pool and kind.",
     labels: ["pool_id", "kind"],
   })
-  const upstreamTtfb = createUpstreamTtfb(s.registry, label)
+  const settleFailover = createFailoverTracker((hop) => s.failovers.inc(hop))
+  const observeUsage = createUsageObservations(
+    s,
+    settleFailover,
+    createUpstreamTtfb(s.registry, labelText),
+  )
   const self = createSelfMetrics(s.registry)
   countDropped = self.seriesDropped
-  const settleFailover = createFailoverTracker((hop) => s.failovers.inc(hop))
   const consecutiveFailures = new Map<string, number>()
   let droppedSeen = 0
   let retriedSeen = 0
@@ -113,21 +94,6 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
   const asOf = Date.parse(`${PRICE_TABLE_AS_OF}T00:00:00Z`)
   if (Number.isFinite(asOf)) s.priceTableAsOf.set({}, asOf / 1_000)
 
-  const observeTokens = (record: UsageRecord, provider: ProviderId, accountId: string): void => {
-    const model = label(record.model ?? "unknown")
-    const directions = [
-      ["input", record.tokensIn],
-      ["output", record.tokensOut],
-      ["cache_read", record.cacheReadTokens],
-      ["cache_creation", record.cacheWriteTokens],
-    ] as const
-    for (const [direction, count] of directions) {
-      // Null is no measurement; a counter only ever adds what was measured.
-      if (count === null || count <= 0) continue
-      s.tokens.inc({ provider, account_id: accountId, model, direction }, count)
-    }
-  }
-
   return {
     setInventory: inventory.collect,
     observeBindingWait(milliseconds) {
@@ -142,7 +108,7 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
       inventory.observe(sample)
       const ingress_dialect = sample.ingressDialect
       // Unset means the producer predates the flag: label as before rather than fold every model.
-      const model = sample.modelKnown === false ? OTHER_MODEL : label(sample.model ?? UNKNOWN)
+      const model = sample.modelKnown === false ? "other" : labelText(sample.model ?? "unknown")
       s.requests.inc({ ingress_dialect, model, key_id: sample.keyId, outcome: sample.outcome })
       s.requestDuration.observe(
         { ingress_dialect, model, streamed: String(sample.streamed) },
@@ -150,51 +116,7 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
       )
     },
 
-    observeUsage(record) {
-      // A preflight rejection reached no upstream and took no egress path: it has no provider to
-      // attribute time to, and inventing one would put router-only failures on a provider's row.
-      if (record.ingressDialect !== null && record.egressMode !== null) {
-        s.overhead.observe(
-          { ingress_dialect: record.ingressDialect, path: EGRESS_PATH[record.egressMode] },
-          record.routerOverheadMs / 1_000,
-        )
-      }
-      settleFailover(record)
-
-      const provider = record.provider
-      const account_id = record.accountId
-      if (provider === null || account_id === null) return
-
-      s.upstreamAttempts.inc({ provider, account_id, outcome: record.outcome })
-      s.upstreamDuration.observe(
-        { provider, account_id, streamed: String(record.streamed) },
-        record.latencyMs / 1_000,
-      )
-      observeTokens(record, provider, account_id)
-      upstreamTtfb(record)
-      // Every attempt that reached an account, priced or not — the ratio is the point, and a
-      // counter that only moved for the priced ones would report 100% coverage of whatever it
-      // happened to cover. The attempts excluded by the early return above never chose a provider,
-      // so they have no row in any cost column to be missing from.
-      //
-      // Labelled with the **requested** model, not the upstream one: an operator reading this to
-      // decide what to price next needs the name their clients ask for.
-      s.costBasis.inc({
-        provider,
-        model: label(record.model ?? "unknown"),
-        basis: record.costBasis,
-      })
-      if (record.outcome !== USAGE_OUTCOME_SUCCESS) {
-        s.upstreamErrors.inc({
-          provider,
-          account_id,
-          // NULL means the upstream was never reached, which is a different failure from one it
-          // answered with — the label keeps the two apart rather than folding both into `0`.
-          status: record.httpStatus === null ? "none" : String(record.httpStatus),
-          error_class: record.errorClass ?? record.outcome,
-        })
-      }
-    },
+    observeUsage,
 
     observeTask(tick) {
       const task = tick.task
@@ -290,11 +212,4 @@ function advance(seen: number, total: number, add: (delta: number) => void): num
   if (total <= seen) return seen
   add(total - seen)
   return total
-}
-
-/** Client-supplied text, bounded. Empty reads as unknown so a series is never label-less. */
-function label(value: string): string {
-  const trimmed = value.trim()
-  if (trimmed.length === 0) return UNKNOWN
-  return trimmed.length <= MAX_LABEL_CHARS ? trimmed : trimmed.slice(0, MAX_LABEL_CHARS)
 }

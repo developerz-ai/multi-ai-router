@@ -118,6 +118,8 @@ export interface AttemptRecordInput {
   readonly prices?: RateLookup
   /** Dollars the upstream said it billed (`ResponseObservationFacts.reportedCost`), if any. */
   readonly reportedCost?: number | null
+  /** Request body size in bytes; metrics-only, feeds body-size-bucketed overhead. */
+  readonly bodyBytes?: number | null
   readonly timing: AttemptTiming
   readonly outcome: UsageOutcome
   readonly streamed: boolean
@@ -208,6 +210,7 @@ export function attemptRecord(input: AttemptRecordInput): UsageRecord {
     latencyMs: Math.max(0, Math.round(input.timing.latencyMs)),
     ttfbMs: ttfbMs === undefined ? null : Math.max(0, Math.round(ttfbMs)),
     attemptTtfbMs: attemptTtfbMs === undefined ? null : Math.max(0, Math.round(attemptTtfbMs)),
+    bodyBytes: input.bodyBytes ?? null,
     routerOverheadMs: Math.max(
       0,
       Math.round(
