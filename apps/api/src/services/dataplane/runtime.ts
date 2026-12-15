@@ -98,6 +98,8 @@ export interface RuntimeInput {
   /** Binds an upstream's encrypted reasoning to the account that issued it (`crypto/reasoning-seal.ts`). */
   readonly reasoningSealer?: ReasoningSealer
   readonly bodyReadMs?: number
+  /** Request body size in bytes, already known from the tracked read; feeds size-bucketed overhead. */
+  readonly bodyBytes?: number
   /** Time spent asleep in the recovery wait so far; read at record time, since it accrues later. */
   readonly recoveryWaitMs?: () => number
   /** Adds a deliberate wait (an overload pause) to {@link recoveryWaitMs}: asleep is not router work. */
@@ -192,6 +194,7 @@ export function createRuntime(input: RuntimeInput): DispatchRuntime {
     sessionKey: input.sessionKey,
     model: input.model,
     ingressDialect: input.ingressDialect,
+    bodyBytes: input.bodyBytes,
     // Carried on the attribution rather than read at write time: every attempt of one request must
     // price against the same book, including the preflight failure that never chose an account.
     ...(input.prices === undefined ? {} : { prices: input.prices }),

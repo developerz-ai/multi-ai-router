@@ -125,6 +125,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       sessionKeySource: session.source,
       clientToolLoop: session.clientToolLoop,
       bodyReadMs: progress.bodyReadMs,
+      bodyBytes: body.bytes.length,
       recoveryWaitMs: () => progress.recoveryWaitMs,
       onWaited: waited,
       record: accounting.record,
