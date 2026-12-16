@@ -8,7 +8,7 @@ import {
   type UsageWindow,
 } from "../../lib/api/usage"
 import { USAGE_FILTER_NAMES, type UsageFilters } from "../../lib/api/usage-params"
-import { type Accessor } from "../../lib/solid-compat"
+import type { Accessor } from "../../lib/solid-compat"
 
 /**
  * The Usage page's state, kept in the URL so a view can be linked to and a reload keeps it.

@@ -1,5 +1,5 @@
 import { createMemo } from "solid-js"
-import { type Accessor } from "../../lib/solid-compat"
+import type { Accessor } from "../../lib/solid-compat"
 
 /**
  * A list rebuilt on every clock tick, iterated by key: `ids` for `<For>`, and `latest(id)` for the

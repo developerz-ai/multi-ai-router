@@ -1,7 +1,7 @@
 import type { UseQueryResult } from "@tanstack/solid-query"
 import { Show, untrack } from "solid-js"
 import { loadedData } from "../lib/loaded"
-import { type Accessor, type JSX } from "../lib/solid-compat"
+import type { Accessor, JSX } from "../lib/solid-compat"
 import { ErrorState } from "./ErrorState"
 import { TableSkeleton } from "./TableSkeleton"
 
