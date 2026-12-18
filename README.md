@@ -99,7 +99,7 @@ Marked ⏳ where the design is settled but the code is not — see [Status](#-st
 - ⏱️ **Reset visibility** — every unavailable account shows its reset as an absolute time *and* a countdown, per window for Claude subs (5-hour, 7-day, per-model), labeled as reported / estimated / unknown. Plus a manual **Re-check now**, per account or for all: providers sometimes reset early or lift a limit for everyone, and the router shouldn't sit on a stale timestamp.
 - ⚡ **Performance as a stated goal** — under 5 ms added p99 on the passthrough path and zero added time-to-first-token. Streams are never buffered, passthrough bodies are never parsed, and nothing touches Postgres on the critical path: accounts and pools are read from a warm catalog, keys from a bounded cache, usage is written off-path. `bin/bench` checks both claims against a stub upstream and exits non-zero when either breaks; CI runs it and reports the delta against a committed baseline on every PR, but the job is `continue-on-error` — a shared runner's noise isn't a regression signal worth blocking a merge over, so it doesn't turn the run red (yet).
 - 🖥️ **SolidJS operator console** — overview, accounts, pools, keys, usage and settings all render live data: key reveal with no shown-once flow, destructive actions that name exactly what they break, reset shown as absolute time *and* countdown labelled by how far it can be trusted, a red banner for any account out of credits, a live request feed that names the failing request by id, account and error class, and a settings screen with live price overrides, retention knobs, scheduled-task health, and the audit feed.
-- 🐳 **`docker compose up -d`** — the router plus PostgreSQL 18, a healthcheck gating startup, one OIDC client (or one `bin/admin set-password` run) and one encryption key in `.env`.
+- 🐳 **`docker compose up -d`** — the router plus PostgreSQL 19, a healthcheck gating startup, one OIDC client (or one `bin/admin set-password` run) and one encryption key in `.env`.
 
 ---
 
@@ -130,7 +130,7 @@ Not for you if you want a semantic model picker, an agent framework, multi-tenan
 
 ## 🚀 Quick start
 
-Configure one OIDC client (or set one local password) and one encryption key, then start the stack. The bundled [`docker-compose.yml`](docker-compose.yml) brings up two services — the router and PostgreSQL 18 — with a healthcheck gating the router's start and `DATABASE_URL` wired in for you; it reads its secrets from `.env`, which is gitignored.
+Configure one OIDC client (or set one local password) and one encryption key, then start the stack. The bundled [`docker-compose.yml`](docker-compose.yml) brings up two services — the router and PostgreSQL 19 — with a healthcheck gating the router's start and `DATABASE_URL` wired in for you; it reads its secrets from `.env`, which is gitignored.
 
 You need Docker with **Compose v2.24.0 or newer** (`docker compose version`). The compose file's `env_file` entry uses the long form (`path` + `required`), and older Compose refuses the whole file with `services.router.env_file.0 must be a string`. Compose v1 (`docker-compose`) does not read it either.
 
@@ -170,7 +170,7 @@ Then open **<http://localhost:8080>** and sign in — **Sign in with SSO**, or t
 | `ADMIN_LOCAL_LOGIN_ALLOW_PUBLIC` | — | Opts out of the boot refusal for a local password on a non-loopback `PUBLIC_URL`. Default off; boot warns while on. |
 | `ADMIN_API_TOKEN` | — | Break-glass bearer for scripts and recovery; separate from browser sign-in. |
 | `ENCRYPTION_KEY` | ✅ | 32 bytes, base64. Boot fails loudly if missing or short. Encrypts upstream credentials and router keys. |
-| `DATABASE_URL` | ✅ | PostgreSQL 18 connection string (the only major CI tests). Supplied by the bundled compose file, so you don't set it by hand. |
+| `DATABASE_URL` | ✅ | PostgreSQL 19 connection string (the only major CI tests). Supplied by the bundled compose file, so you don't set it by hand. |
 | `PORT`, `LOG_LEVEL`, `TRUST_PROXY`, `PUBLIC_URL` | — | `PUBLIC_URL` is the router's own public address: the provider-account OAuth callback base, and the base URL the console fills into every client snippet. Set it when the console's own origin is not what an agent machine should call — a port-forward, a tunnel, a private hostname. Falls back to that origin. |
 | `ADMIN_SESSION_*`, `ADMIN_LOGIN_*` | — | Session idle/absolute windows and callback-throttle limits. |
 | `CATALOG_REFRESH_SECONDS`, `KEY_CACHE_*`, `USAGE_*` | — | The request path's staleness and memory bounds. Nothing there queries Postgres, so these decide how fast it learns about a change. |
@@ -197,7 +197,7 @@ one) is named explicitly rather than silently approximated.
 | Admin API: accounts, pools (incl. overflow account), keys, provider registry | ✅ |
 | Router keys: minted, named, encrypted, **retrievable** (`POST /api/admin/keys/:id/reveal`), revocable | ✅ |
 | Data plane, **same-dialect passthrough**: `/v1/messages`, `/v1/chat/completions`, `/v1/responses`, `/v1/models` | ✅ |
-| `POST /v1/messages/count_tokens` — routed, scoped and failed over like any request | ✅ passthrough to an Anthropic-dialect account, or a `503` naming why none can count; a **subscription-only** scope is answered with a **labelled local estimate** (`estimated: true`), never an unlabelled one |
+| `POST /v1/messages/count_tokens` — routed, scoped and failed over like any request | ✅ passthrough to an Anthropic-dialect account; a scope where none can count (Claude subscriptions, ChatGPT/OpenAI accounts) is answered with a **labelled local estimate** (`estimated: true`), never an unlabelled one |
 | `POST /v1/embeddings` — routed, scoped and failed over like any request | ✅ passthrough to an OpenAI-dialect account (either surface), or a `503` naming why none can embed; never another model's vectors |
 | Routing: scope intersection, the seven policies, overflow, bounded failover, circuit breaker | ✅ |
 | Warm routing catalog + off-path batched `UsageRecord` writer | ✅ |
@@ -486,7 +486,7 @@ Cost comes from a price table shipped with the image and overridable per provide
 | HTTP | Hono |
 | Validation | Zod at every external boundary |
 | ORM | Drizzle |
-| Database | PostgreSQL 18 (the major CI tests and compose ships) via `postgres.js` — concurrent writers, real transactions, JSONB for provider-shaped payloads, and a path to a managed/HA instance |
+| Database | PostgreSQL 19 (the major CI tests and compose ships) via `postgres.js` — concurrent writers, real transactions, JSONB for provider-shaped payloads, and a path to a managed/HA instance |
 | Claude subscriptions | `@anthropic-ai/claude-agent-sdk` + the `claude` CLI in the image, one `CLAUDE_CONFIG_DIR` per account |
 | Frontend | SolidJS + Vite SPA, `@solidjs/router`, SCSS modules, TanStack Solid Query |
 | Lint/format | Biome |

@@ -138,7 +138,10 @@ export function removalOf(
  * appears in its listing, so the declared set is checked against the base while the suffixed name
  * is what goes upstream. Only the provider's own documented suffixes count (`routingVariants`).
  */
-function routingVariantBase(account: AccountSnapshot, model: string): string | null {
+export function routingVariantBase(
+  account: Pick<AccountSnapshot, "routingVariants">,
+  model: string,
+): string | null {
   const suffix = account.routingVariants?.find(
     (candidate) => model.length > candidate.length && model.endsWith(candidate),
   )

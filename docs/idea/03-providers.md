@@ -1052,7 +1052,7 @@ spelling), labels the row `upstream`, and falls back to the shipped table (`serv
 |---|---|---|---|---|
 | `anthropic-api` | `GET /v1/models` | `max_input_tokens` | `max_tokens` (both `number \| null`, @anthropic-ai/sdk 0.131 `ModelInfo`) | `capabilities.thinking.supported`, levels from `capabilities.effort` |
 | `anthropic-oauth` | SDK handshake (no size) | shipped table, by resolved id | shipped table | — |
-| `openai-oauth` | Codex `GET /models?client_version=<latest @openai/codex>` | `context_window` (then `max_context_window`) | — | `supported_reasoning_levels`, `default_reasoning_level` |
+| `openai-oauth` | Codex `GET /models?client_version=<latest @openai/codex>` | `max_context_window`, then `context_window` — see below | — (none stated; `null`) | `supported_reasoning_levels`, `default_reasoning_level` |
 | `openrouter` | `GET /models` | `top_provider.context_length`, then `context_length` | `top_provider.max_completion_tokens` | — |
 | `together` | `GET /models` | `context_length` | — | — |
 | `groq` | `GET /models` | `context_window` | `max_completion_tokens` | — |
@@ -1066,16 +1066,17 @@ spelling), labels the row `upstream`, and falls back to the shipped table (`serv
 | `cerebras`, `nvidia`, `ollama`, `anthropic-compatible` | `GET /models` | whatever spelling above the endpoint uses, else `null` | same | `anthropic-compatible`: Anthropic's `capabilities` if the endpoint answers with `ModelInfo` |
 
 Thinking modes are kept on the same row (`ListedModel.reasoning` / `UpstreamModelEntry.reasoning`,
-optional, so a listing that states none changes nothing). Three listings state them: OpenCode's
+optional, so a listing that states none changes nothing). Four listings state them: OpenCode's
 `capabilities.reasoning` (`{supported, toggle?, effort?}` as is), the Codex listing's levels and
-default, and Anthropic's `ModelInfo.capabilities` (@anthropic-ai/sdk 0.131.0 `resources/models.d.ts`).
+default, OpenRouter's `reasoning` block (`supported_efforts`, where `none` is `toggle`, and
+`default_effort`; read live 2026-12-14), and Anthropic's `ModelInfo.capabilities` (@anthropic-ai/sdk 0.131.0 `resources/models.d.ts`).
 Anthropic's is read by the stock parser beside `max_input_tokens`, so any Anthropic-shaped host
 answering with `ModelInfo` gets it too: `thinking.supported` is `supported` (a stated `false` is
 published as `false`), and `effort` names the levels whose `CapabilitySupport` says `supported`, in
 Anthropic's order `low`, `medium`, `high`, `xhigh`, `max`, only when `effort.supported`. `toggle` is
 never set from it — the listing does not say whether thinking can be switched off. A null or absent
 `capabilities`, or an unreadable `thinking` block, is no `reasoning`; a malformed `effort` block or
-level costs only those levels. No other listing's spelling is read: OpenRouter-style
+level costs only those levels. No other listing's spelling is read:
 `supported_parameters` or a bare `reasoning` boolean has no in-repo evidence of its shape yet, so it
 is out of scope rather than guessed. `GET /v1/models` publishes the object as `reasoning` on both wire
 shapes, an extra field like `resolved_model`, and `GET /v1/catalog` carries the same object beside the
@@ -1108,6 +1109,49 @@ operator knows which knob actually moves a custom model's window:
   else `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, else 32k default / 128k ceiling. The router cannot set any
   of these from the wire; the operator sets them on the client.
 
+### What a ChatGPT subscription's window is
+
+Every number is the account's own listing's, read each sweep: no model id and no size for a ChatGPT
+subscription is written in this repository, so a model OpenAI adds, or a number it changes, needs no
+router release. A flat-plan account also **lists** what its listing names on `/v1/models`
+(`services/models/listable.ts` `listsCatalog`), narrowed only by the provider's model family and an
+operator's own `supportedModels`; a metered passthrough's discovered models stay on `/v1/catalog`.
+
+Three numbers exist for one model, and only the last is a limit:
+
+| Number | What it is | `gpt-6.3-astra`, 2026-12-14 |
+|---|---|---|
+| Codex `context_window` | The budget Codex's own client keeps a session under **by default**. Not sent on the wire, not enforced by the backend. 272,000 is where OpenAI's long-context rates begin on the API | 272,000 |
+| Codex `max_context_window` | The most a Codex user's `model_context_window` may raise that budget to — clamped client-side (codex-rs `models-manager/src/model_info.rs` `with_config_overrides`; "supports up to 872,000 tokens", developers.openai.com/codex/models). Not enforced by the backend either. **This is what `/v1/models` `max_input_tokens` states**, falling back to `context_window` where a listing states no ceiling | 872,000 |
+| The enforced input limit | No listing field states it. Measured through this router on one ChatGPT account, 2026-12-14: ~921,028 input tokens served (gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-sol, gpt-5.6-terra, gpt-6-luna; gpt-6.1-terra at 920,089 in production), ~923,028 refused `context_length_exceeded` by every model tried. OpenAI publishes "Maximum input tokens: 922,000" for these models on the API | between 921,028 and 923,028 |
+
+So the published window is below what is enforced, which is the safe side, and the measurement is
+evidence here rather than a constant in code. Through 2.92 the first row was published, so a client
+was told 272,000 or 500,000 for models production served 806,981 and 920,089 input tokens. Nothing
+supports a 1.1M figure: 1,050,000 is the API's *total* window, input and output together.
+
+**A larger session is not free.** Codex defaults to 272,000 for a reason OpenAI states on the API —
+long-context rates above it — and says "no long-context surcharge" for subscription usage of GPT-6.1
+Sol only. A client that fills 800,000 tokens of a subscription may spend its plan's allowance
+faster; one that wants Codex's behaviour compacts at 272,000 by its own setting.
+
+**`max_tokens` is `null` for a ChatGPT model.** The listing states no output ceiling, and the
+backend refuses a `max_output_tokens` parameter, so there is neither a number to read nor a dial to
+set. (OpenAI's API pages say 128,000 for the same models; that is the API's word, not this
+surface's, and is not restated.)
+
+**Checking that the live listing carries `max_context_window`** (the bundled `models.json` does; the
+live answer was not captured): after a sweep, `GET /v1/catalog` with a router key shows each ChatGPT
+model's `context_tokens` with `context_source: "upstream"`. 872,000 for `gpt-6.3-astra` means the
+field is there; 272,000 means the listing sent only the default and the fallback is in use. No
+upstream credential is involved.
+
+**What still depends on the shipped table** (`services/models/windows/`, always outranked by a live
+number): `openai-api`, `zai` and `minimax`, whose `GET /models` states no size (verified live);
+`anthropic-oauth`, whose handshake states none; and `kimi`, `deepseek` and `xai`, whose listings
+were not verified to state one. The API-key table states OpenAI's published "Maximum input tokens"
+where its model page has one (922,000 of 1,050,000; 272,000 of 400,000), not the total.
+
 ## Adding a provider
 
 1. Add one file under `providers/drivers/<id>.ts`. Most providers are a `createHttpDriver({…})`
@@ -1124,7 +1168,7 @@ operator knows which knob actually moves a custom model's window:
    set; one that accepts both needs nothing.
 6. Ship. The console reads the registry from `/api/admin/providers` rather than keeping its own
    list. A fact about the provider that a service needs is a `ProviderDriver` member, read through
-   the registry — `catalogSweep: "manual"` (the hourly catalog sweep skips it; OpenRouter),
+   the registry — `catalogSweep: "declared"` (the hourly catalog sweep keeps only the models an account names; OpenRouter),
    `idleProbeModel` (the idle keepalive's model), `shippedPrices: "notional"` (Kimi's list-price
    attribution) — never a provider-id comparison in that service (non-negotiable 12).
    **Not yet true everywhere:** `services/cost/prices.ts` (`kimi`),

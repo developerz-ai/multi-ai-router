@@ -31,7 +31,7 @@ services:
       # USING AN EXISTING / MANAGED POSTGRES: replace this one line with your own
       # URL (e.g. postgres://user:pass@db.internal:5432/router?sslmode=require),
       # then delete the `postgres` service, the `depends_on` block, and the
-      # `postgres-data-18` volume. Nothing else changes.
+      # `postgres-data-19` volume. Nothing else changes.
       DATABASE_URL: postgres://router:router@postgres:5432/router
 
     depends_on:
@@ -124,12 +124,12 @@ services:
       start_period: 20s
 
   postgres:
-    # PostgreSQL 18, the only major CI tests against. Pinned, not `latest`.
-    # 18 cannot start on a 16 data directory, so this service reads a FRESH
-    # `postgres-data-18` volume (below), never the `postgres-data` one earlier
-    # releases shipped. Upgrading an existing deployment: stop the stack and
-    # run bin/pg-upgrade-16-to-18 — it dumps the 16 volume and restores it here.
-    image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    # PostgreSQL 19, the only major CI tests against. Pinned, not `latest`.
+    # 19 cannot start on an 18 data directory, so this service reads a FRESH
+    # `postgres-data-19` volume (below), never the `postgres-data-18` one earlier
+    # releases shipped. Upgrading an existing deployment: bring the legacy stack down and
+    # run bin/pg-upgrade-18-to-19, which dumps the 18 volume and restores it here.
+    image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
 
     environment:
       POSTGRES_USER: router
@@ -143,10 +143,10 @@ services:
     volumes:
       # All durable state: accounts, encrypted credentials, pools, keys, usage,
       # audit. The container is disposable; this volume is not.
-      # Fresh per major: 18 cannot read the 16 `postgres-data` volume, so it is
-      # not reused here — migrate it with bin/pg-upgrade-16-to-18. PostgreSQL 18
-      # stores data under 18/docker, so mount the parent directory.
-      - postgres-data-18:/var/lib/postgresql
+      # Fresh per major: 19 cannot read the 18 `postgres-data-18` volume, so it is
+      # not reused here; migrate it with bin/pg-upgrade-18-to-19. PostgreSQL 19
+      # stores data under 19/docker, so mount the parent directory.
+      - postgres-data-19:/var/lib/postgresql
 
     restart: unless-stopped
 
@@ -165,5 +165,5 @@ services:
       start_period: 30s
 
 volumes:
-  postgres-data-18:
+  postgres-data-19:
   claude-config:

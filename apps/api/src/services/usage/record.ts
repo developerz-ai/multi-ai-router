@@ -70,6 +70,12 @@ export interface UsageRecord {
    * only (`router_upstream_ttfb_seconds`), so it has no column; null or absent when none relayed.
    */
   readonly attemptTtfbMs?: number | null
+  /**
+   * Request body size in bytes. Metrics only (`router_overhead_by_size_seconds`), so like
+   * `attemptTtfbMs` it has no column; null when the size was not measured. A bounded count, never
+   * body content, a session id or a credential.
+   */
+  readonly bodyBytes?: number | null
   /** Time inside the router, excluding upstream. Budgeted at <5 ms p99. */
   readonly routerOverheadMs: number
   readonly outcome: UsageOutcome
@@ -106,8 +112,8 @@ export function errorClassOf(error: unknown): string | null {
  * The persistence shape. Kept here rather than in a repository because the mapping is pure and
  * `packages/db` owns SQL, not translation.
  *
- * Every field on {@link UsageRecord} has a column except `attemptTtfbMs`, which exists only to feed
- * a metric from the drain. Four once had none: `upstreamModel`,
+ * Every field on {@link UsageRecord} has a column except `attemptTtfbMs` and `bodyBytes`, which
+ * exist only to feed a metric from the drain. Four once had none: `upstreamModel`,
  * `streamed`, `httpStatus`, and `errorClass` were assembled on the request path and silently
  * dropped here, so the record's own doc comments described data that existed nowhere.
  */

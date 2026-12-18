@@ -249,9 +249,10 @@ describe("what an account contributes to GET /v1/models", () => {
       snapshot({ provider: "zai", modelAliases: { sonnet: "glm-4.7" } }),
       [],
     )
-    // Nothing swept for the account yet: the size is unknown, never a default.
+    // Nothing swept for the account yet: the shipped table's size for the upstream id, which is
+    // what a sweep of z.ai's bare listing would write.
     expect(listed).toEqual([
-      { id: "sonnet", resolvedModel: "glm-4.7", contextTokens: null, maxOutputTokens: null },
+      { id: "sonnet", resolvedModel: "glm-4.7", contextTokens: 204_800, maxOutputTokens: 131_072 },
     ])
   })
 

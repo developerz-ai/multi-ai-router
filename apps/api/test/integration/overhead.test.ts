@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { BODY_SIZE_BUCKETS, type BodySizeBucket } from "../../src/observability/body-size-bucket"
 import { account, jsonResponse, slowStream } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness, MESSAGE, post, STREAMED_MESSAGE, settle } from "./harness"
 
@@ -158,5 +159,69 @@ describe("router overhead excludes upstream time", () => {
     expect(exposition).toContain(
       'router_overhead_seconds_sum{ingress_dialect="anthropic",path="passthrough"} 0',
     )
+    // The original series keeps its exact two-label shape; the size dimension must not fragment it.
+    expect(exposition).not.toContain(
+      'router_overhead_seconds_bucket{ingress_dialect="anthropic",path="passthrough",body_size_bucket=',
+    )
+  })
+
+  test("size-bucketed overhead separates a translated transcript from the passthrough control", async () => {
+    // Two registries: the translate account forces a conversion, the default one is byte
+    // passthrough. Each gets its own /metrics scrape, so each row's label set can be read cleanly.
+    const translating = harness({
+      accounts: [account("or-1", { provider: "openrouter", apiKey: "sk-or", cipher: CRYPTOR })],
+      responses: [
+        () =>
+          jsonResponse(200, {
+            id: "chatcmpl-1",
+            model: "gpt-4o",
+            choices: [{ index: 0, message: { role: "assistant", content: "hi" } }],
+            usage: { prompt_tokens: 3, completion_tokens: 4 },
+          }),
+      ],
+    })
+    const passing = harness({ responses: [() => jsonResponse(200, {})] })
+
+    // Pad a system block so the body lands well inside the 32k-128k bucket. The content is inert
+    // text, never a credential; only its length is meant to be observed.
+    const padded = JSON.stringify({
+      ...JSON.parse(MESSAGE),
+      system: "x".repeat(64 * 1024),
+    })
+    await (await translating.app.request("/v1/messages", post(padded, bearer()))).text()
+    await (await passing.app.request("/v1/messages", post(MESSAGE, bearer()))).text()
+    await settle()
+
+    expect(translating.usage.rows[0]?.egressMode).toBe("translate")
+    expect(passing.usage.rows[0]?.egressMode).toBe("passthrough")
+    // The byte count rides on the record as a number only. No body text, session or key material.
+    expect(typeof translating.usage.rows[0]?.bodyBytes).toBe("number")
+    expect(typeof passing.usage.rows[0]?.bodyBytes).toBe("number")
+
+    const translated = await (await translating.app.request("/metrics")).text()
+    const passed = await (await passing.app.request("/metrics")).text()
+    expect(translated).toContain(
+      'router_overhead_by_size_seconds_bucket{ingress_dialect="anthropic",path="translate",body_size_bucket="32k-128k",le="0.0005"} 1',
+    )
+    expect(passed).toContain(
+      'router_overhead_by_size_seconds_bucket{ingress_dialect="anthropic",path="passthrough",body_size_bucket="<32k",le="0.0005"} 1',
+    )
+    // Every bucket value is finite and closed; no content-derived label can appear.
+    for (const exposition of [translated, passed]) {
+      const buckets: BodySizeBucket[] = exposition
+        .split("\n")
+        .filter((line) => line.startsWith("router_overhead_by_size_seconds_bucket{"))
+        .map((line) => {
+          const found = /body_size_bucket="([^"]+)"/.exec(line)?.[1]
+          if (!found || !(BODY_SIZE_BUCKETS as readonly string[]).includes(found)) {
+            throw new Error(`unexpected body_size_bucket label: ${found}`)
+          }
+          return found as BodySizeBucket
+        })
+      for (const bucket of buckets) {
+        expect(BODY_SIZE_BUCKETS).toContain(bucket)
+        expect(bucket).not.toContain("xxxx")
+      }
+    }
   })
 })

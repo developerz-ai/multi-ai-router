@@ -165,6 +165,14 @@ export function toolChoiceToAnthropic(choice: ChatToolChoiceLike): AnthropicTool
 /**
  * The nested openai-chat shape → a flat Responses tool.
  *
+ * `strict` is always stated, `false` unless the caller asked for `true`. A Responses request that
+ * omits it is normalized into strict mode "when possible" — every property made required, an
+ * optional one answered with `null` — which neither ingress dialect asked for: Anthropic tools and
+ * openai-chat functions are best-effort by default, and Claude Code's own tool validation refuses
+ * `null` for an omitted optional parameter (developers.openai.com/api/docs/guides/function-calling
+ * "Strict mode", read 2026-12-14; codex-rs `tools/src/responses_api.rs` sends `strict: false` on
+ * every tool it declares).
+ *
  * @throws TranslationError (400) naming a tool that declares no `function` at all — an openai-chat
  * built-in, which nothing outside openai-chat runs.
  */
@@ -186,7 +194,7 @@ export function toolsToOpenAiResponses(tools: readonly ChatToolLike[]): OpenAiRe
       name: fn.name,
       description: fn.description,
       parameters: parameters === undefined ? emptyObjectSchema() : parameters,
-      ...(typeof fn.strict === "boolean" ? { strict: fn.strict } : {}),
+      strict: fn.strict === true,
     }
   })
 }

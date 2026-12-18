@@ -274,7 +274,7 @@ memberships and writes no pool, membership or Account. See
 
 **`docker compose up -d` after one sign-in method and one secret file edit.** No database to provision — and no IdP required either, if a local admin password suits the machine.
 
-`docker compose up -d` brings up **two services**: the router and a PostgreSQL 18 container, with a
+`docker compose up -d` brings up **two services**: the router and a PostgreSQL 19 container, with a
 named volume for the Postgres data directory and a health check gating the router's start. The
 compose file supplies `DATABASE_URL` itself. The operator fills `ENCRYPTION_KEY` in `.env` and picks
 a sign-in method: the `ADMIN_OIDC_*` relying-party settings, or a local admin password written after
@@ -312,15 +312,15 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     environment: { POSTGRES_USER: router, POSTGRES_PASSWORD: router, POSTGRES_DB: router }
-    volumes: [postgres-data-18:/var/lib/postgresql]
+    volumes: [postgres-data-19:/var/lib/postgresql]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U router -d router"]
     restart: unless-stopped
 
 volumes:
-  postgres-data-18:
+  postgres-data-19:
   claude-config:
 ```
 
@@ -336,9 +336,9 @@ else, which is why the in-file credentials are acceptable. Publish it and you mu
 The repo ships a working [`docker-compose.yml`](../../docker-compose.yml) and
 [`.env.example`](../../.env.example) matching the table below exactly.
 
-The bundled and development Compose files pin PostgreSQL 18.6 by version and index digest on a
-fresh major-specific `postgres-data-18` volume, so a pull preserves the existing 18 data directory.
-CI's test job runs the same tag and digest (`image-pins.test.ts` holds them together); PostgreSQL 18 is the supported
+The bundled and development Compose files pin PostgreSQL 19.0 by version and index digest on a
+fresh major-specific `postgres-data-19` volume, so a pull preserves the existing 19 data directory.
+CI's test job runs the same tag and digest (`image-pins.test.ts` holds them together); PostgreSQL 19 is the supported
 major, because it is the only one CI tests. A database major upgrade requires an explicit migration of its data, and is
 separate from updating the router or these image pins.
 
@@ -351,8 +351,8 @@ connection string:
 DATABASE_URL: postgres://user:pass@db.internal:5432/router?sslmode=require
 ```
 
-…then delete the bundled `postgres` service, the `depends_on` block, and the `postgres-data-18` volume.
-Nothing else in the deployment changes: the router needs a reachable PostgreSQL 18 and a role that
+…then delete the bundled `postgres` service, the `depends_on` block, and the `postgres-data-19` volume.
+Nothing else in the deployment changes: the router needs a reachable PostgreSQL 19 and a role that
 may create and alter tables in its schema (migrations run at boot). The `claude-config` volume stays
 either way — it is unrelated to the database.
 
@@ -400,7 +400,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `ADMIN_OIDC_SCOPES` | no | `openid profile email` | Space-separated scopes sent to the IdP. Must include `openid`. The IdP must embed `email` and `email_verified` in the ID token. |
 | `ADMIN_OIDC_CLOCK_SKEW_SECONDS` | no | `60` | Clock-skew tolerance for token timestamps. **`0` refused at boot**: no real hosts have perfectly synchronized clocks. |
 | `ENCRYPTION_KEY` | yes | — | 32 bytes, base64. AES-256-GCM key for upstream credentials and router keys. Boot fails loudly if missing or short. |
-| `DATABASE_URL` | yes | — | PostgreSQL 18 connection string. **Supplied by the bundled compose file**, so it is not one of the three you set by hand. Set it yourself only when pointing at an existing/managed instance. |
+| `DATABASE_URL` | yes | — | PostgreSQL 19 connection string. **Supplied by the bundled compose file**, so it is not one of the three you set by hand. Set it yourself only when pointing at an existing/managed instance. |
 | `DB_POOL_MAX` | no | `10` | Main-pool connections this replica may hold open. **The main pool serves repository work** — the admin console, every scheduler sweep, the off-path usage/quota/status writers and `/readyz` — so it is the ceiling on all of them at once, and a long sweep holding a connection is one fewer for the console. Raise it for a busy console or long sweeps; lower it when several replicas share a managed instance with its own connection cap (`max_connections`), remembering each replica opens its own pool. **`0` refused at boot**: it opens nothing and queues every query forever. |
 | `SCHEDULER_LOCK_POOL_MAX_CONNECTIONS` | no | `1` | Dedicated scheduler advisory sessions, separate from the main pool. Positive and at most 100; local capacity is bounded. A locally full pool reports `skipped_capacity` and retries soon; a held task lock reports `skipped_locked` and keeps its normal interval. A main pool of one remains supported. |
 | `SCHEDULER_LOCAL_CAPACITY_RETRY_MS` | no | `1000` | Positive delay, at most 60000 ms, before retrying a due task denied by local scheduler session capacity. Ordinary remote lock contention retains the task interval. |
@@ -477,7 +477,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `IDLE_ACCOUNT_AFTER_DAYS` | no | `7` | How long an account must go unused before one real, **billed** request is spent on it. What that buys, precisely: the Agent SDK refreshes a Claude subscription's *access* token only when it runs, so an account nobody routes to fails its first request after a long silence with a stale access token — one real request keeps that warm. What it does **not** buy: a subscription's *refresh* token hard-expires ~30 days after login however much it is used (verified in production), and no request, probe, or timer can move that date — only reconnecting from `/accounts` can. The same daily tick also runs the free `claude auth status` check over **every** subscription account, idle or not, so an expired one reads `needs_reauth` within a day. **`0` refused at boot**: every account would be idle, so every account would be billed every tick. |
 | `IDLE_ACCOUNT_PROBE_BATCH_SIZE` | no | `5` | Accounts probed per tick. Deliberately separate from `SWEEP_BATCH_SIZE` and much smaller: each item may spawn a ~245 MB `claude` subprocess and bill a turn, which is nothing like deleting a row. The sweep is resumable, so a backlog drains over consecutive ticks. **`0` refused at boot**. |
 | `IDLE_ACCOUNT_PROBE_PAID_TURN` | no | `false` | Whether the sweep may spend a real, **billed** turn on an idle account at all. **Off by default — checking whether a subscription is alive must never spend usage.** A turn refreshes only the *access* token; the 30-day refresh-token cliff is unaffected, so the operator was paying for a check that could not achieve its aim. With it off, the daily free `claude auth status` check still runs over every subscription and the turn-free usage gauge is read for each logged-in one. Set `true` only if you want idle HTTP OAuth accounts kept warm at the cost of a request each per idle window. |
-| `MODEL_CATALOG_REFRESH_INTERVAL_MINUTES` | no | `60` | How often each account's upstream is asked what models it serves, and how big they are — the data behind `GET /v1/catalog`. **Free**, unlike the keepalive above: a model listing costs no tokens and spends no quota window, which is what lets it run hourly. It writes only the catalog table; `supported_models` — the column that decides which accounts a request may land on — stays operator-owned and is never touched by this timer, so an upstream retiring a model changes what the listing *says* and never where a request goes. Skipped for `openrouter` (an aggregator of models it does not itself serve), for accounts you disabled, for a Claude subscription that needs re-auth (a healthy one is asked through the Agent SDK's handshake), and for an endpoint that answers the listing with `404`/`405` — an OpenAI-compatible upstream serving only `/chat/completions` has no listing to read, which is its shape rather than an incident, so it logs at info as `http:no-model-listing` instead of warning hourly. Any other failure is `discovery_failed` with a `detail` naming the signal (`http-status:401`, a transport failure) and leaves the previous catalog in place. **`0` refused at boot**. |
+| `MODEL_CATALOG_REFRESH_INTERVAL_MINUTES` | no | `60` | How often each account's upstream is asked what models it serves, and how big they are — the data behind `GET /v1/catalog`. **Free**, unlike the keepalive above: a model listing costs no tokens and spends no quota window, which is what lets it run hourly. It replaces rows of the catalog table. On `supported_models`, the column that decides which accounts a request may land on, it only ever **adds**: newly listed ids, on an account with `auto_add_models` on and a non-empty list. So an upstream retiring a model changes what the listing *says* and never where a request goes. For `openrouter` (an aggregator of models it does not itself serve) only the models the account names are kept, and an account naming none is skipped. Skipped for accounts you disabled, for a Claude subscription that needs re-auth (a healthy one is asked through the Agent SDK's handshake), and for an endpoint that answers the listing with `404`/`405` — an OpenAI-compatible upstream serving only `/chat/completions` has no listing to read, which is its shape rather than an incident, so it logs at info as `http:no-model-listing` instead of warning hourly. Any other failure is `discovery_failed` with a `detail` naming the signal (`http-status:401`, a transport failure) and leaves the previous catalog in place. **`0` refused at boot**. |
 | `MODEL_CATALOG_REFRESH_BATCH_SIZE` | no | `25` | Accounts refreshed per tick, **longest-unasked first**. The ordering is what makes this a rate limit rather than a horizon: a fixed "first N" would refresh the same accounts every hour and never reach the rest. An account's place in the queue is the later of its last catalog write and its last attempt, so an endpoint whose listing always fails or is always skipped rotates with the rest instead of holding the front of every batch; per-account attempt times are stored in `model_catalog_attempts.last_attempted_at` (migration 0039, additive-only — rollback is pinning the previous image tag: the old binary ignores the extra table and `model_catalog` rows are never touched), so rotation is shared across replicas and survives restarts — whichever replica wins the tick continues the queue the previous winner left. A fleet larger than one batch rotates across consecutive ticks. **`0` refused at boot**. |
 | `PUBLIC_URL` | no | — | Externally reachable base URL, read by the local-password fail-closed rule and shown in the admin settings. **No subscription login uses it**: the OAuth callback route (`/admin/accounts/oauth/callback`) stays mounted, but ChatGPT/Codex connects by device code only (enter a code on OpenAI's page), which needs no reachable address at all — see [03-providers.md](03-providers.md). |
 | `WEB_ROOT` | no | `dist/web` beside the bundled entrypoint | Directory holding the built admin console, which the router serves at `/` on its own origin. The default is correct in the image; set it only when the assets live elsewhere. Set-but-missing an `index.html` **fails boot** rather than quietly serving an API-only router that looks like a broken web app. Absent assets at the default path are not fatal — that is what running from source looks like, and Vite serves the console itself in dev. |
@@ -781,7 +781,7 @@ and only until HTTPS is put in front — see the env reference above and
 
 | Volume | Holds | Protected by |
 |---|---|---|
-| `postgres-data-18` → `/var/lib/postgresql` | Accounts, encrypted credentials, pools, keys, usage, audit | `ENCRYPTION_KEY` — credentials and key values are AES-256-GCM ciphertext inside the rows |
+| `postgres-data-19` → `/var/lib/postgresql` | Accounts, encrypted credentials, pools, keys, usage, audit | `ENCRYPTION_KEY` — credentials and key values are AES-256-GCM ciphertext inside the rows |
 | `claude-config` → `/data/claude` | One `CLAUDE_CONFIG_DIR` per Claude subscription Account, written and refreshed by the `claude` CLI | **Nothing.** These are live credentials in cleartext, owned by the CLI, not by us |
 
 ### Database
@@ -796,7 +796,7 @@ docker compose exec -T postgres pg_restore -U router -d router --clean --if-exis
   < router-2026-01-01.dump
 ```
 
-`pg_dump` is the backup; the `postgres-data-18` volume is the live copy, not a backup — snapshotting it
+`pg_dump` is the backup; the `postgres-data-19` volume is the live copy, not a backup — snapshotting it
 while Postgres is running produces a torn, possibly unrestorable directory. If you snapshot the
 volume anyway (host-level backups often do), stop the service first, or use it only as a supplement
 to a dump.
@@ -969,8 +969,8 @@ machine-enforced guarantee; do not lower it to speed a rollout.
 | Restart | `docker compose up -d` |
 | Migrations | Run automatically at boot, before the listener opens. Idempotent. A failed migration exits non-zero and does not serve traffic. |
 | Roll back | Pin the previous tag and `docker compose up -d`. Take a `pg_dump` first — a rolled-back binary may not understand a migrated schema, and migrations are forward-only. |
-| Postgres major version | Pinned to `postgres:18.6` and an immutable multi-architecture digest — the same tag and digest CI's test job runs, held together by `image-pins.test.ts`, on the `postgres-data-18` volume mounted at `/var/lib/postgresql` — the parent directory, because PostgreSQL 18 keeps its data under `18/docker` inside it. Updating the router image does not touch this pin. |
-| Postgres major upgrade | **Not a `docker compose pull`.** PostgreSQL cannot start a new major on an older data directory, so each major gets its own volume — the compose file mounts a **fresh** `postgres-data-18`, and the 18 container never sees the old 16 directory (it boots cleanly on the empty one). That is exactly the trap: pulling the new stack onto a deployment still holding 16 data starts a healthy Postgres on an **empty database**, and the old data stays behind in the legacy `postgres-data` volume, unmerged and easy to miss. Migrate the data first, then upgrade: stop the stack and run `bin/pg-upgrade-16-to-18` — it dumps the legacy `postgres-data` volume with a throwaway `postgres:16` container and restores it into `postgres-data-18` (the legacy volume is left untouched; delete it by hand only after you have verified the deployment). It needs the same `ENCRYPTION_KEY` the rows were written under, since restored rows are ciphertext only that key decrypts. A fresh deployment has no legacy volume and needs no migration. |
+| Postgres major version | Pinned to `postgres:19.0` and an immutable multi-architecture digest — the same tag and digest CI's test job runs, held together by `image-pins.test.ts`, on the `postgres-data-19` volume mounted at `/var/lib/postgresql` — the parent directory, because PostgreSQL 19 keeps its data under `19/docker` inside it. Updating the router image does not touch this pin. |
+| Postgres major upgrade | **Not a `docker compose pull`.** PostgreSQL cannot start a new major on an older data directory. Deploying the new stack without restoring the data starts a healthy Postgres on an **empty database**, leaving the old data in `postgres-data-18`. Run `docker compose down` (without `-v`) on the legacy stack, then run `bin/pg-upgrade-18-to-19` from the new release. The helper checks the target before stopping any running router and uses a network-isolated `postgres:18` container to dump the legacy data. Keep other writers off the target during the restore. Use the same `ENCRYPTION_KEY` the rows were written under. Delete the legacy volume by hand only after verifying the deployment. A fresh deployment has no legacy volume and needs no migration. |
 
 ## Image tags
 

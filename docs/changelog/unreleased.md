@@ -1,5 +1,7 @@
 # Unreleased
 
+- Add `router_overhead_by_size_seconds`: the existing router overhead histogram split by a closed, six-value request-size bucket. The production baseline could not tell whether the translate p99 comes from long transcripts or a shared tail on short requests; this bounded, byte-count-only series makes that distinction measurable from the usage drain, with no transcript content, session state or added time-to-first-token. `router_overhead_seconds`, validation, byte passthrough and streaming are unchanged.
+
 ### Fixed
 
 - **An upstream `200` that is an HTML page fails over instead of reaching the client as a success.** A gateway error page, captive proxy or maintenance banner answered with `200` and `content-type: text/html` was relayed to the client as a `200` `text/html` on every ingress dialect, streaming or not, recorded `success`, and the healthy sibling was never asked, though no byte had reached the client. It is now a wall read before commit: a retryable `server-error` (`protocol:non-model-body`, usage `error_class = success_wall`), the next account serves, and with none left the client hears a typed `503` in its own dialect. The page is never relayed. A missing `content-type` is not a page. Spec: `docs/idea/05-routing-and-failover.md` § A wall inside a 2xx. Regression: `apps/api/test/integration/non-model-success-body.test.ts`.

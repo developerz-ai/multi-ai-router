@@ -143,11 +143,11 @@ export interface ProviderDriver {
    */
   readonly routingVariants?: readonly string[]
   /**
-   * `manual`: the hourly catalog sweep never lists this provider; only the operator's discover
-   * button does (`services/models/refresh.ts`). For an aggregator whose listing is someone else's
-   * catalog. Absent: swept like any HTTP account.
+   * `declared`: the hourly catalog sweep keeps only the rows of models the account itself names
+   * (`services/models/refresh.ts`), and never adds one. For an aggregator whose listing is someone
+   * else's catalog of hundreds. Absent: every row of the listing is kept.
    */
-  readonly catalogSweep?: "manual"
+  readonly catalogSweep?: "declared"
   /**
    * The model the idle-account keepalive/probe spends its one minimal turn on
    * (`scheduler/tasks/idle-account-probe.ts`). Absent: this provider is never probed idle.

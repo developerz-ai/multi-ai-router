@@ -125,14 +125,20 @@ Both take the same router key and the same scope intersection as everything else
 set comes from the same implementation `GET /v1/models` uses, because a second opinion about what a
 key can reach would be wrong in the direction of publishing a catalog the key cannot use.
 
-**A passthrough account contributes to `/v1/catalog` and not to `/v1/models`**, which is the point of
+**A metered passthrough account contributes to `/v1/catalog` and not to `/v1/models`**, which is the point of
 having both. An account declaring no `supportedModels` serves any name and therefore advertises
 nothing enumerable — while its upstream has told the hourly sweep exactly which models it serves. The
 catalog publishes those; the wire listing cannot, because it has no way to say "and also anything
 else you ask for". The operator has the discover button to promote them into `supportedModels` if
 that is what they mean.
 
-**The one exception is a Claude subscription (`anthropic-oauth`).** It has no HTTP listing and no
+**A flat-plan account lists what its provider's listing names** (`billing: subscription`, such as a
+ChatGPT subscription): its plan decides what it serves, and the sweep reads that every hour, so a
+model the provider adds appears on `/v1/models` with no release and no operator step — admitted
+through the same check selection runs, so the provider's model family and an operator's own
+`supportedModels` still narrow it ([03-providers.md](03-providers.md#what-a-chatgpt-subscriptions-window-is)).
+
+**A Claude subscription (`anthropic-oauth`) is the same rule with a different voice.** It has no HTTP listing and no
 discover button; the Agent SDK's handshake is its only voice
 ([03-providers.md](03-providers.md#model-catalog--the-handshake-not-a-listing)), and a wire listing
 that ignored it answered `data: []` for a pool of working subscriptions. So a subscription lists its
@@ -156,7 +162,10 @@ row changes shape, and no earlier shipped id is removed).
 **Alias rows say what they resolve to.** A row whose id is an alias — the CLI's `sonnet`, or an
 operator's `sonnet → glm-4.7` — carries one field neither ecosystem defines, `resolved_model`, with
 the canonical id it names today: the SDK's own word for a subscription, the account's alias map
-otherwise, the first in-scope account's answer where several agree. A concrete id carries no such
+otherwise. Where the accounts serving a name disagree — one serves it under its own name and another
+aliases it — the answer is the account selection would hand a request now, as `GET /v1/models/:id`
+answers (through 2.92 the first alias found won, so `gpt-6.2-astra` was listed as a DeepSeek model on
+the word of a last-rung metered account). A concrete id carries no such
 field (absent, not null), so a strict client sees exactly the documented shape. OpenAI shape:
 `{ "id": "sonnet", "object": "model", "created": …, "owned_by": "anthropic-oauth", "context_length": 1000000, "max_completion_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`;
 Anthropic shape: `{ "type": "model", "id": "sonnet", "display_name": "sonnet", "max_input_tokens": 1000000, "max_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`.
@@ -177,10 +186,10 @@ lists the id and is only cooling. Always present, never empty, on both shapes.
 **`GET /v1/models/:id` answers what a request for the id would meet.** An id whose every serving
 account is only waiting on a clock (cooling, a probe in flight, a spent window) is still reachable:
 the listing keeps it and a request for it is a `429` with its reset, so the probe answers the row,
-not a `404` (through 2.92.0 it answered `404`). `free` resolves through the same ranked selection a
+not a `404` (through 2.94.0 it answered `404`). `free` resolves through the same ranked selection a
 request runs: its row names the ranked id a request would send first as `resolved_model`, and its
 class is `free` alone; with nothing free in scope it is a `404`, never a passthrough account's billed
-route (through 2.92.0 a passthrough metered account answered it `200`, `billing_class: metered`).
+route (through 2.94.0 a passthrough metered account answered it `200`, `billing_class: metered`).
 
 Both shapes are served on the one path, chosen by the credential style the client presented
 (`x-api-key` → Anthropic, bearer → OpenAI); `GET /v1/models/:id` resolves the same way. **Resolution
@@ -207,19 +216,21 @@ relayed byte for byte. Neither alternative survives contact with what a client d
 | Candidate | Answer | Why |
 |---|---|---|
 | Anthropic-dialect account (API key, or a compatible vendor's Anthropic surface) | **passthrough** to `{baseUrl}/v1/messages/count_tokens` | the provider's own number |
-| `openai-chat` / `openai-responses` account | **not planned** | neither dialect exposes a counting endpoint, and a different tokenizer's count is not an answer to the question asked |
-| Claude subscription (Agent SDK) | **not planned** — but see the estimate below | the SDK exposes no token-count call, and the router will never forge an `api.anthropic.com` request out of a subscription's credentials — [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) |
+| `openai-chat` / `openai-responses` account | **not planned** — answered by the estimate below | neither dialect exposes a counting endpoint, and a different tokenizer's count is not an answer to the question asked |
+| Claude subscription (Agent SDK) | **not planned** — answered by the estimate below | the SDK exposes no token-count call, and the router will never forge an `api.anthropic.com` request out of a subscription's credentials — [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) |
 
-The refusal is **per candidate**, so a pool holding one Anthropic API key and four Claude
+The decision is **per candidate**, so a pool holding one Anthropic API key and four Claude
 subscriptions still answers, off the one account that can — and it counts off that account, never
 by estimate. An Anthropic-compatible vendor that never implemented the endpoint answers its own
 `404`, and that `404` is relayed unchanged.
 
-**One scope the router answers for itself.** A subscription cannot be asked: the Agent SDK states
-no token-count call, and forging an `api.anthropic.com` request out of a subscription's own
-credentials is the thing this router exists to refuse. But a subscription is not *declining* — there
-is simply **no provider in a subscription-only scope to ask**. So when the scope holds nothing but
-Claude subscriptions, the router answers with its own estimate, and **says so in the body**:
+**What no provider can count, the router answers for itself.** When every candidate left is one
+that states no counting endpoint — Claude subscriptions, ChatGPT/OpenAI accounts, or a mix — there
+is no provider to ask, and the router answers with its own estimate, **saying so in the body**.
+Through 2.92 an OpenAI-dialect account in the scope made the answer a `503` instead. Claude Code
+counts before it compacts and retries a `503`, so every gpt-* session paid for it (prod 2026-12-14:
+62 in a day on one router, 138 on one key of another). The estimate addresses no account, so no
+account's health withholds it either: a cooling sibling is not a reason to answer `429`.
 
     { "input_tokens": 1234, "estimated": true, "estimate_basis": "chars-per-token-v1" }
 
@@ -266,23 +277,16 @@ does) and **no egress mode** — there was no egress path.
 
 **The precedence is three-way, and the order is the point.**
 
-1. **A health verdict on an account that could have counted wins.** `429` with a `Retry-After`
-   (cooling down, spent window, probe in flight) or `402` (exhausted). Never an estimate over a
-   clock-recoverable condition: the operator is one coffee away from a working account, and "no
-   account can do this" is a lie that outlives the coffee. A pool holding one Anthropic account
-   that is cooling down and one OpenAI account that is fine has not run out of counters; it has
-   one, and it is back at 14:32. Answering `503` there would tell the operator to add an account
-   they already have, and hand the client a permanent-looking refusal for a condition a clock fixes
-   — the `cooling_down` versus `exhausted` conflation non-negotiable 7 forbids, one layer above
-   where it is usually made. See
-   [05-routing-and-failover.md](05-routing-and-failover.md#when-the-chain-is-empty).
-2. **Then the labelled estimate**, for a scope holding nothing but Claude subscriptions with
-   nothing held back.
-3. **Then the named refusal** — a **`503`** — for every other scope that cannot count, such as an
-   OpenAI-only pool. The body was a valid Anthropic request and there is no other ingress path to
-   send it down, so what is missing is an Anthropic-dialect account, which only the operator can
-   add. That is the same reasoning that makes an unimplemented provider a `503` rather than the
-   `400` a missing *translator* gets.
+1. **The labelled estimate**, when every candidate left is an account that states no counting
+   endpoint (a Claude subscription, any OpenAI-dialect account). The estimate addresses no account,
+   so a held-back one does not stand in its way: until 2.92 an exhausted account's `429` answered
+   counts while healthy subscriptions were serving messages.
+2. **Then a health verdict on an account that could have counted**, when no candidate is left at
+   all: `429` with a `Retry-After` (cooling down, spent window, probe in flight) or `402`
+   (exhausted). A condition a clock fixes is never reported as a permanent gap
+   ([05-routing-and-failover.md](05-routing-and-failover.md#when-the-chain-is-empty)).
+3. **Then the named refusal**, a **`503`**, when a candidate was dropped for another reason, such
+   as a base URL that cannot be resolved.
 
 **Its `input_tokens` is never accounted, and it is never priced.** The response measures a prompt
 that was never run, so the relay observes bytes and no tokens on this path: the `UsageRecord`
@@ -495,7 +499,7 @@ their boundaries. Completion events do not replay already emitted text.
 | Clean | `user` / `assistant` roles; text blocks; `image` blocks with a base64 `source` ⇄ OpenAI `image_url` with a `data:` URI; a remote-URL `image_url` ⇄ Anthropic's `source: {type:"url"}`; `tool_result` ⇄ `role: "tool"` message keyed by `tool_call_id`. |
 | Mid-conversation `system` | Anthropic `role: "system"` turns (per-turn instructions; beta `tool_addition` / `tool_removal` blocks) are kept **in place**: a mid-list `system` message toward openai-chat (adjacent ones fold like any same-role run; not `developer`, which Qwen, Kimi, MiniMax and GLM endpoints refuse while all accept `system`), and a `developer` input item toward openai-responses. Only the top-level `system` field is the system prompt / `instructions`. Text is carried; a tool change is rendered as `[the client added the tool <name>]` / `[the client withdrew the tool <name>]`, the same words the Agent-SDK path uses; any other block is dropped and reported. A turn with `clear_at: "next_user_message"` that a later `user` turn followed is omitted, as the API no longer shows it. A `tool_addition`/`tool_removal` block on a user or assistant turn is dropped and reported. |
 | Lossy | `detail: "low"/"high"` is dropped. Anthropic `thinking` / `redacted_thinking` blocks have no OpenAI Chat counterpart and are dropped (silently — a documented hint). Toward OpenAI, a representable URL/base64 **image inside a `tool_result`** is *hoisted*: the tool message carries the text, and images are collected into user content after the complete tool-reply run. A screenshot never splits the replies to a parallel call batch. A `document` with a `text` source travels as text. |
-| Dropped and **reported** | Toward OpenAI: a `document` with any other source (a base64 PDF, a URL, a Files-API id — reported with its media type); `server_tool_use`, `web_search_tool_result`, and every block type this build does not know; a nested `tool_result` block that is neither text nor image (`tool_reference`, `search_result`). Each is left out and named — field path and block type — on one `translation dropped fields` warn line per conversion ([08](08-observability.md)). Never a `400`: Claude Code puts all of these in an ordinary transcript, and refusing the turn served nothing. |
+| Dropped and **reported** | Toward OpenAI: a `document` with any other source (a base64 PDF, a URL, a Files-API id — reported with its media type); `server_tool_use`, `web_search_tool_result`, and every block type this build does not know; a nested `tool_result` block that is neither text nor image (`search_result`). A nested `tool_reference` — Claude Code's ToolSearch result, often the whole of it — is **carried as text**, `Loaded tools: a, b`: the target was sent every deferred tool up front, so the names are the answer (dropped, the model read an empty result and searched again; prod 2026-12-14). Each other one is left out and named — field path and block type — on one `translation dropped fields` warn line per conversion ([08](08-observability.md)). Never a `400`: Claude Code puts all of these in an ordinary transcript, and refusing the turn served nothing. |
 | Rejected | Toward Anthropic: audio and file parts; an image source that is neither a base64 `data:` URI nor http(s). Toward OpenAI: a *malformed* known block (a `tool_use` with no `id`) — that body is not a valid Anthropic request. |
 
 A remote URL is **never fetched and inlined**. A translator is a pure function, and reaching an
@@ -532,7 +536,7 @@ ordinary user/tool boundaries still end that group.
 | Direction | Shape |
 |---|---|
 | Anthropic → OpenAI | `tools[].{name, description, input_schema}` → `tools[].function.{name, description, parameters}`; `tool_choice: {type:"auto"\|"any"\|"tool", name}` → `"auto"\|"required"\|{type:"function",function:{name}}` |
-| OpenAI → Anthropic | inverse; `strict` is not carried toward Anthropic (a compatible vendor may refuse it). Between the two OpenAI dialects a stated `strict` is **carried** (`function.strict` ⇄ flat `strict`); absent stays absent |
+| OpenAI → Anthropic | inverse; `strict` is not carried toward Anthropic (a compatible vendor may refuse it). Between the two OpenAI dialects a stated `strict` is **carried** (`function.strict` ⇄ flat `strict`). A Responses tool the router writes always states it, `false` unless an openai-chat caller said `true` (an Anthropic tool's `strict` is not read, so it is always `false`): a Responses request that omits `strict` is normalized into strict mode when the schema allows — every property required, an omitted optional one answered `null` — which neither openai-chat nor Anthropic defaults to, and Claude Code's own tool validation refuses the `null` (OpenAI function-calling guide, "Strict mode"; codex-rs sends `strict: false` on every tool) |
 | Calls | Anthropic `tool_use` block `{id, name, input}` ⇄ OpenAI `tool_calls[].{id, function.{name, arguments}}` — `input` is an object, `arguments` is a **JSON string**; both directions parse/serialize |
 | Results | Anthropic `tool_result` `{tool_use_id, content, is_error}` ⇄ one `role:"tool"` message per call; `is_error` has no OpenAI field and is folded into the result text |
 | Clean | Name, description, JSON Schema parameters (on a surface with `stripLookaroundPatterns`, lookaround `pattern`s excepted — see below), call ids, parallel calls (Anthropic emits several `tool_use` blocks; OpenAI emits several `tool_calls` entries). Ids and parallel call order are preserved; result messages retain their own call IDs. |
@@ -564,7 +568,7 @@ content filtering, truncation, and unknown reported reasons retain their establi
 it carries its dialect's answer container — `content` (anthropic), `choices` (openai-chat), `output`
 (openai-responses) — as an array, empty or not. Without it — a health envelope, a status object — the
 translators, lenient by design, folded it into a well-formed empty completion (a Responses object
-`status: "completed"` with no output) recorded `success` (through 2.92.0, slice 17 stream sweep). The
+`status: "completed"` with no output) recorded `success` (through 2.94.0, slice 17 stream sweep). The
 relay answers the typed `502` `translation_protocol_error` instead (`dataplane/relay-translate-body.ts`);
 nothing is on the wire yet. A body that is not JSON at all is still relayed unchanged, and an HTML
 page never gets this far (05 § *A wall inside a 2xx*).
@@ -1161,7 +1165,7 @@ Be suspicious of any cell not listed here — if it is not documented, it is not
 | `reasoning.summary` | `openai-responses` → any | dropped. It asks the *provider* to write a summary of its own reasoning, and no other dialect states the request |
 | `parallel_tool_calls` / `tool_choice.disable_parallel_tool_use` | all dialect pairs | **carried** between OpenAI dialects; inverse boolean toward/from Anthropic, attached to `auto` / `any` / `tool` only — `tool_choice: "none"` travels as bare `{type: "none"}`. An absent field stays absent; with nonempty tools, an explicit OpenAI policy without a tool choice maps to Anthropic `type: "auto"`. When tools are absent or empty, the policy alone does not synthesize a choice; an explicit caller choice is preserved |
 | Legacy `functions` / `function_call` | `openai-chat` → any | **rejected** `400` by name (`assertNoLegacyFunctions`): a contract like `tools`, and silently stripping it answered a tool-using caller with a turn that never knew its functions existed. Resend as `tools` / `tool_choice` |
-| Function-tool `strict` | `openai-chat` ⇄ `openai-responses` | **carried** when stated; not carried toward Anthropic |
+| Function-tool `strict` | `openai-chat` ⇄ `openai-responses` | **carried** when stated; toward `openai-responses` an unstated one is written `false` (from Anthropic too), so the upstream never normalizes a best-effort schema into strict mode; not carried toward Anthropic |
 | Trailing assistant turn (prefill) | `anthropic` → OpenAI | sent as a finished assistant message; the OpenAI dialects have no "continue this turn", so the model answers after it rather than continuing it |
 | `temperature` in (1, 2] | OpenAI → `anthropic` | carried verbatim; Anthropic's range ends at 1, so the `400` is the upstream's |
 | `max_tokens` below 16 | `anthropic` → `openai-responses` | carried verbatim as `max_output_tokens`; an upstream minimum is the upstream's `400` (minimum unverified). Not toward Codex, which takes no ceiling at all ([Surface rules](#surface-rules)) |

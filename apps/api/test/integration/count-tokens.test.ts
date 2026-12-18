@@ -389,9 +389,9 @@ describe("a scope of nothing but Claude subscriptions", () => {
     expect(body).not.toHaveProperty("input_tokens")
   })
 
-  test("one cooling subscription beside a healthy one still holds the whole scope back", async () => {
-    // The scope holds two subscriptions and one of them is cooling down. An account held back by
-    // health is a fact about the pool that outranks the router's own arithmetic.
+  test("one cooling subscription beside a healthy one does not hold the estimate back", async () => {
+    // The estimate addresses no account, so an account's health is not a verdict on it. Prod
+    // 2026-12-14: one held-back account answered counts with a 429 while its siblings served.
     const { options } = subscriptionPool()
     const { app } = harness({
       ...options,
@@ -402,32 +402,31 @@ describe("a scope of nothing but Claude subscriptions", () => {
     })
 
     const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as { error?: { type: string }; estimated?: boolean }
 
-    expect(res.status).toBe(429)
-    expect(body).not.toHaveProperty("estimated")
+    expect(res.status).toBe(200)
+    expect((await estimateOf(res)).estimated).toBe(true)
   })
 })
 
-describe("accounts that cannot count", () => {
-  test("an openai-only pool is refused too, rather than counted with the wrong tokenizer", async () => {
+describe("accounts that state no counting endpoint", () => {
+  // Prod 2026-12-14: every count for a gpt-* model was a 503, which Claude Code retries (62 in a
+  // day on one router, 138 on one key of another).
+  test("an openai-only pool is answered by the labelled estimate, never asked", async () => {
     const { app, upstream } = harness({
       accounts: [account("o", { provider: "openai-api", apiKey: "sk-o", cipher: CRYPTOR })],
       responses: [COUNTED],
     })
 
     const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as { error: { message: string } }
+    const body = await estimateOf(res)
 
-    expect(res.status).toBe(503)
-    expect(body.error.message).toContain("cannot count tokens")
-    expect(body.error.message).toContain("openai-chat")
+    expect(res.status).toBe(200)
+    expect(body.estimated).toBe(true)
+    expect(body.input_tokens).toBeGreaterThan(0)
     expect(upstream.calls).toHaveLength(0)
   })
 
-  test("a subscription beside an OpenAI account does not make the scope estimable", async () => {
-    // The scope is not one of subscriptions, so there is a provider-shaped gap in it and the
-    // refusal says so. An estimate here would hide that gap behind a plausible number.
+  test("a subscription beside an OpenAI account is answered by the estimate too", async () => {
     const { app, upstream } = harness({
       accounts: [
         subscriptionAccount("sub"),
@@ -438,11 +437,9 @@ describe("accounts that cannot count", () => {
     })
 
     const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as { error: { message: string }; estimated?: boolean }
 
-    expect(res.status).toBe(503)
-    expect(body.error.message).toContain("cannot count tokens")
-    expect(body).not.toHaveProperty("estimated")
+    expect(res.status).toBe(200)
+    expect((await estimateOf(res)).estimated).toBe(true)
     expect(upstream.calls).toHaveLength(0)
   })
 
@@ -467,17 +464,9 @@ describe("accounts that cannot count", () => {
 })
 
 describe("an account that could count, held back by its health", () => {
-  test("is a 429 with Retry-After, not a 503 saying no account can count", async () => {
-    // The pool holds exactly one account that can count and one that never could. The countable one
-    // cools down; the other is dropped at planning, so the chain empties. Reporting the *plan's*
-    // reason there tells the operator to add an Anthropic account they already have, and hands the
-    // client a permanent-looking refusal for a condition a clock fixes — the `cooling_down` vs
-    // `exhausted` conflation non-negotiable 7 forbids, one layer up.
+  test("is a 429 with Retry-After when it is the only account", async () => {
     const { app, usage } = harness({
-      accounts: [
-        account("anth", { apiKey: "sk-anth", cipher: CRYPTOR }),
-        account("oai", { provider: "openai-api", apiKey: "sk-oai", cipher: CRYPTOR }),
-      ],
+      accounts: [account("anth", { apiKey: "sk-anth", cipher: CRYPTOR })],
       responses: [() => jsonResponse(429, {}, { "retry-after": "37" })],
     })
 
@@ -490,22 +479,36 @@ describe("an account that could count, held back by its health", () => {
     await settle()
 
     expect(res.status).toBe(429)
-    expect(res.status).not.toBe(503)
     expect(res.headers.get("Retry-After")).toBe("37")
     expect(body.error.type).toBe("rate_limit_error")
-    // Names the account the operator would wait on, not the one that was never able to count.
-    expect(body.error.message).toContain("anth")
-    expect(body.error.message).not.toContain("cannot count tokens")
     expect(usage.rows.map((row) => row.outcome)).toEqual(["quota_exhausted", "quota_exhausted"])
   })
 
-  test("a cooling subscription beside an account that cannot count is the named 503", async () => {
-    // The scope holds one OpenAI account — which can never count — beside one Claude subscription
-    // that is cooling down. A subscription's health says nothing about counting: the Agent SDK
-    // states no token-count call, so the subscription could not have answered this request even
-    // awake. There is no health verdict to report and no provider-shaped answer to give, so the
-    // scope is refused **by name** — the `503` that says what is missing, not a `429` that blames a
-    // subscription's cooldown for an operation it never had.
+  test.each([
+    [
+      "an OpenAI account",
+      () => account("oai", { provider: "openai-api", apiKey: "sk-oai", cipher: CRYPTOR }),
+    ],
+    ["a subscription", () => subscriptionAccount("sub")],
+  ] as const)("%s beside it answers with the estimate while it cools", async (_name, sibling) => {
+    // The countable account cools down; what is left states no counting endpoint. The estimate
+    // needs no account, so the client compacts on a labelled number instead of retrying a 429.
+    const { app } = harness({
+      accounts: [account("anth", { apiKey: "sk-anth", cipher: CRYPTOR }), sibling()],
+      responses: [() => jsonResponse(429, {}, { "retry-after": "37" })],
+      invokeSdk: async () => jsonResponse(200, {}),
+    })
+
+    await (await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))).text()
+    await settle()
+
+    const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
+
+    expect(res.status).toBe(200)
+    expect((await estimateOf(res)).estimated).toBe(true)
+  })
+
+  test("a cooling subscription beside an OpenAI account is not a reason to refuse", async () => {
     const { app, upstream } = harness({
       accounts: [
         account("oai", { provider: "openai-api", apiKey: "sk-oai", cipher: CRYPTOR }),
@@ -516,45 +519,11 @@ describe("an account that could count, held back by its health", () => {
     })
 
     const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as {
-      error: { message: string; type: string }
-      estimated?: boolean
-      input_tokens?: number
-    }
 
-    expect(res.status).toBe(503)
-    expect(body.error.message).toContain("cannot count tokens")
-    expect(body.error.message).toContain("openai-chat")
-    // Never the estimate, and never a number wearing Anthropic's field name.
-    expect(body).not.toHaveProperty("estimated")
-    expect(body).not.toHaveProperty("input_tokens")
+    expect(res.status).toBe(200)
+    expect((await estimateOf(res)).estimated).toBe(true)
     // No upstream was addressed and no subprocess was launched: nothing was attempted.
     expect(upstream.calls).toHaveLength(0)
-  })
-
-  test("a subscription beside it does not turn the 429 into an estimate", async () => {
-    // The scope holds a subscription and a countable account, and the countable one is cooling
-    // down. A health verdict on an account that could have counted outranks every answer the
-    // router could give itself.
-    const { app } = harness({
-      accounts: [
-        subscriptionAccount("sub"),
-        account("anth", { apiKey: "sk-anth", cipher: CRYPTOR }),
-      ],
-      responses: [() => jsonResponse(429, {}, { "retry-after": "37" })],
-      invokeSdk: async () => jsonResponse(200, {}),
-    })
-
-    await (await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))).text()
-    await settle()
-
-    const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as { error?: { message: string } }
-
-    expect(res.status).toBe(429)
-    expect(res.headers.get("Retry-After")).toBe("37")
-    expect(body.error?.message ?? "").toContain("anth")
-    expect(body).not.toHaveProperty("estimated")
   })
 
   test("inference over that same cooling account still reports the same 429", async () => {
@@ -569,22 +538,6 @@ describe("an account that could count, held back by its health", () => {
     const res = await app.request("/v1/messages", post(MESSAGE, bearer()))
     expect(res.status).toBe(429)
     expect(res.headers.get("Retry-After")).toBe("37")
-  })
-
-  test("but a pool that genuinely cannot count still gets the named 503", async () => {
-    // The regression guard for the fix above: an OpenAI account that is perfectly healthy must
-    // still surface the operation gap, not be reinterpreted as a capacity problem.
-    const { app } = harness({
-      accounts: [account("oai", { provider: "openai-api", apiKey: "sk-oai", cipher: CRYPTOR })],
-      responses: [COUNTED],
-    })
-
-    const res = await app.request("/v1/messages/count_tokens", post(COUNT, bearer()))
-    const body = (await res.json()) as { error: { message: string } }
-
-    expect(res.status).toBe(503)
-    expect(res.headers.get("Retry-After")).toBeNull()
-    expect(body.error.message).toContain("cannot count tokens")
   })
 })
 
@@ -729,7 +682,7 @@ describe("accounting", () => {
     })
   })
 
-  test("writes a row even when no account could count", async () => {
+  test("an estimate for an OpenAI-only pool is a successful request too", async () => {
     const { app, usage } = harness({
       accounts: [account("oai", { provider: "openai-api", apiKey: "sk-oai", cipher: CRYPTOR })],
       responses: [COUNTED],
@@ -739,10 +692,6 @@ describe("accounting", () => {
     await settle()
 
     expect(usage.rows).toHaveLength(1)
-    expect(usage.rows[0]).toMatchObject({
-      accountId: null,
-      outcome: "no_healthy_account",
-      errorClass: "NoHealthyAccountError",
-    })
+    expect(usage.rows[0]).toMatchObject({ accountId: null, outcome: "success" })
   })
 })
