@@ -40,7 +40,7 @@ export function requestSelector(deps: {
     )
     const request = { ...deps.request, rotationCounter: rotation.current(null) }
     const choose = (from: RoutingSnapshot, asked: SelectionRequest) =>
-      isFreeRequest(from, asked.model)
+      isFreeRequest(from, asked)
         ? selectFree(from, asked, deps.selection, FREE_MODEL_RANKING)
         : selectAccounts(from, asked, deps.selection)
     const original = choose(snapshot, request)

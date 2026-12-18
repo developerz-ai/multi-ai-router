@@ -229,9 +229,12 @@ describe("a translated Codex success whose usage was never read", () => {
  * small frame cut the same way, and the tally names the frame that was lost. A frame that did get
  * its blank line and still was not one closed object is `lostTo: "salvage"`, and the line says
  * which way it was malformed (the describe block below); that is not a stream cut.
+ *
+ * A cut is a stream that never reached its terminal event, so since #742 the row says so:
+ * `upstream_incomplete`, as the translated path records it, never a `success` with unread usage.
  */
 describe("a same-dialect Codex stream that ends inside its over-cap response.completed", () => {
-  test("keeps the row as unknown usage and names the cut frame on the log line", async () => {
+  test("records the cut as upstream_incomplete with unknown usage, and names the cut frame", async () => {
     sequence = 0
     const call = { type: "function_call", id: "fc_1", call_id: "call_1", name: "shell" }
     const whole = frame("response.completed", {
@@ -270,15 +273,12 @@ describe("a same-dialect Codex stream that ends inside its over-cap response.com
     expect(usage.rows).toHaveLength(1)
     expect(usage.rows[0]).toMatchObject({
       ...UNKNOWN_USAGE,
+      outcome: "upstream_error",
       egressMode: "passthrough",
-      errorClass: "usage_unobservable",
+      errorClass: "upstream_incomplete",
     })
-    const line = lines.find((entry) => entry.msg === "upstream usage unread")
-    expect(line).toMatchObject({
-      reason: "usage_unobservable",
-      terminal: "none",
-      lostTo: "trailing",
-    })
+    const line = lines.find((entry) => entry.msg === "upstream response incomplete")
+    expect(line).toMatchObject({ reason: "no-terminal-event" })
     expect(line?.eventTypes).toMatchObject({
       "response.output_item.added": 1,
       "item.function_call": 1,

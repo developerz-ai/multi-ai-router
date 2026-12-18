@@ -66,6 +66,17 @@ export interface ResponseObservationFacts {
     readonly scannedFrameLength: number | null
   } | null
   readonly terminal: "none" | "completed" | "explicit_error" | "explicit_incomplete"
+  /**
+   * A stream frame stated the answer's finish (`response-answer.ts`, `createFinishWatch`), so a stream
+   * missing only its terminator is still whole. Optional so a hand-built facts object stays valid.
+   */
+  readonly finishStated?: boolean
+  /**
+   * For a body that is not SSE and was parsed whole under the bound: whether it holds its
+   * dialect's answer container (`response-answer.ts`). Null when no whole body was read — a stream,
+   * an over-cap body read only by the salvage scanner, or one that did not parse. Optional, as above.
+   */
+  readonly answerBody?: boolean | null
   readonly failure: FailureClassification | null
   readonly incompleteReason: "max_output_tokens" | "content_filter" | "unknown" | null
   /**

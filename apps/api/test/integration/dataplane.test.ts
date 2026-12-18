@@ -176,7 +176,9 @@ describe("a local endpoint that authenticates nobody", () => {
   test("an account holding no credential still serves, with no auth header invented", async () => {
     const { app, upstream, usage } = harness({
       accounts: [ollama(null)],
-      responses: [() => jsonResponse(200, { usage: { prompt_tokens: 4, completion_tokens: 6 } })],
+      responses: [
+        () => jsonResponse(200, { choices: [], usage: { prompt_tokens: 4, completion_tokens: 6 } }),
+      ],
     })
 
     const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
@@ -593,7 +595,7 @@ describe("failover", () => {
             type: "error",
             error: { type: "authentication_error", message: "invalid x-api-key" },
           }),
-        () => jsonResponse(200, { usage: { input_tokens: 1, output_tokens: 2 } }),
+        () => jsonResponse(200, { content: [], usage: { input_tokens: 1, output_tokens: 2 } }),
       ],
     })
 
@@ -818,7 +820,7 @@ describe("a Kimi usage limit, answered as a 403", () => {
       accounts: [kimiAccount],
       responses: [
         () => jsonResponse(403, FIVE_HOUR_LIMIT),
-        () => jsonResponse(200, { usage: { input_tokens: 1, output_tokens: 1 } }),
+        () => jsonResponse(200, { content: [], usage: { input_tokens: 1, output_tokens: 1 } }),
       ],
     })
 
@@ -869,7 +871,7 @@ describe("a Kimi usage limit, answered as a 403", () => {
               message: "You do not have access to model k3-preview",
             },
           }),
-        () => jsonResponse(200, { usage: { input_tokens: 1, output_tokens: 1 } }),
+        () => jsonResponse(200, { content: [], usage: { input_tokens: 1, output_tokens: 1 } }),
       ],
     })
 
@@ -1401,7 +1403,7 @@ describe("usage accounting", () => {
       ],
       responses: [
         () => jsonResponse(429, {}),
-        () => jsonResponse(200, { usage: { input_tokens: 11, output_tokens: 22 } }),
+        () => jsonResponse(200, { content: [], usage: { input_tokens: 11, output_tokens: 22 } }),
       ],
     })
 
@@ -2242,7 +2244,7 @@ describe("full-stack integration: one pool, three egress modes", () => {
         // alone, no provider-specific body needed, and is retryable — the chain keeps going.
         () => jsonResponse(429, {}),
         // The passthrough account's turn: succeeds.
-        () => jsonResponse(200, { usage: { input_tokens: 5, output_tokens: 7 } }),
+        () => jsonResponse(200, { content: [], usage: { input_tokens: 5, output_tokens: 7 } }),
       ],
     })
 

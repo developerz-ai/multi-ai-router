@@ -4,6 +4,7 @@ import {
   type AccountSnapshot,
   type Candidate,
   type RoutingSnapshot,
+  resolveScope,
   type SelectionOptions,
   type SelectionRequest,
   type SelectionResult,
@@ -21,11 +22,22 @@ import {
  */
 export const FREE_MODEL = "free"
 
-/** Asked for, and not a name an operator gave an account: an alias they wrote is theirs. */
-export function isFreeRequest(snapshot: RoutingSnapshot, model: string): boolean {
-  return (
-    model === FREE_MODEL &&
-    !snapshot.accounts.some((account) => ownEntry(account.modelAliases ?? {}, model) !== undefined)
+/**
+ * Asked for, and not a name an operator gave an account **this key reaches**: an alias they wrote is
+ * theirs. One on an account outside the key's scope serves nothing for it, so it must not turn `free`
+ * into an ordinary name the key's own accounts cannot serve (#742).
+ */
+export function isFreeRequest(
+  snapshot: RoutingSnapshot,
+  request: Pick<SelectionRequest, "model" | "keyScope">,
+): boolean {
+  if (request.model !== FREE_MODEL) return false
+  const inScope = new Set(
+    resolveScope(snapshot, { ...request, sessionKey: "" }).diagnostics.inScopeAccountIds,
+  )
+  return !snapshot.accounts.some(
+    (account) =>
+      inScope.has(account.id) && ownEntry(account.modelAliases ?? {}, request.model) !== undefined,
   )
 }
 

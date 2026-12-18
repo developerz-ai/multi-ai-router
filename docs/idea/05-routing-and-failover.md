@@ -357,7 +357,9 @@ The one name the router resolves to several models, and only because the client 
   hears; or when two legs refused the request for its own content (`400`, `413`, `422`). Two rather than one,
   because another model may take what the first could not. Once bytes are on the wire nothing is retried.
 - **On the record.** Every attempt's row has `model: "free"` and the id tried in `upstream_model`.
-- **An operator's alias wins.** If an account in the snapshot aliases `free`, the name is theirs and routes as any alias.
+- **An operator's alias wins.** If an account in the key's scope aliases `free`, the name is theirs and routes as any alias.
+  An alias on an account outside the scope serves nothing for that key, so `free` stays the ranked walk for it, on a
+  request and on `GET /v1/models/free` alike (through 2.94.0 any account in the snapshot decided it, for every key).
 
 ## The seven load-balancing policies
 

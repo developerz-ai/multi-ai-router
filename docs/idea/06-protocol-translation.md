@@ -573,6 +573,15 @@ relay answers the typed `502` `translation_protocol_error` instead (`dataplane/r
 nothing is on the wire yet. A body that is not JSON at all is still relayed unchanged, and an HTML
 page never gets this far (05 § *A wall inside a 2xx*).
 
+**The row reads the body the client got.** On every path, translated or same-dialect, an inference
+body that ended cleanly is judged from what the usage observer already holds, never a second parse
+and never a changed byte (`dataplane/relay-clean-end.ts`): a JSON body cut at a clean EOF is
+`upstream_error` / `upstream_incomplete`; a `text/plain` body that is no JSON answer, and a
+same-dialect JSON body without its answer container, are `upstream_error` /
+`upstream_protocol_error`. Neither is a breaker failure nor proof of health. Through 2.94.0 each
+read `success` (#742). A `text/plain` body that parses as an answer is one: a compatible server may
+label its JSON so.
+
 **Undecodable upstream arguments fail honestly.** A non-streamed openai-chat or Responses answer whose
 call `arguments` do not decode to a JSON object has no Anthropic `input` form, and an invented `{}`
 is a call the client would run with arguments the model never wrote. The response translator sets
@@ -747,7 +756,13 @@ sent is translated as it came and nothing is added. A stream that yielded no cli
 ends with the same event, written by the relay (`dataplane/relay-translate.ts`): a `200` over
 silence reads as an answer nobody can parse. Either way the attempt is recorded `upstream_error` /
 `upstream_incomplete`, never `success`, and an incomplete answer with no stated usage is priced
-`unknown`, never free. Same-dialect passthrough is untouched. An Anthropic `message_stop` with no `message_delta` before it is such a truncation too: toward
+`unknown`, never free. Same-dialect passthrough keeps its bytes (non-negotiable 10), not a false
+row: a stream that ends cleanly with no terminal event and no stated finish (a `message_delta`
+`stop_reason`, a chat `finish_reason`; a Responses stream states it only in its terminal event) is
+recorded `upstream_error` / `upstream_incomplete` the same way, read off the facts the usage
+observer already gathered (`dataplane/relay-clean-end.ts`); through 2.94.0 it read `success`. A
+frame lost mid-stream may have been the ending, so only a stream cut inside its last frame is read
+as one. An Anthropic `message_stop` with no `message_delta` before it is such a truncation too: toward
 openai-chat it gets the error event, never a bare `[DONE]`, because nothing stated why the message
 ended. The reverse case is still owed and emitted: a
 stream that stated its finish reason but never sent the terminator gets one, because the completion

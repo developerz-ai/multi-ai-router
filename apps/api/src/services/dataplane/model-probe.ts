@@ -43,7 +43,7 @@ export function reachableModel(
 ): ReachableModel {
   const snapshot = buildSnapshot(catalog, health, now)
   const request = { sessionKey: "", model: id, keyScope: key.scope }
-  const free = isFreeRequest(snapshot, id)
+  const free = isFreeRequest(snapshot, request)
   const selection = free
     ? selectFree(snapshot, request, undefined, FREE_MODEL_RANKING)
     : selectAccounts(snapshot, request)

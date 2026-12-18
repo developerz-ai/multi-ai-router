@@ -70,15 +70,19 @@ function fixture(response: Response, signal?: AbortSignal) {
   return { relayed, states, health, rows }
 }
 test("designated stream succeeds only at clean settlement without buffering", async () => {
-  const upstream = slowStream(["first", "second"])
+  // A whole stream with no model output before its end: one that ended with no terminal event
+  // would not be a success (#742), and a content delta would settle the probe on its own.
+  const first = 'event: message_start\ndata: {"type":"message_start"}\n\n'
+  const second = 'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+  const upstream = slowStream([first, second])
   const f = fixture(upstream.response)
   if (f.relayed.body === null) throw new Error("missing body")
   const reader = f.relayed.body.getReader()
   upstream.release(0)
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe("first")
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe(first)
   expect(f.states).toEqual([])
   upstream.release(1)
-  expect(new TextDecoder().decode((await reader.read()).value)).toBe("second")
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe(second)
   upstream.finish()
   expect((await reader.read()).done).toBe(true)
   expect(f.states).toEqual(["succeeded"])
