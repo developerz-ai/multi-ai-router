@@ -305,6 +305,67 @@ describe("reachableModel", () => {
     expect((caught as ModelNotFoundError).message).toContain("sonnet")
   })
 
+  test("a model whose every account is cooling is still reachable, as the listing says", () => {
+    // Slice 17 model sweep: the listing kept `sonnet` and a request for it answered `429` with a
+    // `Retry-After`, while this probe answered `404` — three answers about one model. A cooldown
+    // clears on a clock; the model has not gone anywhere.
+    const cooling = catalog([
+      account("a", { modelAliases: { sonnet: "glm-4.7" }, snapshot: { status: "cooling_down" } }),
+      account("b", {
+        modelAliases: { sonnet: "glm-4.7" },
+        billing: "subscription",
+        snapshot: { status: "cooling_down" },
+      }),
+    ])
+    const listed = reachableModels(cooling, health(), keyWithFullScope(), NOW)
+    const model = reachableModel(cooling, health(), keyWithFullScope(), "sonnet", NOW)
+
+    expect(listed.map((row) => row.id)).toEqual(["sonnet"])
+    expect(model).toEqual({ ...(listed[0] as (typeof listed)[number]) })
+  })
+
+  test("a model only a cooling account would serve is not reachable when it does not serve it", () => {
+    expect(() =>
+      reachableModel(
+        catalog([
+          account("a", { snapshot: { status: "cooling_down", supportedModels: ["other"] } }),
+        ]),
+        health(),
+        keyWithFullScope(),
+        "sonnet",
+        NOW,
+      ),
+    ).toThrow(ModelNotFoundError)
+  })
+
+  test("`free` resolves as a request for it does: a free id, never a billed passthrough", () => {
+    // Slice 17 model sweep: the probe ran an ordinary selection on the literal name `free`, so a
+    // passthrough metered account answered `200` with `billing_class: metered` — a paid route a
+    // request for `free` never takes — and an account giving a ranked id away answered `404`.
+    const gemma = "google/gemma-4-31b-it:free"
+    const free = account("f", {
+      provider: "openrouter",
+      billing: "free",
+      snapshot: { supportedModels: [gemma] },
+    })
+    const passthrough = account("m", { provider: "openrouter" })
+
+    expect(
+      reachableModel(catalog([passthrough, free]), health(), keyWithFullScope(), "free", NOW),
+    ).toEqual({
+      id: "free",
+      owner: "openrouter",
+      resolvedModel: gemma,
+      contextTokens: null,
+      maxOutputTokens: null,
+      billingClass: "free",
+      billingClasses: ["free"],
+    })
+    expect(() =>
+      reachableModel(catalog([passthrough]), health(), keyWithFullScope(), "free", NOW),
+    ).toThrow(ModelNotFoundError)
+  })
+
   test("an out-of-scope key sees nothing to reach, same as the listing would", () => {
     const scopedKey: VerifiedKey = {
       ...keyWithFullScope(),

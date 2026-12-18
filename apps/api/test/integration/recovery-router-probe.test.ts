@@ -75,13 +75,16 @@ const migrate = () => {
   return migrated
 }
 
+/** What a z.ai account's default surface (Anthropic Messages) answers. */
 function completion(): Response {
   return new Response(
     JSON.stringify({
       id: "fixture",
-      object: "chat.completion",
+      type: "message",
+      role: "assistant",
       model: "glm-4.6",
-      choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
     }),
     { headers: { "content-type": "application/json" } },
   )

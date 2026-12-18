@@ -69,8 +69,16 @@ export function selectFree(
   }
 
   if (chosen?.ok === true) return { ...chosen, candidates }
-  // An empty ranking is the only way to reach the fallback: say so in the ordinary way.
-  return refused ?? selectAccounts(snapshot, request, options)
+  // A free account waiting on a clock is the answer: a `429` with its reset.
+  if (refused !== undefined && waitsOn(refused)) return refused
+  // Nothing in scope gives a ranked id away: refuse `free` itself, the name the client asked for,
+  // never the last ranked id it did not (slice 17). Every account withheld, so a passthrough account
+  // cannot turn this refusal into a billed answer.
+  return selectAccounts(
+    { ...snapshot, accounts: snapshot.accounts.map(withheld) },
+    request,
+    options,
+  )
 }
 
 /**

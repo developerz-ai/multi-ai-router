@@ -42,7 +42,9 @@ export function cheapestOf(classes: readonly AccountBilling[]): AccountBilling {
 }
 
 /** How the catalog says a candidate is billed — the column usage is priced by. */
-export function billingIn(catalog: RoutingCatalog): (candidate: Candidate) => AccountBilling {
+export function billingIn(
+  catalog: RoutingCatalog,
+): (candidate: Pick<Candidate, "account">) => AccountBilling {
   const lookup = accountLookup(catalog)
   return (candidate) => lookup(candidate.account.id)?.billing ?? DEFAULT_ACCOUNT_BILLING
 }

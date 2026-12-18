@@ -21,13 +21,14 @@ for (const newerReading of [false, true]) {
         started.resolve()
         await finish.promise
         return new Response(
+          // A z.ai account's default surface answers Anthropic Messages.
           JSON.stringify({
             id: "fixture",
-            object: "chat.completion",
+            type: "message",
+            role: "assistant",
             model: "glm-4.7",
-            choices: [
-              { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
-            ],
+            content: [{ type: "text", text: "ok" }],
+            stop_reason: "end_turn",
           }),
           { headers: { "content-type": "application/json" } },
         )
