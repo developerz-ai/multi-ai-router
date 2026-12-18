@@ -129,9 +129,19 @@ describe("an HTML page answered with 200", () => {
         const text = await response.text()
         await settle()
 
-        expect(response.status).toBeGreaterThanOrEqual(500)
+        expect(response.status).toBe(503)
         expect(response.headers.get("content-type")).toContain("application/json")
         expect(text).not.toContain("<html>")
+        // The client's own error envelope: Anthropic's carries `type: "error"`, both OpenAI ones
+        // a bare `error` object; each with a typed `error.type` and the wall's own sentence.
+        const body = JSON.parse(text) as {
+          type?: string
+          error: { type: string; message: string }
+        }
+        if (ingress.path === "/v1/messages") expect(body.type).toBe("error")
+        else expect(body.type).toBeUndefined()
+        expect(body.error.type).toBeString()
+        expect(body.error.message).toContain("HTML page, not a model response")
         expect(usage.rows.map((row) => row.outcome)).toEqual(["upstream_error"])
         expect(health.stateOf("page").inFlight).toBe(0)
       })

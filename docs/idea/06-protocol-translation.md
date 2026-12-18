@@ -187,8 +187,8 @@ lists the id and is only cooling. Always present, never empty, on both shapes.
 account is only waiting on a clock (cooling, a probe in flight, a spent window) is still reachable:
 the listing keeps it and a request for it is a `429` with its reset, so the probe answers the row,
 not a `404` (through 2.94.0 it answered `404`). `free` resolves through the same ranked selection a
-request runs: its row names the ranked id a request would send first as `resolved_model`, and its
-class is `free` alone; with nothing free in scope it is a `404`, never a passthrough account's billed
+request runs: its row names the ranked id a request would send first as `resolved_model` (absent
+while every free account is only cooling: nothing would be sent now), and its class is `free` alone; with nothing free in scope it is a `404`, never a passthrough account's billed
 route (through 2.94.0 a passthrough metered account answered it `200`, `billing_class: metered`).
 
 Both shapes are served on the one path, chosen by the credential style the client presented
