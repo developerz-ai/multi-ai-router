@@ -49,7 +49,8 @@ export function createFinishWatch(dialect: Dialect) {
     },
     stated(): boolean {
       if (dialect === "anthropic") return anthropicStop
-      return finished.size > 0 && [...started].every((index) => finished.has(index))
+      // Every finished index was started first, so equal sizes mean every started one finished.
+      return finished.size > 0 && finished.size === started.size
     },
   }
 }
