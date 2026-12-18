@@ -6,7 +6,7 @@ import type { ProviderGroup as Group } from "../../lib/account-groups"
 import type { AccountView } from "../../lib/api/types"
 import { formatAbsolute } from "../../lib/format"
 import { formatDuration } from "../../lib/reset-countdown"
-import { type JSX } from "../../lib/solid-compat"
+import type { JSX } from "../../lib/solid-compat"
 import styles from "./ProviderGroup.module.scss"
 import { ReconnectQueueButtons } from "./ReconnectQueueButtons"
 

@@ -22,9 +22,10 @@ export interface FreePreset {
 
 /**
  * Provenance: each base URL answered, and each allowance was read off the vendor page that
- * mvalentsev/awesome-free-ai-coding probes, 2026-11-23. Left out: an identity document or a card to
+ * mvalentsev/awesome-free-ai-coding probes, 2026-12-16. Left out: an identity document or a card to
  * sign up, terms that forbid calls from a server, silent model substitution, anonymous lanes, and AIHubMix,
  * which answers a spent account `200` with the refusal as the message.
+ * OpenRouter and Kilo free model listings re-verified 2026-12-16.
  */
 export const FREE_PRESETS: readonly FreePreset[] = [
   {
@@ -65,6 +66,15 @@ export const FREE_PRESETS: readonly FreePreset[] = [
     kind: "standing",
   },
   {
+    id: "scaledown",
+    name: "Scaledown",
+    baseUrl: "https://api.scaledown.ai/v1",
+    keyUrl: "https://scaledown.ai/api-keys",
+    models: ["toolcall-fast:free", "toolcall:free"],
+    note: "Free models, unpublished allowance. Use the exact :free ids.",
+    kind: "standing",
+  },
+  {
     id: "orcarouter",
     name: "OrcaRouter",
     baseUrl: "https://api.orcarouter.ai/v1",
@@ -82,8 +92,19 @@ export const FREE_PRESETS: readonly FreePreset[] = [
     name: "Requesty",
     baseUrl: "https://router.requesty.ai/v1",
     keyUrl: "https://app.requesty.ai/api-keys",
-    models: ["nvidia/nemotron-3-ultra-550b-a55b", "novita/ling-3.1-flash", "google/gemma-4-31b-it"],
-    note: "200 requests a day, one at a time without a balance. Free ids carry no suffix: keep no credit on the account.",
+    models: [
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "novita/ling-3.1-flash",
+      "google/gemma-4-31b-it",
+      "meta/muse-ember-1.1:free",
+      "recursive/flint-v1.1:free",
+      "liquid/lfm-3-1.7b:free",
+      "z-ai/glm-5.3:free",
+      "particle-ai/particle-1:free",
+      "scaledown/toolcall-fast:free",
+      "scaledown/toolcall:free",
+    ],
+    note: "200 requests a day, one at a time without a balance. Free ids carry no suffix: keep no credit on the account. Updated 2026-12-16 with OpenRouter free list.",
     kind: "standing",
   },
   {
@@ -91,8 +112,8 @@ export const FREE_PRESETS: readonly FreePreset[] = [
     name: "Z.ai, free Flash models",
     baseUrl: "https://api.z.ai/api/paas/v4",
     keyUrl: "https://z.ai/manage-apikey/apikey-list",
-    models: ["glm-4.7-flash", "glm-4.5-flash"],
-    note: "Unpublished allowance, reportedly one request at a time. A standard key, not a Coding Plan one.",
+    models: ["glm-4.7-flash", "glm-4.5-flash", "glm-5.3:free", "glm-latest:free"],
+    note: "Unpublished allowance, reportedly one request at a time. A standard key, not a Coding Plan one. GLM 5.3 and latest free variants listed 2026-12-16.",
     kind: "standing",
   },
   {
@@ -172,7 +193,7 @@ export const FREE_PRESETS: readonly FreePreset[] = [
     kind: "trial",
   },
   {
-    // https://build.nvidia.com/ free developer allowance, models list read live, 2026-11-24.
+    // https://build.nvidia.com/ free developer allowance, models list read live, 2026-12-16.
     // Base URL is the same one the router's own `nvidia` driver hits.
     id: "nvidia-free",
     name: "NVIDIA NIM (free developer allowance)",
@@ -184,8 +205,12 @@ export const FREE_PRESETS: readonly FreePreset[] = [
       "meta/llama-3.1-8b-instant",
       "meta/llama-3.3-70b-instant",
       "microsoft/phi-3-mini-128k",
+      "stepfun-ai/step-5-preview",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
     ],
-    note: "Free developer allowance, varies by model (a 429 holds only the model it was for). Ids are `vendor/model` with no `:free` suffix.",
+    note: "Free developer allowance, varies by model (a 429 holds only the model it was for). Ids are `vendor/model` with no `:free` suffix. Step 5 preview and Nemotron models listed 2026-12-16.",
     kind: "standing",
   },
   {
