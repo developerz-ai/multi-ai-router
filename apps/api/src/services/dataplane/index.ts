@@ -137,12 +137,8 @@ export {
   type RateLimiter,
   type RateLimiterOptions,
 } from "./limits"
-export {
-  type ReachableModel,
-  type ReachableModelsCatalog,
-  reachableModel,
-  reachableModels,
-} from "./models"
+export { reachableModel } from "./model-probe"
+export { type ReachableModel, type ReachableModelsCatalog, reachableModels } from "./models"
 export { createDispatcher } from "./orchestrator"
 export {
   type CandidatePlan,

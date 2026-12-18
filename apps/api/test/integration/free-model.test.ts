@@ -201,6 +201,44 @@ describe("model `free`", () => {
     expect(upstream.calls).toHaveLength(0)
   })
 
+  test("that refusal names `free`, the model the client asked for, not a ranked id", async () => {
+    // Slice 17 model sweep: the 404 read `no account serves model "<the last ranked id>"`, a
+    // model the client never named, so the client change it asked for was not one it could make.
+    const { app } = harness({
+      accounts: [seat("or", "openrouter", ["deepseek/deepseek-v4.1-flash"])],
+      responses: [answer("x")],
+    })
+
+    const res = await app.request("/v1/chat/completions", chat("free"))
+    const { error } = (await res.json()) as { error: { message: string } }
+    expect(error.message).toContain('no account serves model "free"')
+    expect(error.message).not.toContain(":free")
+  })
+
+  test("GET /v1/models/free answers what a request for it would be served", async () => {
+    // Slice 17 model sweep: the probe ran an ordinary selection on the literal name, so a
+    // passthrough metered account answered `200`, `billing_class: metered` — a route `free` never
+    // takes — while a key reaching a free model heard `404`.
+    const passthrough = seat("compat", "openai-compatible", [], {
+      snapshot: { supportedModels: [] },
+    })
+    const reaching = harness({
+      accounts: [passthrough, seat("kilo", "kilo", [SUPER])],
+      responses: [answer(SUPER)],
+    })
+    const served = await reaching.app.request("/v1/models/free", { headers: bearer() })
+    expect(served.status).toBe(200)
+    expect(await served.json()).toMatchObject({
+      id: "free",
+      resolved_model: SUPER,
+      billing_class: "free",
+      billing_classes: ["free"],
+    })
+
+    const paidOnly = harness({ accounts: [passthrough], responses: [answer("x")] })
+    expect((await paidOnly.app.request("/v1/models/free", { headers: bearer() })).status).toBe(404)
+  })
+
   test("an operator's own alias for `free` is theirs", async () => {
     const { app, upstream } = harness({
       accounts: [
