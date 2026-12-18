@@ -9,13 +9,14 @@ const ANTHROPIC_CONTENT_EVENTS = new Set([
   "ping",
 ])
 /**
- * The member names that the usage and terminal reads look at (`response-usage.ts`,
- * `response-terminal.ts`). A frame whose text holds none of them cannot move a fact. A key spelled
+ * The member names that the usage, terminal and finish reads look at (`response-usage.ts`,
+ * `response-terminal.ts`, `response-answer.ts`). A frame whose text holds none of them cannot move a fact. A key spelled
  * with escapes (`"usage"`) is not seen — only an upstream hiding its own usage would write one.
  */
 const MARKERS: Record<Dialect, readonly string[]> = {
-  anthropic: ['"usage"', '"error"', '"message_stop"'],
-  "openai-chat": ['"usage"', '"error"'],
+  // `stop_reason` and a non-null `finish_reason` state the finish (`response-answer.ts`).
+  anthropic: ['"usage"', '"error"', '"message_stop"', '"stop_reason"'],
+  "openai-chat": ['"usage"', '"error"', '"finish_reason":"', '"finish_reason": "'],
   "openai-responses": ['"usage"', '"error"', '"response"', '"status"'],
 }
 

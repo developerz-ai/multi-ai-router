@@ -77,7 +77,9 @@ export function relaySuccess(
     maximumObservationBytes: ctx.runtime.responseObservationMaxBytes ?? 65_536,
     descriptor,
   })
-  const terminal = createRelayTerminal()
+  // Only inference has a completion to price, or an answer to judge whole.
+  const priced = ctx.runtime.operation === "messages"
+  const terminal = createRelayTerminal(priced ? { contentType: observedType } : undefined)
   const capSignal = (error: unknown) =>
     streamCapSignal(servable.driver.responseObservation, error, observation.terminal, {
       streamMs: ctx.runtime.clock.elapsed() - at.upstreamStarted,
@@ -220,8 +222,6 @@ export function relaySuccess(
     onEnd: (bytes: number) => settle(bytes > 0, undefined, true),
     onError: (error: unknown, bytes: number) => settle(bytes > 0, error),
   }
-  // Only inference has a completion to price.
-  const priced = ctx.runtime.operation === "messages"
   // A same-dialect HTTP relay is the upstream's bytes (non-negotiable 10): restamped only on the
   // caller's opt-in. An Agent-SDK turn with no conversion pair is not — the SDK renderer wrote
   // every byte of it (docs/idea/11-anthropic-agent-sdk.md §6) — so it states its cost like any

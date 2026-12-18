@@ -1,6 +1,7 @@
 import type { Dialect } from "@multi-ai-router/core"
 import { collectResponsesStream } from "../translate"
 import { TranslationStreamError } from "../translate/shared/stream-error"
+import { ANSWER_CONTAINER, isAnswerBody } from "../usage/response-answer"
 import { readRelayBody } from "./relay-body-read"
 import { observeCancellation, relayCancellationError } from "./relay-cancellation"
 import { stampUsageBody } from "./relay-cost"
@@ -89,7 +90,8 @@ export function translatedBody(
       const converted =
         source === UNREADABLE
           ? raw
-          : input.pair.ingress === input.pair.egress || answers(input.pair.egress, source)
+          : // A same-dialect body here is only restamped (`relay-cost.ts`): not checked.
+            input.pair.ingress === input.pair.egress || isAnswerBody(input.pair.egress, source)
             ? translate(input, source)
             : notAnAnswer(input.pair.egress)
       // A response the translator could not convert faithfully (undecodable tool arguments, 06.4)
@@ -118,27 +120,6 @@ export function translatedBody(
     fail(error)
     cancelled.abort(error)
   })
-}
-
-/**
- * The container each dialect puts its answer in. A translator is lenient by design and reads what is
- * there, so a body without it — a health envelope, a status object — would be folded into a
- * well-formed empty completion that nobody produced (slice 17 stream sweep). Its contents may be
- * empty; its absence is what says the body is not an answer.
- */
-const ANSWER_CONTAINER: Readonly<Record<Dialect, string>> = {
-  anthropic: "content",
-  "openai-chat": "choices",
-  "openai-responses": "output",
-}
-
-/** A same-dialect body here is only restamped (`relay-cost.ts`), never converted: not checked. */
-function answers(dialect: Dialect, body: unknown): boolean {
-  return (
-    typeof body === "object" &&
-    body !== null &&
-    Array.isArray((body as Record<string, unknown>)[ANSWER_CONTAINER[dialect]])
-  )
 }
 
 function notAnAnswer(dialect: Dialect): TranslationStreamError {

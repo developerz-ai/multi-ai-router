@@ -252,6 +252,31 @@ describe("model `free`", () => {
     expect(asked(upstream.calls)).toEqual([["or", "z-ai/glm-5.3"]])
   })
 
+  test("an alias for `free` on an account outside the key's scope does not change what `free` means for it", async () => {
+    // #742: the alias check read every account in the snapshot, so an operator alias on an
+    // account this key cannot reach turned `free` into an ordinary name for the key: no account
+    // in its scope serves that literal name, and the request was refused.
+    const options = {
+      accounts: [
+        seat("or", "openrouter", ["z-ai/glm-5.3"], { modelAliases: { free: "z-ai/glm-5.3" } }),
+        seat("kilo", "kilo", [SUPER]),
+      ],
+      pools: [pool("kilo")],
+      scope: "pools" as const,
+      poolIds: ["free"],
+      responses: [answer(SUPER)],
+    }
+    const { app, upstream } = harness(options)
+
+    expect((await app.request("/v1/chat/completions", chat("free"))).status).toBe(200)
+    expect(asked(upstream.calls)).toEqual([["kilo", SUPER]])
+
+    const probe = harness(options)
+    const served = await probe.app.request("/v1/models/free", { headers: bearer() })
+    expect(served.status).toBe(200)
+    expect(await served.json()).toMatchObject({ id: "free", resolved_model: SUPER })
+  })
+
   test("a named model is never moved onto a free one", async () => {
     const { app, upstream } = harness({
       accounts: [seat("kilo", "kilo", [SUPER, ULTRA])],

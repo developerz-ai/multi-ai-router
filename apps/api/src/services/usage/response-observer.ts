@@ -1,3 +1,4 @@
+import { isAnswerBody, statesFinish } from "./response-answer"
 import { responseFrameSkip } from "./response-frame-skip"
 import { createResponseFraming } from "./response-framing"
 import type { ObservationDiagnostics } from "./response-framing-loss"
@@ -23,6 +24,9 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let unavailableSalvage: ResponseObservationFacts["unavailableSalvage"] = null
   let unavailableDiagnostics: ObservationDiagnostics | null = null
   let terminal: ResponseObservationFacts["terminal"] = "none"
+  let finishStated = false
+  let answerBody: boolean | null = null
+  const sse = spec.contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
   let failure: ResponseObservationFacts["failure"] = null
   let incompleteReason: ResponseObservationFacts["incompleteReason"] = null
   let diagnostics: ObservationDiagnostics | null = null
@@ -51,6 +55,8 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       unavailableSalvage,
       unavailableDiagnostics,
       terminal,
+      finishStated,
+      answerBody,
       failure: failure === null ? null : Object.freeze({ ...failure }),
       incompleteReason,
       diagnostics,
@@ -113,6 +119,9 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         usageInvalid ||= reading.invalid
         reportedCost = readReportedCost(body, event) ?? reportedCost
       }
+      if (sse) finishStated ||= statesFinish(spec.dialect, body, event)
+      // A whole body parses with no diagnostics; the salvage scanner's shallow object has them.
+      else if (diag === undefined) answerBody = isAnswerBody(spec.dialect, body)
       const observed = readResponseTerminal(spec.dialect, body, event, diag)
       const providerClassification = spec.descriptor?.inspectPayload?.(body, event) ?? null
       if (terminal === "explicit_error") {
@@ -174,7 +183,6 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         changed()
         framing.finish()
         finished = true
-        const sse = spec.contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
         if (
           spec.operation === "messages" &&
           sse &&

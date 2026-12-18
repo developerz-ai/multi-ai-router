@@ -48,7 +48,10 @@ export function createResponseFraming(
 ) {
   const media = input.contentType?.split(";", 1)[0]?.trim().toLowerCase()
   const sse = media === "text/event-stream"
-  const json = media === "application/json" || media?.endsWith("+json") === true
+  // A `text/plain` body is read as JSON too: a compatible server may label its answer so, and one
+  // that is not JSON is then lost evidence the relay can name (`dataplane/relay-clean-end.ts`).
+  const json =
+    media === "application/json" || media?.endsWith("+json") === true || media === "text/plain"
   const decoder = new TextDecoder("utf-8", { fatal: true })
   // The pending partial SSE line, or the whole JSON body under the bound.
   let parts: Uint8Array[] = []
