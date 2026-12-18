@@ -13,10 +13,16 @@ const ANTHROPIC_CONTENT_EVENTS = new Set([
  * `response-terminal.ts`, `response-answer.ts`). A frame whose text holds none of them cannot move a fact. A key spelled
  * with escapes (`"usage"`) is not seen — only an upstream hiding its own usage would write one.
  */
+/**
+ * A Chat frame that states a finish (`"finish_reason": "stop"`, any JSON whitespace) or names a
+ * choice past the first: the finish watch must see every choice a stream started and every finish
+ * (`response-answer.ts`). A tool-call `index` past 0 matches too, which only costs a parse.
+ */
+const CHAT_FINISH = /"finish_reason"\s*:\s*"|"index"\s*:\s*[1-9]/
 const MARKERS: Record<Dialect, readonly string[]> = {
-  // `stop_reason` and a non-null `finish_reason` state the finish (`response-answer.ts`).
+  // `stop_reason` states the finish (`response-answer.ts`); Chat's is `CHAT_FINISH` above.
   anthropic: ['"usage"', '"error"', '"message_stop"', '"stop_reason"'],
-  "openai-chat": ['"usage"', '"error"', '"finish_reason":"', '"finish_reason": "'],
+  "openai-chat": ['"usage"', '"error"'],
   "openai-responses": ['"usage"', '"error"', '"response"', '"status"'],
 }
 
@@ -46,6 +52,7 @@ export function responseFrameSkip(spec: ResponseObservationSpec) {
       free() &&
       text.startsWith("{") &&
       text.endsWith("}") &&
-      !markers.some((marker) => text.includes(marker)),
+      !markers.some((marker) => text.includes(marker)) &&
+      (spec.dialect !== "openai-chat" || !CHAT_FINISH.test(text)),
   }
 }

@@ -67,7 +67,7 @@ export interface ResponseObservationFacts {
   } | null
   readonly terminal: "none" | "completed" | "explicit_error" | "explicit_incomplete"
   /**
-   * A stream frame stated the answer's finish (`response-answer.ts`, `statesFinish`), so a stream
+   * A stream frame stated the answer's finish (`response-answer.ts`, `createFinishWatch`), so a stream
    * missing only its terminator is still whole. Optional so a hand-built facts object stays valid.
    */
   readonly finishStated?: boolean

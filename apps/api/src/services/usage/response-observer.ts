@@ -1,4 +1,4 @@
-import { isAnswerBody, statesFinish } from "./response-answer"
+import { createFinishWatch, isAnswerBody } from "./response-answer"
 import { responseFrameSkip } from "./response-frame-skip"
 import { createResponseFraming } from "./response-framing"
 import type { ObservationDiagnostics } from "./response-framing-loss"
@@ -24,6 +24,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   let unavailableSalvage: ResponseObservationFacts["unavailableSalvage"] = null
   let unavailableDiagnostics: ObservationDiagnostics | null = null
   let terminal: ResponseObservationFacts["terminal"] = "none"
+  const finish = createFinishWatch(spec.dialect)
   let finishStated = false
   let answerBody: boolean | null = null
   const sse = spec.contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
@@ -119,7 +120,10 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         usageInvalid ||= reading.invalid
         reportedCost = readReportedCost(body, event) ?? reportedCost
       }
-      if (sse) finishStated ||= statesFinish(spec.dialect, body, event)
+      if (sse) {
+        finish.saw(body, event)
+        finishStated = finish.stated()
+      }
       // A whole body parses with no diagnostics; the salvage scanner's shallow object has them.
       else if (diag === undefined) answerBody = isAnswerBody(spec.dialect, body)
       const observed = readResponseTerminal(spec.dialect, body, event, diag)

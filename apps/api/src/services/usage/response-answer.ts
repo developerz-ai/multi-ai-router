@@ -18,22 +18,38 @@ export function isAnswerBody(dialect: Dialect, body: unknown): boolean {
 }
 
 /**
- * Whether one parsed stream frame states the answer's finish: Anthropic's `message_delta` with a
- * `stop_reason`, or an OpenAI Chat choice with a `finish_reason`. A stream that stated one is whole
- * even when only its terminator (`message_stop`, `[DONE]`) is missing — the same reading every
+ * Whether a stream stated the answer's finish: Anthropic's `message_delta` with a `stop_reason`, or
+ * every OpenAI Chat choice the stream started reaching a `finish_reason`. A stream that stated it is
+ * whole even when only its terminator (`message_stop`, `[DONE]`) is missing — the same reading every
  * translator makes before it calls a stream truncated (`translate/shared/stream-truncated.ts`). A
  * Responses stream states its finish only in its terminal event, so it has none here.
  */
-export function statesFinish(dialect: Dialect, body: unknown, event: string | undefined): boolean {
-  const payload = responseObject(body)
-  if (payload === undefined) return false
-  if (dialect === "anthropic") {
-    if ((payload.type ?? event) !== "message_delta") return false
-    return typeof responseObject(payload.delta)?.stop_reason === "string"
+export function createFinishWatch(dialect: Dialect) {
+  let anthropicStop = false
+  const started = new Set<number>()
+  const finished = new Set<number>()
+  return {
+    saw(body: unknown, event: string | undefined): void {
+      const payload = responseObject(body)
+      if (payload === undefined) return
+      if (dialect === "anthropic") {
+        if ((payload.type ?? event) === "message_delta")
+          anthropicStop ||= typeof responseObject(payload.delta)?.stop_reason === "string"
+        return
+      }
+      if (dialect !== "openai-chat" || !Array.isArray(payload.choices)) return
+      for (const entry of payload.choices) {
+        const choice = responseObject(entry)
+        if (choice === undefined) continue
+        const index = typeof choice.index === "number" ? choice.index : 0
+        started.add(index)
+        const reason = choice.finish_reason
+        if (typeof reason === "string" && reason.length > 0) finished.add(index)
+      }
+    },
+    stated(): boolean {
+      if (dialect === "anthropic") return anthropicStop
+      return finished.size > 0 && [...started].every((index) => finished.has(index))
+    },
   }
-  if (dialect !== "openai-chat" || !Array.isArray(payload.choices)) return false
-  return payload.choices.some((choice) => {
-    const reason = responseObject(choice)?.finish_reason
-    return typeof reason === "string" && reason.length > 0
-  })
 }

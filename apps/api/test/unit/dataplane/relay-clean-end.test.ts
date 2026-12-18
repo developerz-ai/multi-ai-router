@@ -26,6 +26,10 @@ const JSON_TYPE = "application/json"
 const delta =
   'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"x"}}\n\n'
 
+/** A Chat content delta for one choice. */
+const chatDelta = (index: number) =>
+  `data: {"choices":[{"index":${index},"delta":{"content":"x"},"finish_reason":null}]}\n\n`
+
 describe("cleanEndFault", () => {
   test("an Anthropic stream with no message_stop and no stated stop_reason was truncated", () => {
     expect(cleanEndFault(ended("anthropic", SSE, delta), SSE)).toBe("truncated")
@@ -36,6 +40,37 @@ describe("cleanEndFault", () => {
     const finish =
       'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n'
     expect(cleanEndFault(ended("anthropic", SSE, delta + finish), SSE)).toBeNull()
+  })
+
+  test("a Chat finish_reason with JSON whitespace around its colon is not skipped", () => {
+    // PR #747 review: the frame skip matched only compact JSON, so this finish was never read.
+    const finish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason" :\t"stop"}]}\n\n'
+    const facts = ended("openai-chat", SSE, chatDelta(0) + finish)
+    expect(facts.finishStated).toBe(true)
+    expect(cleanEndFault(facts, SSE)).toBeNull()
+  })
+
+  test("a Chat stream that finished one of two started choices was truncated", () => {
+    // PR #747 review: one finish must not waive `[DONE]` for a choice still mid-answer.
+    const finish0 = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+    const body = chatDelta(0) + chatDelta(1) + finish0
+    expect(cleanEndFault(ended("openai-chat", SSE, body), SSE)).toBe("truncated")
+    const finish1 = 'data: {"choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}\n\n'
+    expect(cleanEndFault(ended("openai-chat", SSE, body + finish1), SSE)).toBeNull()
+  })
+
+  test("a stream cut inside a UTF-8 sequence of its last line was truncated", () => {
+    // PR #747 review: the cut read as a `decode` loss, which tells nothing, not as a cut.
+    const cut = new TextEncoder().encode('data: {"type":"content_block_delta","delta":{"text":"é')
+    const observer = createResponseObserver({
+      dialect: "anthropic",
+      operation: "messages",
+      contentType: SSE,
+      maximumObservationBytes: 1024,
+    })
+    observer.observe(new TextEncoder().encode(delta))
+    observer.observe(cut.subarray(0, cut.length - 1))
+    expect(cleanEndFault(observer.finish(), SSE)).toBe("truncated")
   })
 
   test("a frame lost mid-stream may have been the ending: nothing is told", () => {

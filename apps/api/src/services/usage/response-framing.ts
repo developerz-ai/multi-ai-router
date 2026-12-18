@@ -160,7 +160,8 @@ export function createResponseFraming(
     parts.push(own ? slice.slice() : slice)
     partBytes += end - start
   }
-  const consumeLine = () => {
+  /** `decodeLoss`: what an undecodable line was lost to; `trailing` for the stream's cut last line. */
+  const consumeLine = (decodeLoss: ObservationLoss = "decode") => {
     if (salvage !== null) {
       if (salvageLineBytes === 0) {
         settleSalvage(salvage)
@@ -185,7 +186,7 @@ export function createResponseFraming(
     try {
       text = decoder.decode(takeLine())
     } catch {
-      input.unavailable("decode")
+      input.unavailable(decodeLoss)
       dropping = true
       return
     }
@@ -239,10 +240,13 @@ export function createResponseFraming(
       return
     }
     const tail = partBytes > 0
-    if (tail) consumeLine()
+    const droppedBefore = dropping
+    // A last line cut inside a UTF-8 sequence is a cut stream, not a bad byte in a whole frame.
+    if (tail) consumeLine("trailing")
     // Completing the line can itself tip the frame over the bound and into the scanner.
     if (salvage !== null) settleSalvage(salvage, "trailing")
-    else if (dropping) input.unavailable("decode", event)
+    else if (dropping && droppedBefore) input.unavailable("decode", event)
+    else if (dropping) return
     else if (!skipping && data.length > 0) parse(data.join("\n"), event, "trailing")
     else if (tail && !skipping) input.unavailable("trailing", event)
   }
