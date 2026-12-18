@@ -11,10 +11,9 @@ import { bearer, CRYPTOR, harness, post } from "./harness"
 const HEADER = "x-opencode-session"
 
 function goAccount(id: string, dialect: "openai-chat" | "anthropic" = "openai-chat") {
-  return {
-    ...account(id, { provider: "opencode-go", cipher: CRYPTOR, billing: "subscription" }),
-    dialect,
-  }
+  // On the driver, where the relay reads it: at the top level it was ignored, so "an anthropic relay"
+  // was translated to Chat and its Messages reply folded into an empty completion (slice 17).
+  return account(id, { provider: "opencode-go", cipher: CRYPTOR, billing: "subscription", dialect })
 }
 
 function chatReply(): Response {

@@ -6,6 +6,7 @@ import { RouterShutdownError } from "./active-requests"
 import { failoverKind } from "./attempt"
 import { failureOutcome } from "./records"
 import { ClientCancelledError } from "./relay-cancellation"
+import { cleanEndFault } from "./relay-clean-end"
 
 export interface RelayVerdict {
   readonly outcome: UsageOutcome
@@ -31,10 +32,24 @@ export const HOOK_SIGNAL = /^[a-z0-9-]+:[a-z0-9_:-]{1,64}$/
 /** A response that stopped short: the upstream said so, or it ended with no ending at all. */
 export const UPSTREAM_INCOMPLETE = "upstream_incomplete"
 
+/** The protocol-default `error_class` for an upstream that broke its dialect's contract. */
+const UPSTREAM_PROTOCOL_ERROR = "upstream_protocol_error"
+
+/**
+ * A response that stopped short with no word from the upstream, or a `200` body that answered
+ * nothing. Neither is proof about the account's health: no breaker failure, no recovery settled.
+ */
+const unanswered = (errorClass: string): RelayVerdict => ({
+  outcome: "upstream_error",
+  errorClass,
+  failure: null,
+  recovery: "uncertain",
+})
+
 /** The hook's closed signal when a driver hook answered, else the protocol default. */
 function explicitErrorClass(facts: ResponseObservationFacts): string {
   const signal = facts.provider?.signal
-  return signal !== undefined && HOOK_SIGNAL.test(signal) ? signal : "upstream_protocol_error"
+  return signal !== undefined && HOOK_SIGNAL.test(signal) ? signal : UPSTREAM_PROTOCOL_ERROR
 }
 
 /** What an in-stream failure proves about the account: the same reading as `chain-recovery.ts`. */
@@ -57,8 +72,14 @@ export class UpstreamTruncatedError extends Error {
   }
 }
 
-/** First observed causal evidence wins; mutable abort state never rewrites a verdict. */
-export function createRelayTerminal() {
+/**
+ * First observed causal evidence wins; mutable abort state never rewrites a verdict.
+ *
+ * `cleanEnd`: an inference response, with the `content-type` its body was observed as. A relay that
+ * reaches {@link finish} with no verdict ended cleanly — every other ending reports an `error`
+ * first — so its body alone says whether it was a whole answer (`relay-clean-end.ts`, #742).
+ */
+export function createRelayTerminal(cleanEnd?: { readonly contentType: string | null }) {
   let first: RelayVerdict | undefined
   const capture = (verdict: RelayVerdict) => {
     first ??= verdict
@@ -100,12 +121,7 @@ export function createRelayTerminal() {
           recovery: "uncertain",
         })
       } else if (error instanceof UpstreamTruncatedError) {
-        capture({
-          outcome: "upstream_error",
-          errorClass: UPSTREAM_INCOMPLETE,
-          failure: null,
-          recovery: "uncertain",
-        })
+        capture(unanswered(UPSTREAM_INCOMPLETE))
       } else if (error instanceof RouterShutdownError) {
         capture({
           outcome: "router_error",
@@ -136,6 +152,10 @@ export function createRelayTerminal() {
     },
     finish(facts: ResponseObservationFacts): RelayVerdict {
       this.observe(facts)
+      const fault =
+        first === undefined && cleanEnd ? cleanEndFault(facts, cleanEnd.contentType) : null
+      if (fault !== null)
+        capture(unanswered(fault === "truncated" ? UPSTREAM_INCOMPLETE : UPSTREAM_PROTOCOL_ERROR))
       return first ?? success
     },
   }

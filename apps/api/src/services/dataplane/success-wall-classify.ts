@@ -58,6 +58,29 @@ export function classifyPayload(
   )
 }
 
+/** The declared media type, lowercased, without its parameters. */
+export function mediaType(headers: Headers): string | undefined {
+  return headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+}
+
+/**
+ * A `2xx` that declares itself an HTML page — a gateway's error page, a captive proxy, a maintenance
+ * banner — answered no model request in any dialect, so it is a wall before a byte is read: relayed,
+ * the client got a page under a `200` and the row read `success` (slice 17 stream sweep). Keyed on
+ * the declared type alone, never on a missing one: a real event stream has come with no
+ * `content-type` at all (prod 2026-10-04). The page itself is never relayed.
+ */
+export const NON_MODEL_PAGE = {
+  classification: protocolFailure("protocol:non-model-body"),
+  status: WALL_STATUS["server-error"],
+  bodyText: JSON.stringify({
+    error: {
+      type: "api_error",
+      message: "upstream answered 200 with an HTML page, not a model response",
+    },
+  }),
+} as const
+
 export function isPreamble(dialect: Dialect, payload: unknown, event: string | undefined): boolean {
   const type =
     typeof payload === "object" && payload !== null && "type" in payload

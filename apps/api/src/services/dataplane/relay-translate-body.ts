@@ -1,5 +1,7 @@
+import type { Dialect } from "@multi-ai-router/core"
 import { collectResponsesStream } from "../translate"
 import { TranslationStreamError } from "../translate/shared/stream-error"
+import { ANSWER_CONTAINER, isAnswerBody } from "../usage/response-answer"
 import { readRelayBody } from "./relay-body-read"
 import { observeCancellation, relayCancellationError } from "./relay-cancellation"
 import { stampUsageBody } from "./relay-cost"
@@ -85,7 +87,13 @@ export function translatedBody(
         fail(error)
         return
       }
-      const converted = source === UNREADABLE ? raw : translate(input, source)
+      const converted =
+        source === UNREADABLE
+          ? raw
+          : // A same-dialect body here is only restamped (`relay-cost.ts`): not checked.
+            input.pair.ingress === input.pair.egress || isAnswerBody(input.pair.egress, source)
+            ? translate(input, source)
+            : notAnAnswer(input.pair.egress)
       // A response the translator could not convert faithfully (undecodable tool arguments, 06.4)
       // fails honestly: nothing was written, so the client gets the typed error, not a body.
       if (converted instanceof TranslationStreamError) {
@@ -112,6 +120,13 @@ export function translatedBody(
     fail(error)
     cancelled.abort(error)
   })
+}
+
+function notAnAnswer(dialect: Dialect): TranslationStreamError {
+  return new TranslationStreamError(
+    "translation_protocol_error",
+    `The upstream answered 200 with a JSON body that is not a ${dialect} response (no \`${ANSWER_CONTAINER[dialect]}\` array); there is no answer to convert`,
+  )
 }
 
 function translate(
