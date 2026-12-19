@@ -255,6 +255,7 @@ describe("a chain waits out one idle clock of silence, however many accounts are
       let body = new TextDecoder().decode(first.value)
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
         body += new TextDecoder().decode(chunk.value)
+      expect(performance.now() - started).toBeLessThan(1_150)
       expect(body).toContain("event: error")
     } finally {
       server.stop(true)
