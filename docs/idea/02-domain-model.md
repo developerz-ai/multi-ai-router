@@ -409,10 +409,10 @@ See [09-deployment.md](09-deployment.md) for the two-pod handoff protocol.
 | `handoff_requested_at` | timestamptz, optional | One timestamp for the current pending request, set from database time when `handoff_owner` is written |
 | `handoff_seen` | `uuid[]`, not null, default `'{}'::uuid[]` | Successor owner incarnations that have requested handoff **during this generation**, one entry per successor (migration `0067`, after `0066` added the two marker columns) |
 
-The requester history is scoped to one generation, not to the Account's lifetime. `requestHandoff`
-appends the successor to `handoff_seen` and refuses a successor already in that array, so a retry by
-a seen successor cannot replace a newer pending request; a newer successor becomes `handoff_owner`
-and resets `handoff_requested_at`. A successful `acquire` clears `handoff_owner`,
+The requester history is scoped to one generation, not to the Account's lifetime. A successful
+`requestHandoff` appends the successor to `handoff_seen`, sets it as `handoff_owner` and resets
+`handoff_requested_at`. A seen successor cannot replace a newer pending request, and an unseen
+successor is also refused if the lease has expired or been released. A successful `acquire` clears `handoff_owner`,
 `handoff_requested_at` and `handoff_seen` as it increments `generation`, so the history resets on
 takeover. `release` clears the two marker columns but leaves `handoff_seen` with the row for that
 generation. The markers are advisory: ownership and fencing come only from `owner`, `generation`,
