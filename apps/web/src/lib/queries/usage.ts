@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { onFlush } from "solid-js"
-import { type Accessor } from "../../lib/solid-compat"
+import type { Accessor } from "../../lib/solid-compat"
 import { fetchUsageSummary, type UsageRange } from "../api/usage"
 import { NO_USAGE_FILTERS, type UsageFilters } from "../api/usage-params"
 import { deliverUsageReport, fetchUsageReports } from "../api/usage-reports"

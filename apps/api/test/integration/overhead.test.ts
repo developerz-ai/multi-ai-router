@@ -34,7 +34,7 @@ describe("router overhead excludes upstream time", () => {
       responses: [
         afterUpstream(
           () => advance(UPSTREAM_MS),
-          () => jsonResponse(200, {}),
+          () => jsonResponse(200, { content: [] }),
         ),
       ],
     })

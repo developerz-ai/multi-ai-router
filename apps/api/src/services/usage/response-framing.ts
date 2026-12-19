@@ -48,7 +48,10 @@ export function createResponseFraming(
 ) {
   const media = input.contentType?.split(";", 1)[0]?.trim().toLowerCase()
   const sse = media === "text/event-stream"
-  const json = media === "application/json" || media?.endsWith("+json") === true
+  // A `text/plain` body is read as JSON too: a compatible server may label its answer so, and one
+  // that is not JSON is then lost evidence the relay can name (`dataplane/relay-clean-end.ts`).
+  const json =
+    media === "application/json" || media?.endsWith("+json") === true || media === "text/plain"
   const decoder = new TextDecoder("utf-8", { fatal: true })
   // The pending partial SSE line, or the whole JSON body under the bound.
   let parts: Uint8Array[] = []
@@ -157,7 +160,8 @@ export function createResponseFraming(
     parts.push(own ? slice.slice() : slice)
     partBytes += end - start
   }
-  const consumeLine = () => {
+  /** `decodeLoss`: what an undecodable line was lost to; `trailing` for the stream's cut last line. */
+  const consumeLine = (decodeLoss: ObservationLoss = "decode") => {
     if (salvage !== null) {
       if (salvageLineBytes === 0) {
         settleSalvage(salvage)
@@ -182,7 +186,7 @@ export function createResponseFraming(
     try {
       text = decoder.decode(takeLine())
     } catch {
-      input.unavailable("decode")
+      input.unavailable(decodeLoss)
       dropping = true
       return
     }
@@ -236,10 +240,13 @@ export function createResponseFraming(
       return
     }
     const tail = partBytes > 0
-    if (tail) consumeLine()
+    const droppedBefore = dropping
+    // A last line cut inside a UTF-8 sequence is a cut stream, not a bad byte in a whole frame.
+    if (tail) consumeLine("trailing")
     // Completing the line can itself tip the frame over the bound and into the scanner.
     if (salvage !== null) settleSalvage(salvage, "trailing")
-    else if (dropping) input.unavailable("decode", event)
+    else if (dropping && droppedBefore) input.unavailable("decode", event)
+    else if (dropping) return
     else if (!skipping && data.length > 0) parse(data.join("\n"), event, "trailing")
     else if (tail && !skipping) input.unavailable("trailing", event)
   }

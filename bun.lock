@@ -88,6 +88,7 @@
     "ip-address": "10.7.6",
     "minimatch": "11.0.10",
     "qs": "6.17.1",
+    "semver": "6.3.2",
     "seroval": "1.8.1",
   },
   "packages": {

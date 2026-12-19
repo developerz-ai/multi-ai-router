@@ -24,21 +24,25 @@ export interface FreeModelRow {
 }
 
 /** The day the order below was last judged. Travels with the listing, so an old ranking shows its age. */
-export const FREE_RANKING_AS_OF = "2026-12-09"
+export const FREE_RANKING_AS_OF = "2026-12-16"
 
 /** On OpenRouter and Kilo alike: one id, two sources. */
 const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id] })
 
 /**
- * Provenance, review 2026-12-09. Sources read for this refresh:
- * - `https://openrouter.ai/api/v1/models`: the OpenRouter ids marked `price: 0`. The listed free
- *   ids are `liquid/lfm-3-1.7b:free`, `meta/muse-ember-1.1:free`, `google/gemma-4-31b-it:free`,
- *   `recursive/flint-v1.1:free`, NVIDIA free variants and `particle-ai/particle-1:free`.
- *   `baidu/ernie-5.5-flash-preview:free` is not. An AA index is published for some ids.
- * - `https://api.kilo.ai/api/gateway/models`: the same ids carry `isFree: true` at Kilo.
+ * Provenance, review 2026-12-16. Sources read for this refresh:
+ * - `https://openrouter.ai/api/v1/models` (2026-12-16): the OpenRouter ids marked `price: 0`.
+ *   The listed free ids are `liquid/lfm-3-1.7b:free`, `meta/muse-ember-1.1:free`,
+ *   `google/gemma-4-31b-it:free`, `recursive/flint-v1.1:free`, `recursive/flint-latest:free`,
+ *   `z-ai/glm-5.3:free`, `z-ai/glm-latest:free`, NVIDIA free variants, `particle-ai/particle-1:free`,
+ *   `scaledown/toolcall-fast:free`, `scaledown/toolcall:free`. `baidu/ernie-5.5-flash-preview:free`
+ *   and `stepfun/step-5-preview` are not free at OpenRouter. An AA index is published for some ids.
+ * - `https://api.kilo.ai/api/gateway/models` (2026-12-16): the same ids carry `isFree: true` at Kilo.
  *   `baidu/ernie-5.5-flash-preview` and `stepfun/step-5-preview` are `isFree: false` there, and
  *   `recursive/flint-v1.0` is absent; the free recursive id is `recursive/flint-v1.1:free`.
  *   Kilo's `kilo-auto/free` shortlist names NVIDIA Ultra, Super VL and Beam Contributor.
+ *   New on Kilo: `scaledown/toolcall-fast:free`, `scaledown/toolcall:free`, `z-ai/glm-5.3:free`,
+ *   `z-ai/glm-latest:free`.
  * - `https://artificialanalysis.ai/models` was reachable, but publishes no combined score for the
  *   free `:` variants. The per-id numbers below are the ones each vendor's own listing publishes,
  *   not an AA chart score.
@@ -46,10 +50,10 @@ const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id
  *   claim needs a real request; none was sent for this refresh. Historical 2026-11-23 answer notes
  *   in `docs/free.md` are the last observed inference and do not prove an id live today.
  *   Unsupported probes are UNVERIFIED, never proof that an id is dead.
- * - `https://integrate.api.nvidia.com/v1/models` (2026-12-09, no credential): HTTP 200 with 33
+ * - `https://integrate.api.nvidia.com/v1/models` (2026-12-16, no credential): HTTP 200 with 33
  *   models. All ranked NVIDIA ids are listed: `stepfun-ai/step-5-preview`,
  *   `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3-ultra-550b-a55b` and
- *   `nvidia/nemotron-3.5-lightning-30b-a3b`. NVIDIA catalog listing confirmed 2026-12-09;
+ *   `nvidia/nemotron-3.5-lightning-30b-a3b`. NVIDIA catalog listing confirmed 2026-12-16;
  *   answering/inference status unverified (no probes run). Token Harbor rows remain
  *   provider-specific presets, not free ids verified by either gateway. Step 5 preview stays only
  *   as an NVIDIA row: its paid status at OpenRouter and Kilo rules out a `both(...)` row. No
@@ -77,7 +81,7 @@ export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
     ids: both("recursive/flint-v1.1:free"),
   },
   {
-    // NVIDIA only: both gateways price this id; its NVIDIA catalog listing is confirmed 2026-12-09,
+    // NVIDIA only: both gateways price this id; its NVIDIA catalog listing is confirmed 2026-12-16,
     // while answering/inference status is unverified (no probes run).
     name: "step-5-preview",
     intelligenceIndex: 28.5,
@@ -126,6 +130,21 @@ export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
     name: "particle-1",
     intelligenceIndex: null,
     ids: both("particle-ai/particle-1:free"),
+  },
+  {
+    name: "scaledown-toolcall-fast",
+    intelligenceIndex: null,
+    ids: both("scaledown/toolcall-fast:free"),
+  },
+  {
+    name: "scaledown-toolcall",
+    intelligenceIndex: null,
+    ids: both("scaledown/toolcall:free"),
+  },
+  {
+    name: "glm-5.3",
+    intelligenceIndex: null,
+    ids: both("z-ai/glm-5.3:free"),
   },
 ]
 

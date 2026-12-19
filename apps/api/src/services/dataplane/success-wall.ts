@@ -2,8 +2,15 @@ import type { Dialect } from "@multi-ai-router/core"
 import type { FailureClassification, ProviderDriver } from "../../providers"
 import { createResponseFraming } from "../usage/response-framing"
 import type { SilentHold } from "./silent-hold"
-import { classifyPayload, isPreamble, WALL_STATUS } from "./success-wall-classify"
+import {
+  classifyPayload,
+  isPreamble,
+  mediaType,
+  NON_MODEL_PAGE,
+  WALL_STATUS,
+} from "./success-wall-classify"
 import { createFrameMeter, observeInFrameOrder } from "./success-wall-meter"
+import { type BodyReader, type ReadResult, replay } from "./success-wall-replay"
 import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
 
 /**
@@ -102,14 +109,6 @@ export interface SuccessPeekInput {
   }
 }
 
-/** The two calls the peek makes on a body reader, so both runtimes' reader types satisfy it. */
-interface BodyReader {
-  read(): Promise<ReadResult>
-  cancel(reason?: unknown): Promise<void>
-}
-
-type ReadResult = { done: true; value?: undefined } | { done: false; value: Uint8Array }
-
 const HELD = Symbol("held")
 
 type Verdict =
@@ -122,13 +121,15 @@ export async function peekSuccess(
 ): Promise<SuccessPeek> {
   if (response.body === null)
     return { kind: "clear", response, commit: { trigger: "ended", bytes: 0 } }
+  if (mediaType(response.headers) === "text/html") {
+    void response.body.cancel().catch(() => {})
+    return { kind: "wall", ...NON_MODEL_PAGE }
+  }
   const reader: BodyReader = response.body.getReader()
   const held: Uint8Array[] = []
   let verdict: Verdict | undefined
   let read = 0
-  const sse =
-    response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ===
-    "text/event-stream"
+  const sse = mediaType(response.headers) === "text/event-stream"
   /** One pass over each read: frame boundaries, the preamble bound, keepalive comments. */
   const meter = sse ? createFrameMeter(input.dialect) : undefined
   const framing = createResponseFraming({
@@ -261,40 +262,4 @@ function readOrAbort<T>(read: Promise<T>, signal: AbortSignal | undefined): Prom
     signal.addEventListener("abort", abort, { once: true })
     read.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
   })
-}
-
-/** The bytes the peek read, then the rest of the upstream, pulled only as the client reads. */
-function replay(
-  held: readonly Uint8Array[],
-  pending: Promise<ReadResult> | undefined,
-  reader: BodyReader,
-  ended: boolean,
-): ReadableStream<Uint8Array> {
-  let index = 0
-  let carried = pending
-  return new ReadableStream<Uint8Array>(
-    {
-      async pull(controller) {
-        const chunk = held[index]
-        if (chunk !== undefined) {
-          index += 1
-          controller.enqueue(chunk)
-          return
-        }
-        if (ended) {
-          controller.close()
-          return
-        }
-        const read = carried ?? reader.read()
-        carried = undefined
-        const next = await read
-        if (next.done) controller.close()
-        else controller.enqueue(next.value)
-      },
-      cancel(reason) {
-        return ended ? undefined : reader.cancel(reason)
-      },
-    },
-    { highWaterMark: 0 },
-  )
 }

@@ -477,7 +477,11 @@ describe("the openai-chat output ceiling (translate egress)", () => {
   const openAiAccount = (id = "oa") =>
     account(id, { provider: "openai-api", apiKey: "sk-o", cipher: CRYPTOR })
 
-  const ok = () => jsonResponse(200, { usage: { prompt_tokens: 1, completion_tokens: 2 } })
+  const ok = () =>
+    jsonResponse(200, {
+      choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 2 },
+    })
 
   function sent(body: string | undefined): Record<string, unknown> {
     return JSON.parse(body ?? "{}") as Record<string, unknown>

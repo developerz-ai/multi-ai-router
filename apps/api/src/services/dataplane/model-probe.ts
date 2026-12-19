@@ -1,0 +1,153 @@
+import { type AccountBilling, isStandingBlock, ModelNotFoundError } from "@multi-ai-router/core"
+import { FREE_MODEL_RANKING, listableModels } from "../models"
+import {
+  type AccountSnapshot,
+  type FilterReason,
+  resolveModel,
+  resolveScope,
+  type SelectionResult,
+  selectAccounts,
+} from "../routing"
+import type { VerifiedKey } from "./auth/verifier"
+import { isFreeRequest, selectFree } from "./free-select"
+import type { HealthStore } from "./health"
+import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
+import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
+import { buildSnapshot } from "./snapshot"
+import type { RoutingCatalog } from "./types"
+
+/**
+ * `GET /v1/models/:id` — the single-model probe the listing above exists to answer without
+ * enumerating everything. "Reachable" is decided the same way an actual request would be routed,
+ * not by re-deriving the list and checking membership: the selection a request runs
+ * ({@link selectAccounts}, or {@link selectFree} for the name `free`) already does scope
+ * intersection, filtering, and the model match (including passthrough accounts, which advertise no
+ * enumerable name yet legitimately serve any id) — reusing it means this answers "would a real
+ * request for this id find an account" rather than a narrower "is it in the display catalog".
+ *
+ * An account the selection turned away only for a clock (cooling, a probe in flight, a spent
+ * window) still makes the id reachable: the listing keeps such a model and a request for it is a
+ * `429` with its reset, so a `404` here would be the third and wrong answer about one model.
+ *
+ * A miss throws {@link ModelNotFoundError} (`404`) carrying the same scope-aware reason
+ * `services/routing/no-candidates.ts` would have put on a failed inference attempt, so an
+ * operator debugging "why can't my key reach model X" gets one explanation either way.
+ */
+export function reachableModel(
+  catalog: RoutingCatalog,
+  health: HealthStore,
+  key: VerifiedKey,
+  id: string,
+  now: Date,
+  models: ReachableModelsCatalog = undefined,
+): ReachableModel {
+  const snapshot = buildSnapshot(catalog, health, now)
+  const request = { sessionKey: "", model: id, keyScope: key.scope }
+  const free = isFreeRequest(snapshot, request)
+  const selection = free
+    ? selectFree(snapshot, request, undefined, FREE_MODEL_RANKING)
+    : selectAccounts(snapshot, request)
+  const servers = selection.ok ? selection.candidates : waitingOn(snapshot, selection, id)
+
+  const head = servers[0]
+  if (head === undefined) {
+    const reason = selection.ok ? "no eligible account" : selection.error.message
+    throw new ModelNotFoundError(`model "${id}" is not reachable: ${reason}`, {
+      cause: selection.ok ? undefined : selection.error,
+    })
+  }
+  // What the id resolves to under the account that would serve it, if that account's catalog knows
+  // — a subscription's `sonnet` — or under its own alias map. Null for a concrete id. For `free`, the
+  // ranked id the selection put first: what a request for it would send now.
+  const account = head.account
+  const listed = listableModels(account, models?.modelsOf(account.id) ?? []).find(
+    (model) => model.id === id,
+  )
+  // A passthrough account serves ids it never advertised; its upstream's listing may still have
+  // sized the one asked for.
+  const described =
+    listed === undefined ? models?.describe(account.id, head.upstreamModel) : undefined
+  const reasoning = listed?.reasoning ?? described?.reasoning
+  const billingOf = billingIn(catalog)
+  // `free` is never billed, whatever the class of the account that gives a ranked id away.
+  const billing: { billingClass: AccountBilling; billingClasses: AccountBilling[] } = free
+    ? { billingClass: "free", billingClasses: ["free"] }
+    : {
+        // The accounts that would take this request now, else the ones only waiting on a clock.
+        billingClass: cheapestOf(servers.map(billingOf)),
+        // Those plus every listing account that is only cooling: it will take one again.
+        billingClasses: spendOrdered(
+          new Set([
+            ...servers.map(billingOf),
+            ...listingClasses(catalog, snapshot, key, id, models),
+          ]),
+        ),
+      }
+  return {
+    ...(reasoning === undefined ? {} : { reasoning }),
+    id,
+    owner: account.provider,
+    resolvedModel: listed?.resolvedModel ?? (free && selection.ok ? head.upstreamModel : null),
+    contextTokens: listed?.contextTokens ?? described?.contextTokens ?? null,
+    maxOutputTokens: listed?.maxOutputTokens ?? described?.maxOutputTokens ?? null,
+    ...billing,
+  }
+}
+
+/** An account that would serve the id, and the name it would send upstream. */
+interface Server {
+  readonly account: AccountSnapshot
+  readonly upstreamModel: string
+}
+
+/** Turned away for one of these, an account needs a human or a client change, not a clock. */
+const NOT_WAITING: ReadonlySet<FilterReason> = new Set<FilterReason>([
+  "disabled",
+  "needs-reauth",
+  "exhausted",
+  "model-unsupported",
+])
+
+/**
+ * The accounts a failed selection turned away only for a clock. The filter checks the model before
+ * any clock (`routing/filter.ts`), so a clock reason is also proof the account serves the id.
+ */
+function waitingOn(
+  snapshot: ReturnType<typeof buildSnapshot>,
+  selection: Extract<SelectionResult, { ok: false }>,
+  id: string,
+): Server[] {
+  const byId = new Map(snapshot.accounts.map((account) => [account.id, account]))
+  return selection.decision.rejected.flatMap((entry) => {
+    const account = byId.get(entry.accountId)
+    if (account === undefined || NOT_WAITING.has(entry.reason)) return []
+    return [{ account, upstreamModel: resolveModel(account, id).upstreamModel }]
+  })
+}
+
+/**
+ * The billing of each in-scope account that lists `id` and is not under a standing block — the
+ * same accounts {@link reachableModels} folds for that id, cooling ones included.
+ */
+function listingClasses(
+  catalog: RoutingCatalog,
+  snapshot: ReturnType<typeof buildSnapshot>,
+  key: VerifiedKey,
+  id: string,
+  models: ReachableModelsCatalog,
+): AccountBilling[] {
+  const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
+  const inScope = namedServers(groups)
+  const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
+  return catalog
+    .accounts()
+    .filter(
+      (account) =>
+        inScope.has(account.id) &&
+        !isStandingBlock((live.get(account.id) ?? account.snapshot).status) &&
+        listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).some(
+          (model) => model.id === id,
+        ),
+    )
+    .map((account) => account.billing)
+}

@@ -35,7 +35,7 @@ for (const status of [401, 429, 503]) {
               status,
               headers: { "content-type": "application/json" },
             })
-          : new Response('{"usage":{"input_tokens":2,"output_tokens":1}}', {
+          : new Response('{"content":[],"usage":{"input_tokens":2,"output_tokens":1}}', {
               headers: { "content-type": "application/json" },
             })
       },
