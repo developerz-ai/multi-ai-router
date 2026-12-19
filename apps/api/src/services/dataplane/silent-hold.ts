@@ -8,10 +8,11 @@ import type { StreamDeadlines } from "./upstream-deadline"
  * idle clock ends it and a sibling serves. Added up per account it is not: three were 165 s at the
  * 55 s default.
  *
- * **Committing is not a head on the wire.** Bun.serve sends a complete header block only with the
- * first body byte, so a client of a committed, still silent stream waits on: two idle clocks at most
- * (about 110 s at the default). Only a body byte of the router's own would change that, and a
- * passthrough stream gets none (non-negotiable 10).
+ * **Committing is a head on the wire, not a byte.** Since Bun 1.5, Bun.serve sends the header block
+ * at commit (through 1.4.5 it waited for the first body byte); the client of a committed, still
+ * silent stream has its head and waits on for the first byte: two idle clocks at most (about 110 s at
+ * the default). Only a body byte of the router's own would shorten that, and a passthrough stream
+ * gets none (non-negotiable 10).
  *
  * The budget is the silence past the wall hold that one idle clock allows, so the first silent
  * account spends exactly all of it; whoever is silent next commits at the wall hold, as any silent

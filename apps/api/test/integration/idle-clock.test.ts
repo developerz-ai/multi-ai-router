@@ -162,8 +162,9 @@ describe("the server's idle clock still governs everything else", () => {
 })
 
 // 12.1 (prod 2026-11, zai passthrough, 512 in 14 d): an event stream's clock was restored the
-// moment its headers were returned, but Bun writes no status line before the first body byte, so an
-// upstream that thought longer than the listener's idle timeout was cut with *nothing* written —
+// moment its headers were returned, but Bun (through 1.4.5) wrote no status line before the first
+// body byte, so an upstream that thought longer than the listener's idle timeout was cut with
+// *nothing* written —
 // Envoy logged `502 UPE`, the router `client_cancelled` with no tokens.
 describe("an event stream stays off the idle clock until its first byte", () => {
   test.concurrent(

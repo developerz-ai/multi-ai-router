@@ -370,6 +370,10 @@ Recalibrated for Bun 1.4.4 on 2026-10-27: the same `bin/claude-trace transport` 
 CLI 2.1.301 binary reported `sameJa3` and `sameHeaderOrder`; the JA3 is still
 `1523504b38f0fae0d881d4b6554aac1b`.
 
+Recalibrated for Bun 1.5.0 on 2026-12-19: `bin/claude-trace transport` against the packaged CLI
+2.1.341 binary (SHA-256 `7ed57593…baaa`) reported `sameJa3` and `sameHeaderOrder`, ALPN `http/1.1`; the
+JA3 is still `1523504b38f0fae0d881d4b6554aac1b`.
+
 The same native CLI used a different profile against the local API-key stub: no `cch` or private
 origin headers and bare ephemeral cache controls (5m). Real OAuth/canonical-endpoint requests
 included checksums, origin diagnostics and 1h TTLs. Endpoint/auth context explains this difference;

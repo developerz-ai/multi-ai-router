@@ -189,10 +189,10 @@ describe("the chain: a hung upstream fails over, a stalled stream fails honestly
 
 /**
  * Silence is bounded across the chain, not per account: three silent accounts at the 55 s idle clock
- * was 165 s. The bound decides when the router stops moving on, **not** when the client sees a head:
- * Bun.serve sends a complete header block only with the first body byte (measured on 1.4.2 and
- * 1.4.4; an empty chunk or a `flush()` changes nothing), so a committed stream that is still silent
- * has told the client nothing yet.
+ * was 165 s. The bound decides when the router stops moving on, and since Bun 1.5 also when the
+ * client sees a head: Bun.serve now sends the header block at commit, before the first body byte
+ * (through 1.4.5 it waited for that byte, so a committed stream that was still silent had told the
+ * client nothing yet).
  */
 describe("a chain waits out one idle clock of silence, however many accounts are silent", () => {
   const silent = () =>
@@ -215,7 +215,7 @@ describe("a chain waits out one idle clock of silence, however many accounts are
     expect(built.upstream.calls).toHaveLength(2)
   })
 
-  test("a second silent account is committed and no third asked; the client's head comes with its first byte", async () => {
+  test("a second silent account is committed and no third asked; the client's head comes with the commit", async () => {
     const built = harness({
       accounts: pool(3),
       responses: [silent, silent, sse],
@@ -242,11 +242,21 @@ describe("a chain waits out one idle clock of silence, however many accounts are
       // Committed after one idle clock (400 ms) and one wall hold (60 ms).
       expect(committedAt).toBeGreaterThanOrEqual(380)
       expect(committedAt).toBeLessThan(700)
-      // Known limit: the client hears nothing until the second silence ends too, with the router's
-      // error event as the first byte. Two idle clocks, never three.
-      expect(headAt - committedAt).toBeGreaterThan(200)
-      expect(headAt).toBeLessThan(1_150)
-      expect(await res.text()).toContain("event: error")
+      // The head goes out with the commit, not with the first body byte.
+      expect(headAt - committedAt).toBeLessThan(200)
+      // The second silence still runs before the first byte, the router's error event: two idle
+      // clocks, never three. Timed at the first chunk, not at the end of the stream.
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+      const first = await reader.read()
+      const firstByteAt = performance.now() - started
+      expect(first.done).toBe(false)
+      expect(firstByteAt - committedAt).toBeGreaterThan(200)
+      expect(firstByteAt).toBeLessThan(1_150)
+      let body = new TextDecoder().decode(first.value)
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
+        body += new TextDecoder().decode(chunk.value)
+      expect(performance.now() - started).toBeLessThan(1_150)
+      expect(body).toContain("event: error")
     } finally {
       server.stop(true)
     }

@@ -26,7 +26,7 @@
 #   held together by apps/api/test/integration/image-pins.test.ts, so this file
 #   and that workflow cannot drift apart in silence.
 #
-#   the digest — a version tag is mutable. `oven/bun:1.4.4` can be re-pushed, and
+#   the digest — a version tag is mutable. `oven/bun:1.5.0` can be re-pushed, and
 #   a rebuild of an old release tag would then produce a different image from the
 #   one that was tested and shipped. The digest is the only thing that makes a
 #   rebuild reproducible.
@@ -38,7 +38,7 @@
 # To move either pin: `docker buildx imagetools inspect oven/bun:<version>` and
 # copy the top-level `Digest:` line. Bump BUN_VERSION in ci.yml in the same
 # commit — the drift test fails until you do.
-FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS builder
 WORKDIR /src
 
 # The digest above is what actually resolves; the tag beside it is a comment the
@@ -46,8 +46,8 @@ WORKDIR /src
 # been copied together — a digest that names a different bun than the tag claims
 # is precisely the mistake this pin exists to prevent, and it is invisible in a
 # diff.
-RUN [ "$(bun --version)" = "1.4.4" ] || { \
-      echo "base image is bun $(bun --version), not the pinned 1.4.4 — re-resolve the digest" >&2; \
+RUN [ "$(bun --version)" = "1.5.0" ] || { \
+      echo "base image is bun $(bun --version), not the pinned 1.5.0 — re-resolve the digest" >&2; \
       exit 1; \
     }
 
@@ -152,11 +152,11 @@ RUN bun run build
 # reasons — see the block above the builder's FROM. It matters more here, not
 # less: this is the bun that actually runs the router in production, and it is
 # the one CI's BUN_VERSION claims the test suite covers.
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS runtime
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS runtime
 WORKDIR /app
 
-RUN [ "$(bun --version)" = "1.4.4" ] || { \
-      echo "runtime base is bun $(bun --version), not the pinned 1.4.4 — re-resolve the digest" >&2; \
+RUN [ "$(bun --version)" = "1.5.0" ] || { \
+      echo "runtime base is bun $(bun --version), not the pinned 1.5.0 — re-resolve the digest" >&2; \
       exit 1; \
     }
 
