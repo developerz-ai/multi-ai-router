@@ -19,8 +19,9 @@ import { observeBody } from "./observe-body"
  *
  * - **an event stream, once its first byte is written** — from there its gaps are bounded by the
  *   upstream idle clock (`UPSTREAM_IDLE_TIMEOUT_MS`, inside this one) or its own heartbeats, and a
- *   stream gone silent past the timeout is still cut by the server. Not at its headers: Bun writes
- *   no status line until the first body byte, and the upstream may legitimately stay silent up to
+ *   stream gone silent past the timeout is still cut by the server. Not at its headers: through
+ *   Bun 1.4.5 no status line was written until the first body byte (1.5 writes it at commit, still
+ *   with no body byte behind it), and the upstream may legitimately stay silent up to
  *   `UPSTREAM_FIRST_BYTE_TIMEOUT_MS` (300 s) before it. Restoring at the headers cut every passthrough
  *   stream whose upstream thought longer than 60 s with nothing written at all — Envoy saw a reset
  *   before any header (`502 UPE`) and the router filed it `client_cancelled` (2026-11, zai, 512 in 14 d);
