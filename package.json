@@ -30,6 +30,8 @@
     "typescript": "^7.0.2"
   },
   "overrides": {
+    "@babel/core>semver": ">=6.3.2 <7",
+    "@babel/helper-compilation-targets>semver": ">=6.3.2 <7",
     "@esbuild-kit/core-utils>esbuild": "0.25.12",
     "body-parser": "2.4.0",
     "cross-spawn": "7.1.1",

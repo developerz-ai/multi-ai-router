@@ -4,9 +4,9 @@ Status: **the Drizzle schema in `packages/db` exists and is the authority.** The
 are the design contract behind it — types are intent (`string`, `enum`, `json`), not column
 definitions, and a column name may differ where the schema found a better one. Where the two
 disagree, the schema wins and this page is the bug. Account, Pool, ApiKey, UsageRecord, AuditEvent,
-Session, QuotaWindow, ScheduledTaskRun, and OauthState are all live and written by the code that
-owns them. See [01-architecture.md](01-architecture.md) for where each entity lives in the
-layering.
+Session, QuotaWindow, ScheduledTaskRun, OauthState and AccountReplicaLease are all live and
+written by the code that owns them. See [01-architecture.md](01-architecture.md) for where each
+entity lives in the layering.
 
 ## Entity relations
 
@@ -38,13 +38,18 @@ layering.
    AuditEvent  (append-only, admin plane only, no relations required)
 
    ScheduledTaskRun  (append-only, one row per periodic-task run, no relations required)
+
+   AccountReplicaLease  (one row per Account, keyed by account_id, no account FK:
+                         provisioning precedes insertion and deletion must not reset fencing)
 ```
 
 Cardinality summary: `Provider 1→many Account`, `Account many↔many Pool`,
 `ApiKey many↔many Pool`, `UsageRecord many→1 ApiKey / Account` (a UsageRecord carries a
 `session_key` text label, not a relation to Session),
 `Session many→1 Account` (at most one at a time — a Session is never bound to two Accounts; on the
-SDK path it moves between them only by carrying its transcript, see below).
+SDK path it moves between them only by carrying its transcript, see below),
+`AccountReplicaLease 1→1 Account` (one lease row per account, carrying the owning replica's
+incarnation and generation).
 
 ## Provider
 
@@ -389,6 +394,31 @@ router key. **Never stores the credential.** Shared, not exclusive — many acti
 Indexed on active leases per account and on `(pool_id, issued_at desc)`; deleted after
 `VEND_LEASE_RETENTION_DAYS`.
 
+## AccountReplicaLease
+
+One row per Account (`account_id` is the primary key, not a foreign key), held by one replica at a
+time. `owner` is the owning process incarnation, `generation` is a `bigint` that strictly increases
+on every successful takeover, and `expires_at` plus `state` (`attaching` / `ready` / `draining` /
+`released`) fence a stale owner. `storage_identity` names the `CLAUDE_CONFIG_DIR` the owner holds.
+See [09-deployment.md](09-deployment.md) for the two-pod handoff protocol.
+
+| Field | Type | Notes |
+|---|---|---|
+| `account_id` · `owner` · `generation` · `expires_at` · `storage_identity` · `state` | key + ownership | Identity and fencing state of the current ownership generation; `generation` is never a JS number |
+| `handoff_owner` | uuid, optional | Current pending successor's owner incarnation; a successor writes it to ask the live incumbent to drain and release voluntarily |
+| `handoff_requested_at` | timestamptz, optional | One timestamp for the current pending request, set from database time when `handoff_owner` is written |
+| `handoff_seen` | `uuid[]`, not null, default `'{}'::uuid[]` | Successor owner incarnations that have requested handoff **during this generation**, one entry per successor (migration `0067`, after `0066` added the two marker columns) |
+
+The requester history is scoped to one generation, not to the Account's lifetime. A successful
+`requestHandoff` appends the successor to `handoff_seen`, sets it as `handoff_owner` and resets
+`handoff_requested_at`. A seen successor cannot replace a newer pending request, and an unseen
+successor is also refused if the lease has expired or been released. A successful `acquire` clears `handoff_owner`,
+`handoff_requested_at` and `handoff_seen` as it increments `generation`, so the history resets on
+takeover. `release` clears the two marker columns but leaves `handoff_seen` with the row for that
+generation. The markers are advisory: ownership and fencing come only from `owner`, `generation`,
+`expires_at` and `state`, never from a handoff request. There is no per-requester timestamp, no
+archive across generations, and no ordering promise beyond the pending request being the newest one.
+
 ## AuditEvent
 
 Append-only record of admin-plane mutations. **Never contains credential material.**
@@ -549,6 +579,7 @@ What the key is *used for* differs by path, and the difference is the whole poin
 | Pending OAuth state + PKCE verifier (one-shot, 10 min TTL) | Per-account refresh timers and their single-flight guards — rebuilt at boot from `tokenExpiresAt` |
 | ScheduledTaskRun — deliberately persisted, because an in-memory last-run record dies with the process that wedged | The advisory lock itself: a Postgres session-scoped lock, released on disconnect, never a row |
 | Last known quota window state per Account | The hot copy of it that selection actually reads |
+| AccountReplicaLease, including per-generation requester history (`handoff_owner`, `handoff_requested_at`, `handoff_seen`) | The generation-fenced ownership token a replica holds in memory |
 
 Per-Account `CLAUDE_CONFIG_DIR` contents are the third location: a persistent volume on disk, owned
 by the SDK, holding live credential material — neither a database row nor a cache.
