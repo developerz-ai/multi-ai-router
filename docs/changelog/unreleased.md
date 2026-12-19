@@ -1,5 +1,7 @@
 # Unreleased
 
+- **Bun 1.5.0** (image builder + runtime digests, CI `BUN_VERSION`, `.bun-version`, `mise.toml`, `engines`, `@types/bun`). The fast-mode calibration moves with it: `fastProfileState` now verifies Bun `1.5.0`. `bin/claude-trace transport` against the same CLI 2.1.341 binary reported identical JA3 (`1523504b38f0fae0d881d4b6554aac1b`) and header order, so `CLAUDE_FAST_MODE=true` deployments keep the direct transport.
+
 - Update the transitive Babel semver 6 dependency to 6.3.2 or later to address GHSA-rfgr-cjwv-66j6.
 
 - Refresh the free model ranking to 2026-12-16 (review date). Verified OpenRouter and Kilo live listings: added `scaledown/toolcall-fast:free`, `scaledown/toolcall:free`, `z-ai/glm-5.3:free`, `z-ai/glm-latest:free`; re-ranked nemotron-3.5-lightning above particle-1; updated NVIDIA catalog confirmation to 2026-12-16. Updated `FREE_RANKING_AS_OF` to 2026-12-16. Added Scaledown preset and updated Requesty, Z.ai, and NVIDIA free presets with newly verified models. Removed unverified `deepseek-v4.1-flash:free` and `mimo-v2.6-flash:free` from gateway-verified ranking (kept as OpenAI-compatible presets).

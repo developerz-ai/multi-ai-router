@@ -15,7 +15,7 @@ const VERIFIED_BINARY = "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d27
  * literal: derived from `.bun-version`, a Bun bump would declare itself calibrated. A unit test
  * holds the two equal, so the bump fails there instead of silently serving over the SDK.
  */
-export const CALIBRATED_BUN_VERSION = "1.4.4"
+export const CALIBRATED_BUN_VERSION = "1.5.0"
 
 /** Boot-only calibration check against the CLI this process resolves (the staged one in the image). */
 export function fastProfileAvailable(cliOverride: string | null): boolean {

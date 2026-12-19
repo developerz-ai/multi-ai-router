@@ -7,7 +7,7 @@
 
 ## Stack
 
-Bun 1.4.4 + TypeScript monorepo. The gate is `bin/check` (`bin/check`): a change that does not pass it is not proven, whatever its description says.
+Bun 1.5.0 + TypeScript monorepo. The gate is `bin/check` (`bin/check`): a change that does not pass it is not proven, whatever its description says.
 
 ## Review conventions
 

@@ -25,7 +25,7 @@ applies: [typescript, javascript, bun]
 
 | Step | Command | What it is |
 |------|---------|------------|
-| install | `bin/setup` | (command -v mise >/dev/null 2>&1 && mise install bun@1.4.4 >/dev/null 2>&1 \|\| true) && (dpkg -s gcc libc6-dev >/dev/null 2>&1 \|\| (sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends gcc libc6-dev)) && bin/setup |
+| install | `bin/setup` | (command -v mise >/dev/null 2>&1 && mise install bun@1.5.0 >/dev/null 2>&1 \|\| true) && (dpkg -s gcc libc6-dev >/dev/null 2>&1 \|\| (sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends gcc libc6-dev)) && bin/setup |
 | run | `bin/dev` | bin/dev — on developerz.ai runs, start it with code_bash_background when you need a running stack |
 | prove | `bin/check` | bin/check |
 | stop | `bin/stop` | Leaves shared dev services running so another session is not interrupted. An operator may stop Compose when no sessions need it. |
