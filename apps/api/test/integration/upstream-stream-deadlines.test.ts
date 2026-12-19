@@ -244,12 +244,17 @@ describe("a chain waits out one idle clock of silence, however many accounts are
       expect(committedAt).toBeLessThan(700)
       // The head goes out with the commit, not with the first body byte.
       expect(headAt - committedAt).toBeLessThan(200)
-      // The second silence still runs before the router's error event, the first byte: two idle
-      // clocks, never three.
-      const body = await res.text()
-      const bodyAt = performance.now() - started
-      expect(bodyAt - committedAt).toBeGreaterThan(200)
-      expect(bodyAt).toBeLessThan(1_150)
+      // The second silence still runs before the first byte, the router's error event: two idle
+      // clocks, never three. Timed at the first chunk, not at the end of the stream.
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+      const first = await reader.read()
+      const firstByteAt = performance.now() - started
+      expect(first.done).toBe(false)
+      expect(firstByteAt - committedAt).toBeGreaterThan(200)
+      expect(firstByteAt).toBeLessThan(1_150)
+      let body = new TextDecoder().decode(first.value)
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
+        body += new TextDecoder().decode(chunk.value)
       expect(body).toContain("event: error")
     } finally {
       server.stop(true)
