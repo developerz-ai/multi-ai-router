@@ -3,7 +3,7 @@
 The SDK remains the default inference transport and owns login/refresh in every mode.
 [Fast mode](claude-fast-mode.md) — on by default (`CLAUDE_FAST_MODE=true`) — adds direct HTTP
 inference for a calibrated profile and falls back to the SDK before inference; the SDK-only
-statements below describe the SDK transport, which `CLAUDE_FAST_MODE=false` makes the only one.
+statements below describe the SDK transport, which is the only transport when both `CLAUDE_FAST_MODE` and `CLAUDE_FAST_ONLY` are false.
 
 
 Status: **built and served end to end.** `anthropic-oauth` has a driver

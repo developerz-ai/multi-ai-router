@@ -20,7 +20,16 @@ import { createCredentialCipherFromEnv } from "../../src/services/crypto/fromEnv
 import { subscriptionAccount } from "../unit/dataplane/fixtures"
 import { bearer, harness, post, settle } from "./harness"
 
-test("composition fences fast credentials by selected Account directory and metadata owner", async () => {
+test("default fast mode fences credentials by selected Account and allows SDK fallback", () =>
+  checkFastComposition({}))
+
+test("fast-only deployments fence credentials and omit the SDK fallback", () =>
+  checkFastComposition({ CLAUDE_FAST_MODE: "true", CLAUDE_FAST_ONLY: "true" }))
+
+async function checkFastComposition(flags: {
+  CLAUDE_FAST_MODE?: string
+  CLAUDE_FAST_ONLY?: string
+}) {
   const root = await mkdtemp(join(tmpdir(), "fast-composition-"))
   const restore: (() => void)[] = []
   const cleanup: (() => Promise<unknown>)[] = [() => rm(root, { recursive: true, force: true })]
@@ -33,7 +42,7 @@ test("composition fences fast credentials by selected Account directory and meta
       ADMIN_OIDC_ADMIN_EMAIL: "admin@test",
       ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
       CLAUDE_CONFIG_ROOT: root,
-      CLAUDE_FAST_MODE: "true",
+      ...flags,
     })
     // Lazy pools only: no runtime start, query, CLI launch, or inference.
     const handle = createDatabase({ url: env.databaseUrl })
@@ -163,6 +172,9 @@ test("composition fences fast credentials by selected Account directory and meta
     const options = captured[0]
     if (!options) throw new Error("composition did not create the fast invoker")
 
+    if (flags.CLAUDE_FAST_ONLY === "true") expect(options.sdk).toBeUndefined()
+    else expect(options.sdk).toBeFunction()
+
     for (const selected of fixtures) {
       for (const other of fixtures.filter((entry) => entry.id !== selected.id)) {
         // The other directory contains valid credentials; refusal must precede both gates.
@@ -200,7 +212,7 @@ test("composition fences fast credentials by selected Account directory and meta
     for (const undo of restore.reverse()) undo()
     await Promise.all(cleanup.reverse().map((close) => close()))
   }
-})
+}
 
 for (const stream of [true, false]) {
   test(`fast mode refuses proxy HTTP 200 before client bytes and records failure (stream=${stream})`, async () => {

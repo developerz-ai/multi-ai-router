@@ -115,12 +115,13 @@ losing it as losing every credential in the router.
 
 **Claude subscriptions have no bearer-token database column.** The SDK owns login and refresh
 inside the selected Account's `CLAUDE_CONFIG_DIR`. Inference uses fast mode by default
-(`CLAUDE_FAST_MODE=true`); `false` returns inference to the SDK. In fast mode the router reads only
+(`CLAUDE_FAST_MODE=true`). Set both fast flags to `false` for SDK-only inference. In fast mode the router reads only
 that Account's access token, expiry and device/account identity under the metadata ownership fence,
-injects it into one fixed HTTPS Messages endpoint, and retains no credential cache. It never follows
+uses it only at the fixed HTTPS Messages endpoint and caches the read in memory under the
+[fast-mode ownership and invalidation rules](claude-fast-mode.md#authentication-and-fallback). It never follows
 redirects or forwards client authentication.
-Missing/near-expiry credentials fall back to the SDK before inference; raw provider error prose is
-replaced with router-authored errors. Refresh tokens are never independently used or rotated.
+Missing/near-expiry credentials trigger SDK fallback or, with fast-only enabled, account failover.
+The router replaces raw provider errors with its own messages. Only the CLI rotates refresh tokens.
 The config-directory volume remains live credential material. See [fast mode](claude-fast-mode.md).
 
 ### Subscription storage ownership

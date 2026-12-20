@@ -58,6 +58,7 @@ describe("parseEnv", () => {
     expect(env.webRoot).toBeNull()
     expect(env.claudeConfigRoot).toBe("/data/claude")
     expect(env.claudeFastMode).toBe(true)
+    expect(env.claudeFastOnly).toBe(false)
     expect(env.accountRecheckCooldownSeconds).toBe(60)
     expect(env.accountTestNowCooldownSeconds).toBe(120)
     expect(env.janitorIntervalMinutes).toBe(60)

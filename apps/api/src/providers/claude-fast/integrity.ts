@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 
-export const CLAUDE_FAST_CLI_VERSION = "2.1.341"
+export const CLAUDE_FAST_CLI_VERSION = "2.1.353"
 const SEEDS: Readonly<Record<string, bigint>> = {
   "2.1.301": 0x4d659218e32a3268n,
   "2.1.319": 0x4d659218e32a3268n,
   "2.1.331": 0x4d659218e32a3268n,
   "2.1.334": 0x4d659218e32a3268n,
+  "2.1.341": 0x4d659218e32a3268n,
   [CLAUDE_FAST_CLI_VERSION]: 0x4d659218e32a3268n,
   // Not the pin: lets inspectIntegrity and bin/claude-trace verify-bodies check captures from the
   // auto-updated CLI. 10/10 live native 2.1.345 captures matched it, 2026-12-11
