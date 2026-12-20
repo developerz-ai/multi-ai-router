@@ -31,8 +31,8 @@ export function RetentionSection() {
         Retention and boot settings
       </h2>
       <p class={styles.note}>
-        These settings apply to the replica serving this page. To change them, update the
-        deployment's environment variables and restart the router.
+        These settings apply to the replica that answered this settings request. To change them,
+        update the deployment's environment variables and restart the router.
       </p>
 
       <QueryBoundary
@@ -85,7 +85,7 @@ function claudeTransport({
     value: fastOnly ? "Fast only" : "Fast with SDK fallback",
     note: fastOnly
       ? "Profile verified. Only accounts ready for direct HTTP can serve requests."
-      : "Profile verified. Requests use the SDK when direct HTTP is unavailable.",
+      : "Profile verified. SDK fallback is available only before direct inference starts.",
   }
 }
 
