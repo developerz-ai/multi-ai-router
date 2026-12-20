@@ -154,7 +154,8 @@ test.each(refusals)(
 
     expect(response.status).toBe(400)
     expect(upstream.calls).toHaveLength(local ? 0 : 1)
-    if (response instanceof Response) {
+    if (!local) {
+      if (!(response instanceof Response)) throw new Error("expected a relayed upstream Response")
       expect(response.headers.get("x-router-attempts")).toBe("1")
       expect(response.headers.get("x-router-served-model")).toBe(upstreamModel)
       expect(await response.json()).toMatchObject({ error: { message } })
