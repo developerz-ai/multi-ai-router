@@ -49,6 +49,7 @@ export interface SettingsService {
 }
 
 export interface SettingsServiceDeps {
+  readonly claudeTransport: SettingsView["claudeTransport"]
   readonly priceAccounts?: () => readonly PriceAccount[]
   readonly prices: Pick<PriceOverrideRepository, "list" | "replaceAll">
   readonly scheduledTasks: Pick<ScheduledTaskRepository, "latestPerTask">
@@ -91,6 +92,11 @@ export function createSettingsService(deps: SettingsServiceDeps): SettingsServic
     const accounts = deps.priceAccounts?.() ?? []
     return {
       version: VERSION,
+      claudeTransport: {
+        fastMode: deps.claudeTransport.fastMode,
+        fastOnly: deps.claudeTransport.fastOnly,
+        profile: deps.claudeTransport.profile,
+      },
       retention: deps.env.retention,
       logLevel: deps.env.logLevel,
       janitorIntervalMinutes: deps.env.janitorIntervalMinutes,

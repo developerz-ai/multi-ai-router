@@ -1,18 +1,8 @@
 import type { ProviderId } from "@multi-ai-router/core"
 import { request } from "./client"
 
-// `/api/admin/settings` — what the router is configured to do, and the one part
-// of it an operator may change from the console.
-//
-// Retention windows, the log level and the janitor interval are environment
-// variables read once at boot (docs/idea/09-deployment.md), so they arrive here
-// as facts and the screen renders no control for them. Prices are the exception,
-// and the PATCH takes the **complete set**: what is sent replaces what is
-// stored, so `[]` clears every override. A merge-by-key body could not express
-// "remove this one" without a second endpoint.
-//
-// Scheduled-task health is `./tasks.ts`, the audit log is `./audit.ts` — three
-// endpoints, three modules, the same convention as the rest of this directory.
+// Boot settings are read-only. PATCH replaces the complete set of price overrides,
+// so an empty array clears them all.
 
 export interface RetentionWindows {
   readonly usageDays: number
@@ -105,6 +95,12 @@ export interface SettingsView {
    * bug report has to get right.
    */
   readonly version: string
+  /** Older replicas omit the boot decision. */
+  readonly claudeTransport?: {
+    readonly fastMode: boolean
+    readonly fastOnly: boolean
+    readonly profile: string
+  }
   readonly retention: RetentionWindows
   readonly logLevel: string
   readonly janitorIntervalMinutes: number

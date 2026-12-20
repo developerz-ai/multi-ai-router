@@ -194,6 +194,7 @@ try {
 
   // Settings: the weekly-report panel (configured yes/no, never the URL) and the task outcome.
   const settings = createSettingsService({
+    claudeTransport: { fastMode: true, fastOnly: true, profile: "checksum" },
     prices: { list: async () => [], replaceAll: async () => [] },
     scheduledTasks: taskRuns,
     auditEvents: { list: async () => [], listForSubject: async () => [] },

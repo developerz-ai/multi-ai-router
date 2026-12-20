@@ -1,5 +1,7 @@
 # Unreleased
 
+- Settings → Retention and boot settings shows the Claude transport for the serving replica. Authenticated `GET /api/admin/settings` now reports `claudeTransport` so operators can verify fast mode, fast-only mode and the serving replica’s boot profile before sending a request.
+
 - **Claude Code 2.1.353 and Agent SDK 0.3.353.** Rechecked the Linux x64 fast profile against the bundled CLI and Bun 1.5.0 using local captures. Fast mode remains on by default with SDK fallback. The README now reflects that default. Deployments using `CLAUDE_FAST_ONLY=true` continue to fail over without starting SDK inference. See [fast mode](../idea/claude-fast-mode.md).
 
 - **Bun 1.5.0** (image builder + runtime digests, CI `BUN_VERSION`, `.bun-version`, `mise.toml`, `engines`, `@types/bun`). The fast-mode calibration moves with it: `fastProfileState` now verifies Bun `1.5.0`. `bin/claude-trace transport` against the same CLI 2.1.341 binary reported identical JA3 (`1523504b38f0fae0d881d4b6554aac1b`) and header order, so `CLAUDE_FAST_MODE=true` deployments keep the direct transport. `Bun.serve` now sends a response's header block at commit rather than with its first body byte, so the client of a committed, still-silent stream (`docs/idea/05-routing-and-failover.md` § A streaming client is held too) has its head after one idle clock and one wall hold; `upstream-stream-deadlines.test.ts` pins the new timing.

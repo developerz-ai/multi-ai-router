@@ -15,7 +15,7 @@ interface Window {
 }
 
 /**
- * The janitor's windows, the log level and the sweep interval, read-only.
+ * Read-only settings for the replica serving this request.
  *
  * Every one of these is an environment variable read once at boot
  * (docs/idea/09-deployment.md), so this section renders **no input**: a field the
@@ -31,9 +31,8 @@ export function RetentionSection() {
         Retention and boot settings
       </h2>
       <p class={styles.note}>
-        Set as environment variables and read once at boot — changing one means editing the
-        deployment's environment and restarting. They are shown here because the janitor's behaviour
-        is not otherwise visible from the outside.
+        These settings apply to the replica that answered this settings request. To change them,
+        update the deployment's environment variables and restart the router.
       </p>
 
       <QueryBoundary
@@ -62,8 +61,37 @@ export function RetentionSection() {
   )
 }
 
+function claudeTransport({
+  fastMode,
+  fastOnly,
+  profile,
+}: NonNullable<SettingsView["claudeTransport"]>): Window {
+  const label = "Claude subscription transport"
+  const env = `CLAUDE_FAST_MODE=${fastMode} CLAUDE_FAST_ONLY=${fastOnly}`
+  if (!fastMode && !fastOnly) {
+    return { label, env, value: "SDK only", note: "Fast mode is disabled." }
+  }
+  if (profile !== "verified") {
+    return {
+      label,
+      env,
+      value: fastOnly ? "Unavailable" : "Using SDK fallback",
+      note: `Fast profile check failed (${profile}).${fastOnly ? " Fast-only mode prevents SDK fallback." : ""}`,
+    }
+  }
+  return {
+    label,
+    env,
+    value: fastOnly ? "Fast only" : "Fast with SDK fallback",
+    note: fastOnly
+      ? "Profile verified. Only accounts ready for direct HTTP can serve requests."
+      : "Profile verified. SDK fallback is available only before direct inference starts.",
+  }
+}
+
 function windows(view: SettingsView): readonly Window[] {
   return [
+    ...(view.claudeTransport ? [claudeTransport(view.claudeTransport)] : []),
     {
       label: "Usage records",
       value: days(view.retention.usageDays),

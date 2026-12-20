@@ -71,6 +71,7 @@ describe.skipIf(!runnable)("a scheduled_task enum value this build does not know
 
     // 1. Settings tasks() read, over the real repository.
     const settings = createSettingsService({
+      claudeTransport: { fastMode: true, fastOnly: true, profile: "checksum" },
       prices: memoryPrices(),
       scheduledTasks: repo,
       auditEvents: memoryAuditLog([]),

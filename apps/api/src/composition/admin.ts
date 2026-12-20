@@ -232,6 +232,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
         now,
       }),
       settings: createSettingsService({
+        claudeTransport: deps.claudeTransport,
         prices: deps.priceOverrides,
         // One read for the weekly-report panel (issue #229): the newest delivery instant. The
         // webhook boolean comes from env; the URL is a credential and never reaches this service.

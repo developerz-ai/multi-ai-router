@@ -261,6 +261,7 @@ export function harness(options: HarnessOptions = {}): Harness {
   const audit = recordingAudit(options.onAudit)
   const tasks = memoryTasks(options.runs)
   const service = createSettingsService({
+    claudeTransport: { fastMode: true, fastOnly: true, profile: "checksum" },
     prices,
     priceAccounts: options.priceAccounts,
     scheduledTasks: tasks,

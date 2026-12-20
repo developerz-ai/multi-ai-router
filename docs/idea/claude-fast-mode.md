@@ -9,7 +9,22 @@ subscription request through the Agent SDK. Fast mode uses direct Messages HTTP
 for warm Claude subscription inference, avoiding a Claude subprocess for each request.
 This is a router transport setting; it does not select Anthropic's paid fast inference tier.
 
+## Verify a rollout
+
+Open **Settings → Retention and boot settings** to check the Claude subscription transport.
+Read `claudeTransport` from authenticated `GET /api/admin/settings` on the serving replica.
+`fastMode` and `fastOnly` are the parsed flags. `profile` reports the same boot decision
+used by the dispatcher. `verified` means direct HTTP is available, `disabled` means
+neither flag requested it, and any other value gives the reason verification failed.
+In fast-only mode an unverified profile prevents subscription inference on that replica.
+The check never starts a CLI or reads account credentials. For evidence of actual requests,
+inspect `egressMode` in `/api/admin/usage/recent` or the `claude_fast` and `agent_sdk`
+paths in `router_overhead_seconds_count`.
+
 ## Authentication and fallback
+
+The SDK fallback descriptions below assume `CLAUDE_FAST_ONLY=false`. With fast-only
+enabled, an unavailable direct transport leads to account failover instead.
 
 Continue setting up accounts through the existing SDK/CLI login flow. The SDK alone owns
 refresh and background credential keepalive. Fast inference reads the selected account's

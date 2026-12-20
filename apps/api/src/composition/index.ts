@@ -68,6 +68,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     refresher,
     supportedModels,
   } = createAdminPlane({
+    claudeTransport: request.claudeTransport,
     vend,
     backgroundStartGuard,
     ownership: { manager: ownership, config: ownershipConfig },
