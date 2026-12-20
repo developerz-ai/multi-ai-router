@@ -76,13 +76,13 @@ And the second exception to "one admin", stated properly because it is the one t
 
 ---
 
-## 🛡️ Claude subscriptions run through the Claude Agent SDK
+## 🛡️ Claude subscriptions use fast mode by default
 
-The single most important architectural decision here. Requests to a Claude Max/Pro **subscription** go through [`@anthropic-ai/claude-agent-sdk`](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()` — the documented, first-party programmatic entry point. **No OAuth token is extracted, no request is forged against `api.anthropic.com` with a borrowed subscription token, no binary is patched.** Anthropic keeps control of authentication, prompt caching, context management, compaction, and rate limiting, because the router depends on their mechanisms instead of routing around them.
+**Fast mode is on by default** (`CLAUDE_FAST_MODE=true`). For warm Claude Max/Pro accounts on a verified Linux x64 build, the router sends requests directly to Anthropic over HTTPS. This setting changes how the router connects. It does not enable Anthropic’s paid fast inference tier.
 
-Why: a router that makes a team's subscriptions usable only works if the accounts survive. Each Claude subscription Account owns an isolated **`CLAUDE_CONFIG_DIR`**, so N subscriptions coexist with no cross-contamination, and the `claude` CLI ships in the image. The costs are real and we take them anyway: a subprocess per request, and protocol re-synthesis back into Anthropic/OpenAI wire format. Quota signals come from the SDK's own `rate_limit_event` stream events, which feed `quota-aware` routing and the circuit breaker.
+The Claude CLI handles login and refresh in a separate `CLAUDE_CONFIG_DIR` for each account. If the account or build is not ready for direct inference, the router falls back to the Agent SDK before sending the request. Anthropic API keys use the regular HTTP driver.
 
-**Anthropic *API keys* are unaffected** — a plain key over plain HTTP to `api.anthropic.com` is ordinary, sanctioned API usage and takes the normal HTTP driver. Only subscriptions take the SDK path. Details: [`docs/idea/11-anthropic-agent-sdk.md`](docs/idea/11-anthropic-agent-sdk.md).
+Set `CLAUDE_FAST_ONLY=true` to require direct inference and fail over to another eligible account when necessary. Set both flags to `false` for SDK-only subscription inference. See [fast mode and fallback](docs/idea/claude-fast-mode.md).
 
 ---
 
@@ -92,7 +92,7 @@ Marked ⏳ where the design is settled but the code is not — see [Status](#-st
 
 - 🔀 **Two ingress dialects** — `POST /v1/messages` (Anthropic Messages), `POST /v1/chat/completions` and `POST /v1/responses` (OpenAI), `GET /v1/models` scoped to the presenting key, plus `POST /v1/messages/count_tokens` so Claude Code can size its context before a turn and `POST /v1/embeddings` so a RAG toolchain indexes through the same endpoint it chats through.
 - 🔁 **Passthrough first** — same-dialect requests swap headers and forward the body byte-for-byte, streaming included. Cross-dialect translation is implemented for every crossing between the three dialects (Anthropic, OpenAI Chat Completions, OpenAI Responses), including streaming and tool calls; its lossy edges are documented and a request that cannot be translated faithfully is refused with a `400` naming the reason, rather than approximated.
-- 🧩 **Subscriptions as first-class upstreams** — Claude subscriptions via the Agent SDK (a `CLAUDE_CONFIG_DIR` per account), ChatGPT/Codex via OAuth + PKCE, connected from the admin UI by redirect capture *or* manual code paste, with background refresh ahead of expiry for both.
+- 🧩 **Subscriptions as first-class upstreams** — Claude subscriptions with fast mode and SDK fallback, ChatGPT/Codex via OAuth + PKCE, connected from the admin UI by redirect capture *or* manual code paste, with background refresh ahead of expiry for both.
 - ⚖️ **Six load-balancing policies per pool** — sticky, round-robin, weighted, least-used, priority-failover, quota-aware — plus an optional overflow member (one of the pool's own accounts, held back until every other one is spent), bounded failover, and a circuit breaker.
 - 🔑 **Named, retrievable keys with full or limited scope** — every key has a human-chosen name and a scope: `all` accounts, one or more pools, or an explicit account list. Stored encrypted, not hashed, so you can look a key up again without rotating it. A per-key rate limit is enforced on the request path.
 - 📊 **Usage** — one record per upstream **attempt** (key, account, pool, session, model, tokens, cost, latency, TTFB, router overhead, outcome), queued in memory and batch-written off the request path, and read back by the console over any window, broken down by key, account, pool or model — with daily rollups behind it, cost estimation from an operator-editable price table, and a Prometheus `/metrics` exposition in front.
@@ -185,7 +185,7 @@ Env is validated by Zod at boot; a bad config exits non-zero naming the offendin
 ## 🚧 Status
 
 **Every milestone through M9 has shipped: the admin API, the full data plane (same-dialect
-passthrough, cross-dialect translation, and the Claude Agent SDK path), and the operator console are
+passthrough, cross-dialect translation, and both Claude subscription transports), and the operator console are
 all live.** The table is honest rather than aspirational — every declared provider has a driver, and
 the one deliberate scope line (Gemini's *native* GenAI dialect, as opposed to its OpenAI-compatible
 one) is named explicitly rather than silently approximated.
@@ -203,7 +203,7 @@ one) is named explicitly rather than silently approximated.
 | Warm routing catalog + off-path batched `UsageRecord` writer | ✅ |
 | HTTP provider drivers: Anthropic API, OpenAI API, ChatGPT/Codex OAuth, OpenRouter, z.ai, Kimi, MiniMax, Gemini, Groq, DeepSeek, xAI, Mistral, Together, Cerebras, Kilo, NVIDIA NIM, OpenCode Go, OpenCode Console login, and the two compatible escape hatches | ✅ |
 | **Cross-dialect translation** — every crossing between `anthropic`, `openai-chat`, `openai-responses`, request/response/streaming, tool calls included | ✅ an untranslatable request is refused with a `400` naming the reason |
-| **Claude subscriptions via the Agent SDK** | ✅ `anthropic-oauth` accounts are served — login, per-account `CLAUDE_CONFIG_DIR`, sessions, quota, tool passthrough, SDK-output re-synthesis |
+| **Claude subscriptions** | ✅ `anthropic-oauth` accounts are served — login, per-account `CLAUDE_CONFIG_DIR`, fast mode, SDK fallback, quota, tool passthrough |
 | **ChatGPT/Codex OAuth** | ✅ authorization code + PKCE, redirect *and* paste capture, and background token refresh ahead of expiry |
 | **Gemini native GenAI dialect** | ⏳ deliberately deferred — the `gemini` driver ships and serves Google's OpenAI-compatibility surface; the native protocol would be a fourth dialect in the translation matrix |
 | **Operator console screens** — overview, accounts, pools, keys, usage | ✅ live data end to end, including a live request feed: the last N upstream attempts with outcome, account, model and latency, so "why did my request fail" is answerable without a log tail |
@@ -381,7 +381,7 @@ The registry is a **total** record, so every provider id is either a driver or a
 | `ollama` | **None** (key optional) | ✅ | A local or self-hosted Ollama on its OpenAI-compatible surface. The one provider that authenticates nobody: an account may be created with **no credential at all**, and one supplied is sent as `Bearer` for the same endpoint behind a proxy. Operator-supplied base URL — inside a container `localhost` is the router itself. |
 | `openai-compatible` | API key, `Bearer` | ✅ | Any third-party OpenAI-shaped endpoint. Operator-supplied base URL. |
 | `anthropic-compatible` | API key | ✅ | Any third-party Anthropic-shaped endpoint. Keeps Anthropic's own header rules. |
-| `anthropic-oauth` | Claude Agent SDK | ✅ | Claude Max/Pro subscription. Login and credential refresh run through the `claude` CLI into a per-account `CLAUDE_CONFIG_DIR`; the router never mints or stores a subscription token. Requests are served through `@anthropic-ai/claude-agent-sdk`'s `query()`, with session stickiness, quota from SDK `rate_limit_event`s, tool passthrough, and SDK-output re-synthesized back into Anthropic (and, via translation, OpenAI) wire format. |
+| `anthropic-oauth` | Claude CLI | ✅ | Claude Max/Pro subscription. Direct HTTP by default on verified builds, with Agent SDK fallback and isolated login and refresh per account. |
 | `openai-oauth` | OAuth + PKCE | ✅ | ChatGPT/Codex subscription via `auth.openai.com`, `offline_access` scope, `chatgpt-account-id` derived from the token claims. An account is created with no credential, connected through `POST /:id/connect` by redirect or paste capture, and refreshed in the background ahead of expiry — a failed refresh parks it at `needs_reauth` rather than failing a request. |
 | `gemini` | API key, `Bearer` | ✅ | Google's **OpenAI-compatibility** surface (`generativelanguage.googleapis.com/v1beta/openai`) — chat, embeddings and the model listing. Failures come back as canonical gRPC statuses, and `RESOURCE_EXHAUSTED` is a **cooldown**, not a dead balance, even though its message names billing. The retry delay rides `error.details[].RetryInfo`, since Gemini sends no rate-limit headers. Native GenAI dialect deliberately deferred. |
 
@@ -487,7 +487,7 @@ Cost comes from a price table shipped with the image and overridable per provide
 | Validation | Zod at every external boundary |
 | ORM | Drizzle |
 | Database | PostgreSQL 19 (the major CI tests and compose ships) via `postgres.js` — concurrent writers, real transactions, JSONB for provider-shaped payloads, and a path to a managed/HA instance |
-| Claude subscriptions | `@anthropic-ai/claude-agent-sdk` + the `claude` CLI in the image, one `CLAUDE_CONFIG_DIR` per account |
+| Claude subscriptions | Direct HTTPS, `@anthropic-ai/claude-agent-sdk` + the `claude` CLI in the image, one `CLAUDE_CONFIG_DIR` per account |
 | Frontend | SolidJS + Vite SPA, `@solidjs/router`, SCSS modules, TanStack Solid Query |
 | Lint/format | Biome |
 | Tests | `bun test` — unit (pure) + integration (HTTP, mocked upstreams) |
@@ -498,15 +498,10 @@ Cost comes from a price table shipped with the image and overridable per provide
 
 ## ⚠️ Framing
 
-The router moves your own accounts through your own server. Claude subscriptions go through the first-party Claude Agent SDK — documented calls, no token extraction, no forged requests — a deliberate account-safety decision. Other subscription flows (ChatGPT/Codex) are reverse-engineered from the official clients and can break when a provider changes them. Check your providers' terms for shared and programmatic access.
+Claude fast mode and the ChatGPT/Codex subscription flows depend on behavior observed in first-party clients. Provider changes can break these integrations. Check your providers' terms for shared and programmatic access.
 
 ---
 
 ## 📜 License
 
 MIT. See [`LICENSE`](LICENSE).
-
-Claude subscription fast mode is opt-in and disabled by default. See the
-[configuration and behavior](docs/idea/claude-fast-mode.md),
-[repeatable MITM investigation](docs/research/claude-wire.md), and
-[Dario source deep dive](docs/research/dario.md). Run `bin/claude-trace --help` for diagnostics.

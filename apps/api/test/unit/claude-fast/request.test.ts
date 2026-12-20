@@ -30,7 +30,7 @@ function native(extra: string) {
     system: [
       {
         type: "text",
-        text: `x-anthropic-billing-header: cc_version=2.1.341.abc; cc_entrypoint=cli; cch=12345; ${extra}`,
+        text: `x-anthropic-billing-header: cc_version=2.1.353.abc; cc_entrypoint=cli; cch=12345; ${extra}`,
       },
       { type: "text", text: HUMAN_IDENTITY },
     ],
@@ -39,7 +39,7 @@ function native(extra: string) {
 
 describe("Claude fast request", () => {
   test("an older native build whose suffix does not verify under that build falls back before inference", () => {
-    const old = JSON.parse(JSON.stringify(native("")).replace("2.1.341", "2.1.319"))
+    const old = JSON.parse(JSON.stringify(native("")).replace("2.1.353", "2.1.319"))
     expect(prepare(old)).toBeNull()
   })
   test("calibrates integrity, isolates identity, and leaves input untouched", () => {
@@ -213,19 +213,19 @@ You are OpenCode, the best coding agent on the planet.`
     const billingOf = (text: string) => String(JSON.parse(text).system[0].text)
 
     test("a 2.1.345 suffix that does not verify under 2.1.345 falls back before inference", () => {
-      const wrong = versionSuffix("hello", "2.1.341")
+      const wrong = versionSuffix("hello", "2.1.353")
       expect(wrong).not.toBe(versionSuffix("hello", "2.1.345"))
       expect(prepare(from("2.1.345", wrong, attribution))).toBeNull()
     })
 
-    test("a 2.1.345 request is re-issued under the pinned 2.1.341 identity", () => {
+    test("a 2.1.345 request is re-issued under the pinned 2.1.353 identity", () => {
       const native345 = versionSuffix("hello", "2.1.345")
       const result = prepare(from("2.1.345", native345, attribution))
       if (!result) throw new Error("a verified 2.1.345 request fell back")
       const billing = billingOf(result.text)
       expect(
         billing.startsWith(
-          `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+          `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix("hello", "2.1.353")};`,
         ),
       ).toBe(true)
       expect(billing).not.toContain(`.${native345};`)
@@ -253,7 +253,7 @@ You are OpenCode, the best coding agent on the planet.`
       if (!result) throw new Error("a verified 2.1.345 subagent fell back")
       const billing = billingOf(result.text)
       expect(result.subagent).toBe(true)
-      expect(billing).toContain("cc_version=2.1.341.")
+      expect(billing).toContain("cc_version=2.1.353.")
       expect(billing).toContain("cc_is_subagent=true;")
       expect(billing).toContain(`cc_prompt_id=${promptId};`)
       expect(billing).not.toContain("cc_turn_origin=")
@@ -283,7 +283,7 @@ You are OpenCode, the best coding agent on the planet.`
       )
       if (!result) throw new Error("a verified 2.1.345 request fell back")
       expect(billingOf(result.text)).toStartWith(
-        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix(prompt, "2.1.341")};`,
+        `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix(prompt, "2.1.353")};`,
       )
       expect(inspectIntegrity(result.text).matches).toBe(true)
     })
@@ -292,7 +292,7 @@ You are OpenCode, the best coding agent on the planet.`
       const result = prepare(from("2.1.334", versionSuffix("hello", "2.1.334"), attribution))
       if (!result) throw new Error("a verified 2.1.334 request fell back")
       expect(billingOf(result.text)).toStartWith(
-        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+        `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix("hello", "2.1.353")};`,
       )
       expect(result.text).not.toContain("2.1.334")
       expect(inspectIntegrity(result.text).matches).toBe(true)
@@ -300,7 +300,7 @@ You are OpenCode, the best coding agent on the planet.`
 
     test("one cc_version field is both checked and verified, in any letter case", () => {
       // Two lookups once let an uppercase key skip the check while its suffix still went out.
-      const wrong = versionSuffix("hello", "2.1.341")
+      const wrong = versionSuffix("hello", "2.1.353")
       const upper = from("2.1.345", wrong, attribution)
       upper.system[0] = {
         type: "text",
@@ -330,7 +330,7 @@ You are OpenCode, the best coding agent on the planet.`
       if (!result) throw new Error("a verified 2.1.345 request fell back")
       expect(result.reissuedFrom).toBe("2.1.345")
       expect(billingOf(result.text)).toStartWith(
-        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix("hello", "2.1.341")};`,
+        `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix("hello", "2.1.353")};`,
       )
       expect(inspectIntegrity(result.text).matches).toBe(true)
     })
@@ -364,7 +364,7 @@ You are OpenCode, the best coding agent on the planet.`
       if (!result) throw new Error("a verified 2.1.345 request fell back")
       // Re-stamped for the pinned build from the same text the client sampled.
       expect(billingOf(result.text)).toStartWith(
-        `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix(command, "2.1.341")};`,
+        `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix(command, "2.1.353")};`,
       )
       expect(inspectIntegrity(result.text).matches).toBe(true)
       // A stamp no text of the turn accounts for still falls back.
@@ -379,9 +379,9 @@ You are OpenCode, the best coding agent on the planet.`
     test("a same-version native request keeps its own suffix verbatim", () => {
       // Unchanged: the pin's own build is mirrored, never second-guessed ("abc" does not verify).
       const result = prepare(native(attribution))
-      if (!result) throw new Error("a 2.1.341 native request fell back")
+      if (!result) throw new Error("a 2.1.353 native request fell back")
       expect(billingOf(result.text)).toStartWith(
-        "x-anthropic-billing-header: cc_version=2.1.341.abc;",
+        "x-anthropic-billing-header: cc_version=2.1.353.abc;",
       )
       expect(result.reissuedFrom).toBeUndefined()
       expect(prepare(basic)?.reissuedFrom).toBeUndefined()

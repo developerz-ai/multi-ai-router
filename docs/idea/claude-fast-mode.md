@@ -1,10 +1,10 @@
 # Claude subscription fast mode
 
-Set `CLAUDE_FAST_ONLY=true` to prevent user inference from starting the Agent SDK.
+Set `CLAUDE_FAST_ONLY=true` (default `false`, takes precedence over `CLAUDE_FAST_MODE`) to prevent user inference from starting the Agent SDK.
 If a credential, model, or profile is unavailable for direct HTTP, the router tries other eligible accounts.
 The CLI still owns login, background credential keepalive, and model discovery.
 
-`CLAUDE_FAST_MODE=true` is the default. Set it to `false` to force every Claude
+`CLAUDE_FAST_MODE=true` is the default. Set both flags to `false` to force every Claude
 subscription request through the Agent SDK. Fast mode uses direct Messages HTTP
 for warm Claude subscription inference, avoiding a Claude subprocess for each request.
 This is a router transport setting; it does not select Anthropic's paid fast inference tier.
@@ -40,7 +40,7 @@ Every fallback calls `onFallback(reason, accountId)` (for the `claude_fast_fallb
 counter) and warns **once per Account and reason**. An Account whose `.claude.json` lacks its
 identity, or whose alias never resolves, falls back on every request, and debug logs alone hid it.
 
-The calibrated profile is CLI `2.1.341`, SDK `0.3.341`, Bun `1.5.0`. A custom CLI override,
+The calibrated profile is CLI `2.1.353`, SDK `0.3.353`, Bun `1.5.0`. A custom CLI override,
 a different Bun version or SDK manifest, or a binary SHA-256 differing from the captured Linux x64
 glibc build disables
 the direct transport at boot and emits a warning. The check accepts the image's staged PATH copy
@@ -128,7 +128,8 @@ The [wire record](../research/claude-wire.md) distinguishes observed TTY, print,
 subagent, notification and compaction behavior from reconstruction. The checksum matched 22/22
 private captures for CLI `2.1.301`, 15/15 for `2.1.319`, 16/16 for `2.1.331`, and
 16/16 for `2.1.334` and 17/17 for `2.1.341`, using the same seed and suffix algorithm, and
-10/10 native `2.1.345` captures (not pinned; served under the `2.1.341` identity). A local CLI/Bun comparison matched ClientHello fingerprints
+10/10 native `2.1.345` captures (not pinned; served under the `2.1.341` identity). Three independent loopback requests from `2.1.353` also verified with synthetic credentials.
+A local CLI/Bun comparison matched ClientHello fingerprints
 and header order. These results do not establish identical production behavior or
 account-enforcement outcomes.
 The initial RSS observation was about 265 MiB for the CLI process; a controlled router memory/
@@ -150,7 +151,7 @@ then validate the selected deployment's cache hits, quota headers, tool rounds, 
 concurrent-history behavior. The local MITM/HTTP canary evidence is recorded in the
 [wire research](../research/claude-wire.md#fast-mode-recalibration-2026-11-07); deployed health
 and inference checks remain necessary after enabling the flag.
-Rollback is `CLAUDE_FAST_MODE=false` and a normal rollout. No credentials need migration.
+To roll back to SDK inference, set both flags to `false` and roll out normally. No credentials need migration.
 
 ## Live direct canary, 2026-10-16
 

@@ -111,16 +111,16 @@ function setup() {
   }
 }
 
-describe("a native Claude Code 2.1.345 request on the 2.1.341 pin", () => {
+describe("a native Claude Code 2.1.345 request on the 2.1.353 pin", () => {
   test("a suffix that does not verify under 2.1.345 falls back once as profile, with no HTTP", async () => {
     const h = setup()
-    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.341")))).text()).toBe("sdk")
+    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.353")))).text()).toBe("sdk")
     expect(h.requests).toHaveLength(0)
     expect(h.sdk).toBe(1)
     expect(h.fallbacks).toEqual(["profile"])
   })
 
-  test("a verified suffix is served direct as 2.1.341, structured output intact", async () => {
+  test("a verified suffix is served direct as 2.1.353, structured output intact", async () => {
     const h = setup()
     const response = await h.invoke(native(versionSuffix(prompt, "2.1.345")))
     expect(await response.text()).toBe(wire)
@@ -129,12 +129,12 @@ describe("a native Claude Code 2.1.345 request on the 2.1.341 pin", () => {
     expect(h.fallbacks).toEqual([])
     const request = h.requests[0]
     if (!request) throw new Error("missing direct request")
-    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.341 ")
+    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.353 ")
     const sent = JSON.parse(await request.text())
     expect(sent.model).toBe("claude-haiku-5-5")
     expect(sent.output_config.format).toEqual(format)
     expect(sent.system[0].text).toStartWith(
-      `x-anthropic-billing-header: cc_version=2.1.341.${versionSuffix(prompt, "2.1.341")};`,
+      `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix(prompt, "2.1.353")};`,
     )
   })
 
@@ -150,7 +150,7 @@ describe("a native Claude Code 2.1.345 request on the 2.1.341 pin", () => {
           component: "claude-fast",
           accountId: "account",
           nativeVersion: "2.1.345",
-          calibratedVersion: "2.1.341",
+          calibratedVersion: "2.1.353",
         },
       },
     ])

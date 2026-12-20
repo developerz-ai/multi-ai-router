@@ -645,3 +645,25 @@ verbatim. Each re-issued build is logged once per process at `info` (`nativeVers
 `calibratedVersion`). That line is the cue to recalibrate the pin by the procedure above.
 `2.1.345` is in the integrity seed table so `inspectIntegrity` and
 `bin/claude-trace verify-bodies` can check its captures. It is not the pin.
+
+## Fast-mode recalibration, 2026-12-20
+
+Agent SDK `0.3.353` ships CLI `2.1.353`. The Linux x64/glibc executable matched the SDK
+manifest SHA-256 `6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399`.
+With Bun `1.5.0`, `bin/claude-trace transport --model claude-opus-5-5 --cli <packaged-cli>`
+matched header order and JA3 `1523504b38f0fae0d881d4b6554aac1b` (ALPN `http/1.1`).
+
+The standard transport stub uses an API key and a custom base URL, so the CLI omits
+`cch`. For the subscription comparison a local CONNECT fixture routed the CLI's
+default Messages origin exclusively to the loopback stub with a synthetic OAuth token.
+Three independent CLI print requests matched the existing checksum projection in
+`verify-bodies` (excluding their Bun replays). The standard marker suffix was `e0e`.
+The fourteen base betas, Stainless `0.128.0` and runtime `v26.12.1` were unchanged.
+The proxy also saw ancillary connections. Pairing TLS captures by Messages socket
+confirmed matching JA3 and header order for the CLI request and Bun replay.
+
+The executable still contains the unified quota status, reset, representative claim
+and overage headers and the billing, rate-limit and authentication error markers.
+The router's refresh-window, quota and failure-rule tests passed. This was local
+verification only. Live account refresh timing, billed multi-turn scenarios and
+provider acceptance were not measured.
