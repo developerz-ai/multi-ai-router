@@ -270,6 +270,11 @@ export function createRequestServices(
   })
 
   return {
+    claudeTransport: {
+      fastMode: env.claudeFastMode,
+      fastOnly: env.claudeFastOnly,
+      profile: fastProfile,
+    } as const,
     verifier,
     limiter,
     sessionStore,

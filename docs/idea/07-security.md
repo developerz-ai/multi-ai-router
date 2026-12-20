@@ -78,7 +78,7 @@ a non-empty `settingSources`.
 Every SDK query also sets `verbatimPrompts: true`: client messages stay literal, without CLI
 slash-command dispatch or `@path` host-file expansion. On the shipped CLI this also skips turn-start
 attachments such as MCP resource mentions, nested `CLAUDE.md` files, and skill listings. This option
-requires Claude Code 2.1.248 or newer, including custom CLI overrides; the pinned SDK ships 2.1.319.
+requires Claude Code 2.1.248 or newer, including custom CLI overrides; the pinned SDK ships 2.1.353.
 It does not disable attachments between tool calls, so the independent tool-denial and
 environment-isolation gates remain required.
 The subprocess `cwd` is one **neutral workspace** — `<CLAUDE_CONFIG_ROOT>/workspace`, shared by

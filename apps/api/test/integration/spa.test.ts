@@ -488,6 +488,7 @@ describe("the full app, mounted end to end", () => {
         } as DiscoverModelsService,
         models: {} as AccountModelsService,
         settings: createSettingsService({
+          claudeTransport: { fastMode: true, fastOnly: true, profile: "checksum" },
           prices: memoryPrices(),
           scheduledTasks: memoryTasks(),
           auditEvents: memoryAuditLog([]),

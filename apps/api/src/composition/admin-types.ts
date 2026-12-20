@@ -33,6 +33,7 @@ import type { PriceBook } from "../services/cost"
 import type { CredentialCipher } from "../services/crypto/cipher"
 import type { HealthStore } from "../services/dataplane"
 import type { ClientReleaseLookup, RefreshSubscriptionModels } from "../services/models"
+import type { SettingsView } from "../services/settings"
 import type { AdminServices } from "../types"
 import type { VendPlane } from "./vend"
 
@@ -54,6 +55,7 @@ export interface AdminPlaneDeps {
     repository: RecoveryRepository
     coordinator: { demand(accountId: string): void }
   }
+  readonly claudeTransport: SettingsView["claudeTransport"]
   readonly env: Env
   readonly logger: Logger
   readonly now: () => Date

@@ -29,8 +29,9 @@ export const session: SessionView = {
   expiresAt: iso(DAY),
 }
 
-/** `GET /settings` — the footer's version line and the keys page read it. */
+/** Read-only settings and the version shown in the console footer. */
 export const settings: SettingsView = {
+  claudeTransport: { fastMode: true, fastOnly: false, profile: "verified" },
   version: "0.0.0-demo",
   retention: {
     usageDays: 90,

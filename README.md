@@ -80,9 +80,9 @@ And the second exception to "one admin", stated properly because it is the one t
 
 **Fast mode is on by default** (`CLAUDE_FAST_MODE=true`). For warm Claude Max/Pro accounts on a verified Linux x64 build, the router sends requests directly to Anthropic over HTTPS. This setting changes how the router connects. It does not enable Anthropic’s paid fast inference tier.
 
-The Claude CLI handles login and refresh in a separate `CLAUDE_CONFIG_DIR` for each account. If the account or build is not ready for direct inference, the router falls back to the Agent SDK before sending the request. Anthropic API keys use the regular HTTP driver.
+The Claude CLI handles login and refresh in a separate `CLAUDE_CONFIG_DIR` for each account. Unless fast-only mode is enabled, the router falls back to the Agent SDK when the account or build is not ready for direct inference. Anthropic API keys use the regular HTTP driver.
 
-Set `CLAUDE_FAST_ONLY=true` to require direct inference and fail over to another eligible account when necessary. Set both flags to `false` for SDK-only subscription inference. See [fast mode and fallback](docs/idea/claude-fast-mode.md).
+Set `CLAUDE_FAST_ONLY=true` to require direct inference and fail over to another eligible account when necessary. Set both flags to `false` for SDK-only subscription inference. Check **Settings → Retention and boot settings** for the active profile. See [fast mode and fallback](docs/idea/claude-fast-mode.md).
 
 ---
 

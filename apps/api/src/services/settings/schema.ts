@@ -8,6 +8,7 @@ import type {
 } from "@multi-ai-router/db"
 import { z } from "zod"
 import type { LogLevel, RetentionConfig } from "../../config/env"
+import type { fastProfileState } from "../../providers/claude-fast/availability"
 import { NO_NUL, noNul } from "../admin/parse"
 import type { PriceAccount, UnpricedModel } from "../cost/coverage"
 import type { PriceSource } from "../cost/provenance"
@@ -163,6 +164,12 @@ export interface SettingsView {
    * showing the *server's* version is the only way an operator on a stale cached SPA finds out.
    */
   readonly version: string
+  /** Boot decision only. Individual accounts can still be cold or unavailable. */
+  readonly claudeTransport: {
+    readonly fastMode: boolean
+    readonly fastOnly: boolean
+    readonly profile: "disabled" | ReturnType<typeof fastProfileState>
+  }
   readonly retention: RetentionConfig
   readonly logLevel: LogLevel
   readonly janitorIntervalMinutes: number

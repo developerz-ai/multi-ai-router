@@ -26,6 +26,9 @@ test("default fast mode fences credentials by selected Account and allows SDK fa
 test("fast-only deployments fence credentials and omit the SDK fallback", () =>
   checkFastComposition({ CLAUDE_FAST_MODE: "true", CLAUDE_FAST_ONLY: "true" }))
 
+test("fast-only takes precedence over a disabled fast-mode flag", () =>
+  checkFastComposition({ CLAUDE_FAST_MODE: "false", CLAUDE_FAST_ONLY: "true" }))
+
 async function checkFastComposition(flags: {
   CLAUDE_FAST_MODE?: string
   CLAUDE_FAST_ONLY?: string
@@ -159,7 +162,7 @@ async function checkFastComposition(flags: {
       return create(options)
     })
     restore.push(() => invokerSpy.mockRestore())
-    createRequestServices(
+    const request = createRequestServices(
       deps,
       repositories,
       warm,
@@ -168,6 +171,11 @@ async function checkFastComposition(flags: {
       createCredentialCipherFromEnv(env),
       now,
     )
+    expect(request.claudeTransport).toEqual({
+      fastMode: flags.CLAUDE_FAST_MODE !== "false",
+      fastOnly: flags.CLAUDE_FAST_ONLY === "true",
+      profile: "verified",
+    })
     expect(captured).toHaveLength(1)
     const options = captured[0]
     if (!options) throw new Error("composition did not create the fast invoker")

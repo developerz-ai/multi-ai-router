@@ -34,6 +34,16 @@ describe("the settings read", () => {
     expect(result.value.version).toBe(VERSION)
   })
 
+  test("distinguishes fast-only configuration from an unverified boot profile", async () => {
+    const { service } = harness()
+    const result = await service.read()
+    expect(result.ok && result.value.claudeTransport).toEqual({
+      fastMode: true,
+      fastOnly: true,
+      profile: "checksum",
+    })
+  })
+
   test("maps the env retention config through unchanged", async () => {
     const { service } = harness()
     const result = await service.read()
