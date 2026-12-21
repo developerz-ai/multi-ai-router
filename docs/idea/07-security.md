@@ -397,6 +397,10 @@ The three outcomes are covered by tests against a local fixture server, using a 
 name and a synthetic advisory id. No real vulnerable dependency was added to `bun.lock` or to any
 manifest, and no test reaches the real OSV service.
 
+On 2026-12-21, the Solid Babel plugin still required `parse5` 7.x. The build pins 8.1.1 for
+GHSA-wp8c-jm64-5g84. Remove this override when the plugin accepts a patched version and
+the resolved lockfile passes `bin/advisory` without it.
+
 **The `overrides` block in the root `package.json` is the remediation half of this gate.** It holds
 nine transitive packages on versions the advisory database records as clean — at or above each
 advisory's recorded fix version — where the versions their consumers' own declared ranges resolve
