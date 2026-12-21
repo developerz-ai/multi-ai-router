@@ -48,18 +48,7 @@ time.sleep(20)
             self.assertEqual((root / 'pty-settings.json').stat().st_mode & 0o777, 0o600)
 
     def test_scripted_prompt_is_written_as_keys_with_enter(self):
-        read_fd, write_fd = os.pipe()
-        try:
-            with patch.object(driver.os, 'write', wraps=os.write) as write:
-                with patch.object(driver.time, 'sleep') as sleep:
-                    driver.type_prompt(write_fd, 'éx', delay=0.07)
-                    self.assertEqual([call.args for call in sleep.call_args_list], [(0.07,), (0.07,)])
-            self.assertEqual(os.read(read_fd, 32), 'éx\r'.encode())
-            self.assertEqual([call.args[1] for call in write.call_args_list],
-                             ['é'.encode(), b'x', b'\r'])
-        finally:
-            os.close(read_fd)
-            os.close(write_fd)
+        self.assertEqual(list(driver.prompt_keys('éx')), ['é'.encode(), b'x', b'\r'])
 
     def test_hotkey_submits_prompt_to_interactive_child(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,7 +63,18 @@ subprocess.run(hook, shell=True, input='{}', text=True, check=True)
             master, keyboard = pty.openpty()
             try:
                 env = {**os.environ, 'CLAUDE_TRACE_DIR': tmp, 'CLAUDE_TRACE_PRIVATE': '0'}
-                code = """import runpy, sys
+                env['CLAUDE_TRACE_KEY_DELAY_MS'] = '25'
+                code = """import runpy, sys, os, time
+write = os.write
+ticks = []
+def record(fd, data):
+    if data:
+        ticks.append(time.monotonic())
+        if data == b'\\r':
+            assert len(ticks) == len('keyboard trace') + 1
+            assert all(b-a >= 0.024 for a,b in zip(ticks, ticks[1:]))
+    return write(fd, data)
+os.write = record
 from pathlib import Path
 driver = runpy.run_path(sys.argv[1])
 sys.exit(driver['run']([sys.argv[2]], Path(sys.argv[3]), timeout=3,

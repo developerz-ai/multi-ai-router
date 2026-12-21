@@ -21,13 +21,10 @@ def private_write(path, text):
         output.write(text)
 
 
-def type_prompt(terminal, prompt, delay=0):
-    # Send printable keyboard input followed by the terminal Enter key.
+def prompt_keys(prompt):
     for character in prompt:
-        os.write(terminal, character.encode('utf-8'))
-        if delay:
-            time.sleep(delay)
-    os.write(terminal, b'\r')
+        yield character.encode('utf-8')
+    yield b'\r'
 
 
 def run(command, root, timeout=120, prompt=None, keyboard=None):
@@ -55,6 +52,9 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
         fd = os.open(root / 'private-terminal.log', os.O_WRONLY | os.O_CREAT, 0o600)
         output = os.fdopen(fd, 'wb')
     started = time.monotonic()
+    pending = None
+    next_key = started
+    after = b''
     stopped_at = None
     reason = 'timeout'
     status = None
@@ -71,7 +71,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
         if keyboard is not None:
             tty.setraw(keyboard)
         if prompt is not None:
-            print(f'Claude PID {pid}. When the prompt is ready, press Ctrl+] when input is ready.',
+            print(f'Claude PID {pid}. Press Ctrl+] when input is ready.',
                   file=sys.stderr, flush=True)
         while time.monotonic() - started < timeout:
             if marker.exists() and stopped_at is None:
@@ -85,7 +85,12 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 status = child_status
                 reason = 'stop-hook' if stopped_at is not None else 'early-exit'
                 break
-            readable = select.select([terminal, *([keyboard] if keyboard is not None else [])], [], [], 0.05)[0]
+            now = time.monotonic()
+            wait = min(0.05, started + timeout - now)
+            if pending is not None:
+                wait = min(wait, next_key - now)
+            sources = [terminal] if keyboard is None else [terminal, keyboard]
+            readable = select.select(sources, [], [], max(0, wait))[0]
             if keyboard is not None and keyboard in readable:
                 keys = os.read(keyboard, 4096)
                 if b'\x03' in keys:
@@ -95,9 +100,14 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 elif prompt is not None and b'\x1d' in keys:
                     before, after = keys.split(b'\x1d', 1)
                     os.write(terminal, before)
-                    type_prompt(terminal, prompt, delay)
+                    if time.monotonic() + len(prompt) * delay >= started + timeout:
+                        break
+                    pending = prompt_keys(prompt)
+                    next_key = time.monotonic()
                     prompt = None
-                    os.write(terminal, after)
+                elif pending is not None:
+                    reason = 'interrupted'
+                    break
                 else:
                     os.write(terminal, keys)
             if terminal in readable:
@@ -114,6 +124,15 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 # Answer terminal position probes; do not auto-accept trust/login dialogs.
                 if b'\x1b[6n' in data:
                     os.write(terminal, b'\x1b[1;1R')
+            # Keep draining terminal output and checking cancellation between keys.
+            now = time.monotonic()
+            if pending is not None and next_key <= now < started + timeout and stopped_at is None:
+                key = next(pending)
+                os.write(terminal, key)
+                next_key = time.monotonic() + delay
+                if key == b'\r':
+                    pending = None
+                    os.write(terminal, after)
     except KeyboardInterrupt:
         reason = 'interrupted'
     finally:
