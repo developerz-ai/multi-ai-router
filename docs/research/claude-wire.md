@@ -682,3 +682,14 @@ input/output tokens. With one input and one output token, the CLI reported
 $0.002024 for 10,000 additional cache reads and $0.050024 for 10,000 default
 cache writes in separate synthetic responses. Both reported a 1,000,000-token
 context and 128,000 maximum output.
+
+A separate local HTTPS CONNECT fixture compared the subscription request from
+2.1.353 (Opus 5.5) with three 2.1.354 print runs (Opus 5.6). Each CLI ran in an
+empty temporary home with a synthetic OAuth token. The proxy terminated TLS
+locally, returned synthetic Messages events and rejected other destinations.
+All three new Messages requests used bearer authorization, the same fourteen
+betas and passed the existing integrity verifier. The repeated captures matched
+the prior header names and order and top-level body keys, including
+`context_management` and `diagnostics`. Both versions sent adaptive thinking
+with omitted display, medium effort and 128,000 max tokens. This verifies
+request compatibility locally. Live subscription entitlement remains untested.
