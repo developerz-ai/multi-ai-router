@@ -40,6 +40,7 @@
     "happy-dom": "21.0.4",
     "ip-address": "10.7.6",
     "minimatch": "11.0.10",
+    "parse5": "8.1.1",
     "qs": "6.17.1",
     "semver": "6.3.2",
     "seroval": "1.8.1"
