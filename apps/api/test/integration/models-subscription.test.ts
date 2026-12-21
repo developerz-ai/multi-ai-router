@@ -117,7 +117,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
 
     expect(body.has_more).toBe(false)
     expect(body.data.every((row) => row.type === "model")).toBe(true)
-    expect(body.data.find((row) => row.id === "opus")?.resolved_model).toBe("claude-opus-5-5")
+    expect(body.data.find((row) => row.id === "opus")?.resolved_model).toBe("claude-opus-5-6")
     // Anthropic's own field names, which Claude Code's model-capability readers parse.
     expect(body.data.find((row) => row.id === "opus")).toMatchObject({
       max_input_tokens: 1_000_000,

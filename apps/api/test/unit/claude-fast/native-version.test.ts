@@ -44,16 +44,16 @@ const format = {
   },
 }
 
-function native(suffix: string): SdkInvocation {
+function native(suffix: string, model = "claude-haiku-5-5"): SdkInvocation {
   return {
     accountId: "account",
     configDir: "/isolated/account",
     apiKeyId: "key",
     sessionKey: "session",
-    model: "claude-haiku-5-5",
+    model,
     body: Buffer.from(
       JSON.stringify({
-        model: "claude-haiku-5-5",
+        model,
         max_tokens: 64,
         stream: true,
         system: [
@@ -111,16 +111,16 @@ function setup() {
   }
 }
 
-describe("a native Claude Code 2.1.345 request on the 2.1.353 pin", () => {
+describe("a native Claude Code 2.1.345 request on the 2.1.354 pin", () => {
   test("a suffix that does not verify under 2.1.345 falls back once as profile, with no HTTP", async () => {
     const h = setup()
-    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.353")))).text()).toBe("sdk")
+    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.354")))).text()).toBe("sdk")
     expect(h.requests).toHaveLength(0)
     expect(h.sdk).toBe(1)
     expect(h.fallbacks).toEqual(["profile"])
   })
 
-  test("a verified suffix is served direct as 2.1.353, structured output intact", async () => {
+  test("a verified suffix is served direct as 2.1.354, structured output intact", async () => {
     const h = setup()
     const response = await h.invoke(native(versionSuffix(prompt, "2.1.345")))
     expect(await response.text()).toBe(wire)
@@ -129,13 +129,21 @@ describe("a native Claude Code 2.1.345 request on the 2.1.353 pin", () => {
     expect(h.fallbacks).toEqual([])
     const request = h.requests[0]
     if (!request) throw new Error("missing direct request")
-    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.353 ")
+    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.354 ")
     const sent = JSON.parse(await request.text())
     expect(sent.model).toBe("claude-haiku-5-5")
     expect(sent.output_config.format).toEqual(format)
     expect(sent.system[0].text).toStartWith(
-      `x-anthropic-billing-header: cc_version=2.1.353.${versionSuffix(prompt, "2.1.353")};`,
+      `x-anthropic-billing-header: cc_version=2.1.354.${versionSuffix(prompt, "2.1.354")};`,
     )
+  })
+
+  test("explicit Opus 5.6 stays on direct HTTP with its model id intact", async () => {
+    const h = setup()
+    await h.invoke(native(versionSuffix(prompt, "2.1.345"), "claude-opus-5-6"))
+    expect(h.sdk).toBe(0)
+    expect(h.requests).toHaveLength(1)
+    expect(await h.requests[0]?.json()).toMatchObject({ model: "claude-opus-5-6" })
   })
 
   test("the re-issued build is announced once, not per request", async () => {
@@ -150,7 +158,7 @@ describe("a native Claude Code 2.1.345 request on the 2.1.353 pin", () => {
           component: "claude-fast",
           accountId: "account",
           nativeVersion: "2.1.345",
-          calibratedVersion: "2.1.353",
+          calibratedVersion: "2.1.354",
         },
       },
     ])

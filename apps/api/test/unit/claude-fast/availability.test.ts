@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { fastProfileState } from "../../../src/providers/claude-fast/availability"
 import * as cli from "../../../src/providers/claude-sdk/resolve-cli"
 
-const VERIFIED = "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399"
+const VERIFIED = "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5"
 
 test("rechecks the checksum when binary contents change without changing size or mtime", () => {
   const dir = mkdtempSync(join(tmpdir(), "fast-availability-"))

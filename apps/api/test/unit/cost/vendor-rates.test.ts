@@ -130,6 +130,7 @@ function expectTieredCard(
 
 describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
   test("the current lineup", () => {
+    expectCard("anthropic-api", "claude-opus-5-6", [4, 20, 0.2, 5])
     expectCard("anthropic-api", "claude-opus-5-5", [4, 20, 0.2, 5])
     expectCard("anthropic-api", "claude-opus-5", [5, 25, 0.5, 6.25])
     expectCard("anthropic-api", "claude-fable-5-2", [8, 40, 0.2, 10])
@@ -171,6 +172,7 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
   })
 
   test("the subscription surface prices identically to the metered one", () => {
+    expectCard("anthropic-oauth", "claude-opus-5-6", [4, 20, 0.2, 5])
     expectCard("anthropic-oauth", "claude-opus-5-5", [4, 20, 0.2, 5])
     expectCard("anthropic-oauth", "claude-sonnet-5", [2, 10, 0.2, 2.5])
   })
