@@ -5,6 +5,7 @@ const object = z.record(z.string(), z.unknown())
 const flowSchema = z.object({
   method: z.string(),
   path: z.string(),
+  request_bytes: z.number().int().nonnegative().optional(),
   status: z.number().optional(),
   http_version: z.string().optional(),
   headers: z.record(z.string(), z.string()),
@@ -64,6 +65,9 @@ export function summarizeFlow(value: unknown) {
     status: flow.status,
     transportError: flow.transport_error,
     httpVersion: flow.http_version,
+    requestBytes: flow.request_bytes,
+    requestClass: flow.headers["x-claude-code-request-class"],
+    firstPartyRequestClass: flow.headers["x-claude-1p-request-class"],
     userAgent: flow.headers["user-agent"],
     attribution,
     session: flow.headers["x-claude-code-session-id"],

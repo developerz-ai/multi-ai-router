@@ -51,7 +51,9 @@ time.sleep(20)
         read_fd, write_fd = os.pipe()
         try:
             with patch.object(driver.os, 'write', wraps=os.write) as write:
-                driver.type_prompt(write_fd, 'éx')
+                with patch.object(driver.time, 'sleep') as sleep:
+                    driver.type_prompt(write_fd, 'éx', delay=0.07)
+                    self.assertEqual([call.args for call in sleep.call_args_list], [(0.07,), (0.07,)])
             self.assertEqual(os.read(read_fd, 32), 'éx\r'.encode())
             self.assertEqual([call.args[1] for call in write.call_args_list],
                              ['é'.encode(), b'x', b'\r'])

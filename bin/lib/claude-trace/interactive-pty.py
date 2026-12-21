@@ -21,14 +21,19 @@ def private_write(path, text):
         output.write(text)
 
 
-def type_prompt(terminal, prompt):
+def type_prompt(terminal, prompt, delay=0):
     # Send printable keyboard input followed by the terminal Enter key.
     for character in prompt:
         os.write(terminal, character.encode('utf-8'))
+        if delay:
+            time.sleep(delay)
     os.write(terminal, b'\r')
 
 
 def run(command, root, timeout=120, prompt=None, keyboard=None):
+    delay = int(os.environ.get('CLAUDE_TRACE_KEY_DELAY_MS', '0')) / 1000
+    if prompt and (delay < 0 or delay * len(prompt) >= timeout):
+        raise ValueError('typing must fit within the PTY deadline')
     marker = root / 'pty-stop'
     settings = root / 'pty-settings.json'
     hook = shlex.join([sys.executable, str(Path(__file__).resolve()), '--mark-stop'])
@@ -66,7 +71,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
         if keyboard is not None:
             tty.setraw(keyboard)
         if prompt is not None:
-            print(f'Claude PID {pid}. Attach the debugger, then press Ctrl+] when input is ready.',
+            print(f'Claude PID {pid}. When the prompt is ready, press Ctrl+] when input is ready.',
                   file=sys.stderr, flush=True)
         while time.monotonic() - started < timeout:
             if marker.exists() and stopped_at is None:
@@ -90,7 +95,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 elif prompt is not None and b'\x1d' in keys:
                     before, after = keys.split(b'\x1d', 1)
                     os.write(terminal, before)
-                    type_prompt(terminal, prompt)
+                    type_prompt(terminal, prompt, delay)
                     prompt = None
                     os.write(terminal, after)
                 else:

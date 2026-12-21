@@ -143,11 +143,23 @@ describe("native Claude Code requests on the 2.1.354 pin", () => {
     const model = "claude-opus-5-6"
     const version = "2.1.354"
     const h = setup(model)
-    const response = await h.invoke(native(versionSuffix(prompt, version), model, version))
+    const input = native(versionSuffix(prompt, version), model, version)
+    if (!input.body) throw new Error("missing native request body")
+    const beta = "thinking-display-updates-2026-08-18"
+    const thinking = { type: "adaptive", display: "updates" }
+    const response = await h.invoke({
+      ...input,
+      clientHeaders: new Headers({ "anthropic-beta": beta }),
+      body: Buffer.from(JSON.stringify({ ...JSON.parse(input.body.toString()), thinking })),
+    })
     expect(await response.text()).toBe(wire(model))
     expect(h.sdk).toBe(0)
     expect(h.requests).toHaveLength(1)
-    expect(await h.requests[0]?.json()).toMatchObject({ model: "claude-opus-5-6" })
+    const request = h.requests[0]
+    if (!request) throw new Error("missing Opus request")
+    expect(request.headers.get("user-agent")).toBe("claude-cli/2.1.354 (external, cli)")
+    expect(request.headers.get("anthropic-beta")?.split(",")).toContain(beta)
+    expect(await request.json()).toMatchObject({ model, thinking })
   })
 
   test("the re-issued build is announced once, not per request", async () => {
