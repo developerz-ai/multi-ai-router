@@ -22,6 +22,20 @@ def private_write(path, text):
         output.write(text)
 
 
+CURSOR_QUERY = b'\x1b[6n'
+
+
+def terminal_chunk(data):
+    """Keep only an incomplete cursor probe for the next PTY read."""
+    end = len(data)
+    for size in range(len(CURSOR_QUERY) - 1, 0, -1):
+        if data.endswith(CURSOR_QUERY[:size]):
+            end -= size
+            break
+    complete = data[:end]
+    return complete.replace(CURSOR_QUERY, b''), complete.count(CURSOR_QUERY), data[end:]
+
+
 def prompt_keys(prompt):
     for character in prompt:
         yield character.encode('utf-8')
@@ -56,6 +70,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
     pending = None
     next_key = started
     after = bytearray()
+    prefix = b''
     stopped_at = None
     reason = 'timeout'
     status = None
@@ -120,12 +135,11 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                     data = b''
                 if output:
                     output.write(data)
-                if sys.stdout.isatty():
-                    # We answer position probes locally. Do not elicit a second reply.
-                    os.write(sys.stdout.fileno(), data.replace(b'\x1b[6n', b''))
-                # Answer terminal position probes; do not auto-accept trust/login dialogs.
-                if b'\x1b[6n' in data:
-                    os.write(terminal, b'\x1b[1;1R')
+                display, probes, prefix = terminal_chunk(prefix + data)
+                if display and sys.stdout.isatty():
+                    os.write(sys.stdout.fileno(), display)
+                if probes:
+                    os.write(terminal, b'\x1b[1;1R' * probes)
             # Keep draining terminal output and checking cancellation between keys.
             now = time.monotonic()
             if pending is not None and next_key <= now < started + timeout and stopped_at is None:

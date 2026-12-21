@@ -51,6 +51,15 @@ time.sleep(20)
     def test_scripted_prompt_is_written_as_keys_with_enter(self):
         self.assertEqual(list(driver.prompt_keys('éx')), ['é'.encode(), b'x', b'\r'])
 
+    def test_cursor_probes_are_answered_once_even_across_reads(self):
+        wire = b'hello\x1b[6n\x1b[31mred\x1b[6n!'
+        for cut in range(len(wire) + 1):
+            first, count, pending = driver.terminal_chunk(wire[:cut])
+            second, more, pending = driver.terminal_chunk(pending + wire[cut:])
+            self.assertEqual(first + second, b'hello\x1b[31mred!')
+            self.assertEqual(count + more, 2)
+            self.assertEqual(pending, b'')
+
     def test_hotkey_submits_prompt_to_interactive_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
