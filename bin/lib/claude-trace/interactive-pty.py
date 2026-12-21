@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import shlex
 import signal
@@ -54,7 +55,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
     started = time.monotonic()
     pending = None
     next_key = started
-    after = b''
+    after = bytearray()
     stopped_at = None
     reason = 'timeout'
     status = None
@@ -98,7 +99,8 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 if not keys:
                     keyboard = None
                 elif prompt is not None and b'\x1d' in keys:
-                    before, after = keys.split(b'\x1d', 1)
+                    before, tail = keys.split(b'\x1d', 1)
+                    after.extend(tail)
                     os.write(terminal, before)
                     if time.monotonic() + len(prompt) * delay >= started + timeout:
                         break
@@ -106,8 +108,7 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                     next_key = time.monotonic()
                     prompt = None
                 elif pending is not None:
-                    reason = 'interrupted'
-                    break
+                    after.extend(keys)
                 else:
                     os.write(terminal, keys)
             if terminal in readable:
@@ -120,7 +121,8 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 if output:
                     output.write(data)
                 if sys.stdout.isatty():
-                    os.write(sys.stdout.fileno(), data)
+                    # We answer position probes locally. Do not elicit a second reply.
+                    os.write(sys.stdout.fileno(), data.replace(b'\x1b[6n', b''))
                 # Answer terminal position probes; do not auto-accept trust/login dialogs.
                 if b'\x1b[6n' in data:
                     os.write(terminal, b'\x1b[1;1R')
@@ -132,7 +134,9 @@ def run(command, root, timeout=120, prompt=None, keyboard=None):
                 next_key = time.monotonic() + delay
                 if key == b'\r':
                     pending = None
-                    os.write(terminal, after)
+                    deferred = re.sub(rb'\x1b\[[0-9]+;[0-9]+R', b'', after)
+                    if deferred:
+                        os.write(terminal, deferred)
     except KeyboardInterrupt:
         reason = 'interrupted'
     finally:

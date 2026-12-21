@@ -6,6 +6,7 @@ import pty
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -56,6 +57,7 @@ time.sleep(20)
             cli = self.fake(root, """import json, subprocess, sys
 assert 'keyboard trace' not in sys.argv
 assert input() == 'keyboard trace'
+assert input() == 'later'
 settings = json.load(open(sys.argv[sys.argv.index('--settings') + 1]))
 hook = settings['hooks']['Stop'][0]['hooks'][0]['command']
 subprocess.run(hook, shell=True, input='{}', text=True, check=True)
@@ -85,6 +87,8 @@ sys.exit(driver['run']([sys.argv[2]], Path(sys.argv[3]), timeout=3,
                                       stdin=subprocess.DEVNULL, stderr=subprocess.PIPE) as runner:
                     self.assertIn(b'Claude PID ', runner.stderr.readline())
                     os.write(master, b'\x1d')
+                    time.sleep(0.1)
+                    os.write(master, b'\x1b[12;34Rlater\r')
                     self.assertEqual(runner.communicate(timeout=6)[1], b'')
                     self.assertEqual(runner.returncode, 0)
             finally:
