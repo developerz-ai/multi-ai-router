@@ -78,8 +78,10 @@ export const ANTHROPIC_MODELS: ModelTable = {
   "claude-fable-5-2": anthropicRates(8, 40, 0.025),
   /** Haiku 5.5 prices the entire prompt at the higher card only above 100k tokens. */
   "claude-haiku-5-5": tiered(anthropicRates(0.1, 0.5), 100_001, anthropicRates(0.5, 2.5)),
+  /** CLI 2.1.354 initialize and synthetic modelUsage, 2026-12-21. See docs/research/claude-wire.md. */
+  "claude-opus-5-6": anthropicRates(4, 20, 0.05),
   /**
-   * Claude Opus 5.5 — $4 / $20, the current Opus tier and the first priced *below* its predecessor.
+   * Claude Opus 5.5 — $4 / $20, the first priced *below* its predecessor.
    * Cache reads are footnoted at 0.05x ($0.20), not the standard 0.1x.
    */
   "claude-opus-5-5": anthropicRates(4, 20, 0.05),

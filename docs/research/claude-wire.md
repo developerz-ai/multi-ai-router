@@ -667,3 +667,29 @@ and overage headers and the billing, rate-limit and authentication error markers
 The router's refresh-window, quota and failure-rule tests passed. This was local
 verification only. Live account refresh timing, billed multi-turn scenarios and
 provider acceptance were not measured.
+
+## CLI 2.1.354 (2026-12-21)
+
+The Linux x64 glibc CLI matched the Agent SDK 0.3.354 manifest and the router
+reported a verified boot profile. On loopback, the first Messages request for
+`opus` selected `claude-opus-5-6` with Stainless 0.128.0 and runtime v26.12.1.
+For the explicit model, `bin/claude-trace transport` matched header order and
+JA3 `1523504b38f0fae0d881d4b6554aac1b` with Bun 1.5.0. This API-key stub
+does not exercise subscription authorization or the OAuth checksum.
+
+The isolated CLI initialize response identified Opus 5.6 at $4/$20 per million
+input/output tokens. With one input and one output token, the CLI reported
+$0.002024 for 10,000 additional cache reads and $0.050024 for 10,000 default
+cache writes in separate synthetic responses. Both reported a 1,000,000-token
+context and 128,000 maximum output.
+
+A separate local HTTPS CONNECT fixture compared the subscription request from
+2.1.353 (Opus 5.5) with three 2.1.354 print runs (Opus 5.6). Each CLI ran in an
+empty temporary home with a synthetic OAuth token. The proxy terminated TLS
+locally, returned synthetic Messages events and rejected other destinations.
+All three new Messages requests used bearer authorization, the same fourteen
+betas and passed the existing integrity verifier. The repeated captures matched
+the prior header names and order and top-level body keys, including
+`context_management` and `diagnostics`. Both versions sent adaptive thinking
+with omitted display, medium effort and 128,000 max tokens. This verifies
+request compatibility locally. Live subscription entitlement remains untested.

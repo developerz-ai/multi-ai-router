@@ -95,7 +95,7 @@ describe("building a subscription's catalog rows", () => {
     expect(rows.every((row) => row.listingSource === "shipped")).toBe(true)
     expect(rows.find((row) => row.modelId === "fable")?.resolvedModel).toBe("claude-fable-5-2")
     expect(rows.find((row) => row.modelId === "sonnet")?.resolvedModel).toBe("claude-sonnet-5-5")
-    expect(rows.find((row) => row.modelId === "opus")?.resolvedModel).toBe("claude-opus-5-5")
+    expect(rows.find((row) => row.modelId === "opus")?.resolvedModel).toBe("claude-opus-5-6")
     // Every shipped model has a shipped window — a fallback with unknown sizes would be half a row.
     expect(rows.every((row) => row.contextTokens !== null)).toBe(true)
   })
@@ -103,7 +103,7 @@ describe("building a subscription's catalog rows", () => {
   test("aliases resolve to the latest of each family", () => {
     expect(CLAUDE_SUBSCRIPTION_ALIASES).toEqual({
       fable: "claude-fable-5-2",
-      opus: "claude-opus-5-5",
+      opus: "claude-opus-5-6",
       sonnet: "claude-sonnet-5-5",
       haiku: "claude-haiku-5-5",
     })
@@ -122,6 +122,7 @@ describe("building a subscription's catalog rows", () => {
     for (const id of [
       "claude-fable-5-2",
       "claude-fable-5-1",
+      "claude-opus-5-6",
       "claude-opus-5-5",
       "claude-sonnet-5-5",
     ]) {
@@ -231,7 +232,7 @@ describe("what an account contributes to GET /v1/models", () => {
     expect(byId.get("opus[1m]")).toBe("claude-opus-5[1m]")
     // The shipped family aliases and canonical ids the handshake did not spell are still there —
     // a client typing `--model opus` or `fable` must find it — each resolving to the latest family member.
-    expect(byId.get("opus")).toBe("claude-opus-5-5")
+    expect(byId.get("opus")).toBe("claude-opus-5-6")
     expect(byId.get("fable")).toBe("claude-fable-5-2")
     expect(byId.get("haiku")).toBe("claude-haiku-5-5")
     expect(byId.has("claude-sonnet-5")).toBe(true)

@@ -120,6 +120,7 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
   "claude-fable-5-2",
   "claude-fable-5-1",
   "claude-fable-5",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "claude-opus-4-8",
@@ -137,6 +138,7 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
  * of the same date. A live listing's own `resolvedModel` wins over this map whenever it states
  * one; this is only what the shipped fallback claims.
  *
+ * CLI 2.1.354 resolved opus to claude-opus-5-6 on loopback (2026-12-21).
  * Provenance: the CLI 2.1.331 handshake (2026-11-24) and the published current family models. It is a
  * **label**, never a rewrite: the client's `opus` goes upstream as `opus` and the CLI resolves it.
  * Blast radius of a stale entry: the `resolved_model` shown beside an alias, and the context window
@@ -144,7 +146,7 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
  */
 export const CLAUDE_SUBSCRIPTION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   fable: "claude-fable-5-2",
-  opus: "claude-opus-5-5",
+  opus: "claude-opus-5-6",
   sonnet: "claude-sonnet-5-5",
   haiku: "claude-haiku-5-5",
 })
