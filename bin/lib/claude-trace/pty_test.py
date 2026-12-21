@@ -6,6 +6,7 @@ import pty
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -48,16 +49,16 @@ time.sleep(20)
             self.assertEqual((root / 'pty-settings.json').stat().st_mode & 0o777, 0o600)
 
     def test_scripted_prompt_is_written_as_keys_with_enter(self):
-        read_fd, write_fd = os.pipe()
-        try:
-            with patch.object(driver.os, 'write', wraps=os.write) as write:
-                driver.type_prompt(write_fd, 'éx')
-            self.assertEqual(os.read(read_fd, 32), 'éx\r'.encode())
-            self.assertEqual([call.args[1] for call in write.call_args_list],
-                             ['é'.encode(), b'x', b'\r'])
-        finally:
-            os.close(read_fd)
-            os.close(write_fd)
+        self.assertEqual(list(driver.prompt_keys('éx')), ['é'.encode(), b'x', b'\r'])
+
+    def test_cursor_probes_are_answered_once_even_across_reads(self):
+        wire = b'hello\x1b[6n\x1b[31mred\x1b[6n!'
+        for cut in range(len(wire) + 1):
+            first, count, pending = driver.terminal_chunk(wire[:cut])
+            second, more, pending = driver.terminal_chunk(pending + wire[cut:])
+            self.assertEqual(first + second, b'hello\x1b[31mred!')
+            self.assertEqual(count + more, 2)
+            self.assertEqual(pending, b'')
 
     def test_hotkey_submits_prompt_to_interactive_child(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,6 +66,7 @@ time.sleep(20)
             cli = self.fake(root, """import json, subprocess, sys
 assert 'keyboard trace' not in sys.argv
 assert input() == 'keyboard trace'
+assert input() == 'later'
 settings = json.load(open(sys.argv[sys.argv.index('--settings') + 1]))
 hook = settings['hooks']['Stop'][0]['hooks'][0]['command']
 subprocess.run(hook, shell=True, input='{}', text=True, check=True)
@@ -72,7 +74,18 @@ subprocess.run(hook, shell=True, input='{}', text=True, check=True)
             master, keyboard = pty.openpty()
             try:
                 env = {**os.environ, 'CLAUDE_TRACE_DIR': tmp, 'CLAUDE_TRACE_PRIVATE': '0'}
-                code = """import runpy, sys
+                env['CLAUDE_TRACE_KEY_DELAY_MS'] = '25'
+                code = """import runpy, sys, os, time
+write = os.write
+ticks = []
+def record(fd, data):
+    if data:
+        ticks.append(time.monotonic())
+        if data == b'\\r':
+            assert len(ticks) == len('keyboard trace') + 1
+            assert all(b-a >= 0.024 for a,b in zip(ticks, ticks[1:]))
+    return write(fd, data)
+os.write = record
 from pathlib import Path
 driver = runpy.run_path(sys.argv[1])
 sys.exit(driver['run']([sys.argv[2]], Path(sys.argv[3]), timeout=3,
@@ -83,6 +96,8 @@ sys.exit(driver['run']([sys.argv[2]], Path(sys.argv[3]), timeout=3,
                                       stdin=subprocess.DEVNULL, stderr=subprocess.PIPE) as runner:
                     self.assertIn(b'Claude PID ', runner.stderr.readline())
                     os.write(master, b'\x1d')
+                    time.sleep(0.1)
+                    os.write(master, b'\x1b[12;34Rlater\r')
                     self.assertEqual(runner.communicate(timeout=6)[1], b'')
                     self.assertEqual(runner.returncode, 0)
             finally:

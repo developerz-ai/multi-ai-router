@@ -693,3 +693,26 @@ the prior header names and order and top-level body keys, including
 `context_management` and `diagnostics`. Both versions sent adaptive thinking
 with omitted display, medium effort and 128,000 max tokens. This verifies
 request compatibility locally. Live subscription entitlement remains untested.
+
+## Interactive versus print on 2.1.354
+
+Use an isolated debug account. These commands make live requests and can spend quota.
+For the first command, wait for Claude's input prompt and press Ctrl+] once.
+The PTY writes one character at a time and then Enter. The delay is in milliseconds.
+The second command uses the same default marker in print mode.
+
+```sh
+bin/claude-trace pty --model claude-opus-5-6 --key-delay-ms 70 --config-dir /absolute/selected/debug-account
+bin/claude-trace print --model claude-opus-5-6 --config-dir /absolute/selected/debug-account
+```
+
+Compare the main turn separately from auxiliary requests by request class, model,
+request bytes and returned usage. Byte counts do not measure quota. Keep raw traffic private.
+
+On 2026-12-21, with synthetic OAuth and local replies, interactive Opus 5.6 sent
+`(external, cli)`, adaptive thinking display `updates` and the additional
+`thinking-display-updates-2026-08-18` beta. Print sent `(external, sdk-cli)`,
+display `omitted` and the fourteen base betas. The same short prompt produced
+10,137 and 9,851 main-request bytes respectively. The PTY also sent Haiku 5.5
+summary-extraction requests. Stub replies can trigger retries, so these counts
+cannot establish a live usage difference.

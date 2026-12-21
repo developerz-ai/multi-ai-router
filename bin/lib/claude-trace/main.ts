@@ -18,7 +18,8 @@ Live diagnostics, using your Claude login. Never runs as part of CI.
   --port PORT        Loopback proxy port (default: available ephemeral port)
   --prompt-stdin     Read one prompt from stdin (pty only); otherwise uses a synthetic prompt
 
-  --type-on-keypress  In pty mode, press Ctrl+] to type the prompt after attaching a debugger
+  --type-on-keypress  In pty mode, press Ctrl+] to type the prompt when the input is ready
+  --key-delay-ms N    Enable Ctrl+] typing with N milliseconds between keys, including Enter
 
 Requires bun, python3, uv, and claude. Artifacts: tmp/claude-http/runs/<timestamp>-<mode>/
 TTY scenarios: normal turn, follow-up, /context, /usage, /compact, echo MCP, arithmetic Agent.
@@ -105,6 +106,7 @@ async function main(): Promise<void> {
     ...(mode === "pty"
       ? {
           input: options.typeOnKeypress ? "terminal-keystrokes" : "interactive-initial-prompt",
+          keyDelayMs: options.keyDelayMs,
           completion: "Stop-hook",
         }
       : {}),
@@ -168,6 +170,7 @@ async function main(): Promise<void> {
     await ready(port, resolve(root, "ca/mitmproxy-ca-cert.pem"), mitm)
     if (mode === "autocompact") env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = "1"
     env.CLAUDE_TRACE_DIR = root
+    env.CLAUDE_TRACE_KEY_DELAY_MS = String(options.keyDelayMs)
     env.CLAUDE_TRACE_MODEL = options.model
     env.CLAUDE_TRACE_CLI = options.cli
     env.CLAUDE_TRACE_PRIVATE = options.privateWire ? "1" : "0"

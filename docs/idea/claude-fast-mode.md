@@ -315,3 +315,5 @@ Before changing the CLI pin, request profile, or fallback planning:
   of fallback. In fast-only mode, check the direct-inference refusal warnings
   and request success rates as well, since blocked fallbacks do not increment
   the SDK fallback counter.
+
+Typed PTY diagnostics preserve the native interactive entrypoint. The caller supplies the thinking-display beta when requesting updates. Compare auxiliary and main traffic separately as described in [the wire notes](../research/claude-wire.md).

@@ -50,7 +50,13 @@ describe("Claude wire diagnostics (offline)", () => {
       method: "POST",
       path: "/v1/messages",
       status: 200,
-      headers: { "user-agent": "claude-cli/test", "anthropic-beta": "oauth-test" },
+      request_bytes: 420,
+      headers: {
+        "x-claude-code-request-class": "auxiliary",
+        "x-claude-1p-request-class": "summary-extraction",
+        "user-agent": "claude-cli/test",
+        "anthropic-beta": "oauth-test",
+      },
       body: {
         model: "claude-test",
         system: [
@@ -90,6 +96,9 @@ describe("Claude wire diagnostics (offline)", () => {
     expect(summary.cacheControls).toEqual([
       { location: "body.messages[1].content[0]", control: { type: "ephemeral", ttl: "1h" } },
     ])
+    expect(summary.requestBytes).toBe(420)
+    expect(summary.requestClass).toBe("auxiliary")
+    expect(summary.firstPartyRequestClass).toBe("summary-extraction")
     expect(summary.attribution).toContain("task_notification")
   })
 
@@ -98,6 +107,10 @@ describe("Claude wire diagnostics (offline)", () => {
     expect(() => parse(["--model"])).toThrow("missing value")
     expect(() => parse(["--unsupported", "x"])).toThrow("unknown trace option")
     expect(parse(["--model", "claude-test", "--private-wire"]).model).toBe("claude-test")
+    expect(parse(["--key-delay-ms", "70"])).toMatchObject({ typeOnKeypress: true, keyDelayMs: 70 })
+    for (const delay of ["0", "-1", "1.5", "NaN"]) {
+      expect(() => parse(["--key-delay-ms", delay])).toThrow("invalid --key-delay-ms")
+    }
     expect(parse(["--prompt-stdin"]).promptStdin).toBe(true)
   })
 

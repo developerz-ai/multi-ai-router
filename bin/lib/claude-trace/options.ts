@@ -8,6 +8,7 @@ export function parse(args: string[]) {
   let port: number | undefined
   let privateWire = false
   let promptStdin = false
+  let keyDelayMs = 0
   let typeOnKeypress = false
   for (let i = 0; i < args.length; i++) {
     const key = args[i]
@@ -35,6 +36,12 @@ export function parse(args: string[]) {
       case "--cli":
         cli = value
         break
+      case "--key-delay-ms":
+        keyDelayMs = Number(value)
+        if (!Number.isSafeInteger(keyDelayMs) || keyDelayMs <= 0)
+          throw new Error("invalid --key-delay-ms")
+        typeOnKeypress = true
+        break
       case "--port":
         port = Number(value)
         if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -44,7 +51,7 @@ export function parse(args: string[]) {
         throw new Error(`unknown trace option: ${key}`)
     }
   }
-  return { configDir, model, cli, port, privateWire, promptStdin, typeOnKeypress }
+  return { configDir, model, cli, port, privateWire, promptStdin, typeOnKeypress, keyDelayMs }
 }
 
 export function availablePort(): number {
