@@ -42,6 +42,7 @@ export interface AccountCardProps extends AccountCardHandlers {
   readonly usageBucket: "hour" | "day"
   readonly usageLoading: boolean
   readonly rechecking: boolean
+  readonly selected: boolean
   readonly testing: boolean
   readonly discovering: boolean
 }
@@ -86,12 +87,15 @@ export function AccountCard(props: AccountCardProps) {
 
   return (
     <article
+      aria-current={props.selected ? "true" : undefined}
+      aria-keyshortcuts="Enter"
       aria-labelledby={nameId}
       class={styles.card}
       data-card-id={props.account.id}
       data-geometry="account-card"
       data-hero={hero().kind}
-      tabindex="0"
+      // Keep the opener focusable for restoration while its detail pane is open.
+      tabindex={props.selected ? -1 : 0}
     >
       <header class={styles.head}>
         <div class={styles.identity}>

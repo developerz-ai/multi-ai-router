@@ -1,7 +1,15 @@
 import type { JSX } from "@solidjs/web"
-import { type Accessor, createMemo, createUniqueId, For, Show } from "solid-js"
+import {
+  type Accessor,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js"
 import { cx } from "../lib/cx"
-import { mergeProps } from "../lib/solid-compat"
+import { mergeProps, onMount } from "../lib/solid-compat"
 import styles from "./Table.module.scss"
 
 export interface Column<T> {
@@ -38,23 +46,39 @@ export interface TableProps<T> {
 export function Table<T>(props: TableProps<T>) {
   const merged = mergeProps({ emptyMessage: "Nothing here yet." }, props)
   const captionId = createUniqueId()
+  const [overflows, setOverflows] = createSignal(false)
+  let scroller: HTMLElement | undefined
+  let table: HTMLTableElement | undefined
 
-  // A landmark with no accessible name is worse than no landmark, so the role
-  // and the name are produced together or not at all — one object, never two
-  // independent attributes that could drift apart.
   const ids = createMemo(() => merged.rows.map((row) => merged.rowId(row)))
   const byId = createMemo(() => new Map(merged.rows.map((row) => [merged.rowId(row), row])))
+  const captionText = () => (merged.caption?.trim() ? merged.caption : undefined)
 
-  const region = createMemo(() =>
-    merged.caption === undefined ? {} : ({ role: "region", "aria-labelledby": captionId } as const),
-  )
+  let observer: ResizeObserver | undefined
+  onCleanup(() => observer?.disconnect())
+  onMount(() => {
+    const viewport = scroller
+    const content = table
+    if (viewport === undefined || content === undefined) return
+    const measure = () => setOverflows(viewport.scrollWidth > viewport.clientWidth)
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    observer = new ResizeObserver(measure)
+    observer.observe(viewport)
+    observer.observe(content)
+  })
 
   return (
-    // `tabindex` makes the scroll region reachable by keyboard — a scroll
-    // container that only a pointer can move is a WCAG 2.1.1 failure.
-    <div {...region()} class={styles.scroller} tabindex="0">
-      <table class={styles.table}>
-        <Show when={merged.caption}>
+    // A scrollable table needs a keyboard stop, but a table that fits does not.
+    <section
+      aria-label={captionText() === undefined ? "Scrollable table" : undefined}
+      aria-labelledby={captionText() === undefined ? undefined : captionId}
+      class={styles.scroller}
+      ref={scroller}
+      tabindex={overflows() ? 0 : -1}
+    >
+      <table class={styles.table} ref={table}>
+        <Show when={captionText()}>
           {(caption) => (
             <caption class={styles.caption} id={captionId}>
               {caption()}
@@ -105,7 +129,7 @@ export function Table<T>(props: TableProps<T>) {
           </Show>
         </tbody>
       </table>
-    </div>
+    </section>
   )
 }
 
