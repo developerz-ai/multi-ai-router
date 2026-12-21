@@ -39,13 +39,14 @@ export function noteFailure(
   return noteModelThrottle(overload, account.id, throttleDelayMs)
 }
 
-/**
- * A refusal of the request itself keeps the signal that says so as its row's class: booked under the
- * outcome alone it read as a spent account (`quota_exhausted`, prod 2026-11-23, 1058 rows).
- */
-function attributableClass(outcome: Extract<AttemptOutcome, { kind: "failure" }>): string | null {
-  if (outcome.failure.requestAttributable !== true) return null
-  const signal = outcome.classification?.signal ?? outcome.upstreamSignal
+/** Keep recognized request refusals distinct from generic status-only upstream errors. */
+function refusalClass(outcome: Extract<AttemptOutcome, { kind: "failure" }>): string | null {
+  const signal =
+    outcome.failure.requestAttributable === true
+      ? (outcome.classification?.signal ?? outcome.upstreamSignal)
+      : outcome.classification?.providerScoped === true
+        ? outcome.classification.signal
+        : undefined
   return signal !== undefined && HOOK_SIGNAL.test(signal) ? signal : null
 }
 
@@ -66,7 +67,7 @@ export function finishFailedAttempt(
     outcome.failure,
     outcome.upstream,
     at,
-    outcome.errorClass ?? attributableClass(outcome),
+    outcome.errorClass ?? refusalClass(outcome),
     outcome.answeredStatus ?? outcome.upstream?.status ?? null,
   )
   logAttemptFailure(

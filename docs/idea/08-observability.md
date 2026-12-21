@@ -50,6 +50,12 @@ An unstarted request has no winning account. Attempt days use application attemp
 use application settlement. Database ingestion timestamps are bookkeeping, never substitutes for
 event time. Historical UUID dimensions survive deletion of their named subjects.
 
+A recognized provider-specific request refusal records the driver's fixed signal as the attempt's
+error class (for example, `groq:unsupported-field`). When the router relays that refusal to the
+caller, the request terminal carries the same class. A generic upstream `400` with no recognized
+refusal keeps a null error class; malformed JSON rejected by the router has `InvalidRequestError`
+and no upstream status or winning attempt.
+
 Attempts and terminals share one bounded background queue and one atomic batch mutation. Durable
 identity receipts admit each contribution once, even after raw detail retention removes its row.
 Late events add to their original event day; acknowledgement loss never adds the same contribution
