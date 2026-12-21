@@ -61,6 +61,7 @@ export function AccountRow(props: AccountRowProps) {
   return (
     <article
       aria-current={props.selected ? "true" : undefined}
+      aria-keyshortcuts="Enter"
       aria-labelledby={nameId}
       class={styles.row}
       data-card-id={props.account.id}
@@ -80,7 +81,8 @@ export function AccountRow(props: AccountRowProps) {
       // The whole name on focus, but only when the column cut it short.
       onFocus={() => setTruncated(name !== undefined && name.scrollWidth > name.clientWidth)}
       ref={row}
-      tabindex="0"
+      // Keep the opener focusable for restoration while its detail pane is open.
+      tabindex={props.selected ? -1 : 0}
     >
       <div class={styles.identity}>
         <span class={styles.status}>

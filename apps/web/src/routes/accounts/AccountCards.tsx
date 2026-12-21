@@ -46,6 +46,7 @@ export function AccountCards(props: AccountCardsProps) {
                 discovering={props.discoveringIds.has(id)}
                 provider={props.providerFor(account())}
                 rechecking={props.recheckingIds.has(id)}
+                selected={props.selectedId === id}
                 testing={props.testingIds.has(id)}
                 usage={usageFor(props.usage, id)}
               />
