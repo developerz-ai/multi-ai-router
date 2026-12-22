@@ -53,7 +53,7 @@ export interface DatabaseOptions {
   readonly closeTimeoutSeconds?: number
   /**
    * Milliseconds any one statement may run before Postgres cancels it (`statement_timeout`,
-   * SQLSTATE `57014`). Nothing else cancels a query: postgres.js has no per-query deadline and no
+   * SQLSTATE `57014`). Nothing else cancels a query: the driver's `query_timeout` is not set and no
    * repository takes a signal, so a statement whose HTTP caller is long gone otherwise runs — and
    * holds its pooled connection — to completion. Lock waits count toward it. `0` disables it.
    */

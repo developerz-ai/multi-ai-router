@@ -57,7 +57,7 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
   test("late event after raw purge remains in its application day, independent of DB ingestion", async () => {
     const row = historyAttempt({ createdAt: new Date("1984-01-10T12:34:00Z") })
     const prior = await fixture.history().totals(fixture.window, {})
-    await fixture.usage().insertMany([row])
+    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
     const [persisted] = await fixture
       .db()
       .select()
@@ -67,7 +67,7 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
     expect(persisted?.createdAt.toISOString()).toBe(row.createdAt.toISOString())
     expect(persisted?.ingestedAt?.getTime()).toBeGreaterThan(new Date("2020-01-01").getTime())
     await fixture.usage().deleteOlderThan(new Date("1984-01-11"), 10)
-    await fixture.usage().insertMany([row])
+    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
     const total = await fixture.history().totals(fixture.window, {})
     expect(total.attempts).toBe(prior.attempts + 1)
     const partial = await fixture
@@ -105,10 +105,10 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
   })
   test("conflicting replay does not alter committed facts", async () => {
     const row = historyAttempt()
-    await fixture.usage().insertMany([row])
-    await expect(fixture.usage().insertMany([{ ...row, tokensIn: 99 }])).rejects.toThrow(
-      "immutable usage identity",
-    )
+    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
+    await expect(
+      fixture.usage().insertBatch({ attempts: [{ ...row, tokensIn: 99 }], terminals: [] }),
+    ).rejects.toThrow("immutable usage identity")
   })
   // 13 500 admitted terminals across three batches, each one a transaction with
   // its own rollup: the work outlasts bun's 5 s default on a busy box.

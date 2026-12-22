@@ -100,9 +100,9 @@ describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () 
       requests: 0,
     })
     expect(await fixture.db().select().from(usageContributions)).toHaveLength(0)
-    await expect(fixture.usage().insertMany([historyAttempt()])).rejects.toThrow(
-      "retained history horizon",
-    )
+    await expect(
+      fixture.usage().insertBatch({ attempts: [historyAttempt()], terminals: [] }),
+    ).rejects.toThrow("retained history horizon")
     const row = historyAttempt()
     await fixture.db().insert(usageRecords).values(row)
     expect(

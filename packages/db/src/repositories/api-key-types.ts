@@ -18,16 +18,11 @@ import type { ApiKeyRow } from "../schema/api-keys"
  */
 export interface ApiKeyRepository {
   /**
-   * Rows whose display prefix matches and that are still usable at `now`.
-   * A prefix is not unique by construction, so the caller decrypts each
-   * candidate and compares in constant time — the index narrows, it never decides.
-   */
-  findUsableByPrefix(prefix: string, now: Date): Promise<ApiKeyRow[]>
-  /**
-   * {@link ApiKeyRepository.findUsableByPrefix} with each candidate's scope targets folded in, as
-   * one statement: a scoped key's cache miss used to cost the prefix query plus two membership
-   * queries. Pool ids keep the scope's listed order (`position`, then id); account ids are
-   * unordered. Both arrays are empty for a key whose scope is `all`.
+   * Rows whose display prefix matches and that are still usable at `now`, each with its scope
+   * targets folded in, as one statement. A prefix is not unique by construction, so the caller
+   * decrypts each candidate and compares in constant time — the index narrows, it never decides.
+   * Pool ids keep the scope's listed order (`position`, then id); account ids are unordered. Both
+   * arrays are empty for a key whose scope is `all`.
    */
   findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]>
   findById(id: string): Promise<ApiKeyRow | undefined>
@@ -45,7 +40,6 @@ export interface ApiKeyRepository {
    * to the reveal path (`findById`) alone.
    */
   listSummaries(filter?: ApiKeyListFilter): Promise<ApiKeyListRow[]>
-  findByName(name: string): Promise<ApiKeyRow | undefined>
   /**
    * Never touches `value` or `prefix`: editing a key does not rotate it. Throws
    * {@link ApiKeyNameTakenError} when a rename collides.

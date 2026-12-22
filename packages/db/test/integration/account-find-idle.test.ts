@@ -53,6 +53,15 @@ afterAll(async () => {
   await handle?.close()
 })
 
+function findIdle(input: { limit?: number; exclude?: readonly string[] } = {}) {
+  return repository.findIdle({
+    before: BEFORE,
+    limit: input.limit ?? LIMIT,
+    providers: ["zai"],
+    exclude: input.exclude ?? [],
+  })
+}
+
 async function seed(label: string, lastUsedAt?: Date) {
   const row = await repository.create({ label: `test-find-idle-${label}`, provider: "zai" })
   accountIds.push(row.id)
@@ -68,7 +77,7 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
     const old = await seed("old", OLD)
     const fresh = await seed("fresh", FRESH)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
     // The dev database is shared, so assert on our rows' relative order, not absolute positions.
     const mine = rows.map((row) => row.id).filter((id) => accountIds.includes(id))
 
@@ -80,12 +89,12 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
     const disabled = await seed("disabled", OLDEST)
     await repository.disable(disabled, new Date("2026-07-21T00:00:00.000Z"))
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
 
     expect(rows.map((row) => row.id)).not.toContain(disabled)
   })
 
-  test("a vended key is never offered: it is never stamped used and has nothing to probe", async () => {
+  test("only the providers asked for are offered, so one nobody can probe never fills a batch", async () => {
     const vend = await repository.create({
       label: "test-find-idle-vend",
       provider: "generic-key",
@@ -93,23 +102,42 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
       baseUrl: "https://api.kubeez.test",
       vendProfile: { service: "kubeez", authHeader: "X-API-Key", authScheme: "raw" },
     })
-    accountIds.push(vend.id)
+    const unprobed = await repository.create({
+      label: "test-find-idle-unprobed",
+      provider: "openrouter",
+    })
+    accountIds.push(vend.id, unprobed.id)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const ids = (await findIdle()).map((row) => row.id)
 
-    expect(rows.map((row) => row.id)).not.toContain(vend.id)
+    expect(ids).not.toContain(vend.id)
+    expect(ids).not.toContain(unprobed.id)
+    expect(
+      await repository.findIdle({ before: BEFORE, limit: LIMIT, providers: [], exclude: [] }),
+    ).toEqual([])
+  })
+
+  test("an excluded account gives its place in the batch to the next oldest", async () => {
+    const first = await seed("exclude-first", OLDEST)
+    const second = await seed("exclude-second", OLD)
+    const others = (await findIdle()).map((row) => row.id).filter((id) => id !== first)
+    const ahead = others.slice(0, others.indexOf(second))
+
+    const rows = await findIdle({ limit: 1, exclude: [first, ...ahead] })
+
+    expect(rows.map((row) => row.id)).toEqual([second])
   })
 
   test("a stamp exactly at the boundary is not idle — the comparison is strict", async () => {
     const boundary = await seed("boundary", BEFORE)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
 
     expect(rows.map((row) => row.id)).not.toContain(boundary)
   })
 
   test("a non-positive limit asks for nothing and issues no query", async () => {
-    expect(await repository.findIdle({ before: BEFORE, limit: 0 })).toEqual([])
-    expect(await repository.findIdle({ before: BEFORE, limit: -1 })).toEqual([])
+    expect(await findIdle({ limit: 0 })).toEqual([])
+    expect(await findIdle({ limit: -1 })).toEqual([])
   })
 })

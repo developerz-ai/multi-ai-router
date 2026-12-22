@@ -24,13 +24,13 @@ export interface ProbeHoldObservation {
   /** The hold this replica takes; `null` releases. A later deadline than the stored one wins. */
   readonly probeHeldUntil: Date | null
   /**
-   * The hold a `null` release is dropping, named by its own deadline. When it is given the row clears
-   * only while it still stores exactly this deadline: another replica may have admitted its own probe
-   * while this one was in flight, and clearing unconditionally would delete that live hold and hand a
-   * third replica a gate that is still occupied. A release that names no hold (no token to release) is
-   * an explicit clear of whatever is stored.
+   * The holds a `null` release is dropping, each named by its own deadline: this replica's unlapsed
+   * ones, since an earlier release may never have been written. When given, the row clears only while
+   * it stores one of them: another replica may have admitted its own probe while this one was in
+   * flight, and clearing unconditionally would delete that live hold and hand a third replica a gate
+   * that is still occupied. A release that names no hold is an explicit clear of whatever is stored.
    */
-  readonly releasedHeldUntil?: Date
+  readonly releasedHolds?: readonly Date[]
 }
 export interface AccountBreakerRepository {
   observe(input: BreakerObservation): Promise<AccountBreakerRow | undefined>
@@ -181,11 +181,11 @@ export function createAccountBreakerRepository(db: DatabaseExecutor): AccountBre
         if (previous.status !== "cooling_down") return undefined
         const incoming = input.probeHeldUntil
         const held = previous.probeHeldUntil
-        const released = input.releasedHeldUntil
-        // A release naming its own hold leaves a later one alone; a tokenless release clears.
+        const released = input.releasedHolds
+        // A release naming its own holds leaves a later one alone; one naming none clears.
         const next =
           incoming === null
-            ? released === undefined || (held !== null && held.getTime() === released.getTime())
+            ? released === undefined || released.some((own) => own.getTime() === held?.getTime())
               ? null
               : held
             : held !== null && held > incoming

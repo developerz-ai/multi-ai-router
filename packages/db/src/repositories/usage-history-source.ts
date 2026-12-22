@@ -29,6 +29,11 @@ export const historyDimensions = {
   owner: "grp",
   tool: "grp",
 } as const
+/**
+ * What every breakdown ranks on, and so what its row cap cuts by: the whole prompt plus the output.
+ * `tokens_in` alone is the uncached rest, which would rank the best-cached traffic last.
+ */
+export const rankTokens = sql`sum(tokens_in) + sum(cache_read_tokens) + sum(cache_write_tokens) + sum(tokens_out)`
 const dayMs = 86400000
 /** Full days use materialized facts; exact partial edges use durable receipts, not retained raw. */
 export function historySource(window: UsageWindow, hourly: boolean, filter: UsageFilter): SQL {

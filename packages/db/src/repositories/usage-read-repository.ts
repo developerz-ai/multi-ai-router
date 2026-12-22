@@ -10,7 +10,6 @@ import type {
   UsageDimension,
   UsageFilter,
   UsageKeyAttribution,
-  UsageRawTotals,
   UsageReadRepository,
   UsageWindow,
 } from "./usage-read-types"
@@ -29,18 +28,6 @@ const DIMENSION_COLUMNS = {
   poolId: usageRecords.poolId,
   model: usageRecords.model,
 } as const
-
-/**
- * Failed attempts, as one shared fragment: the totals/breakdown aggregates, the series, and the
- * daily rollup (`usage-daily-repository.ts`) all count "not success", and one spelling keeps the
- * three from drifting apart. `outcome` is a plain text column — its values are typed in
- * TypeScript, not as a Postgres enum — so the constant crosses as an ordinary string parameter;
- * the `::text` cast follows the raw-fragment convention (`usage-daily-repository.ts` documents
- * it), where no column encoder applies and the parameter's type is otherwise left to inference.
- */
-export function errorAttempts() {
-  return sql<number>`count(*) filter (where ${usageRecords.outcome} <> ${USAGE_OUTCOME_SUCCESS}::text)::float8`
-}
 
 /** A window's token total. `float8` for the reason given beside `aggregates` below. */
 function tokenSum(column: AnyColumn) {
@@ -69,11 +56,12 @@ export function createUsageReadRepository(db: Database): UsageReadRepository {
   // measured 4.7 billion `cache_read_tokens` over seven days), and an int cast fails the whole
   // query with `integer out of range` — the usage page answered `500` for exactly that. A double
   // is exact for every integer a router will ever sum (2^53), and postgres.js hands it back as a
-  // number, which is why the daily table (`usage-daily-repository.ts`) already chose it.
+  // number.
   const aggregates = {
     requests: countDistinct(usageRecords.correlationId),
     attempts: sql<number>`count(*)::float8`,
-    errors: errorAttempts(),
+    // A value in a raw fragment has no column encoder, so `::text` states the parameter's type.
+    errors: sql<number>`count(*) filter (where ${usageRecords.outcome} <> ${USAGE_OUTCOME_SUCCESS}::text)::float8`,
     tokensIn: tokenSum(usageRecords.tokensIn),
     tokensOut: tokenSum(usageRecords.tokensOut),
     cacheReadTokens: tokenSum(usageRecords.cacheReadTokens),
@@ -81,12 +69,6 @@ export function createUsageReadRepository(db: Database): UsageReadRepository {
     costMetered: sql<string>`coalesce(sum(${usageRecords.costEstimate}) filter (where ${usageRecords.costBasis} = 'metered'), 0)::text`,
     costNotional: sql<string>`coalesce(sum(${usageRecords.costEstimate}) filter (where ${usageRecords.costBasis} = 'notional'), 0)::text`,
   }
-
-  // `bucket` is a value in a raw fragment, so no column encoder types it — `::text` names the
-  // `date_trunc(text, timestamptz)` overload explicitly rather than leaning on inference from the
-  // second argument (the raw-fragment convention `usage-daily-repository.ts` documents).
-  const bucketExpr = (bucket: "hour" | "day") =>
-    sql<string>`to_char(date_trunc(${bucket}::text, ${usageRecords.createdAt}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 
   const latencyAggregates = {
     latencyP50Ms: sql<
@@ -144,37 +126,8 @@ export function createUsageReadRepository(db: Database): UsageReadRepository {
       .limit(limit)
   }
 
-  const seriesByDimension = async (
-    window: UsageWindow,
-    bucket: "hour" | "day",
-    dimension: UsageDimension,
-    filter: UsageFilter,
-    attribution?: UsageKeyAttribution,
-  ) => {
-    const { from, group, where } = target(window, dimension, filter, attribution)
-    return (
-      db
-        .select({
-          id: sql<string | null>`${group}::text`,
-          at: bucketExpr(bucket),
-          requests: countDistinct(usageRecords.correlationId),
-        })
-        .from(from)
-        .where(where)
-        // By ordinal, not by repeating the expression: a second `bucketExpr(bucket)` binds its own
-        // parameter placeholder, so Postgres sees `date_trunc($1, …)` and `date_trunc($4, …)` as
-        // two different expressions and rejects the select as not grouped.
-        .groupBy(sql`1, 2`)
-    )
-  }
-
   return {
     tokensSince: createTokensSince(db),
-
-    totals: async (window, filter) => {
-      const [row] = await db.select(aggregates).from(usageRecords).where(inWindow(window, filter))
-      return row === undefined ? EMPTY_TOTALS : row
-    },
 
     breakdown,
     groupLatency: (window, filter, attribution, ids) =>
@@ -198,23 +151,8 @@ export function createUsageReadRepository(db: Database): UsageReadRepository {
         .from(usageRecords)
         .where(inWindow(window, filter))
         // By ordinal: each repeated fragment binds its own parameter, which Postgres would read
-        // as a different expression from the selected one (see `seriesByDimension`).
+        // as a different expression from the selected one.
         .groupBy(sql`1, 2, 3`),
-
-    series: async (window, bucket, filter) =>
-      db
-        .select({
-          at: bucketExpr(bucket),
-          requests: countDistinct(usageRecords.correlationId),
-          attempts: sql<number>`count(*)::float8`,
-          errors: errorAttempts(),
-        })
-        .from(usageRecords)
-        .where(inWindow(window, filter))
-        .groupBy(sql`1`)
-        .orderBy(sql`1`),
-
-    seriesByDimension,
 
     latency: async (window, filter) => {
       const [row] = await db
@@ -257,16 +195,4 @@ function idsMatch(
 ): SQL | undefined {
   if (ids === undefined) return undefined
   return groupIdsMatch(group, dimensionIdType(dimension), ids)
-}
-
-const EMPTY_TOTALS: UsageRawTotals = {
-  requests: 0,
-  attempts: 0,
-  errors: 0,
-  tokensIn: 0,
-  tokensOut: 0,
-  cacheReadTokens: 0,
-  cacheWriteTokens: 0,
-  costMetered: "0",
-  costNotional: "0",
 }

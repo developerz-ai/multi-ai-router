@@ -157,22 +157,6 @@ describe("reads return the stored ciphertext untouched", () => {
 })
 
 describe("status is the lifecycle, and disable is the soft delete", () => {
-  test("updateStatus sets the status and the updated_at stamp it was given", async () => {
-    const stub = harness([accountRow])
-    await createAccountRepository(stub.db).updateStatus(ACCOUNT_ID, "needs_reauth", NOW)
-
-    expect(stub.only().sql).toContain('update "accounts" set')
-    expect(stub.only().sql).toContain('"status" = $1')
-    expect(stub.only().params).toEqual(["needs_reauth", NOW_PARAM, ACCOUNT_ID])
-  })
-
-  test("updateStatus returns undefined for an unknown id", async () => {
-    const stub = harness([])
-    expect(
-      await createAccountRepository(stub.db).updateStatus(ACCOUNT_ID, "active", NOW),
-    ).toBeUndefined()
-  })
-
   test("disable updates the row instead of deleting it, so history stays joinable", async () => {
     const stub = harness([accountRow])
     await createAccountRepository(stub.db).disable(ACCOUNT_ID, NOW)

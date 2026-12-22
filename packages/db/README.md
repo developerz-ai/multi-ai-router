@@ -156,7 +156,7 @@ outcome with a fixed HTTP status, and a missing `DATABASE_URL` has no client to 
 
 | Suite | Asserts |
 |---|---|
-| `test/unit/enums.test.ts` | Shared enums equal core's `.options` in order; `account_status` is exactly the five documented states including `exhausted`; the six routing policies; open-vs-closed set split |
+| `test/unit/enums.test.ts` | Shared enums equal core's `.options` in order; `account_status` is exactly the five documented states including `exhausted`; the routing policies; open-vs-closed set split |
 | `test/unit/schema-shape.test.ts` | Every table exposes exactly its documented columns; uuid PKs with database-side defaults; every timestamp carries a time zone; `sessions` has both `account_id` and `sdk_session_id`; `usage_records` has `correlation_id`, cache tokens, and router overhead |
 | `test/unit/indexes.test.ts` | The indexes the access patterns need, by column — key display-prefix lookup, per-account usage, session lookup, rollup grain — and the absence of the ones nothing reads (no key/session-led usage index; the six dropped in `0044`) |
 | `test/unit/migration-guards.test.ts` | Every schema-changing statement from `0044` on is replay-safe, and `0044` builds indexes before it takes ACCESS EXCLUSIVE locks |

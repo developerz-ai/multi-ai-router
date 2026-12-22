@@ -45,7 +45,9 @@ describe("owner/tool reads fold the facts before the label join", () => {
     expect(sql.indexOf("group by api_key_id")).toBeLessThan(sql.indexOf("left join"))
     // The wire contract is untouched: the bucket join, the per-dimension order and cap remain.
     expect(sql).toContain("unnest(")
-    expect(sql).toContain("order by sum(tokens_in)+sum(tokens_out) desc")
+    expect(sql).toContain(
+      "order by sum(tokens_in) + sum(cache_read_tokens) + sum(cache_write_tokens) + sum(tokens_out) desc",
+    )
     expect(sql).toContain("limit")
   })
 

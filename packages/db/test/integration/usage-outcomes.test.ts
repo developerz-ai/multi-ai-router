@@ -62,21 +62,24 @@ beforeAll(async () => {
   if (!runnable) return
   db = fixture.db()
 
-  await createUsageRecordRepository(db).insertMany([
-    row(),
-    row(),
-    row(),
-    // The pair the whole surface exists to keep apart: same coarse fault, opposite remedies.
-    row({ outcome: "quota_exhausted" }),
-    row({ outcome: "quota_exhausted" }),
-    // Same day, another hour: the hour grid must place it apart from the midnight pair.
-    row({ outcome: "quota_exhausted", createdAt: QUOTA_AFTERNOON }),
-    row({ outcome: "credits_exhausted" }),
-    // No account was selected; retained raw readers still expose the failure.
-    row({ outcome: "scope_violation", apiKeyId: null, accountId: null }),
-    // Outside the window. Counting it would make the split disagree with the totals beside it.
-    row({ outcome: "router_error", createdAt: PAST_THE_END }),
-  ])
+  await createUsageRecordRepository(db).insertBatch({
+    attempts: [
+      row(),
+      row(),
+      row(),
+      // The pair the whole surface exists to keep apart: same coarse fault, opposite remedies.
+      row({ outcome: "quota_exhausted" }),
+      row({ outcome: "quota_exhausted" }),
+      // Same day, another hour: the hour grid must place it apart from the midnight pair.
+      row({ outcome: "quota_exhausted", createdAt: QUOTA_AFTERNOON }),
+      row({ outcome: "credits_exhausted" }),
+      // No account was selected; retained raw readers still expose the failure.
+      row({ outcome: "scope_violation", apiKeyId: null, accountId: null }),
+      // Outside the window. Counting it would make the split disagree with the totals beside it.
+      row({ outcome: "router_error", createdAt: PAST_THE_END }),
+    ],
+    terminals: [],
+  })
 })
 
 describe.skipIf(!runnable)("the failure split against a live database", () => {

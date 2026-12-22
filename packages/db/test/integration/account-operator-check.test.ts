@@ -91,7 +91,13 @@ describe.skipIf(!url)("durable operator check exclusion", () => {
         now: new Date(),
       }),
     ).toMatchObject({ status: "active" })
-    const held = await repo.readOperatorCooldown(account.id)
+    // The recovered authentication opened a generation of its own; its cooldown refuses this claim.
+    const held = await repo.reserveOperatorCheck({
+      accountId: account.id,
+      claimToken: crypto.randomUUID(),
+      leaseMs: 30000,
+    })
+    if (held?.kind !== "cooldown") throw new Error("expected the cooldown to refuse")
     const finalized = await repo.finalizeOperatorCheck({
       accountId: account.id,
       claimToken: next,
@@ -102,7 +108,7 @@ describe.skipIf(!url)("durable operator check exclusion", () => {
       kind: "committed",
       result: {
         rechecked: false,
-        recovery: { generation: held?.recovery.generation },
+        recovery: { generation: held.recovery?.generation },
         account: { healthRecoveryVersion: account.healthRecoveryVersion },
       },
     })

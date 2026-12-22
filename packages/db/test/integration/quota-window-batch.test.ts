@@ -65,7 +65,7 @@ describe.skipIf(ownDatabaseUrl === "")("upsertQuotaWindows", () => {
       status: row.status,
       recoveryGeneration: null,
     })
-    await repo.updateStatus(moved.id, "disabled", at(0))
+    await repo.updateStatusWhen(moved.id, ["active"], "disabled", at(0))
 
     const written = await repo.upsertObservedQuotaWindows([
       { accountId: steady.id, state: reading("five_hour", at(1), 0.4), expected: expected(steady) },

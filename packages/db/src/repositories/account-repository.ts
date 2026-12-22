@@ -1,7 +1,6 @@
-import type { AccountStatus } from "@multi-ai-router/core"
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
-import { type AccountRow, accounts } from "../schema/accounts"
+import { accounts } from "../schema/accounts"
 import { quotaWindows } from "../schema/quota-windows"
 import { sessions } from "../schema/sessions"
 import { createAccountAuthorization } from "./account-authorization"
@@ -59,18 +58,6 @@ export function createAccountRepository(
   const lastUsedMinIntervalMs =
     options.lastUsedMinIntervalMs ?? ACCOUNT_LAST_USED_MIN_INTERVAL_DEFAULT_MS
   const lifecycle = createAccountLifecycle(db, recoveryCooldownMs)
-  const setStatus = async (
-    id: string,
-    status: AccountStatus,
-    now: Date,
-  ): Promise<AccountRow | undefined> => {
-    const rows = await db
-      .update(accounts)
-      .set({ status, updatedAt: now })
-      .where(eq(accounts.id, id))
-      .returning()
-    return rows[0]
-  }
 
   return {
     ...lifecycle,
@@ -196,8 +183,6 @@ export function createAccountRepository(
         }),
       ),
 
-    updateStatus: setStatus,
-
     updateStatusWhen: async (id, from, to, now) => {
       // An empty guard admits nothing, and `in ()` is not a predicate postgres
       // accepts — returning early keeps "nothing may be overwritten" from
@@ -222,8 +207,7 @@ export function createAccountRepository(
         // flush carrying an older instant must never walk the stamp backwards.
         // ISO string + explicit cast, never a raw `Date`: a value in a raw `sql` template has no
         // column, so drizzle applies no encoder and the driver fails to serialize the object at
-        // bind time — the rule `usage-daily-repository.ts` states, violated here and caught only
-        // in production.
+        // bind time.
         .set({
           lastUsedAt: sql`greatest(${accounts.lastUsedAt}, ${at.toISOString()}::timestamptz)`,
         })

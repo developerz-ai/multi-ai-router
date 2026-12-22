@@ -160,17 +160,6 @@ export {
   UsageHistoryExpired,
   UsageIdentityConflict,
 } from "./repositories/usage-contribution-values"
-export type {
-  UsageDailyGroupRow,
-  UsageDailyRepository,
-  UsageDayRange,
-} from "./repositories/usage-daily-repository"
-export {
-  createUsageDailyRepository,
-  startOfNextUtcDay,
-  startOfUtcDay,
-  toUtcDay,
-} from "./repositories/usage-daily-repository"
 export type { UsageExportRow } from "./repositories/usage-export-repository"
 export type { UsageHistoryRepositoryOptions } from "./repositories/usage-history-repository"
 export { createUsageHistoryRepository } from "./repositories/usage-history-repository"

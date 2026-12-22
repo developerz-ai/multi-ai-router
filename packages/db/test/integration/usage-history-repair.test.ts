@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { eq } from "drizzle-orm"
 import { createDatabase } from "../../src/client"
-import { createUsageDailyRepository } from "../../src/repositories/usage-daily-repository"
 import { createUsageRecordRepository } from "../../src/repositories/usage-repository"
 import { usageAttemptDailyV2 } from "../../src/schema/usage-aggregate-v2"
 import { usageDaily } from "../../src/schema/usage-daily"
@@ -17,7 +16,7 @@ const fixture = usageHistoryFixture()
 describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
   test("failed repair after DELETE preserves previous groups; successful repair replaces exactly", async () => {
     const row = historyAttempt({ createdAt: new Date("1984-01-11T12:00:00Z") })
-    await fixture.usage().insertMany([row])
+    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
     await fixture
       .db()
       .update(usageAttemptDailyV2)
@@ -83,9 +82,8 @@ describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
         })
         expect(await history.totals(fixture.window, {})).toEqual(before)
         expect(
-          (await raw.totals({ from: new Date("1984-01-15"), to: new Date("1984-01-16") }, {}))
-            .attempts,
-        ).toBe(0)
+          await raw.outcomes({ from: new Date("1984-01-15"), to: new Date("1984-01-16") }, {}),
+        ).toEqual([])
         return before
       })
       expect((await fixture.history().totals(fixture.window, {})).attempts).toBe(
@@ -100,9 +98,9 @@ describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
     const a = historyAttempt({ createdAt: new Date("1984-01-18T12:00:00Z") }),
       b = historyAttempt({ createdAt: new Date("1984-01-18T13:00:00Z") })
     try {
-      await fixture.usage().insertMany([a])
+      await fixture.usage().insertBatch({ attempts: [a], terminals: [] })
       await Promise.all([
-        createUsageRecordRepository(second.db).insertMany([b]),
+        createUsageRecordRepository(second.db).insertBatch({ attempts: [b], terminals: [] }),
         fixture.history().rollupDay(new Date("1984-01-18")),
       ])
       expect(
@@ -121,7 +119,7 @@ describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
       historyAttempt({ createdAt: new Date("1984-01-01T20:00:00Z") }),
       historyAttempt({ createdAt: new Date("1984-01-01T03:00:00Z") }),
     ]
-    await fixture.usage().insertMany(rows)
+    await fixture.usage().insertBatch({ attempts: rows, terminals: [] })
     expect((await fixture.history().coverage()).earliestAt?.toISOString()).toBe(
       "1984-01-01T03:00:00.000Z",
     )
@@ -138,9 +136,9 @@ describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
     expect(coverage.earliestAt?.toISOString()).toBe("1984-01-03T00:01:00.000Z")
     expect(coverage.incomplete).toBe(false)
   })
-  test("compatibility daily retention removes banked/V2 history and receipts while raw detail stays", async () => {
+  test("history retention removes banked/V2 history and receipts while raw detail stays", async () => {
     const row = historyAttempt({ createdAt: new Date("1984-01-25T12:00:00Z") })
-    await fixture.usage().insertMany([row])
+    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
     await fixture
       .get()
       .sql.unsafe("alter table usage_daily disable trigger usage_history_baseline_seal")
@@ -157,8 +155,7 @@ describe.skipIf(!historyUrl)("atomic receipt reconciliation", () => {
         .get()
         .sql.unsafe("alter table usage_daily enable trigger usage_history_baseline_seal")
     }
-    const daily = createUsageDailyRepository(fixture.db())
-    expect(await daily.deleteOlderThan(new Date("1984-01-26"), 100)).toBeGreaterThan(0)
+    expect(await fixture.history().deleteOlderThan(new Date("1984-01-26"), 100)).toBeGreaterThan(0)
     expect(
       await fixture.db().select().from(usageDaily).where(eq(usageDaily.day, "1984-01-24")),
     ).toHaveLength(0)

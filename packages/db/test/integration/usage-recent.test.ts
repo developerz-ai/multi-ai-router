@@ -64,19 +64,22 @@ beforeAll(async () => {
   if (!runnable) return
   db = fixture.db()
 
-  await createUsageRecordRepository(db).insertMany([
-    // One failover chain: two attempts sharing a correlation id *and* an instant.
-    row({ id: ID_A, attempt: 1, outcome: "quota_exhausted", clientRequestId: CLIENT_ID }),
-    row({ id: ID_B, attempt: 2, outcome: "success", clientRequestId: CLIENT_ID }),
-    // A newer, unrelated request the router minted the id for — no client id at all.
-    row({
-      correlationId: OTHER_CHAIN,
-      createdAt: new Date("1999-06-01T00:00:00.000Z"),
-      outcome: "upstream_error",
-      httpStatus: 503,
-      errorClass: "UpstreamError",
-    }),
-  ])
+  await createUsageRecordRepository(db).insertBatch({
+    attempts: [
+      // One failover chain: two attempts sharing a correlation id *and* an instant.
+      row({ id: ID_A, attempt: 1, outcome: "quota_exhausted", clientRequestId: CLIENT_ID }),
+      row({ id: ID_B, attempt: 2, outcome: "success", clientRequestId: CLIENT_ID }),
+      // A newer, unrelated request the router minted the id for — no client id at all.
+      row({
+        correlationId: OTHER_CHAIN,
+        createdAt: new Date("1999-06-01T00:00:00.000Z"),
+        outcome: "upstream_error",
+        httpStatus: 503,
+        errorClass: "UpstreamError",
+      }),
+    ],
+    terminals: [],
+  })
 })
 
 describe.skipIf(!runnable)("the live request feed against a live database", () => {

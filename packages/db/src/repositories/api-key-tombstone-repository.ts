@@ -87,8 +87,8 @@ async function deleteAndTombstone(
 export function createApiKeyTombstoneRepository(db: DatabaseExecutor): ApiKeyTombstoneRepository {
   return {
     // Rides `api_keys_revoked_at_idx`. The `revoked` predicate is not redundant with a non-null
-    // `revoked_at`: the flag is what `findUsableByPrefix` reads, so the sweep can only reach a key
-    // verification already refuses.
+    // `revoked_at`: the flag is what the verification lookup reads, so the sweep can only reach a
+    // key verification already refuses.
     purgeRevoked: (cutoff, purgedAt, limit) =>
       deleteAndTombstone(
         db,

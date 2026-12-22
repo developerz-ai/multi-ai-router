@@ -31,9 +31,12 @@ describe.skipIf(!url)("durable background account eligibility", () => {
       cooldownMs: 30000,
       quotaSpentThreshold: 1,
     })
-    const idle = await fixture
-      .repositories()
-      .accounts.findIdle({ before: new Date(Date.now() + 1000), limit: 10000 })
+    const idle = await fixture.repositories().accounts.findIdle({
+      before: new Date(Date.now() + 1000),
+      limit: 10000,
+      providers: ["zai"],
+      exclude: [],
+    })
     expect(idle.some((row) => row.id === active.id)).toBe(true)
     // Pending has nothing in flight; gating on it starved keepalive (prod, 2026-10-07).
     expect(idle.some((row) => row.id === pendingAccount.id)).toBe(true)
@@ -95,7 +98,14 @@ describe.skipIf(!url)("durable background account eligibility", () => {
           patch: { status: "disabled" },
           now: new Date(),
         })
-      if (mutation === "recheck") await repo.recheckAccount({ id: original.id, now: new Date() })
+      // Settled, so no open probe: the changed identity alone is what refuses the launch.
+      if (mutation === "recheck")
+        await fixture.repositories().recovery.beginOperatorRecovery({
+          accountId: original.id,
+          generationCandidate: crypto.randomUUID(),
+          cooldownMs: 60_000,
+          settled: true,
+        })
       if (mutation === "cipher")
         await repo.saveRefreshedCredential({
           id: original.id,

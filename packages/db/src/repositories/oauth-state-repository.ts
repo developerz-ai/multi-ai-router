@@ -42,16 +42,6 @@ export interface OauthStateRepository {
    */
   consume(state: string, now: Date): Promise<OauthStateRow | undefined>
   /**
-   * Consumes every still-live state bound to one account and returns how many
-   * there were, so restarting a connect flow — or abandoning it — leaves nothing
-   * redeemable behind.
-   *
-   * Consumed rather than deleted, for the same reason `consume` stamps instead
-   * of deleting: until the TTL runs out the row is what makes a replay a
-   * rejection rather than a miss.
-   */
-  abandonForAccount(accountId: string, now: Date): Promise<number>
-  /**
    * Reads one attempt by id **without** consuming it, only while it is live (unconsumed and
    * unexpired). For a device-code attempt, whose status the console polls before anything is
    * redeemed; redeeming still goes through `consume`.
@@ -139,24 +129,6 @@ export function createOauthStateRepository(db: Database): OauthStateRepository {
         )
         .returning()
       return rows[0]
-    },
-
-    // No index on `account_id`, deliberately: the table holds one row per connect attempt against
-    // a 10-minute TTL that the janitor sweeps, so this is a scan of a handful of rows on the admin
-    // plane. An index would cost every insert to save nothing measurable.
-    abandonForAccount: async (accountId, now) => {
-      const rows = await db
-        .update(oauthStates)
-        .set({ consumedAt: now })
-        .where(
-          and(
-            eq(oauthStates.accountId, accountId),
-            isNull(oauthStates.consumedAt),
-            gt(oauthStates.expiresAt, now),
-          ),
-        )
-        .returning({ id: oauthStates.id })
-      return rows.length
     },
 
     findLive: async (id, now) => {

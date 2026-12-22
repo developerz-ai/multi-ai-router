@@ -52,18 +52,17 @@ export interface AccountLifecycleMethods {
     quotaWindows?: readonly QuotaWindowState[]
     now: Date
   }): Promise<AccountRow | undefined>
+  /** A patch that replaces the credential also ends the account's active key-vending leases. */
   updateOperatorAccount(input: {
     id: string
     patch: UpdateAccountInput
+    /**
+     * Lift `needs_reauth` or `exhausted` to `active`, judged on the status the row holds when it is
+     * written, so another tab's `disabled` stands. For a patch that names no status.
+     */
+    unpark?: boolean
     now: Date
   }): Promise<AccountRow | undefined>
-  recheckAccount(input: { id: string; now: Date }): Promise<
-    | {
-        account: AccountRow
-        clearedStatus: "exhausted" | null
-      }
-    | undefined
-  >
   recoverObservedAuthentication(input: {
     id: string
     expected: AccountObservation & { status: "needs_reauth" }

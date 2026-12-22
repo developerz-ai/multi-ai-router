@@ -65,8 +65,6 @@ export interface AccountRepository
    * keeps its id, its pool membership, and its joinable history.
    */
   delete(id: string): Promise<boolean>
-  /** `undefined` when no account has that id. */
-  updateStatus(id: string, status: AccountStatus, now: Date): Promise<AccountRow | undefined>
   /**
    * Conditional status write: applies `to` only where the row currently holds
    * one of `from`.
@@ -118,7 +116,12 @@ export interface AccountRepository
    * `next_allowed_at`; a `pending` row does not (`background-account-eligibility.ts`). Disabled,
    * exhausted and needs_reauth accounts are excluded.
    */
-  findIdle(input: { readonly before: Date; readonly limit: number }): Promise<AccountRow[]>
+  findIdle(input: {
+    readonly before: Date
+    readonly limit: number
+    readonly providers: readonly ProviderId[]
+    readonly exclude: readonly string[]
+  }): Promise<AccountRow[]>
   /**
    * Writes one window's state, replacing whatever was there. Windows reset
    * independently, so this is per window and never a whole-account overwrite.

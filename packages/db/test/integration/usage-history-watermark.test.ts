@@ -444,6 +444,47 @@ describe.skipIf(historyUrl === "")("full-scan backfill and the history lock", ()
     })
   })
 
+  const legacy = (createdAt: string, id: string = crypto.randomUUID()) =>
+    fixture
+      .db()
+      .insert(usageRecords)
+      .values(historyAttempt({ createdAt: at(createdAt), id, ingestedAt: null }))
+
+  test("a sweep after a half-finished full scan starts at the watermark, not where that stopped", async () => {
+    await reset()
+    await admit("1984-01-05T12:00:00Z", LOW)
+    await sweep()
+    for (const hour of [1, 2, 3]) await legacy(`1984-01-03T0${hour}:00:00Z`)
+    const late = crypto.randomUUID()
+    await legacy("1984-01-06T00:00:00Z", late)
+    const history = fixture.history()
+    expect(await history.backfill({ limit: 2, fullScan: true })).toEqual({
+      processed: 2,
+      remaining: true,
+    })
+    // Only the row above W: the third stray is the full scan's, and this sweep is not a resumed one.
+    expect(await history.backfill({ limit: 2 })).toEqual({ processed: 1, remaining: false })
+    expect((await state())?.bankedThroughId).toBe(late)
+  })
+
+  test("a resumed full scan skips no row, however far a sweep advanced in between", async () => {
+    await reset()
+    await admit("1984-01-05T12:00:00Z", LOW)
+    await sweep()
+    for (const hour of [1, 2, 3]) await legacy(`1984-01-03T0${hour}:00:00Z`)
+    for (const hour of [1, 2, 3]) await legacy(`1984-01-06T0${hour}:00:00Z`)
+    const history = fixture.history()
+    const batch = { limit: 2, fullScan: true }
+    expect(await history.backfill(batch)).toEqual({ processed: 2, remaining: true })
+    expect(await history.backfill({ limit: 2 })).toEqual({ processed: 2, remaining: true })
+    // The third stray, below W, and the one late row the sweep had not reached.
+    expect(await history.backfill(batch)).toEqual({ processed: 2, remaining: true })
+    expect(await history.backfill(batch)).toEqual({ processed: 0, remaining: false })
+    const [unbanked] = await fixture.get().sql`select count(*)::int as rows from usage_records r
+      where not exists (select 1 from usage_contributions c where c.kind = 'attempt' and c.id = r.id)`
+    expect(unbanked?.rows).toBe(0)
+  })
+
   test("a candidate banked while the sweep waited for the lock is not adopted twice", async () => {
     await reset()
     await admit("1984-01-05T12:00:00Z", LOW)

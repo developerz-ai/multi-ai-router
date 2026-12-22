@@ -157,7 +157,6 @@ export interface UsageKeyAttribution {
 }
 
 export interface UsageReadRepository {
-  totals(window: UsageWindow, filter: UsageFilter): Promise<UsageRawTotals>
   /**
    * Tokens this account consumed **inside one quota window's own span**, per (account, window).
    *
@@ -217,31 +216,6 @@ export interface UsageReadRepository {
    * in an `ORDER BY` nobody can assert.
    */
   outcomes(window: UsageWindow, filter: UsageFilter): Promise<UsageOutcomeHourCount[]>
-  /** Request counts per time bucket, for the sparkline. Gaps are absent, not zero-filled. */
-  series(
-    window: UsageWindow,
-    bucket: "hour" | "day",
-    filter: UsageFilter,
-  ): Promise<UsageSeriesPoint[]>
-  /**
-   * Request counts per (group, bucket), for the inline sparkline on every breakdown row.
-   *
-   * One query for every row's series rather than one per row: a breakdown of fifty accounts must
-   * not become fifty queries because the table grew.
-   */
-  seriesByDimension(
-    window: UsageWindow,
-    bucket: "hour" | "day",
-    dimension: UsageColumnDimension,
-    filter: UsageFilter,
-  ): Promise<UsageGroupSeriesPoint[]>
-  seriesByDimension(
-    window: UsageWindow,
-    bucket: "hour" | "day",
-    dimension: UsageAttributedDimension,
-    filter: UsageFilter,
-    attribution: UsageKeyAttribution,
-  ): Promise<UsageGroupSeriesPoint[]>
   /**
    * p50/p95 latency and router overhead over the window. Null when nothing was recorded.
    *

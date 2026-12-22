@@ -31,16 +31,6 @@ export interface RecoveryRepository {
   >
   releaseOperatorCheck(input: { accountId: string; claimToken: string }): Promise<void>
 
-  readOperatorCooldown(accountId: string): Promise<
-    | {
-        account: AccountRow
-        recovery: RecoveryRow
-        rechecked: false
-        clearedStatus: null
-      }
-    | undefined
-  >
-
   beginOperatorRecovery(input: {
     accountId: string
     generationCandidate: string
@@ -123,7 +113,6 @@ export interface RecoveryRepository {
     ownerBootId: string
     cooldownMs: number
   }): Promise<RecoveryRow[]>
-  cancel(input: { accountId: string; generation: string }): Promise<RecoveryRow | undefined>
   listPending(input: { limit: number; accountIds: readonly string[] }): Promise<RecoveryRow[]>
   listIssuedForOwner(input: {
     limit: number

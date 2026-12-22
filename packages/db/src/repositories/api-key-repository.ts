@@ -47,17 +47,7 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
       .where(where)
       .orderBy(asc(apiKeyPools.position), asc(apiKeyPools.id))
 
-  const usableByPrefix = (prefix: string, now: Date) =>
-    and(
-      eq(apiKeys.prefix, prefix),
-      eq(apiKeys.revoked, false),
-      or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
-    )
-
   return {
-    findUsableByPrefix: (prefix, now) =>
-      db.select().from(apiKeys).where(usableByPrefix(prefix, now)),
-
     // `array(subquery)` rather than a join + `array_agg`: it yields `{}` for a key with no targets
     // instead of a NULL or a duplicated key row, and each subquery rides its `(api_key_id, …)`
     // unique index. Spelled with explicit aliases because drizzle renders columns inside a select
@@ -75,7 +65,13 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
           >`array(select a.account_id::text from api_key_accounts a where a.api_key_id = api_keys.id)`,
         })
         .from(apiKeys)
-        .where(usableByPrefix(prefix, now)),
+        .where(
+          and(
+            eq(apiKeys.prefix, prefix),
+            eq(apiKeys.revoked, false),
+            or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
+          ),
+        ),
 
     findById: async (id) => {
       const rows = await db.select().from(apiKeys).where(eq(apiKeys.id, id)).limit(1)
@@ -128,11 +124,6 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
         .from(apiKeys)
         .where(listFilter(filter))
         .orderBy(asc(apiKeys.createdAt))
-    },
-
-    findByName: async (name) => {
-      const rows = await db.select().from(apiKeys).where(eq(apiKeys.name, name)).limit(1)
-      return rows[0]
     },
 
     // Spread-per-field: an absent key stays absent, `null` survives as an

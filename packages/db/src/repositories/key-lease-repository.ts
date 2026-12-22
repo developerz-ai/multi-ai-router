@@ -5,7 +5,7 @@ import { type AccountRow, accounts } from "../schema/accounts"
 import { apiKeys } from "../schema/api-keys"
 import { type KeyLeaseRow, keyLeases } from "../schema/key-leases"
 import { deleteOldestBatch } from "./bounded-delete"
-import { listVendMembers } from "./vend-account-repository"
+import { lockVendMembers } from "./vend-account-repository"
 
 export type { KeyLeaseRow } from "../schema/key-leases"
 
@@ -28,6 +28,12 @@ export interface LeaseHolder {
   readonly id: string
   readonly routerKeyId: string
   readonly now: Date
+}
+
+/** A lease and the account behind it, read in one statement. */
+export interface LeasedAccount {
+  readonly lease: KeyLeaseRow
+  readonly account: AccountRow
 }
 
 /**
@@ -58,6 +64,12 @@ export interface KeyLeaseRepository {
   heldSince(routerKeyId: string, accountId: string, since: Date): Promise<boolean>
   /** Fenced to the key: another key's lease reads as absent. */
   findForKey(id: string, routerKeyId: string): Promise<KeyLeaseRow | undefined>
+  /**
+   * {@link findForKey} with its account, as of one instant. Replacing the account's key ends its
+   * leases in the same transaction, so while the lease reads active the account beside it holds the
+   * key the lease handed out.
+   */
+  findLeasedAccount(id: string, routerKeyId: string): Promise<LeasedAccount | undefined>
   /** Moves an active lease's expiry. `undefined`: no such active lease for this key. */
   renew(holder: LeaseHolder, expiresAt: Date): Promise<KeyLeaseRow | undefined>
   /** Ends a lease early. Idempotent: an ended one keeps its first `released_at`. */
@@ -79,6 +91,18 @@ export interface KeyLeaseRepository {
 }
 
 const active = (now: Date) => and(isNull(keyLeases.releasedAt), gt(keyLeases.expiresAt, now))
+
+/** Ends every active lease on the account, inside the transaction that replaces its key. */
+export async function endAccountLeases(
+  executor: DatabaseExecutor,
+  accountId: string,
+  now: Date,
+): Promise<void> {
+  await executor
+    .update(keyLeases)
+    .set({ releasedAt: now })
+    .where(and(eq(keyLeases.accountId, accountId), active(now)))
+}
 
 function issueWith(executor: DatabaseExecutor) {
   return async (input: IssueLeaseInput): Promise<KeyLeaseRow> => {
@@ -131,7 +155,7 @@ export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseReposito
           sql`select pg_advisory_xact_lock(hashtextextended(${`key_leases:${poolId}`}, 0))`,
         )
         return run({
-          vendMembers: () => listVendMembers(tx, poolId),
+          vendMembers: () => lockVendMembers(tx, poolId),
           activeCounts: activeCountsWith(tx),
           heldSince: heldSinceWith(tx),
           issue: issueWith(tx),
@@ -144,6 +168,16 @@ export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseReposito
       const rows = await db
         .select()
         .from(keyLeases)
+        .where(and(eq(keyLeases.id, id), eq(keyLeases.routerKeyId, routerKeyId)))
+        .limit(1)
+      return rows[0]
+    },
+
+    findLeasedAccount: async (id, routerKeyId) => {
+      const rows = await db
+        .select({ lease: keyLeases, account: accounts })
+        .from(keyLeases)
+        .innerJoin(accounts, eq(accounts.id, keyLeases.accountId))
         .where(and(eq(keyLeases.id, id), eq(keyLeases.routerKeyId, routerKeyId)))
         .limit(1)
       return rows[0]

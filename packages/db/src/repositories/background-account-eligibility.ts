@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, ne, or, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountRecoveries } from "../schema/account-recoveries"
 import { type AccountRow, accounts } from "../schema/accounts"
@@ -8,6 +8,17 @@ export interface BackgroundAccountSubject
   extends Pick<AccountObservation, "lifecycleVersion" | "authMaterial"> {
   readonly provider: AccountRow["provider"]
   readonly configDir: string | null
+}
+interface IdleAccountQuery {
+  readonly before: Date
+  readonly limit: number
+  /**
+   * Only what the caller can probe. Any other account is never stamped used, so it would sit at
+   * the head of every batch (`nulls first`) and starve the accounts the probe exists for.
+   */
+  readonly providers: readonly AccountRow["provider"][]
+  /** Accounts already taken in the caller's current pass, so a full batch does not repeat. */
+  readonly exclude: readonly string[]
 }
 /**
  * Only a recovery that may still have a call on the wire holds background work off: an `issued`
@@ -44,7 +55,12 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
         )
       return row
     },
-    findIdle: async ({ before, limit }: { before: Date; limit: number }): Promise<AccountRow[]> => {
+    findIdle: async ({
+      before,
+      limit,
+      providers,
+      exclude,
+    }: IdleAccountQuery): Promise<AccountRow[]> => {
       if (!Number.isSafeInteger(limit) || limit < 1) return []
       return db
         .select()
@@ -52,9 +68,8 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
         .where(
           and(
             eligible(),
-            // A vended key is never stamped used and never probed: left in, it would sit at the
-            // head of every batch (`nulls first`) and starve the accounts the probe exists for.
-            ne(accounts.provider, "generic-key"),
+            inArray(accounts.provider, [...providers]),
+            notInArray(accounts.id, [...exclude]),
             or(isNull(accounts.lastUsedAt), lt(accounts.lastUsedAt, before)),
           ),
         )
