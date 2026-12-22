@@ -50,11 +50,12 @@ describe("a vend key's cooldown", () => {
   })
 })
 
-/** The state machine over one stored row. `hold` keeps the next read waiting until it is let go. */
+/** The state machine over one stored row. `hold` and `holdEvents` keep reads or events waiting. */
 function machine(provider = "generic-key") {
   const row = { ...NEW, provider, label: "kubeez-1", status: "active" } as AccountRow
   const heard: string[] = []
   let gate: Promise<void> = Promise.resolve()
+  let events: Promise<void> = Promise.resolve()
   const now = () => new Date()
   const cooling = createVendCooling({
     now,
@@ -71,7 +72,10 @@ function machine(provider = "generic-key") {
     vendAccounts: { park: async () => undefined },
     cooling,
     notifier: {
-      announce: async (_account, { state }, cause) => void heard.push(`${state} ${cause}`),
+      announce: async (_account, { state }, cause) => {
+        await events
+        heard.push(`${state} ${cause}`)
+      },
     },
     now,
   })
@@ -80,7 +84,12 @@ function machine(provider = "generic-key") {
     gate = promise
     return resolve
   }
-  return { row, heard, cooling, transitions, hold }
+  const holdEvents = () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    events = promise
+    return resolve
+  }
+  return { row, heard, cooling, transitions, hold, holdEvents }
 }
 
 describe("the end of a cooldown", () => {
@@ -126,6 +135,26 @@ describe("an operator's edit of an account", () => {
     })
     expect(edited).toBe("edited")
     expect(heard).toEqual([])
+  })
+
+  test("that disables it waits until a Re-check now has said ready", async () => {
+    const { row, heard, cooling, transitions, holdEvents } = machine()
+    const inner = {
+      disable: async () => {
+        heard.push("disabled")
+        return { ok: true }
+      },
+    } as unknown as AccountsService
+    cooling.set(row, inSeconds(900))
+    const release = holdEvents()
+    const recheck = transitions.operatorRecheck(row.id)
+    await pass(0)
+    const disabled = withVendEdits(inner, transitions).disable(row.id)
+    await pass(0)
+    expect(heard).toEqual([])
+    release()
+    await Promise.all([recheck, disabled])
+    expect(heard).toEqual(["ready operator", "disabled"])
   })
 
   test("that deletes it takes its cooldown along; a refused delete does not", async () => {

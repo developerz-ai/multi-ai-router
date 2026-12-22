@@ -70,12 +70,6 @@ export async function reportLease(
   const held = await requireLease(deps, key, leaseId)
   requireActive(held, now)
 
-  const verdict = reportVerdict(
-    body.state,
-    body.retryAfterSeconds,
-    deps.config.rateLimitCooldownSeconds,
-    now,
-  )
   const { account, after } = await deps.transitions.endLease(
     held.accountId,
     async (applyReport) => {
@@ -85,6 +79,13 @@ export async function reportLease(
       if (leased === undefined) throw new LeaseNotFoundError(`no lease ${leaseId} for this key`)
       requireActive(leased.lease, now)
       const { account } = leased
+      const verdict = reportVerdict(
+        body.state,
+        body.retryAfterSeconds,
+        deps.config.rateLimitCooldownSeconds,
+        // From here, not from the report's arrival: a short one could be over before its turn.
+        deps.now(),
+      )
       const after = await applyReport(account, verdict)
       if (after === undefined) throw leaseEnded(leaseId)
       await deps.leases.report(

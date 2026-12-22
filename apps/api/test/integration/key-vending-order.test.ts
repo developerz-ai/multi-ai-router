@@ -3,8 +3,6 @@ import {
   ownDatabaseFixture,
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
-import type { AccountsService } from "../../src/services/accounts"
-import { withVendEdits } from "../../src/services/leases"
 import { cipher } from "../unit/dataplane/fixtures"
 import { plainKey, vendHarness } from "./key-vending-harness"
 
@@ -222,52 +220,66 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: one account, one operation 
   }
 
   test("a release during a report waits for it, and the report stays on the lease", async () => {
-    const { h, pool, second, heard, report, release } = await scene("order-release-after")
+    const { h, pool, second, report, release } = await scene("order-release-after")
+    const writes: string[] = []
+    const { findForKey, release: end, report: record } = h.leaseRepository
+    h.leaseRepository.release = (...input) => {
+      writes.push("release")
+      return end(...input)
+    }
+    h.leaseRepository.report = (...input) => {
+      writes.push("report")
+      return record(...input)
+    }
     const { park } = h.vendAccounts
     let released: Promise<Response> | undefined
     h.vendAccounts.park = async (input) => {
       const parked = await park(input)
+      const read = Promise.withResolvers<void>()
+      h.leaseRepository.findForKey = async (...lease) => {
+        const found = await findForKey(...lease)
+        read.resolve()
+        return found
+      }
       released = Promise.resolve(release(second))
-      await overlap(released)
+      // Its one read is done, so nothing but the turn is left between the release and its write.
+      await read.promise
+      await Bun.sleep(0)
+      writes.push("parked")
       return parked
     }
 
     expect((await report("exhausted", undefined, second)).status).toBe(200)
     expect((await released)?.status).toBe(204)
 
-    expect(heard).toEqual(["account.exhausted"])
+    expect(writes).toEqual(["parked", "report", "release"])
     const rows = await h.leaseRepository.listForPool(pool.id, 10)
     expect(rows.find((row) => row.id === second.leaseId)?.reportedState).toBe("exhausted")
   })
 
-  test("a disable during a Re-check now waits until ready was said", async () => {
-    const { h, account, heard, report } = await scene("order-disable")
-    await report("exhausted")
-    const accounts = withVendEdits(
-      {
-        disable: async (id: string) => {
-          await h.accounts.disable(id, new Date())
-          return { ok: true }
-        },
-      } as unknown as AccountsService,
-      h.vend.transitions,
-    )
-    const { findByIds } = h.pools
-    let disabled: Promise<unknown> | undefined
-    let statusWhenSaid: string | undefined
-    h.pools.findByIds = async (ids) => {
-      disabled = accounts.disable(account.id)
-      await overlap(disabled)
-      statusWhenSaid = (await h.accounts.findById(account.id))?.status
-      return findByIds(ids)
+  test("a rate limit that waited longer than it lasts still cools the account", async () => {
+    let clock = Date.now()
+    const { h, pool, report, lease, edit } = await scene("order-short", () => new Date(clock))
+    const resets: (string | undefined)[] = []
+    h.vend.events.subscribe(pool.id, ({ data }) => resets.push(data.resetAt))
+    const { findForKey } = h.leaseRepository
+    const read = Promise.withResolvers<void>()
+    h.leaseRepository.findForKey = async (...input) => {
+      const found = await findForKey(...input)
+      read.resolve()
+      return found
     }
+    let limited: Promise<Response> | undefined
 
-    expect(await h.vend.transitions.operatorRecheck(account.id)).toBe(true)
-    await disabled
+    await edit({}, async () => {
+      limited = Promise.resolve(report("rate_limited", 1))
+      await read.promise
+      clock += 2_000
+    })
 
-    expect(statusWhenSaid).toBe("active")
-    expect(heard).toEqual(["account.exhausted", "account.ready"])
-    expect((await h.accounts.findById(account.id))?.status).toBe("disabled")
+    expect((await limited)?.status).toBe(200)
+    expect(resets).toEqual([new Date(clock + 1_000).toISOString()])
+    expect((await lease()).status).toBe(429)
   })
 
   test("a report is finished even when nobody can be told", async () => {
