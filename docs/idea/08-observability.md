@@ -733,9 +733,10 @@ is a no-op. Unset `USAGE_REPORT_DISCORD_WEBHOOK_URL` records `not_configured` an
 call. A 5xx or 429 retries on later ticks up to the cap; any other 4xx stops at once (the webhook is
 gone). Give-up or a terminal 4xx writes `failed` with a redacted `last_error` and exactly one
 `captureException` per period, tied to the persisted `pending → failed` transition. A row found
-`pending` at the cap is a re-send still posting or a lost outcome write. One a later tick still finds
-is the second: that tick records the give-up without posting again, and its `last_error` says the
-outcome is unknown, because that post may have landed.
+`pending` at the cap lost its last outcome write: the tick that finds it records the give-up without
+posting again, and its `last_error` says the outcome is unknown, because that post may have landed. A
+re-send posting at that very moment looks the same, so it can raise that alert falsely; its own
+outcome then replaces the `failed`.
 
 The post is one Discord webhook execute request: an embed with the people and services tables
 (truncated with "+N more" inside Discord's documented embed limits — named constants in
@@ -1780,7 +1781,7 @@ emitter has to remember to.
   `Basic …`) is redacted whatever follows it, since a name never carries one.
 - **A console tab never acts under a later sign-in.** Tabs share one session cookie, so a second
   operator signing in replaces the first one's session. As soon as the first tab reads that session
-  (on focus, or when a change is refused) its console closes, open forms included, and sends no
+  (on focus a minute after its last read, or when a change is refused) its console closes, open forms included, and sends no
   change until it is reloaded as whoever is signed in then.
 - **Background work is `system`.** A scheduled task runs under `{ actor: "system", actor_says:
   <task name> }`, including a tick an operator started with "run now". The credential refresher arms

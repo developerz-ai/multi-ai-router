@@ -124,10 +124,11 @@ which is fenced on inference observations.
 - **Re-keying.** `PATCH /api/admin/accounts/:id` with a new `credential` on a vend account in
   `needs_reauth` or `exhausted` sets it `active` — the exit both states name; one an operator
   disabled stays `disabled`. What was known about the old key goes with it: in the same transaction
-  every active lease on the account ends, so an app still holding the old key gets `410` on its next
-  report or renew and leases the new one, and the cooldown is dropped. `account.ready` is announced
-  whenever the account ends up ready, also when the old key was healthy. Moving `baseUrl` to
-  another origin without a new `credential` is refused, as for any provider.
+  every open lease on the account ends, so an app still holding the old key gets `410` on its next
+  report or renew and leases the new one. A cooldown belongs to the key that hit the limit, so the
+  new key starts without one. `account.ready` is announced whenever the account ends up ready, also
+  when the old key was healthy. Moving `baseUrl` to another origin without a new `credential` is
+  refused, as for any provider.
 
 - **Re-enabling** a disabled account announces `account.ready`. Disabling one is the operator's own
   act and is not announced.

@@ -89,6 +89,7 @@
 - A streamed `response_format` answer from an Anthropic-dialect account carries only the JSON in `delta.content`, as the non-streamed one always did. A sentence the model said before the answer (common for `json_object` on Claude subscriptions) used to be streamed in front of it, and an answer the upstream stated in one piece came back empty.
 - A tool call that takes no arguments reaches OpenAI Chat and Responses clients as `"{}"`, streamed or not, instead of `""`, which is not JSON.
 - A tool call that the token limit cut before its first argument no longer reaches an OpenAI Chat or Responses client with the arguments `{}`. From an Anthropic-dialect account it did, so a client that ran the call anyway ran it without its arguments. It now arrives with empty arguments beside `finish_reason: "length"` or `status: "incomplete"`.
+- An answer cut by the token limit now marks the item it was cut in as `status: "incomplete"` for an OpenAI Responses client whose request was translated, streamed or not, and a cut call gets no `response.function_call_arguments.done`. The item said `completed`, so a client could run a call with half its arguments.
 - `/v1/responses` accepts a function tool with `parameters: null` or `description: null`, and `/v1/chat/completions` accepts an assistant message with `tool_calls: null`, when the request is translated. OpenAI's own types allow all three; they were a `400`.
 - A whole number too large for JavaScript (a 64-bit Discord, X or Snowflake id) that a model writes in a tool call keeps every digit when the answer is translated to or from the Anthropic dialect. It used to come back rounded.
 - Tool-call arguments that an OpenAI-compatible upstream sends as a JSON object (Mistral's schema allows it) reach the client. They used to become an empty call.
@@ -99,7 +100,7 @@
 
 ## API edge
 
-- A model name with non-ASCII characters no longer turns a served answer into a `500`. The answer arrives, its usage is recorded, and `x-router-served-model` carries the name percent-encoded, a literal `%` included, so `decodeURIComponent` always gives it back. Plain names are unchanged.
+- A model name with non-ASCII characters no longer turns a served answer into a `500`. The answer arrives, its usage is recorded, and `x-router-served-model` carries the name percent-encoded, a literal `%` included, so `decodeURIComponent` gives it back. Plain names are unchanged.
 - A request body over `MAX_REQUEST_BODY_BYTES` now gets the documented `413 request_too_large`, in the caller's dialect, with a request id, a usage row and a count in `router_requests_total`. Clients used to get an empty `413` with none of these.
 - `GET /v1/models/:id` states the same context window as `GET /v1/models`: the smallest among the accounts behind the name, not the first account's.
 - `GET /v1/models/<vendor>/<model>` works without encoding the slash. It answered `404` unless the slash was sent as `%2F`.
@@ -158,7 +159,7 @@
 - A `/readyz` probe that times out while the database pool is busy no longer ends the queries around it. The one ahead of it could fail with `CONNECTION_DESTROYED`, the one behind it with `canceling statement due to user request`.
 - The database pool runs one statement per connection. A short query no longer waits behind a slow one while another connection comes free.
 - The router gives up on a database statement 5 s past `DB_STATEMENT_TIMEOUT_MS`, its wait for a free connection included, and closes a connection that never answered. After a database host vanishes without closing its connections, every query and `/readyz` recover within about 70 s at the defaults, whether or not anything polls `/readyz`.
-- A usage summary is bounded by `DB_STATEMENT_TIMEOUT_MS` too, even when `SERVER_IDLE_TIMEOUT_SECONDS` is higher. Raise both to allow longer ones.
+- `DB_STATEMENT_TIMEOUT_MS` also bounds each statement of a usage summary, even when `SERVER_IDLE_TIMEOUT_SECONDS` is higher. Raise both to allow slower ones.
 - A daily usage full scan that hits the statement timeout no longer stops the hourly usage registration. The task's run is recorded as failed and the scan is tried again after `USAGE_BACKFILL_FULL_SCAN_HOURS`.
 - `claude subscription login renewal due` is logged once per subscription per day with more than one replica running, not once per replica.
 - The bundled Compose file gives the router 3 GB instead of 2.5 GB. The old limit was below what ten concurrent Claude subprocesses, the default ceiling, can use.
