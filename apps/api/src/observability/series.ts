@@ -158,7 +158,7 @@ export function createSeries(options: RegistryOptions = {}) {
     quotaUtilization: registry.gauge({
       name: "router_quota_utilization",
       help: "Fraction of a quota window consumed. Absent while the source reports nothing.",
-      labels: ["account_id", "window"],
+      labels: ["account_id", "provider", "window"],
     }),
 
     quotaReset: registry.gauge({

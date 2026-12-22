@@ -45,7 +45,7 @@ function setQuota(s: RouterSeries, account: AccountMetric, at: number): void {
     const account_id = account.id
     const window = state.window
     if (state.utilization !== undefined) {
-      s.quotaUtilization.set({ account_id, window }, state.utilization)
+      s.quotaUtilization.set({ account_id, provider: account.provider, window }, state.utilization)
     }
     if (state.resetsAt !== undefined && account.status !== "exhausted") {
       const seconds = Math.max(0, (state.resetsAt.getTime() - at) / 1_000)
