@@ -33,6 +33,7 @@
     "@babel/core>semver": ">=6.3.2 <7",
     "@babel/helper-compilation-targets>semver": ">=6.3.2 <7",
     "@esbuild-kit/core-utils>esbuild": "0.25.12",
+    "@modelcontextprotocol/sdk>hono": "4.13.26",
     "body-parser": "2.4.0",
     "cross-spawn": "7.1.1",
     "fast-uri": "3.1.9",
