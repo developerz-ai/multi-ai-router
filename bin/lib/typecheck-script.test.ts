@@ -52,6 +52,13 @@ esac`),
   expect(run(tree("exit 0"))).toEqual({ code: 0, out: "" })
 })
 
+test("a killed compiler graded nothing, unless another one found a type error", () => {
+  const killed = `apps/web/*) kill -9 $$ ;;`
+  expect(run(tree(`case "$2" in ${killed} esac`)).code).toBe(137)
+  for (const project of ["apps/api/*", "tsconfig.tools.json"])
+    expect(run(tree(`case "$2" in ${killed} ${project}) exit 1 ;; esac`)).code).toBe(1)
+})
+
 test("a build that fails stops there: the projects would only repeat it", () => {
   const dir = tree(
     `[ "$1" = --build ] && { echo "src: error TS3"; exit 1; }; touch projects; exit 0`,

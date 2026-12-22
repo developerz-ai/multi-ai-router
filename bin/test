@@ -65,8 +65,13 @@ fi
 #
 # `bin/lib/database-url` reproduces `bun test`'s dotenv resolution — which is not
 # a plain `bun` run's — so this warning names the value the run below actually
-# used, not a different file's.
-database_url="$(bin/lib/database-url)"
+# used, not a different file's. Flags that choose the files choose the database too.
+dotenv_flags=""
+for arg in "$@"; do
+  case "$arg" in --no-env-file | --env-file=*) dotenv_flags="$dotenv_flags $arg" ;; esac
+done
+# shellcheck disable=SC2086  # a list of flags, or empty
+database_url="$(bin/lib/database-url $dotenv_flags)"
 
 # Every child runs in the background and is waited for here: a shell runs no trap while a foreground
 # child is alive, and dies on a TERM it has no trap for — leaving `bun test` on the database with

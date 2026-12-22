@@ -86,9 +86,10 @@ typecheck_pid=""
 test_pid=""
 # Killed and then waited for, so nothing of this run is still on the database when it exits. A second
 # signal would cut that wait short, so it is ignored: everything is already leaving. `|| true`: one of
-# the two may have finished, and under `set -e` a `kill` that finds nobody would skip the wait.
+# the two may have finished, and under `set -e` a `kill` that finds nobody would skip the wait. `$!` is
+# the child a signal catches between its start and the line that saves its pid.
 # shellcheck disable=SC2086  # each is one pid or empty
-trap 'trap "" INT TERM HUP; kill $typecheck_pid $test_pid 2>/dev/null || true; wait $typecheck_pid $test_pid 2>/dev/null || true; exit 130' INT TERM HUP
+trap 'trap "" INT TERM HUP; kill $typecheck_pid $test_pid ${!:-} 2>/dev/null || true; wait $typecheck_pid $test_pid ${!:-} 2>/dev/null || true; exit 130' INT TERM HUP
 
 seconds_since() { echo $(($(date +%s) - $1)); }
 

@@ -115,7 +115,7 @@ const ARMS = {
 const REAL_BUN = JSON.stringify(process.execPath)
 const fakeBun = (...arms: string[]): string =>
   `case "$1" in
---no-env-file) exec ${REAL_BUN} "$@" ;;
+--no-env-file | --env-file=*) exec ${REAL_BUN} "$@" ;;
 ${arms.join("\n")}
 esac
 exit 0`
@@ -352,7 +352,9 @@ test("hangs", async () => {
   test.each([
     ["a pattern", ["seen"], "3", "postgres://dotenv/test test"],
     ["one worker", [], "1", "postgres://dotenv/test test"],
-    // Somebody who opts out of the files must not be handed the database they name.
+    ["`--env-file`", ["--env-file=.env", "seen"], "3", "postgres://dotenv/plain plain"],
+    // Somebody who opts out of the files must not be handed the database they name, nor refused
+    // because it is down.
     ["`--no-env-file`", ["--no-env-file", "seen"], "3", "undefined undefined"],
   ])("with %s, the suite reads what `bun test` alone would", (_, args, workers, seen) => {
     const { dir, env } = tree(
@@ -388,7 +390,10 @@ test("seen", () => writeFileSync("seen", process.env.DATABASE_URL + " " + proces
     })
 
     expect(run.exitCode).toBe(0)
-    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://dotenv/test")
+    const asked = join(dir, "asked")
+    expect(existsSync(asked) ? readFileSync(asked, "utf8").trim() : "undefined").toBe(
+      seen.split(" ")[0] ?? "",
+    )
     expect(readFileSync(join(dir, "seen"), "utf8")).toBe(seen)
   })
 })
@@ -502,7 +507,7 @@ describe("bin/check", () => {
     const { dir, env } = tree(["check"], fakeBun())
     script(
       join(dir, "bin", "test"),
-      `trap 'sleep 1; touch "$OUT/cleaned"; exit 130' TERM; touch "$OUT/started"; sleep 60 & wait`,
+      `sleep 60 & trap 'kill $!; sleep 1; touch "$OUT/cleaned"; exit 130' TERM; touch "$OUT/started"; wait`,
     )
     const run = Bun.spawn(["sh", "bin/check", "--verbose"], {
       cwd: dir,

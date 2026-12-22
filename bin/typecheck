@@ -18,9 +18,10 @@ trap 'rm -rf "$logs"' EXIT
 # In the background and waited for: a shell runs no trap while a foreground child is alive, and
 # bin/check stops this run the moment the suite beside it is interrupted.
 pids=""
-# A second signal would cut the wait short, so it is ignored.
+# A second signal would cut the wait short, so it is ignored. `$!` is the child a signal catches
+# between its start and the line that saves its pid.
 # shellcheck disable=SC2086  # a list of pids, or empty
-trap 'trap "" INT TERM HUP; kill $pids 2>/dev/null || true; wait; exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; kill $pids ${!:-} 2>/dev/null || true; wait; exit 143' INT TERM HUP
 
 "$tsc" --build &
 pids=$!
@@ -32,9 +33,12 @@ for project in $projects; do
   pids="$pids $!"
 done
 
+# A type error outranks a killed compiler (137), which bin/check reports as a run that graded nothing.
 status=0
 for pid in $pids; do
-  wait "$pid" || status=1
+  code=0
+  wait "$pid" || code=$?
+  case "$status" in 0 | 137) [ "$code" -eq 0 ] || status="$code" ;; esac
 done
 cat "$logs"/*
 exit "$status"
