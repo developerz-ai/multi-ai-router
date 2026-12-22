@@ -1,0 +1,40 @@
+#!/bin/sh
+# Every type check in the repository: `bun run typecheck`, here, in bin/check and in CI.
+#
+# The composite build first, because the rest read the declarations it writes. Then the projects it
+# leaves out (tests, benches, tooling), side by side: they share nothing, and each reports its own
+# errors, so one run shows all of them. Each keeps a build-info file, so a rerun checks only what
+# changed.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+tsc=node_modules/.bin/tsc
+projects="apps/api/tsconfig.tests.json packages/core/tsconfig.tests.json
+  packages/db/tsconfig.tests.json apps/web/tsconfig.tests.json tsconfig.tools.json"
+
+logs="$(mktemp -d "${TMPDIR:-/tmp}/router-typecheck.XXXXXX")"
+trap 'rm -rf "$logs"' EXIT
+# In the background and waited for: a shell runs no trap while a foreground child is alive, and
+# bin/check stops this run the moment the suite beside it is interrupted.
+pids=""
+# A second signal would cut the wait short, so it is ignored.
+# shellcheck disable=SC2086  # a list of pids, or empty
+trap 'trap "" INT TERM HUP; kill $pids 2>/dev/null || true; wait; exit 143' INT TERM HUP
+
+"$tsc" --build &
+pids=$!
+wait "$pids"
+
+pids=""
+for project in $projects; do
+  "$tsc" --project "$project" >"$logs/$(echo "$project" | tr / _)" 2>&1 &
+  pids="$pids $!"
+done
+
+status=0
+for pid in $pids; do
+  wait "$pid" || status=1
+done
+cat "$logs"/*
+exit "$status"

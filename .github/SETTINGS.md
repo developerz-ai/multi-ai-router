@@ -15,6 +15,8 @@ enforced by CI.
   - no required review approvals, no required signatures, no linear history; force-pushes and
     deletion of `main` are refused; the rules are not enforced for admins (`enforce_admins: false`);
   - Keep `.dz/maintainer/maintainer.yml` `pr.required_checks` equal to this list.
+- **Branch ruleset on `main`**: also requires the `developerz.ai review` check. Branch protection does
+  not list it; `gh api repos/developerz-ai/multi-ai-router/rules/branches/main` does.
 - **Tag ruleset `v*`**: a repository ruleset on tags matching `v*` blocks update and deletion, so a
   published `vX.Y.Z` can never be moved to another commit or removed. `release.yml`'s `gate` job
   (`bin/release-gate`) is the other half: it refuses a tag not on `main`, or one whose commit main's
