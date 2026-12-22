@@ -91,17 +91,19 @@ test("a cleared rate can be discarded, as the message says", async () => {
   })
 })
 
-test("a decimal comma is named under the table and cannot be saved", async () => {
-  await withSection([], async (root) => {
-    const rate = root.querySelector<HTMLInputElement>('input[aria-label^="Input rate"]')
-    if (rate === null) throw new Error("rate input missing")
-    typeInto(rate, "1,25")
-    expect(rate.value).toBe("1,25")
-    expect(rate.getAttribute("aria-invalid")).toBe("true")
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain("decimal point")
-    expect(button(root, "Save price overrides")?.disabled).toBe(true)
+for (const text of ["1,25", "0x10", "-1"]) {
+  test(`a rate of ${text} is named under the table and cannot be saved`, async () => {
+    await withSection([], async (root) => {
+      const rate = root.querySelector<HTMLInputElement>('input[aria-label^="Input rate"]')
+      if (rate === null) throw new Error("rate input missing")
+      typeInto(rate, text)
+      expect(rate.value).toBe(text)
+      expect(rate.getAttribute("aria-invalid")).toBe("true")
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain("decimal point")
+      expect(button(root, "Save price overrides")?.disabled).toBe(true)
+    })
   })
-})
+}
 
 test("a rate typed while a save is in flight is still there, unsaved, when it lands", async () => {
   let stored: readonly PriceOverride[] = []

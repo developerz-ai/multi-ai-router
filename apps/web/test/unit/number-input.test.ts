@@ -18,6 +18,20 @@ describe("readNumberInput", () => {
     expect(readNumberInput("abc")).toBeNull()
     expect(readNumberInput("Infinity")).toBeNull()
   })
+
+  test("decimal text only: what else `Number` reads is not a number an operator typed", () => {
+    for (const text of ["0x10", "0b11", "0o17", "+5", "1_000", "1,25", ".", "-", "e3", "1e", "1 2"])
+      expect([text, readNumberInput(text)]).toEqual([text, null])
+    // The forms a number box or `String(rate)` does produce.
+    for (const [text, value] of [
+      ["-1", -1],
+      [".5", 0.5],
+      ["1.", 1],
+      ["1e-7", 1e-7],
+      ["2.5E+3", 2500],
+    ] as const)
+      expect(readNumberInput(text)).toBe(value)
+  })
 })
 
 describe("numeric (account weight / priority)", () => {

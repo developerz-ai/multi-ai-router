@@ -76,7 +76,7 @@ Three layers, and the boundary between them is the point.
 
 | Layer | Owns |
 |---|---|
-| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence. A write refused with `csrf_token_invalid` (another tab signed in again) re-reads the token and is sent once more, unless the session now belongs to another operator: then nothing is sent and the refusal names them. No other failure is ever resent |
+| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence. A write refused with `csrf_token_invalid` (another tab signed in again) re-reads the token and is sent once more, unless the session now belongs to another operator: then this tab sends no change at all and `AppLayout` closes the console until a reload. No other failure is ever resent |
 | `lib/api/<resource>.ts` | One module per endpoint group, plus the wire types — declared here, never imported from `apps/api`. The shared *vocabulary* still comes from `@multi-ai-router/core` |
 | `lib/queries/<resource>.ts` | The TanStack hooks and their invalidation. Keys come from `queryKeys` in `lib/queries/query-keys.ts` and are never written inline |
 

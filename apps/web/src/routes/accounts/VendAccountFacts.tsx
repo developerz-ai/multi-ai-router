@@ -24,8 +24,8 @@ export function VendAccountFacts(props: VendAccountFactsProps) {
       <h3>Key vending</h3>
       <dl class={styles.facts}>
         <dt>Credential</dt>
-        <dd title={credentialHint(props.account, props.provider)}>
-          {credentialLabel(props.account, props.provider)}
+        <dd title={credentialHint(props.account, props.provider, props.nowMs)}>
+          {credentialLabel(props.account, props.provider, props.nowMs)}
         </dd>
         <Show
           fallback={

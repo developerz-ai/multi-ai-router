@@ -28,9 +28,10 @@ function hasLoginOrSecret(account: AccountView): boolean {
 export function credentialLabel(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): string {
   if (hasLoginOrSecret(account)) {
-    if (needsLogin(account, provider)) return "login lost"
+    if (loginEnded(account, provider, nowMs)) return "login lost"
     return account.hasCredential ? "stored" : "logged in"
   }
   if (provider?.authKind === "none") return "not needed"
@@ -40,9 +41,10 @@ export function credentialLabel(
 export function credentialHint(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): string {
   if (hasLoginOrSecret(account)) {
-    if (needsLogin(account, provider)) {
+    if (loginEnded(account, provider, nowMs)) {
       return "The stored login no longer renews, so this account serves nothing until Reconnect."
     }
     return account.hasCredential
@@ -62,34 +64,37 @@ export function credentialHint(
 export function credentialTone(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): "ok" | "neutral" | "warn" {
-  if (hasLoginOrSecret(account)) return needsLogin(account, provider) ? "warn" : "ok"
+  if (hasLoginOrSecret(account)) return loginEnded(account, provider, nowMs) ? "warn" : "ok"
   return provider?.authKind === "none" ? "neutral" : "warn"
 }
 
-/** Parked until a person signs in, on a provider that has a sign-in to offer. */
-export function needsLogin(
+/**
+ * The login on file is no good any more: parked on a sign-in the provider offers, or a subscription
+ * past its expiry, whether or not its tokens are still on disk.
+ */
+function loginEnded(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): boolean {
-  return account.status === "needs_reauth" && (provider?.connectFlow ?? null) !== null
+  return (
+    (account.status === "needs_reauth" && (provider?.connectFlow ?? null) !== null) ||
+    (isSubscriptionLogin(account) && describeLoginExpiry(account, nowMs).kind === "expired")
+  )
 }
 
 /**
- * The login is gone and needs a person: parked on a sign-in, or a subscription whose login has run
- * out. The card, its list row and the detail pane all lead with this one answer.
+ * The login is gone and needs a person, which a disabled account does not. The card, its list row
+ * and the detail pane all lead with this one answer.
  */
 export function isLoginLost(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
   nowMs: number,
 ): boolean {
-  return (
-    needsLogin(account, provider) ||
-    (isSubscriptionLogin(account) &&
-      account.status !== "disabled" &&
-      describeLoginExpiry(account, nowMs).kind === "expired")
-  )
+  return account.status !== "disabled" && loginEnded(account, provider, nowMs)
 }
 
 /**

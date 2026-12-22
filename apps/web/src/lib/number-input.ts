@@ -1,3 +1,6 @@
+/** Decimal text, exponent included. `Number` alone also reads `0x10`, `0b1` and `Infinity`. */
+const DECIMAL = /^-?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i
+
 /**
  * The number in a box, whether the browser vouched for the text (`type="number"`) or not.
  *
@@ -7,7 +10,7 @@
  */
 export function readNumberInput(raw: string): number | null {
   const text = raw.trim()
-  if (text === "") return null
+  if (!DECIMAL.test(text)) return null
   const value = Number(text)
   return Number.isFinite(value) ? value : null
 }

@@ -127,7 +127,7 @@ export function AccountCard(props: AccountCardProps) {
           </p>
         </div>
         <span class={styles.plan}>
-          <PlanBadge account={props.account} provider={props.provider} />
+          <PlanBadge account={props.account} nowMs={props.nowMs} provider={props.provider} />
         </span>
       </header>
 

@@ -59,7 +59,8 @@ export function scopeReachCounts(
   for (const account of accounts) {
     if (!ids.has(account.id)) continue
     // Not `hasCredential`: a subscription's login lives in the CLI's directory and a local endpoint
-    // needs no credential, so both read false while they serve.
+    // needs no credential, so both read false while they serve. A provider that needs a key has one:
+    // the API refuses to store such an account without it (`credential_required`).
     if (credentialOf(account)?.present === false) continue
     if (isRoutableNow(account.status, account.availability?.quotaWindows)) routable += 1
   }

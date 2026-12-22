@@ -5,7 +5,7 @@ import {
   toApiError,
   UNAUTHORIZED,
 } from "./errors"
-import { adoptSession, csrfToken, markSessionLost, sessionLost, username } from "./session"
+import { adoptSession, csrfToken, markSessionLost, sessionLost, takenOverBy } from "./session"
 import type { SessionView } from "./types"
 
 // The one place in the SPA that knows about `fetch`.
@@ -94,20 +94,15 @@ export async function request<T>(spec: RequestSpec): Promise<T> {
   if (!isMutating(spec.method)) return send<T>(spec, null)
   await ensureCsrfToken(spec.path)
   const token = csrfToken()
-  const operator = username()
   try {
     return await send<T>(spec, token)
   } catch (error) {
     // Signing in again in another window replaced the session behind the shared cookie, and this
-    // tab still holds the old token. Read the new one and send once more, unless it is another
-    // operator's session.
+    // tab still holds the old token. Read the new one and send once more.
     if (!isStaleCsrfToken(error)) throw error
     await ensureCsrfToken(spec.path, token)
     const fresh = csrfToken()
     if (fresh === null || fresh === token) throw error
-    const current = username()
-    if (operator !== null && current !== null && current !== operator)
-      throw new OperatorChangedError(current)
     return send<T>(spec, fresh)
   }
 }
@@ -145,9 +140,18 @@ let pendingSession: Promise<void> | null = null
  * server's own refusal (a `401` routes to login) is what the caller sees.
  *
  * `refused` is a token the guard turned down. Holding it counts as holding none.
+ *
+ * Throws when the session read is another operator's: every change goes through here, so none
+ * leaves a tab whose session was replaced.
  */
 async function ensureCsrfToken(path: string, refused: string | null = null): Promise<void> {
-  if (csrfToken() !== refused || sessionLost() || SESSIONLESS_PATHS.has(path)) return
+  if (SESSIONLESS_PATHS.has(path)) return
+  if (csrfToken() === refused && !sessionLost()) await readSession()
+  const other = takenOverBy()
+  if (other !== null) throw new OperatorChangedError(other)
+}
+
+function readSession(): Promise<void> {
   pendingSession ??= request<SessionView>({ method: "GET", path: "/auth/session" })
     .then(
       (session) => {
@@ -158,7 +162,7 @@ async function ensureCsrfToken(path: string, refused: string | null = null): Pro
     .finally(() => {
       pendingSession = null
     })
-  await pendingSession
+  return pendingSession
 }
 
 async function readBody(response: Response): Promise<unknown> {

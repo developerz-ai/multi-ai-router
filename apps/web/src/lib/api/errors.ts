@@ -120,13 +120,13 @@ export class RouterUnreachableError extends Error {
 }
 
 /**
- * Another operator signed in behind this tab's shared cookie. A change pressed under one name is
- * not sent under another, where the audit log would record it.
+ * Another operator signed in behind this tab's shared cookie. A change pressed in one operator's
+ * console is not sent under another's name, where the audit log would record it.
  */
 export class OperatorChangedError extends Error {
   constructor(username: string) {
     super(
-      `This browser is now signed in as ${username}, so nothing was changed. Press again to do it as ${username}.`,
+      `This browser is now signed in as ${username}, and this tab belonged to another operator. No change was sent under the new name.`,
     )
     this.name = "OperatorChangedError"
   }

@@ -96,7 +96,7 @@ export function AccountDetail(props: AccountDetailProps) {
             <h2 class={styles.title}>{account().label}</h2>
             <div class={styles.badges}>
               <span data-geometry="detail-plan-badge">
-                <PlanBadge account={account()} provider={props.provider} />
+                <PlanBadge account={account()} nowMs={props.nowMs} provider={props.provider} />
               </span>
               <Badge tone={hero().kind === "topup" ? "danger" : "neutral"}>{hero().headline}</Badge>
             </div>
@@ -202,8 +202,8 @@ export function AccountDetail(props: AccountDetailProps) {
               <h3>Login and credential</h3>
               <dl class={styles.facts}>
                 <dt>Credential</dt>
-                <dd title={credentialHint(account(), props.provider)}>
-                  {credentialLabel(account(), props.provider)}
+                <dd title={credentialHint(account(), props.provider, props.nowMs)}>
+                  {credentialLabel(account(), props.provider, props.nowMs)}
                 </dd>
                 <dt>Plan</dt>
                 <dd>{subscriptionBadge(account().credential ?? null) ?? "—"}</dd>

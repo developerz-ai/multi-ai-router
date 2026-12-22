@@ -1,5 +1,5 @@
 import { request } from "./client"
-import { adoptSession, clearSession } from "./session"
+import { adoptSession, clearSession, startSession } from "./session"
 import type { SessionView } from "./types"
 
 // `/api/admin/auth`. The only group mounted outside the admin guard, because
@@ -40,7 +40,7 @@ export async function login(password: string): Promise<SessionView> {
     path: "/auth/login",
     body: { password },
   })
-  adoptSession(session)
+  startSession(session)
   return session
 }
 
@@ -57,13 +57,10 @@ export async function fetchSession(): Promise<SessionView> {
 
 /**
  * Mutating, so it carries a CSRF token like any other action. The local state is
- * cleared whatever the server said: a logout that fails server-side must still
- * not leave a stale token in this tab.
+ * cleared only once the server has ended the session: after a refusal the console
+ * is still open, and it must still know whose it is.
  */
 export async function logout(): Promise<void> {
-  try {
-    await request<{ readonly status: string }>({ method: "POST", path: "/auth/logout" })
-  } finally {
-    clearSession()
-  }
+  await request<{ readonly status: string }>({ method: "POST", path: "/auth/logout" })
+  clearSession()
 }

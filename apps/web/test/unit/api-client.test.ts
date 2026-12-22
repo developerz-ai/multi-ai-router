@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { fetchSession, logout } from "../../src/lib/api/auth"
 import { buildInit, buildPath, CSRF_HEADER, isMutating, request } from "../../src/lib/api/client"
-import { adoptSession, clearSession } from "../../src/lib/api/session"
+import { adoptSession, clearSession, startSession } from "../../src/lib/api/session"
 import type { SessionView } from "../../src/lib/api/types"
 
 // Transport rules, asserted without a network. The load-bearing one is the CSRF
@@ -194,9 +195,64 @@ describe("a mutation refused for a stale CSRF token", () => {
       "fresh",
       "csrf_token_invalid",
       async (calls) => {
+        const changes = () => calls.filter((call) => call.startsWith("POST"))
         await expect(recheck()).rejects.toThrow("now signed in as second.operator")
         expect(calls).toEqual(["POST /accounts/recheck stale", "GET /auth/session null"])
-        // Pressed again after reading that, it is that operator's own act.
+        // The view is still the first operator's: nothing it reads or presses next may adopt the
+        // other session, not even the shell's own session read.
+        await request({ method: "GET", path: "/pools" }).catch(() => {})
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect((await fetchSession()).username).toBe("second.operator")
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(changes()).toEqual(["POST /accounts/recheck stale"])
+      },
+      "second.operator",
+    )
+  })
+
+  test("a session read alone finds the other operator, before any change is pressed", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        await fetchSession()
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls.filter((call) => call.startsWith("POST"))).toEqual([])
+      },
+      "second.operator",
+    )
+  })
+
+  test("a refused sign out does not forget whose tab it is", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        await expect(logout()).rejects.toThrow("now signed in as second.operator")
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls.filter((call) => call.startsWith("POST"))).toEqual(["POST /auth/logout stale"])
+      },
+      "second.operator",
+    )
+  })
+
+  test("the first operator signing in again lifts it; so does a sign-in on this tab", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async () => {
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        adoptSession({ username: "admin", csrfToken: "fresh" } as SessionView)
+        expect(await recheck()).toEqual({ ok: true })
+      },
+      "second.operator",
+    )
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async () => {
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        startSession({ username: "second.operator", csrfToken: "fresh" } as SessionView)
         expect(await recheck()).toEqual({ ok: true })
       },
       "second.operator",

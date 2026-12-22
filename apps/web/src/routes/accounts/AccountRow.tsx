@@ -97,7 +97,7 @@ export function AccountRow(props: AccountRowProps) {
           </span>
         </Show>
         <span class={styles.plan}>
-          <PlanBadge account={props.account} provider={props.provider} />
+          <PlanBadge account={props.account} nowMs={props.nowMs} provider={props.provider} />
         </span>
       </div>
 
