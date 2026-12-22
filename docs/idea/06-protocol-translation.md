@@ -566,12 +566,18 @@ streamed or not: an OpenAI client is handed `"{}"`, never `""`, which is not JSO
 was cut** (`length`, `content_filter`, `incomplete`): a call with no arguments yet looks the same as
 one that takes none, and a client given `{}` would run it without them, so its `arguments` stay `""`
 (`upstreamArguments`, `shared/tools.ts`). Chat has no field for which call was cut, so every blank one
-in such an answer stays blank. Responses has one: the last item of a cut answer is `status:
-"incomplete"`, with the arguments or text it got to and no `response.function_call_arguments.done`,
-and every item before it is `completed`. A Responses client runs a call when its item is done, so
-toward it an Anthropic block's item closes when the next block starts or the message ends, never at
-its own `content_block_stop`, which a cut block sends too. An `input` that is not an object is
-forwarded as it came, never turned into `{}`. Repeated
+in such an answer stays blank. Responses has one: an item the cut left unfinished is `status:
+"incomplete"`, with the arguments or text it got to and no `response.function_call_arguments.done`
+(`responsesItemCut`, `shared/responses-body.ts`). Text is unfinished when it came last. Chat may go
+back to an earlier call, so there every call is judged by its own arguments: whole once they are a
+closed JSON object or array, unfinished while blank or partial. Anthropic's blocks come one at a time,
+so a block with another after it was whole, even when Responses drops the later one because it is
+empty. A Responses client runs a call when its item is done, so toward it an Anthropic block's item
+closes when the next block starts or the message ends, never at its own `content_block_stop`, which a
+cut block sends too. In a non-streamed Anthropic body the last call of a cut answer is always
+`incomplete`: its `input` was parsed by the API from whatever had arrived, so an object there does not
+show that the call was whole. An `input` other than `""` and `{}` is forwarded as it came, `false` and
+`0` included, never turned into `{}`. Repeated
 indexless fragments with the same call ID extend one call. Toward Anthropic, argument blocks remain
 open until the Chat sentinel or stream end so late argument fragments cannot target a closed block.
 A completed tool call with raw Chat `stop` or an absent finish reason maps to `tool_use`; known
@@ -606,10 +612,10 @@ a JSON object, which Mistral's schema allows, are written out as the string the 
 
 **An integer past 2^53 keeps every digit.** Reading `arguments` into `input` parses them, and a 64-bit
 id written as a number would come back rounded, naming somebody else, whether as plain digits or with
-a fraction or an exponent. `parseExactJson`
+a fraction or an exponent (`9.007199254740993e15`). `parseExactJson`
 (`shared/exact-json.ts`) keeps such an integer as its source text on an answer and on a replayed
-request, tool schemas included, in every direction. A body with no 16-digit run costs one native scan
-more than `JSON.parse`.
+request, tool schemas included, in every direction. A body with no 16 digits in a row, a decimal point
+among them or not, costs one native scan more than `JSON.parse`.
 
 **A failure stated on the choice is a failure.** An openai-chat chunk carrying `"error": null` is
 content: only an `error` object or string ends a stream. It is read at the top level and on a choice

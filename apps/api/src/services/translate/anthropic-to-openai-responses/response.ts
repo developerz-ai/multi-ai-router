@@ -65,33 +65,11 @@ export function anthropicToOpenAiResponsesResponse(
 
   const stop = toOpenAiFinishReason(message?.stop_reason)
   const items: ResponsesOutputItem[] = []
-
+  /** What the last block became, null when it was dropped: a cut answer was cut in that block. */
+  let last: ResponsesOutputItem | null = null
   for (const block of message?.content ?? []) {
-    if (block.type === "text") {
-      // An empty block opens no item, which is the same call the streaming half makes about an
-      // empty delta: Responses has no way to say "the model said nothing here".
-      const text = block.text ?? ""
-      if (text.length > 0) {
-        items.push({ type: "message", id: responsesItemId("message", id, items.length), text })
-      }
-      continue
-    }
-    if (block.type === "tool_use") {
-      items.push({
-        type: "function_call",
-        id: responsesItemId("function_call", id, items.length),
-        call_id: block.id ?? "",
-        name: block.name ?? "",
-        arguments: startedArguments(block.input),
-      })
-      continue
-    }
-    // A `thinking` block's text is the summary Responses carries. The encrypted reasoning handle a
-    // native Responses upstream would also emit cannot be synthesized, and is not.
-    if (block.type !== "thinking") continue
-    const summary = block.thinking ?? ""
-    if (summary.length === 0) continue
-    items.push({ type: "reasoning", id: responsesItemId("reasoning", id, items.length), summary })
+    last = blockItem(block, id, items.length)
+    if (last !== null) items.push(last)
   }
 
   const completion = toResponsesCompletion(stop.value)
@@ -105,7 +83,9 @@ export function anthropicToOpenAiResponsesResponse(
       status: completion.status,
       incompleteReason: completion.incompleteReason,
       items,
-      cut: completion.status === "incomplete" ? items.at(-1) : undefined,
+      // A call too, whatever its `input`: the API has already parsed what it could of a cut one, so
+      // an object there is no proof that it is whole.
+      cut: completion.status === "incomplete" && last !== null ? new Set([last]) : undefined,
       // Through the openai-chat shape deliberately: the Anthropic arithmetic — three input fields
       // summed into one prompt total — is stated once there, and restating it would let one copy
       // drift (`06-protocol-translation.md#usage-and-token-fields`). Null when nobody counted.
@@ -113,4 +93,33 @@ export function anthropicToOpenAiResponsesResponse(
     }),
     unrecognizedStopReason: stop.unrecognized,
   }
+}
+
+/** The item a block becomes, or null for one Responses has no way to say. */
+function blockItem(
+  block: z.infer<typeof contentBlockSchema>,
+  responseId: string,
+  index: number,
+): ResponsesOutputItem | null {
+  if (block.type === "text") {
+    // An empty block opens no item, which is the same call the streaming half makes about an
+    // empty delta: Responses has no way to say "the model said nothing here".
+    const text = block.text ?? ""
+    if (text.length === 0) return null
+    return { type: "message", id: responsesItemId("message", responseId, index), text }
+  }
+  if (block.type === "tool_use") {
+    return {
+      type: "function_call",
+      id: responsesItemId("function_call", responseId, index),
+      call_id: block.id ?? "",
+      name: block.name ?? "",
+      arguments: startedArguments(block.input),
+    }
+  }
+  // A `thinking` block's text is the summary Responses carries. The encrypted reasoning handle a
+  // native Responses upstream would also emit cannot be synthesized, and is not.
+  const summary = block.type === "thinking" ? (block.thinking ?? "") : ""
+  if (summary.length === 0) return null
+  return { type: "reasoning", id: responsesItemId("reasoning", responseId, index), summary }
 }

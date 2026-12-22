@@ -170,21 +170,22 @@ describe("a no-argument call is `{}`, which is JSON, and never an empty string",
   )
 
   // Not a tool input at all, so not ours to repair: the client sees what its upstream sent.
-  test("an input that is no object is forwarded, never made a no-argument call", () => {
-    const block = { type: "tool_use", id: "a", name: "rm", input: [1] }
+  test.each([[[1]], [false], [0]])("an input of %j is forwarded, not made `{}`", (input) => {
+    const block = { type: "tool_use", id: "a", name: "rm", input }
+    const written = JSON.stringify(input)
     for (const ingress of ["openai-chat", "openai-responses"] as const) {
       const { body } = pairOf(ingress, "anthropic").response(
         { id: "m", content: [block], stop_reason: "tool_use" },
         CONTEXT,
       )
-      expect(JSON.stringify(body)).toContain('"arguments":"[1]"')
+      expect(JSON.stringify(body)).toContain(`"arguments":"${written}"`)
       const sent = streamed(ingress, "anthropic", [
         anthropicFrame("content_block_start", { index: 0, content_block: block }),
         anthropicFrame("content_block_stop", { index: 0 }),
         anthropicFrame("message_delta", { delta: { stop_reason: "tool_use" } }),
         anthropicFrame("message_stop"),
       ])
-      expect(sent.join()).toContain('"[1]"')
+      expect(sent.join()).toContain(`"${written}"`)
       expect(sent.join()).not.toContain('{}"')
     }
   })
@@ -286,6 +287,19 @@ describe("integers past 2^53 keep every digit", () => {
   test("whole numbers written with a fraction or an exponent are kept too", () => {
     for (const written of ["9007199254740993e0", "9007199254740993.0", `-${ID}E2`, `${ID}.5`])
       expect(JSON.stringify(parseExactJson(`{"id":${written}}`))).toBe(`{"id":${written}}`)
+  })
+
+  // No run of 16 digits: the point stands among them.
+  test.each([
+    "9.007199254740993e15",
+    "-90071992547409.93E+2",
+    "0.9007199254740993e16",
+    "123456789012345.6789e4",
+  ])("and so is %s", (written) => {
+    for (const text of [`{"id":${written}}`, `[1,${written}]`, `{"a":[{"id":${written}}]}`])
+      expect(JSON.stringify(parseExactJson(text))).toBe(text)
+    const quoted = JSON.stringify({ text: `{"id":${written}}`, near: 0.30000000000000004 })
+    expect(JSON.stringify(parseExactJson(quoted))).toBe(quoted)
   })
 
   test("after any key, however it is spelled, and never inside a string", () => {

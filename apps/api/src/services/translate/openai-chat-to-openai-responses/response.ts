@@ -2,7 +2,7 @@ import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { openAiChatAnswerText, openAiChatCompletionSchema } from "../shared/openai-chat-wire"
 import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
-import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
+import { responsesBodyJson, responsesItemCut, responsesItemId } from "../shared/responses-body"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
 import { openAiChatUsageToResponses, parseOpenAiChatUsage } from "../shared/usage"
 
@@ -86,7 +86,10 @@ export function openAiChatToOpenAiResponsesResponse(
       status: completed.status,
       incompleteReason: completed.incompleteReason,
       items,
-      cut: completed.status === "incomplete" ? items.at(-1) : undefined,
+      cut:
+        completed.status === "incomplete"
+          ? new Set(items.filter((item, at) => responsesItemCut(item, at === items.length - 1)))
+          : undefined,
       // Null rather than a block of zeroes when the upstream counted nothing: a response whose cost
       // nobody measured must not report as free.
       usage: usage === null ? null : openAiChatUsageToResponses(usage),

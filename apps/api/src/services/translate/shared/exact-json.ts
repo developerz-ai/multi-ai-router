@@ -6,8 +6,9 @@
  * somebody else's id. Such an integer is kept as its source text, which `JSON.stringify` writes
  * back unchanged. Every other value parses as it always did.
  *
- * The check is one native scan for a 16-digit run, a small fraction of the parse beside it; the
- * second scan and the reviver run only for a text that has one where a number can stand.
+ * The check is one native scan for 16 digits in a row, a decimal point among them or not
+ * (`9.007199254740993e15` is an integer too). The second scan runs only for a text that has them, and
+ * the reviver only when they stand where a number can.
  */
 
 declare global {
@@ -17,13 +18,15 @@ declare global {
   }
 }
 
-const LONG_DIGITS = /\d{16}/
+/** Of one length and digits at both ends, so the engine can skip ahead and `......` is no match. */
+const LONG_DIGITS = /\d[\d.]{14}\d/
 /**
  * After a key, or in an array. A quote inside a string is escaped, so a log line quoted in a
  * transcript (`\"ts\": 1734898765123456789`) is not a key and does not cost the reviver. A key that
- * ends in an escaped backslash (`"a\\"`) looks the same but for the second one.
+ * ends in an escaped backslash (`"a\\"`) looks the same but for the second one. A number with fewer
+ * than 16 digits before its point is an integer that large only with a positive exponent.
  */
-const LONG_NUMBER = /(?:[^\\]"\s*:|\\\\"\s*:|[,[])\s*-?\d{16}/
+const LONG_NUMBER = /(?:[^\\]"\s*:|\\\\"\s*:|[,[])\s*-?(?:\d{16}|\d+\.\d+[eE][+\d])/
 
 export function parseExactJson(text: string): unknown {
   return LONG_DIGITS.test(text) && LONG_NUMBER.test(text)

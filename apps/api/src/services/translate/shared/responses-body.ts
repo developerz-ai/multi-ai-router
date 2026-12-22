@@ -64,8 +64,8 @@ export interface ResponsesBodyInput {
   /** `incomplete_details.reason`, or null when the response ran to its own end. */
   readonly incompleteReason: string | null
   readonly items: readonly ResponsesOutputItem[]
-  /** The one of `items` the answer was cut in: whatever the model was saying last. */
-  readonly cut?: ResponsesOutputItem | undefined
+  /** The ones of `items` that a cut answer left unfinished. */
+  readonly cut?: ReadonlySet<ResponsesOutputItem> | undefined
   readonly usage: OpenAiResponsesUsage | null
   readonly error?: ResponsesError | null | undefined
 }
@@ -103,6 +103,23 @@ export function responsesDraftItem(draft: ResponsesItemDraft): ResponsesOutputIt
     call_id: draft.callId,
     name: draft.name,
     arguments: draft.text,
+  }
+}
+
+/**
+ * Whether a cut answer left `item`, still open at its end, unfinished.
+ *
+ * Chat may go back to an earlier call, so a call's place says nothing and its arguments decide: a
+ * closed object cannot be continued, while a blank, a partial one or `12` can. Text has no such
+ * mark, and is taken for cut when it was the `last` thing said.
+ */
+export function responsesItemCut(item: ResponsesOutputItem, last: boolean): boolean {
+  if (item.type !== "function_call") return last
+  try {
+    const input: unknown = JSON.parse(item.arguments)
+    return typeof input !== "object" || input === null
+  } catch {
+    return true
   }
 }
 
@@ -220,7 +237,7 @@ export function responsesBodyJson(input: ResponsesBodyInput): Record<string, unk
     status: input.status,
     model: input.model,
     output: input.items.map((item) =>
-      responsesItemJson(item, item === input.cut ? "incomplete" : "completed"),
+      responsesItemJson(item, input.cut?.has(item) ? "incomplete" : "completed"),
     ),
     incomplete_details: input.incompleteReason === null ? null : { reason: input.incompleteReason },
     error: input.error ?? null,

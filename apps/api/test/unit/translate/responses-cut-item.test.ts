@@ -12,7 +12,7 @@ import { anthropicFrame, openAiChatChunk, openAiChatFrame } from "./fixtures"
 const CONTEXT = { created: 1, model: "m", fallbackId: "req-1" }
 
 type Item = { type: string; status: string; arguments?: string }
-type Event = { type: string; item?: Item; response?: { output: Item[] } }
+type Event = { type: string; output_index?: number; item?: Item; response?: { output: Item[] } }
 
 /** One call and what follows it: the argument fragments, then text when any. */
 interface Answer {
@@ -59,6 +59,7 @@ function streamed(upstream: "anthropic" | "openai-chat", frames: readonly SseFra
   const sent = [...frames.flatMap((frame) => stream?.push(frame) ?? []), ...(stream?.flush() ?? [])]
   const events = sent.map((event) => JSON.parse(event.data) as Event)
   return {
+    events,
     types: events.map((event) => event.type),
     done: events.flatMap((event) =>
       event.type === "response.output_item.done" && event.item !== undefined ? [event.item] : [],
@@ -96,7 +97,7 @@ describe.each([
   })
 })
 
-test("only the last item is the cut one: a call with text after it was whole", () => {
+test("a call with text after it was whole, and the text is the cut item", () => {
   const { done, output } = streamed("anthropic", anthropic({ fragments: [], cut: true, text: "D" }))
   expect(done).toMatchObject([
     { type: "function_call", status: "completed", arguments: "{}" },
@@ -105,43 +106,122 @@ test("only the last item is the cut one: a call with text after it was whole", (
   expect(output).toEqual(done)
 })
 
-test("of parallel calls held for one another, only the last was cut", () => {
-  const call = (index: number, args: string) =>
-    openAiChatChunk({
-      tool_calls: [{ index, id: `c${index}`, function: { name: "rm", arguments: args } }],
+/** One fragment of the parallel call at `index`, which every Chat fragment of it repeats. */
+const part = (index: number, args: string) =>
+  openAiChatChunk({
+    tool_calls: [{ index, id: `c${index}`, function: { name: "rm", arguments: args } }],
+  })
+const cutChat = openAiChatFrame({ choices: [{ index: 0, delta: {}, finish_reason: "length" }] })
+
+// Chat may go back to an earlier call, so the order they opened in does not say which one was cut.
+describe("parallel calls are judged by their own arguments", () => {
+  test.each([
+    ["the first, after the second was whole", ["{", '{"b":1}', '"a'], ["incomplete", "completed"]],
+    ["the first, with the second barely open", ["{", "", '"a'], ["incomplete", "incomplete"]],
+    ["the second, after the first was whole", ['{"a":1}', '{"b'], ["completed", "incomplete"]],
+    ["both, neither having begun", ["", ""], ["incomplete", "incomplete"]],
+    ["neither", ['{"a":1}', '{"b":1} '], ["completed", "completed"]],
+    ["both, on a number that could go on", ["12", "[1"], ["incomplete", "incomplete"]],
+  ] as const)("cut: %s", (_, fragments, statuses) => {
+    const sent = fragments.map((args, at) => part(at % 2, args))
+    const { events, types, done, output } = streamed("openai-chat", [...sent, cutChat])
+    expect(done.map((item) => item.status)).toEqual([...statuses])
+    expect(output).toEqual(done)
+    const whole = done.flatMap((item, at) => (item.status === "completed" ? [at] : []))
+    expect(
+      events
+        .filter((event) => event.type === "response.function_call_arguments.done")
+        .map((event) => event.output_index),
+    ).toEqual(whole)
+    expect(types.at(-1)).toBe("response.incomplete")
+
+    const tool_calls = done.map((item) => ({ function: { name: "rm", arguments: item.arguments } }))
+    const choices = [{ index: 0, message: { tool_calls }, finish_reason: "length" }]
+    const body = translationPair("openai-responses", "openai-chat")?.response(
+      { id: "m", choices },
+      CONTEXT,
+    ).body
+    expect(body).toMatchObject({ output: statuses.map((status) => ({ status })) })
+  })
+
+  test("text is the cut item when it came last, and whole when a call followed it", () => {
+    const text = openAiChatChunk({ content: "Now I" })
+    const statuses = (frames: readonly SseFrame[]) =>
+      streamed("openai-chat", [...frames, cutChat]).done.map((item) => [item.type, item.status])
+    const call = ["function_call", "completed"]
+    expect(statuses([part(0, '{"a":1}'), text])).toEqual([call, ["message", "incomplete"]])
+    expect(statuses([part(0, '{"a":1}'), text, part(1, "{")])).toEqual([
+      call,
+      ["message", "completed"],
+      ["function_call", "incomplete"],
+    ])
+
+    const body = (message: object) =>
+      translationPair("openai-responses", "openai-chat")?.response(
+        { id: "m", choices: [{ index: 0, message, finish_reason: "length" }] },
+        CONTEXT,
+      ).body
+    const tool_calls = [{ id: "a", function: { name: "rm", arguments: "{" } }]
+    expect(body({ content: "Now I" })).toMatchObject({ output: [{ status: "incomplete" }] })
+    expect(body({ content: "Now I", tool_calls })).toMatchObject({
+      output: [{ status: "completed" }, { status: "incomplete" }],
     })
-  const { done, output } = streamed("openai-chat", [
-    call(0, ""),
-    call(1, ""),
-    call(2, '{"path'),
-    openAiChatFrame({ choices: [{ index: 0, delta: {}, finish_reason: "length" }] }),
-  ])
-  expect(done).toMatchObject([
-    { status: "completed", arguments: "{}" },
-    { status: "completed", arguments: "{}" },
-    { status: "incomplete", arguments: '{"path' },
-  ])
-  expect(output).toEqual(done)
+  })
 })
 
-test("the non-streaming body says the same", () => {
-  const input = { type: "tool_use", id: "a", name: "rm", input: {} }
-  const fromAnthropic = (stop_reason: string, content: readonly object[]) =>
-    translationPair("openai-responses", "anthropic")?.response(
-      { id: "m", content, stop_reason },
-      CONTEXT,
-    ).body
-  const call = { id: "a", function: { name: "rm", arguments: "" } }
-  const fromChat = (finish_reason: string) =>
-    translationPair("openai-responses", "openai-chat")?.response(
-      { id: "m", choices: [{ index: 0, message: { tool_calls: [call, call] }, finish_reason }] },
-      CONTEXT,
-    ).body
+/** Anthropic's blocks, whole in a body and one event pair each in a stream. */
+describe("an anthropic answer is cut in its last block, kept or not", () => {
+  const blank = { type: "tool_use", id: "a", name: "rm", input: {} }
+  const filled = { ...blank, input: { path: "/tmp" } }
+  const text = (said: string) => ({ type: "text", text: said })
 
+  test.each([
+    ["a call with no arguments, then an empty text", [blank, text("")], ["completed"]],
+    ["a call with arguments, then an empty text", [filled, text("")], ["completed"]],
+    ["text, then an empty text", [text("hi"), text("")], ["completed"]],
+    ["two calls with no arguments", [blank, blank], ["completed", "incomplete"]],
+    ["a call, then text", [blank, text("hi")], ["completed", "incomplete"]],
+  ] as const)("%s", (_, content, statuses) => {
+    const { output } = streamed("anthropic", [
+      ...content.flatMap((content_block, index) => [
+        anthropicFrame("content_block_start", { index, content_block }),
+        anthropicFrame("content_block_stop", { index }),
+      ]),
+      anthropicFrame("message_delta", { delta: { stop_reason: "max_tokens" } }),
+      anthropicFrame("message_stop"),
+    ])
+    expect(output.map((item) => item.status)).toEqual([...statuses])
+
+    const body = translationPair("openai-responses", "anthropic")?.response(
+      { id: "m", content, stop_reason: "max_tokens" },
+      CONTEXT,
+    ).body as { output: Item[] }
+    expect(body.output.map((item) => item.status)).toEqual([...statuses])
+    expect(body.output.map((item) => item.arguments)).toEqual(output.map((item) => item.arguments))
+  })
+
+  // The API has parsed what it could of a cut call's input, so an object there proves nothing.
+  test("a body's last call is cut whatever input it states", () => {
+    const { body } = translationPair("openai-responses", "anthropic")?.response(
+      { id: "m", content: [filled, filled], stop_reason: "max_tokens" },
+      CONTEXT,
+    ) ?? { body: null }
+    expect(body).toMatchObject({ output: [{ status: "completed" }, { status: "incomplete" }] })
+  })
+})
+
+test("an answer that was not cut completes every item of its body", () => {
+  const call = { id: "a", name: "rm" }
   const whole = { status: "completed", arguments: "{}" }
-  const cut = { status: "incomplete", arguments: "" }
-  expect(fromAnthropic("max_tokens", [input, input])).toMatchObject({ output: [whole, cut] })
-  expect(fromAnthropic("tool_use", [input, input])).toMatchObject({ output: [whole, whole] })
-  expect(fromChat("length")).toMatchObject({ output: [whole, cut] })
-  expect(fromChat("tool_calls")).toMatchObject({ output: [whole, whole] })
+  const anthropicBody = translationPair("openai-responses", "anthropic")?.response(
+    { id: "m", content: [{ ...call, type: "tool_use", input: {} }], stop_reason: "tool_use" },
+    CONTEXT,
+  ).body
+  expect(anthropicBody).toMatchObject({ output: [whole] })
+  const message = { tool_calls: [{ id: "a", function: { name: "rm", arguments: "" } }] }
+  const chatBody = translationPair("openai-responses", "openai-chat")?.response(
+    { id: "m", choices: [{ index: 0, message, finish_reason: "tool_calls" }] },
+    CONTEXT,
+  ).body
+  expect(chatBody).toMatchObject({ output: [whole] })
 })

@@ -6,6 +6,7 @@ import {
   responsesBodyJson,
   responsesDoneEvents,
   responsesDraftItem,
+  responsesItemCut,
   responsesItemId,
   responsesItemJson,
   responsesTextPart,
@@ -84,7 +85,7 @@ export function createResponsesStreamEmitter(
   let sequence = 0
   let open: ResponsesItemDraft | null = null
   const items: ResponsesOutputItem[] = []
-  let cutItem: ResponsesOutputItem | undefined
+  const cutItems = new Set<ResponsesOutputItem>()
   /** The source's call key → the item index it opened. Never reused, never reset. */
   const toolItems = new Map<string | number, number>()
   const pending = createPendingStreamBlocks(options.maximumPendingBytes)
@@ -103,7 +104,7 @@ export function createResponsesStreamEmitter(
       status,
       incompleteReason: end?.incompleteReason ?? null,
       items: status === "in_progress" ? [] : items,
-      cut: cutItem,
+      cut: cutItems,
       usage: end?.usage ?? null,
     })
   }
@@ -180,32 +181,32 @@ export function createResponsesStreamEmitter(
    * item, or the first call's, is not evidence that a *later* call's arguments have all arrived, and
    * flushing one there would `done` a call the upstream was still streaming.
    */
-  function closeOpen(out: SseEvent[], cut = false): void {
-    const status = cut ? "incomplete" : "completed"
+  function closeOpen(out: SseEvent[], cut = false, last = false): void {
     const draft = open
     if (draft === null) return
     open = null
+    const partial = cut && responsesItemCut(responsesDraftItem(draft), last)
     // The `{}` its item states (`responsesItemJson`), for a client that reads the deltas.
-    if (!cut && draft.kind === "function_call" && !draft.text.trim()) callArgs(out, draft, "{}")
+    if (!partial && draft.kind === "function_call" && !draft.text.trim()) callArgs(out, draft, "{}")
     const item = responsesDraftItem(draft)
     items.push(item)
-    if (cut) cutItem = item
-    for (const done of responsesDoneEvents(item, draft.index, status))
+    if (partial) cutItems.add(item)
+    for (const done of responsesDoneEvents(item, draft.index, partial ? "incomplete" : "completed"))
       out.push(event(done.type, done.payload))
   }
 
   function closeItem(out: SseEvent[], cut = false): void {
     // Whatever waited for an item gets one now, in the order the upstream introduced them: each
-    // opens, states what it holds once, and closes. Only the last of all can be the one cut.
+    // opens, states what it holds once, and closes.
     const held = pending.drain()
-    closeOpen(out, cut && held.length === 0)
+    closeOpen(out, cut, held.length === 0)
     for (const [at, next] of held.entries()) {
       if ("text" in next) streamText(out, next.kind, next.text)
       else {
         const draft = openCall(out, next.key, next)
         if (next.args.length > 0) callArgs(out, draft, next.args)
       }
-      closeOpen(out, cut && at === held.length - 1)
+      closeOpen(out, cut, at === held.length - 1)
     }
   }
 
