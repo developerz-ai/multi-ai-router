@@ -137,15 +137,9 @@ describe("deliverDue — the task's path", () => {
     }
   })
 
-  test("a pending row still at the cap a tick later is given up, not posted: its last outcome was lost", async () => {
-    let now = NOW
-    const h = setup({ maxDeliveryAttempts: 6, now: () => now }, [
-      REPORT_PERIOD,
-      { deliveryAttempts: 6 },
-    ])
-    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
-    expect(h.row()?.deliveryStatus).toBe("pending")
-    now = new Date(now.getTime() + 60_000)
+  // At once, on the first tick that sees it: the next one may already belong to the next period.
+  test("a pending row already at the cap is given up, not posted: its last outcome was lost", async () => {
+    const h = setup({ maxDeliveryAttempts: 6 }, [REPORT_PERIOD, { deliveryAttempts: 6 }])
     expect(await h.service.deliverDue(REPORT_PERIOD)).toMatchObject({
       action: "failed",
       attempts: 6,
@@ -158,7 +152,7 @@ describe("deliverDue — the task's path", () => {
     expect(h.captured).toHaveLength(1)
   })
 
-  test("a re-send posting at the cap is not reported as a give-up", async () => {
+  test("a give-up during a re-send's own post does not outlive it: the re-send's outcome stands", async () => {
     let answer: (response: Response) => void = () => {}
     const h = setup(
       {
@@ -173,11 +167,12 @@ describe("deliverDue — the task's path", () => {
     const resend = h.service.redeliver(REPORT_PERIOD)
     await Bun.sleep(1)
     expect(h.row()).toMatchObject({ deliveryStatus: "pending", deliveryAttempts: 6 })
-    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    // The row cannot tell this from a lost outcome, so one false alert is the price.
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("failed")
     answer(new Response(null, { status: 204 }))
     await resend
-    expect(h.row()?.deliveryStatus).toBe("sent")
-    expect(h.captured).toHaveLength(0)
+    expect(h.row()).toMatchObject({ deliveryStatus: "sent", lastError: null })
+    expect(h.captured).toHaveLength(1)
   })
 
   test("an absent period is skipped, silently", async () => {

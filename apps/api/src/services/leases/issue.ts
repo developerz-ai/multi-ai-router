@@ -118,7 +118,7 @@ async function fencePin(
 ): Promise<void> {
   const row = rows.rows.find((candidate) => candidate.id === accountId)
   if (row === undefined) return // `pinned` refuses it, with the pool's name.
-  const coolingUntil = deps.cooling.until(row.id, now)
+  const coolingUntil = deps.cooling.until(row, now)
   const state = vendStateOf(
     {
       status: row.status,

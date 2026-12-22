@@ -408,6 +408,8 @@ describe("text Anthropic quotes back", () => {
     expect(kindOf(`API Error: 400 ${message}`)).toBe("invalid-request")
     expect(kindOf(`API Error: 400 ${envelope(message)}`)).toBe("invalid-request")
     expect(kindOf(envelope(message))).toBe("invalid-request")
+    // With no status beside it, the envelope's own type says it is a validation error.
+    expect(kindOf(envelope(message), null)).toBe("unknown")
   })
 
   test("a client's JSON is not Anthropic's envelope", () => {
@@ -448,6 +450,7 @@ describe("text Anthropic quotes back", () => {
     "credit balance is too low",
     `"claude-opus-5-5"`,
     "`claude-opus-5-5`",
+    "x: Extra inputs are not permitted",
   ])("a refused model's name never decides more than the model: %s", (name) => {
     const cli = `There's an issue with the selected model (${name}). It may not exist or you may not have access to it.`
     const forbidden = `Your organization does not have access to model: ${name}`

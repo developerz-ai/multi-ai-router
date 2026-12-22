@@ -21,7 +21,7 @@ export {
   reportLeaseBody,
 } from "./schemas"
 export { createLeaseService, type LeaseService } from "./service"
-export { announceReady, markReady, operatorEdited, operatorRecheck } from "./transitions"
+export { cooldownExpired, markReady, operatorEdited, operatorRecheck } from "./transitions"
 export type {
   LeaseGrant,
   LeaseServiceDeps,

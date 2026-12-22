@@ -221,8 +221,8 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
         sender === undefined ||
         !deps.issuing() ||
         account === undefined ||
-        !probeable(account) ||
-        offered.get(id) === capability.permitId
+        offered.get(id) === capability.permitId ||
+        !probeable(account)
       )
         return
       offered.set(id, capability.permitId)
@@ -259,8 +259,8 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
         const live = deps.access.currentSnapshot(account.id)
         return (
           live !== undefined &&
-          probeable(account) &&
           recoveryAwaitsProbe(live, now, deps.quotaSpentThreshold) &&
+          probeable(account) &&
           probeModel(live, deps.models, deps.health.probeHistory(account.id)) !== undefined
         )
       })

@@ -163,7 +163,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
         unpark: true,
         now: new Date(),
       })
-      await h.vend.operatorEdited(account.id, { rekeyed: true })
+      await h.vend.operatorEdited(account.id)
       return before
     }
 
@@ -176,6 +176,45 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
     expect(heard).toEqual(["account.ready"])
     expect((await h.call("POST", "/v1/leases", key, { pool: pool.id })).status).toBe(201)
   })
+
+  for (const seen of ["old", "new"] as const) {
+    test(`a report on the old key that reads the ${seen} one late leaves the new key's cooldown alone`, async () => {
+      const h = vendHarness(fixture.get)
+      const pool = await h.pools.create({ name: `rekey-both-cool-${seen}` })
+      const account = await h.vendAccount([pool.id], `rekey-both-cool-${seen}-1`, plainKey())
+      const key = await h.routerKey(`rekey-both-cool-${seen}`, "pools", [pool.id])
+      const report = (leaseId: string, retryAfterSeconds: number) =>
+        h.call("POST", `/v1/leases/${leaseId}/report`, key, {
+          state: "rate_limited",
+          retryAfterSeconds,
+        })
+      const lease = await h.issue(key, { pool: pool.id })
+      const read = h.accounts.findById
+      // While the old key's report waits for the row, the key is replaced and the new one is limited.
+      h.accounts.findById = async (id) => {
+        h.accounts.findById = read
+        const before = await read(id)
+        await h.accounts.updateOperatorAccount({
+          id: account.id,
+          patch: { authMaterial: cipher().encrypt(plainKey()) },
+          unpark: true,
+          now: new Date(),
+        })
+        await h.vend.operatorEdited(account.id)
+        const fresh = await h.issue(key, { pool: pool.id })
+        expect((await report(fresh.leaseId, 600)).status).toBe(200)
+        return seen === "old" ? before : read(id)
+      }
+
+      await report(lease.leaseId, 604_800)
+
+      const refused = await h.call("POST", "/v1/leases", key, { pool: pool.id })
+      expect(refused.status).toBe(429)
+      expect(Number(refused.headers.get("retry-after"))).toBeLessThanOrEqual(600)
+      await h.vend.operatorRecheck(account.id)
+      expect((await h.call("POST", "/v1/leases", key, { pool: pool.id })).status).toBe(201)
+    })
+  }
 
   test("a re-key landing between a report's read and its write wins", async () => {
     const h = vendHarness(fixture.get)

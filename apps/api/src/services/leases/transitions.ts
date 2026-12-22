@@ -1,6 +1,6 @@
 import type { VendAccountState } from "@multi-ai-router/core"
 import type { AccountRepository, AccountRow, VendAccountRepository } from "@multi-ai-router/db"
-import type { VendCooling } from "./cooling"
+import type { VendCooling, VendKey } from "./cooling"
 import type { VendNotifier } from "./notify"
 import { type ReportVerdict, vendStateOf } from "./state"
 
@@ -31,7 +31,7 @@ export interface VendStateNow {
 /** What the account reads as after `row`, with its cooldown. */
 function stateOf(deps: VendTransitionDeps, row: AccountRow): VendStateNow {
   const now = deps.now()
-  const coolingUntil = deps.cooling.until(row.id, now)
+  const coolingUntil = deps.cooling.until(row, now)
   const state = vendStateOf(
     {
       status: row.status,
@@ -55,17 +55,12 @@ export async function applyReport(
   verdict: ReportVerdict,
 ): Promise<VendStateNow | undefined> {
   if (verdict.kind === "cooling_down") {
-    // Only a ready account cools: a durable block already speaks louder than a rate limit.
-    const current = stateOf(deps, account)
-    if (current.state !== "ready" && current.state !== "cooling_down") return current
-    deps.cooling.set(account.id, verdict.until)
-    // Read after the set: a re-key that `account` missed may have cleared the old key's cooldown
-    // already, and one still to come will clear this.
     const held = await deps.accounts.findById(account.id)
-    if (held?.authMaterial !== account.authMaterial) {
-      deps.cooling.clear(account.id)
-      return undefined
-    }
+    if (held?.authMaterial !== account.authMaterial) return undefined
+    // Only a ready account cools: a durable block already speaks louder than a rate limit.
+    const current = stateOf(deps, held)
+    if (current.state !== "ready" && current.state !== "cooling_down") return current
+    deps.cooling.set(held, verdict.until)
     await deps.notifier.announce({
       accountId: account.id,
       label: account.label,
@@ -93,7 +88,7 @@ export async function applyReport(
     // Already there, or `disabled`: nothing changed, so nothing is announced.
     return stateOf(deps, current)
   }
-  deps.cooling.clear(account.id)
+  deps.cooling.clear(moved)
   await deps.notifier.announce({
     accountId: moved.id,
     label: moved.label,
@@ -111,7 +106,7 @@ export async function markReady(
 ): Promise<boolean> {
   const moved = await deps.accounts.updateStatusWhen(accountId, ["exhausted"], "active", deps.now())
   if (moved === undefined) return false
-  deps.cooling.clear(accountId)
+  deps.cooling.clear(moved)
   await deps.notifier.announce({ accountId, label: moved.label, state: "ready", cause })
   return true
 }
@@ -125,33 +120,35 @@ export async function operatorRecheck(
   accountId: string,
 ): Promise<boolean> {
   if (await markReady(deps, accountId, "operator")) return true
-  if (deps.cooling.until(accountId, deps.now()) !== undefined) {
-    deps.cooling.clear(accountId)
-    await announceReady(deps, accountId, "operator")
+  const row = await deps.accounts.findById(accountId)
+  if (row !== undefined && deps.cooling.until(row, deps.now()) !== undefined) {
+    deps.cooling.clear(row)
+    await announceReady(deps, row, "operator")
   }
   return false
 }
 
 /**
- * An operator replaced the key, or enabled the account. The cooldown was the old key's, so it goes
- * with it; and the leases a new key ended are why a healthy account is announced too.
+ * An operator replaced the key, or enabled the account. The leases a new key ended are why a healthy
+ * account is announced too.
  */
-export async function operatorEdited(
-  deps: VendTransitionDeps,
-  accountId: string,
-  edit: { readonly rekeyed: boolean },
-): Promise<void> {
-  if (edit.rekeyed) deps.cooling.clear(accountId)
-  await announceReady(deps, accountId, "operator")
+export async function operatorEdited(deps: VendTransitionDeps, accountId: string): Promise<void> {
+  const row = await deps.accounts.findById(accountId)
+  if (row !== undefined) await announceReady(deps, row, "operator")
+}
+
+/** A cooldown ran out. A replaced key's says nothing about the key the account holds now. */
+export async function cooldownExpired(deps: VendTransitionDeps, key: VendKey): Promise<void> {
+  const row = await deps.accounts.findById(key.id)
+  if (row?.authMaterial === key.authMaterial) await announceReady(deps, row, "cooldown_expired")
 }
 
 /** Apps hear `account.ready` if nothing, durable or cooling, still holds the account. */
-export async function announceReady(
+async function announceReady(
   deps: VendTransitionDeps,
-  accountId: string,
+  row: AccountRow,
   cause: "cooldown_expired" | "operator",
 ): Promise<void> {
-  const row = await deps.accounts.findById(accountId)
-  if (row === undefined || stateOf(deps, row).state !== "ready") return
-  await deps.notifier.announce({ accountId, label: row.label, state: "ready", cause })
+  if (stateOf(deps, row).state !== "ready") return
+  await deps.notifier.announce({ accountId: row.id, label: row.label, state: "ready", cause })
 }

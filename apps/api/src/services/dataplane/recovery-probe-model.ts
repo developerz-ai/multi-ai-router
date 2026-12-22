@@ -101,9 +101,8 @@ export function everyModelRefused(
   models: Readonly<Record<string, string>>,
   history: ProbeHistory,
 ): boolean {
-  return namesToAsk(account, models, history).every((name) =>
-    history.failed.some(({ model, refused }) => refused && model === name),
-  )
+  const refused = new Set(history.failed.filter((probe) => probe.refused).map(({ model }) => model))
+  return namesToAsk(account, models, history).every((name) => refused.has(name))
 }
 
 /** A model that answers clears every failure before it: the account serves. */

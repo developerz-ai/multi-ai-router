@@ -75,7 +75,7 @@ describe("re-keying a parked vend account", () => {
   test("a new key asks for the parked status to be lifted, and names no status itself", () => {
     const rekey = { credential: "new-key" }
     expect(unparksVend(vendRow(), rekey)).toBe(true)
-    expect(operatorPatch(vendRow(), rekey, cipher()).status).toBeUndefined()
+    expect(operatorPatch(rekey, cipher()).status).toBeUndefined()
     // Never past a status the operator names, never without a key, never an inference account.
     expect(unparksVend(vendRow(), { ...rekey, status: "disabled" })).toBe(false)
     expect(unparksVend(vendRow(), {})).toBe(false)

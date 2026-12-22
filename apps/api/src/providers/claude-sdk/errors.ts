@@ -149,14 +149,18 @@ const WRITTEN_STATUS = new RegExp(
   "i",
 )
 
-/** Anthropic names an unknown field by its path, unquoted, and the client chose that name. */
+/**
+ * A validation error names an unknown field by its path, unquoted, and the client chose that name.
+ * Only a validation error: a refused model may be named the same way, and that sentence is evidence.
+ */
 const UNKNOWN_FIELD = /^.*(?=: extra inputs are not permitted)/is
 
-const unechoed = (sentence: string | undefined): string =>
-  wordingOf(sentence?.replace(UNKNOWN_FIELD, "")) ?? ""
-
 /** The sentence as Anthropic or the CLI wrote it, without the values it repeats from the request. */
-function ownWords(message: string): string {
+function ownWords(message: string, status: number | null): string {
+  const unechoed = (sentence = "", type?: string): string => {
+    const validation = status === 400 || type === "invalid_request_error"
+    return wordingOf(validation ? sentence.replace(UNKNOWN_FIELD, "") : sentence) ?? ""
+  }
   const before = BEFORE_BODY.exec(message)?.[0]
   if (before === undefined) return unechoed(message)
   const end = message.lastIndexOf("}") + 1
@@ -164,8 +168,8 @@ function ownWords(message: string): string {
     const { type, message: sentence } = readFlatErrorFacts(
       JSON.parse(message.slice(before.length, end)),
     )
-    const said = [type, unechoed(sentence)].filter(Boolean).join(": ")
-    return `${before}${said}${unechoed(message.slice(end))}`
+    const said = [type, unechoed(sentence, type)].filter(Boolean).join(": ")
+    return `${before}${said}${wordingOf(message.slice(end)) ?? ""}`
   } catch {
     return unechoed(message)
   }
@@ -194,7 +198,7 @@ export function classifySdkFailure(error: unknown): SdkFailure {
     terminalReason: text.terminalReason,
   })
   const whole = read(text.message)
-  const own = read(ownWords(text.message))
+  const own = read(ownWords(text.message, text.apiErrorStatus))
   const rule =
     RULES.find((candidate) =>
       candidate.match(candidate.kind === "invalid-request" ? whole : own),

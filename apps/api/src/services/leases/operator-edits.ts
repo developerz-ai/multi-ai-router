@@ -6,7 +6,7 @@ import type { AccountsService } from "../accounts"
  * it: a new key, and an enable (`docs/idea/14-key-vending.md`, *Exits*).
  */
 export interface VendEditsDeps {
-  readonly operatorEdited: (accountId: string, edit: { readonly rekeyed: boolean }) => Promise<void>
+  readonly operatorEdited: (accountId: string) => Promise<void>
 }
 
 export function withVendEdits(inner: AccountsService, deps: VendEditsDeps): AccountsService {
@@ -14,13 +14,12 @@ export function withVendEdits(inner: AccountsService, deps: VendEditsDeps): Acco
     ...inner,
     update: async (id, body) => {
       const result = await inner.update(id, body)
-      const rekeyed = body.credential !== undefined
       if (
         result.ok &&
         providerIsVend(result.value.provider) &&
-        (rekeyed || body.status === "active")
+        (body.credential !== undefined || body.status === "active")
       )
-        await deps.operatorEdited(id, { rekeyed })
+        await deps.operatorEdited(id)
       return result
     },
   }

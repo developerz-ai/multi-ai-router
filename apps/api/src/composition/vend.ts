@@ -6,7 +6,7 @@ import type { CredentialCipher } from "../services/crypto/cipher"
 import { createRotationCounters } from "../services/dataplane/rotation"
 import type { FetchLike } from "../services/dataplane/types"
 import {
-  announceReady,
+  cooldownExpired,
   createLeaseService,
   createVendCooling,
   createVendEventHub,
@@ -34,7 +34,7 @@ export interface VendPlane {
   /** The operator's "Re-check now" on a vend account (`services/leases/recheck.ts`). */
   readonly operatorRecheck: (accountId: string) => Promise<boolean>
   /** An operator's edit that replaced the key or enabled the account (`operator-edits.ts`). */
-  readonly operatorEdited: (accountId: string, edit: { readonly rekeyed: boolean }) => Promise<void>
+  readonly operatorEdited: (accountId: string) => Promise<void>
   /** Cancels the cooldown timers. */
   stop(): void
 }
@@ -65,9 +65,12 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
   const cooling = createVendCooling({
     now,
     // Runs only after `cooling` exists: a timer fires no sooner than the next tick.
-    onExpired: (accountId) => {
-      announceReady(transitions, accountId, "cooldown_expired").catch((error: unknown) =>
-        log.error("vend cooldown end could not be announced", { accountId, error: String(error) }),
+    onExpired: (key) => {
+      cooldownExpired(transitions, key).catch((error: unknown) =>
+        log.error("vend cooldown end could not be announced", {
+          accountId: key.id,
+          error: String(error),
+        }),
       )
     },
   })
@@ -113,7 +116,7 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
       markReady: (accountId, cause) => markReady(transitions, accountId, cause),
     },
     operatorRecheck: (accountId) => operatorRecheck(transitions, accountId),
-    operatorEdited: (accountId, edit) => operatorEdited(transitions, accountId, edit),
+    operatorEdited: (accountId) => operatorEdited(transitions, accountId),
     stop: () => cooling.stop(),
   }
 }
