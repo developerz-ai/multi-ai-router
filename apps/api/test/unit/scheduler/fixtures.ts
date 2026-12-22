@@ -52,7 +52,7 @@ export interface MemoryTaskRepository extends ScheduledTaskRepository {
   readonly rows: ScheduledTaskRunRow[]
 }
 
-/** The runner's own bookkeeping store: real `begin`/`finish`/`lastRun`/`lastSuccess` semantics, no database. */
+/** The runner's own bookkeeping store: real `begin`/`finish`/`lastRun`/`latestPerTask` semantics, no database. */
 export function memoryTaskRepository(): MemoryTaskRepository {
   const rows: ScheduledTaskRunRow[] = []
 
@@ -122,9 +122,6 @@ export function memoryTaskRepository(): MemoryTaskRepository {
     lastRun: async (task: ScheduledTaskName) =>
       [...rows].reverse().find((row) => row.task === task),
 
-    lastSuccess: async (task: ScheduledTaskName) =>
-      [...rows].reverse().find((row) => row.task === task && row.outcome === "success"),
-
     latestPerTask: async () => {
       const lastRun = new Map<ScheduledTaskName, ScheduledTaskRunRow>()
       const lastSuccess = new Map<ScheduledTaskName, ScheduledTaskRunRow>()
@@ -145,19 +142,6 @@ export function memoryTaskRepository(): MemoryTaskRepository {
       for (const row of doomed) rows.splice(rows.indexOf(row), 1)
       return doomed.length
     },
-  }
-}
-
-/** One finished, successful run — the shape `lastSuccess` hands the rollup's cursor. */
-export function successRun(task: ScheduledTaskName, startedAt: Date): ScheduledTaskRunRow {
-  return {
-    id: crypto.randomUUID(),
-    task,
-    startedAt,
-    finishedAt: startedAt,
-    outcome: "success",
-    itemsProcessed: 0,
-    error: null,
   }
 }
 

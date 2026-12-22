@@ -137,10 +137,18 @@ describe("deliverDue — the task's path", () => {
     }
   })
 
-  test("a pending row already at the cap is skipped, not posted — its exit is the re-send", async () => {
+  test("a pending row already at the cap is given up, not posted: its last outcome was lost", async () => {
     const h = setup({ maxDeliveryAttempts: 6 }, [REPORT_PERIOD, { deliveryAttempts: 6 }])
-    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    expect(await h.service.deliverDue(REPORT_PERIOD)).toMatchObject({
+      action: "failed",
+      attempts: 6,
+      reason: "the outcome of the last attempt was never recorded",
+    })
     expect(h.requests).toHaveLength(0)
+    expect(h.row()?.deliveryStatus).toBe("failed")
+    expect(h.captured).toHaveLength(1)
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    expect(h.captured).toHaveLength(1)
   })
 
   test("an absent period is skipped, silently", async () => {

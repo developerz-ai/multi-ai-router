@@ -147,6 +147,13 @@ export const AUDIT_KINDS = {
    */
   adminLogout: "admin.logout",
   /**
+   * `bin/admin` changed who can sign in, or signed operators out. Run on the host with no session,
+   * so the row is `system` saying the command. The password and its hash are in no row.
+   */
+  adminPasswordSet: "admin.password_set",
+  adminPasswordRemoved: "admin.password_removed",
+  adminSessionsRevoked: "admin.sessions_revoked",
+  /**
    * Key vending (plan 101): a router key leased a `generic-key` account's key, or reported it
    * exhausted / rate limited / invalid. Names and ids only — the leased key is in no audit row.
    * The only kinds written from the data plane, under the presenting router key's name.

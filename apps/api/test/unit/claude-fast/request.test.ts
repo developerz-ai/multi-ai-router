@@ -57,6 +57,32 @@ describe("Claude fast request", () => {
     expect(prepare(basic, "other-key")?.sessionId).not.toBe(result.sessionId)
     expect(JSON.parse(body.metadata.user_id).device_id).toBe(identity.deviceId)
   })
+  test("a replayed tool call keeps an integer past 2^53", () => {
+    const text = JSON.stringify({
+      ...basic,
+      messages: [
+        ...basic.messages,
+        {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu_1", name: "ban", input: { ids: ["ID"] } }],
+        },
+        {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "banned" }],
+        },
+      ],
+    }).replace('"ID"', "1234567890123456789")
+    const result = prepareFastRequest({
+      request: readFastRequest(Buffer.from(text)),
+      model: "claude-opus-5",
+      identity,
+      accountId: "account",
+      apiKeyId: "key",
+      sessionKey: "session",
+    })
+    expect(result?.text).toContain('"input":{"ids":[1234567890123456789]}')
+    expect(inspectIntegrity(result?.text ?? "").matches).toBe(true)
+  })
   test("preserves thinking signatures, tools, results and unknown per-turn fields", () => {
     const body = {
       ...basic,
@@ -94,6 +120,17 @@ describe("Claude fast request", () => {
     expect(output.output_config).toEqual(body.output_config)
     expect(output.system[1].cache_control).toBeUndefined()
     expect(result.toolNames).toEqual(["client_shell"])
+  })
+  test("a tool Anthropic names by type alone is relayed as sent", () => {
+    const tools = [
+      { type: "computer_toolset_20260801" },
+      { type: "mcp_toolset", mcp_server_name: "docs" },
+      { name: "client_shell", input_schema: { type: "object" } },
+    ]
+    const result = prepare({ ...basic, tools })
+    if (!result) throw new Error("missing prepared body")
+    expect(JSON.parse(result.text).tools).toEqual(tools)
+    expect(() => prepare({ ...basic, tools: [{ name: 7 }] })).toThrow("invalid Claude Messages")
   })
   test("retains notification attribution and omits compact helper attribution", () => {
     expect(

@@ -11,6 +11,7 @@ import {
   createHealthStore,
   createRouterKeyVerifier,
   type RoutableAccount,
+  repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import { createThinkingDefaultMatcher } from "../../src/services/translate"
 import type { AppEnv } from "../../src/types"
@@ -45,9 +46,10 @@ function wire(accounts: readonly RoutableAccount[], thinkingDefaultModels: reado
   const metrics = createMetrics({ now: testClock.now })
   const store = catalog(accounts, [])
   const verifier = createRouterKeyVerifier({
-    repository: keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+    loadCandidates: repositoryCandidateLoader(
+      keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+    ),
     cipher: CRYPTOR,
-    loadScope: async () => ({ kind: "all" }),
   })
   const app = new Hono<AppEnv>()
   const logger = createLogger({ level: "error", write: () => undefined })
@@ -212,9 +214,10 @@ describe("openai-responses egress is never touched", () => {
       [],
     )
     const verifier = createRouterKeyVerifier({
-      repository: keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+      loadCandidates: repositoryCandidateLoader(
+        keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+      ),
       cipher: CRYPTOR,
-      loadScope: async () => ({ kind: "all" }),
     })
     const app = new Hono<AppEnv>()
     const logger = createLogger({ level: "error", write: () => undefined })

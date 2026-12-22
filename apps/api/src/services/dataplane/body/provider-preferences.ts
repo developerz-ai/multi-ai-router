@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer"
 import type { ProviderPreferences, ProviderPriceCeiling } from "@multi-ai-router/core"
+import { isRecord } from "../../translate/shared/is-record"
 import { memberValue, topLevelMembers, withMember } from "./members"
 
 /**
@@ -74,10 +75,6 @@ function capped(
 
 function isPrice(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function contains(haystack: Uint8Array, needle: Uint8Array): boolean {

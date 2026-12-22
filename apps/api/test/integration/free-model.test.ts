@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createLogger } from "../../src/logging/logger"
 import type { RoutableAccount } from "../../src/services/dataplane"
 import type { PoolSnapshot } from "../../src/services/routing"
 import { type AccountOptions, account, jsonResponse } from "../unit/dataplane/fixtures"
@@ -90,11 +91,65 @@ describe("model `free`", () => {
       ["kilo", ULTRA],
     ])
     // Every attempt is on the record: `free` is what was asked, `upstream_model` what was tried.
-    expect(usage.rows.map((row) => [row.model, row.upstreamModel, row.outcome])).toEqual([
-      ["free", SUPER, "quota_exhausted"],
-      ["free", SUPER, "quota_exhausted"],
-      ["free", ULTRA, "success"],
+    // The number runs on across models, so the last attempt is the one that answered.
+    expect(
+      usage.rows.map((row) => [row.attempt, row.model, row.upstreamModel, row.outcome]),
+    ).toEqual([
+      [1, "free", SUPER, "quota_exhausted"],
+      [2, "free", SUPER, "quota_exhausted"],
+      [3, "free", ULTRA, "success"],
     ])
+  })
+
+  test("a failure line names the attempt its usage row names, on every model walked", async () => {
+    const lines: Record<string, unknown>[] = []
+    const { app, usage } = harness({
+      accounts: [seat("kilo", "kilo", [SUPER, ULTRA, PARTICLE])],
+      responses: [throttled, throttled, answer(PARTICLE)],
+      logger: createLogger({
+        level: "warn",
+        write: (line) => void lines.push(JSON.parse(line) as Record<string, unknown>),
+      }),
+    })
+    const res = await app.request("/v1/chat/completions", chat("free"))
+    expect(res.status).toBe(200)
+    await res.text()
+    await settle()
+
+    const logged = lines.filter((line) => line.msg === "upstream attempt failed")
+    expect(logged.map((line) => line.attempt)).toEqual([1, 2])
+    expect(usage.rows.map((row) => row.attempt)).toEqual([1, 2, 3])
+  })
+
+  test("a stream that breaks on a later model says how many attempts the request made", async () => {
+    const { app, usage } = harness({
+      accounts: [seat("kilo", "kilo", [SUPER, ULTRA])],
+      responses: [
+        throttled,
+        () => {
+          let sent = false
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent) controller.error(new TypeError("socket closed"))
+              else
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: ULTRA, choices: [{ index: 0, delta: { content: "h" }, finish_reason: null }] })}\n\n`,
+                  ),
+                )
+              sent = true
+            },
+          })
+          return new Response(body, { headers: { "content-type": "text/event-stream" } })
+        },
+      ],
+    })
+
+    const text = await (await app.request("/v1/chat/completions", chat("free"))).text()
+    await settle()
+
+    expect(text).toContain('"attempts":2')
+    expect(usage.rows.map((row) => row.attempt)).toEqual([1, 2])
   })
 
   test("the smartest model is asked first, wherever its account sits in the pool", async () => {

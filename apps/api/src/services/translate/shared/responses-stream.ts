@@ -182,6 +182,8 @@ export function createResponsesStreamEmitter(
     const draft = open
     if (draft === null) return
     open = null
+    // A finished call with no arguments states `{}`: `""` is not JSON its client can parse.
+    if (draft.kind === "function_call" && draft.text.trim() === "") callArgs(out, draft, "{}")
     const item = responsesDraftItem(draft)
     for (const done of responsesDoneEvents(item, draft.index))
       out.push(event(done.type, done.payload))

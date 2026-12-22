@@ -8,7 +8,6 @@ import {
   type BreakerState,
   HEALTHY,
   isRetryable,
-  markStreamed,
   NO_ATTEMPTS,
   planNextAttempt,
   recordAttempt,
@@ -74,17 +73,10 @@ describe("classification", () => {
 describe("failover", () => {
   const chain = candidates(account("claude"), account("kimi"))
 
+  // Never after one is: `dataplane/bytes-on-wire.test.ts`.
   test("walks to the next candidate before any byte is on the wire", () => {
     const decision = planNextAttempt(chain, recordAttempt(NO_ATTEMPTS, "claude"), MISSING)
     expect(decision.action === "attempt" && decision.candidate.account.id).toBe("kimi")
-  })
-
-  test("and never after one is", () => {
-    const streamed = markStreamed(recordAttempt(NO_ATTEMPTS, "claude"))
-    expect(planNextAttempt(chain, streamed, MISSING)).toMatchObject({
-      action: "stop",
-      reason: "bytes-streamed",
-    })
   })
 })
 

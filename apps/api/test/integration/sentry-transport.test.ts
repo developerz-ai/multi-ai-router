@@ -99,8 +99,6 @@ describe("real Sentry SDK transport privacy", () => {
       "FunctionToString",
       "LinkedErrors",
       "Modules",
-      "OnUncaughtException",
-      "OnUnhandledRejection",
     ])
     expect(
       result.installedIntegrations.filter((name) => REQUEST_PATH_INTEGRATIONS.includes(name)),
@@ -142,8 +140,6 @@ describe("real Sentry SDK transport privacy", () => {
         "FunctionToString",
         "LinkedErrors",
         "Modules",
-        "OnUncaughtException",
-        "OnUnhandledRejection",
       ],
       defaultIntegrations: false,
       tracesSampleRate: 0,

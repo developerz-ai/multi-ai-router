@@ -16,6 +16,8 @@ test("grouped series match each row by id, including null ids, absent ids and no
     { id: "a", at: "2026-10-03T00:00:00.000Z", requests: 3 },
     // A duplicate instant keeps the last point, as the per-row map always did.
     { id: "a", at: "2026-10-03T00:00:00.000Z", requests: 5 },
+    // Off the axis: dropped, never appended, or two rows would no longer line up.
+    { id: "a", at: "2026-10-04T00:00:00.000Z", requests: 9 },
   ]
   const rows = label(
     [row("a"), row(null), row("missing")],

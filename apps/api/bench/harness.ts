@@ -14,6 +14,7 @@ import {
   createDispatcher,
   createHealthStore,
   createRouterKeyVerifier,
+  repositoryCandidateLoader,
 } from "../src/services/dataplane"
 import { createActiveRequestRegistry } from "../src/services/dataplane/active-requests"
 import type { PoolSnapshot } from "../src/services/routing/types"
@@ -127,22 +128,20 @@ export function benchApp(options: BenchAppOptions): BenchApp {
   )
 
   const verifier = createRouterKeyVerifier({
-    repository: keyRepository([
-      apiKeyRow(
-        key,
-        cryptor,
-        options.bindingKeyId === undefined ? {} : { id: options.bindingKeyId },
-      ),
-    ]),
-    cipher: cryptor,
     // A fleet's key is scoped to its pools, as a deployment's keys are: candidates are then the
     // intersection non-negotiable 6 describes, computed on every request.
-    loadScope: () =>
-      Promise.resolve(
-        roster.pools.length === 0
-          ? { kind: "all" }
-          : { kind: "pools", poolIds: roster.pools.map((pool) => pool.id) },
+    loadCandidates: repositoryCandidateLoader(
+      keyRepository(
+        [
+          apiKeyRow(key, cryptor, {
+            scope: roster.pools.length === 0 ? "all" : "pools",
+            ...(options.bindingKeyId === undefined ? {} : { id: options.bindingKeyId }),
+          }),
+        ],
+        { poolIds: roster.pools.map((pool) => pool.id) },
       ),
+    ),
+    cipher: cryptor,
   })
 
   // `AppEnv`, not `RouterKeyEnv`, and mounted the way `app.ts` mounts it: the router-key variables

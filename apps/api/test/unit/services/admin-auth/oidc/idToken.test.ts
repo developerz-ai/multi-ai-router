@@ -126,6 +126,26 @@ describe("verifyIdToken", () => {
     }
   })
 
+  test("rejects a signature that is not base64url as malformed: a verdict, not an outage", async () => {
+    const { token, jwks } = await buildJwksAndToken()
+    const signed = token.slice(0, token.lastIndexOf("."))
+    for (const signature of ["not base64url!", "A"]) {
+      const attempt = verifyIdToken(
+        {
+          token: `${signed}.${signature}`,
+          issuer: ISSUER,
+          audience: CLIENT_ID,
+          nonce: "test-nonce",
+        },
+        { jwks },
+      )
+      await expect(attempt).rejects.toMatchObject({
+        name: "OIDCIdTokenInvalidError",
+        code: "malformed",
+      })
+    }
+  })
+
   test("rejects a token whose audience does not include the client", async () => {
     const { token, jwks } = await buildJwksAndToken({ aud: "other-client" })
     try {

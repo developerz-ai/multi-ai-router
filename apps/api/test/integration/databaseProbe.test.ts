@@ -24,6 +24,28 @@ describe("createDatabaseProbe", () => {
     }
   })
 
+  // The driver pipelines the probe behind a running statement when every connection is busy, and
+  // closes the connection they share 5 s after a cancel the server has not answered.
+  test.skipIf(databaseUrl === undefined)(
+    "a timed-out probe never ends the statement it queued behind",
+    async () => {
+      const database = createDatabase({ url: databaseUrl ?? "", maxConnections: 1 })
+      try {
+        const running = database.sql`select pg_sleep(5.5)`.then(
+          () => "finished",
+          (error: Error) => error.message,
+        )
+        const probe = createDatabaseProbe({ handle: database, log: silent, timeoutMs: 50 })
+        expect(await probe()).toBe(false)
+        expect(await running).toBe("finished")
+        expect(await probe()).toBe(true)
+      } finally {
+        await database.close()
+      }
+    },
+    15_000,
+  )
+
   test("reports false — never throws — when the database is unreachable", async () => {
     const database = createDatabase({
       url: "postgres://router:router@127.0.0.1:1/router",

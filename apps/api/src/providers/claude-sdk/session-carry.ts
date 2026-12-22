@@ -195,15 +195,17 @@ const nodeCarryFs: CarryFs = {
       0o600,
     )
     try {
-      await handle.writeFile(text, { encoding: "utf8" })
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
-    try {
+      try {
+        await handle.writeFile(text, { encoding: "utf8" })
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
       // `rename` replaces a link at `path` rather than writing through it.
       await rename(temporary, path)
     } catch (error) {
+      // Nothing else would: the transcript sweep only knows `<session>.jsonl`, and a full volume is
+      // the likeliest reason to be here.
       await unlink(temporary).catch((cleanup: unknown) => {
         if (!isMissing(cleanup)) throw cleanup
       })

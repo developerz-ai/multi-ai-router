@@ -21,15 +21,22 @@ export function createHealthDurability(
   const dirty = new Map<string, BreakerState>()
   const factsById = new Map<string, HealthAccountFacts>()
   /**
+   * The unlapsed holds taken here, newest last. A row stating one says nothing this store does not
+   * know: that probe is in flight here, or the row predates its release.
+   */
+  const taken = new Map<string, readonly Date[]>()
+  const isOurs = (id: string, hold: Date | null) =>
+    hold !== null && taken.get(id)?.some((own) => own.getTime() === hold.getTime()) === true
+  /**
    * A hold another replica took is honoured here; a release it published clears this replica's copy.
-   * A probe in flight *here* is the newest fact and wins until it publishes or finishes.
+   * A probe in flight *here* keeps its own hold until it finishes, beside a later one from elsewhere.
    */
   const installHold = (accountId: string, row: AccountBreakerRow | undefined) => {
-    const durableHold = row?.probeHeldUntil ?? null
+    const stored = row?.probeHeldUntil ?? null
+    const theirs = isOurs(accountId, stored) ? null : stored
     const current = read(accountId)
-    const local = probeInFlight(accountId) ? current.probeHeldUntil : null
-    const next =
-      durableHold === null || (local !== null && local > durableHold) ? local : durableHold
+    const local = probeInFlight(accountId) ? (taken.get(accountId)?.at(-1) ?? null) : null
+    const next = theirs === null || (local !== null && local > theirs) ? local : theirs
     if ((current.probeHeldUntil?.getTime() ?? null) !== (next?.getTime() ?? null))
       install(accountId, { ...current, probeHeldUntil: next })
   }
@@ -43,10 +50,25 @@ export function createHealthDurability(
      * A hold taken or dropped on this replica. Published through the breaker's own off-path flush, so
      * the request path still never touches Postgres (non-negotiable 8).
      */
-    publishHold(id: string, heldUntil: Date | null) {
+    publishHold(id: string, heldUntil: Date | null, released?: readonly Date[]) {
       const facts = factsById.get(id)
       if (facts === undefined) return
-      options.onProbeHold?.(id, heldUntil, observations.capture(id, facts))
+      options.onProbeHold?.(id, heldUntil, observations.capture(id, facts), released)
+    },
+    takeHold(id: string, heldUntil: Date, now: Date) {
+      taken.set(id, [...(taken.get(id)?.filter((own) => own > now) ?? []), heldUntil])
+      durability.publishHold(id, heldUntil)
+    },
+    /**
+     * Names every hold taken here, not only this one: the writer keeps the last entry per account, so
+     * an earlier release may never have been stored. Another replica's later hold stays.
+     */
+    dropHold(id: string) {
+      const current = read(id)
+      const own = taken.get(id)
+      if (own === undefined || isOurs(id, current.probeHeldUntil))
+        install(id, { ...current, probeHeldUntil: null })
+      durability.publishHold(id, null, own)
     },
     acknowledgeBreaker(id: string, breaker: BreakerState, row: AccountBreakerRow) {
       const facts = factsById.get(id)
@@ -122,6 +144,7 @@ export function createHealthDurability(
     forget(accountId: string) {
       factsById.delete(accountId)
       dirty.delete(accountId)
+      taken.delete(accountId)
     },
   }
   return durability

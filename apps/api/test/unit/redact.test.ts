@@ -188,6 +188,41 @@ describe("redact — self-identifying credential shapes", () => {
     expect(safe.detail).toBe(REDACTED)
   })
 
+  test("a key glued to an escape is scrubbed: quoted JSON and percent-encoding hide its start", () => {
+    const body = "aB3dE5gH7j".repeat(4)
+    const keys = [
+      `sk-ant-api03-${body}`,
+      `sk_live_${body}`,
+      `eyJ${body}.${body}.${body}`,
+      `eyJ${body.repeat(14)}.${body}.${body}`,
+      `AIza${body.slice(0, 35)}`,
+      `ghp_${body}`,
+      `github_pat_${body}`,
+      `xai-${body}`,
+      `gsk_${body}`,
+      `nvapi-${body}`,
+      `tgp_v1_${body}`,
+      `csk-${body}`,
+      `oc_sk_${body}`,
+      `Bearer ${body}`,
+    ]
+    for (const key of keys) {
+      const quoted = JSON.stringify({ error: `bad key:\n${key}` })
+      expect(redactValue(quoted)).toBe(`{"error":"bad key:\\n${REDACTED}"}`)
+      expect(redactValue(`\\u0022${key}`)).toBe(`\\u0022${REDACTED}`)
+      expect(redactValue(`https://api.test/v1/%22${key}`)).toBe(
+        `https://api.test/v1/%22${REDACTED}`,
+      )
+    }
+  })
+
+  test("NVIDIA and Together keys are scrubbed in free text", () => {
+    const body = "aB3_-".repeat(13).slice(0, 64)
+    for (const key of [`nvapi-${body}`, `tgp_v1_${body}`, `tgo_v1_${body}`]) {
+      expect(redact({ detail: `invalid key ${key}.` }).detail).toBe(`invalid key ${REDACTED}.`)
+    }
+  })
+
   test("a Cerebras key is scrubbed, and a DeepSeek one by the shared sk- shape", () => {
     const safe = redact({
       cerebras: `csk-${"d".repeat(40)}`,

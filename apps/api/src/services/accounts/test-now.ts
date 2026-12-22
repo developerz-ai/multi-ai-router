@@ -74,17 +74,20 @@ export interface TestNowService {
       readonly backgroundExpectedAccount?: AccountRow
       /**
        * Internal, the router's own recovery probe only (`dataplane/recovery-probe.ts`).
-       * `startGuard` is the designated permit's guard, run once at the final upstream start and
-       * never ahead of it, because running it spends the permit. `rateLimitSink` receives the
-       * reading instead of the health store, so the caller folds it after its verdict. The press
-       * cooldown does not apply: the permit already bounds it to one per recovery generation.
-       * Exclusive with `backgroundExpectedAccount`.
+       * `startGuard` is the designated permit's guard, run once at the final upstream start, because
+       * running it spends the permit. `rateLimitSink` receives the reading instead of the health
+       * store, so the caller folds it after its verdict. The press cooldown does not apply: the permit
+       * already bounds it to one per generation. Exclusive with `backgroundExpectedAccount`.
        */
       readonly recovery?: {
         readonly startGuard: () => Promise<void>
         readonly rateLimitSink: (signal: RateLimitSignal) => void
         /** The audit row's `trigger`, when the router's reason is not the permit's own probe. */
         readonly trigger?: "cooldown_recheck"
+        /** Aborts when a waiting client takes the permit back: cut short, and no failed test. */
+        readonly signal?: AbortSignal
+        /** HTTP only: a subscription's ping may first queue for a slot and boot a CLI. */
+        readonly deadlineMs?: number
       }
     },
   ): Promise<AdminResult<TestNowResult>>
@@ -229,8 +232,8 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
       const started = performance.now()
       const outcome =
         descriptor.transport === "agent-sdk"
-          ? await runSdkProbe(deps, account, input.model, fold, startGuard)
-          : await runHttpProbe(deps, call, account, input.model, fold, startGuard)
+          ? await runSdkProbe(deps, account, input.model, fold, startGuard, input.recovery?.signal)
+          : await runHttpProbe(deps, call, account, input.model, fold, startGuard, input.recovery)
       if (outcome.admissionRefused) {
         if (lastChecked.get(accountId) === now) {
           if (previous === undefined) lastChecked.delete(accountId)
@@ -239,6 +242,7 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
         return invalid("background account admission was declined", "background_admission_refused")
       }
       const latencyMs = Math.round(performance.now() - started)
+      const gaveWay = !outcome.ok && input.recovery?.signal?.aborted === true
 
       await deps.audit.record({
         kind: AUDIT_KINDS.accountTested,
@@ -249,7 +253,7 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
         // was refused" (prod 2026-11-20). Model ids and the routing vocabulary carry no secret.
         detail: {
           provider: account.provider,
-          outcome: outcome.ok ? "ok" : "failed",
+          outcome: outcome.ok ? "ok" : gaveWay ? "gave_way" : "failed",
           model: input.model,
           ...(outcome.ok || outcome.failureKind === undefined
             ? {}
@@ -267,7 +271,7 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
       // already looking at. The message is deliberately router-authored, so when the upstream says
       // something this build has no rule for, the *only* copy of what it actually said was the one
       // we discarded. This is the line that makes the next classification rule writable.
-      if (!outcome.ok) {
+      if (!outcome.ok && !gaveWay) {
         deps.log?.warn("account test failed", {
           component: "test-now",
           accountId: account.id,

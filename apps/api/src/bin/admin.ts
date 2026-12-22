@@ -2,9 +2,20 @@ import {
   type AdminSessionRepository,
   createAdminCredentialRepository,
   createAdminSessionRepository,
+  createAuditRepository,
   createDatabase,
   runMigrations,
 } from "@multi-ai-router/db"
+import { createLogger } from "../logging/logger"
+import { dropQueryParams } from "../logging/query-error"
+import { describeRedacted } from "../logging/redact"
+import {
+  AUDIT_KINDS,
+  AUDIT_SUBJECTS,
+  createAuditRecorder,
+  runWithAuditContext,
+  systemAuditContext,
+} from "../services/admin"
 import {
   createLocalAdminCredentials,
   LOCAL_ADMIN_USERNAME,
@@ -35,6 +46,9 @@ import { createHiddenLineReader } from "./hidden-line"
  * The plaintext never persists anywhere: it is hashed with argon2id and only
  * the hash reaches Postgres. Nothing in this script logs the password, its
  * length, or the hash.
+ *
+ * Every change writes one audit row, as `system` saying which command ran: this is the one admin
+ * write that no session or token stands behind.
  */
 
 const USAGE = `usage:
@@ -126,16 +140,28 @@ async function revokeSessions(
   return username === null ? await sessions.deleteAll() : await sessions.deleteByUsername(username)
 }
 
-/** A changed password whose old sessions survive rotated nothing, so a failure here says so. */
-async function signOutLocal(sessions: AdminSessionRepository, done: string): Promise<number> {
+/**
+ * Signs the old sessions out and records the change, `kind` (`null`: there was none). A changed
+ * password whose old sessions survive rotated nothing, so a failure says so; its row says `null`.
+ */
+async function signOutLocal(
+  sessions: AdminSessionRepository,
+  done: string,
+  audit: AuditChange,
+  kind: string | null,
+): Promise<number> {
   try {
-    return await revokeSessions(sessions, LOCAL_ADMIN_USERNAME)
+    const revoked = await revokeSessions(sessions, LOCAL_ADMIN_USERNAME)
+    if (kind !== null) await audit(kind, LOCAL_ADMIN_USERNAME, revoked)
+    return revoked
   } catch (error) {
-    return fail(
+    process.stderr.write(
       `${done}, but its existing sessions could not be signed out ` +
-        `(${error instanceof Error ? error.message : "unknown error"}).\n` +
-        `  Run: bin/admin revoke-sessions --user ${LOCAL_ADMIN_USERNAME}`,
+        `(${describeRedacted(error)}).\n` +
+        `  Run: bin/admin revoke-sessions --user ${LOCAL_ADMIN_USERNAME}\n`,
     )
+    if (kind !== null) await audit(kind, LOCAL_ADMIN_USERNAME, null)
+    process.exit(1)
   }
 }
 
@@ -143,9 +169,13 @@ function signedOutLine(count: number): string {
   return `  ${count} admin session${count === 1 ? "" : "s"} signed out (running routers drop them within ADMIN_SESSION_REVALIDATE_SECONDS).\n`
 }
 
+/** Records a change that has already happened, so a failure says so and undoes nothing. */
+type AuditChange = (kind: string, subjectId: string, signedOut: number | null) => Promise<void>
+
 async function setPassword(
   credentials: LocalAdminCredentials,
   sessions: AdminSessionRepository,
+  audit: AuditChange,
 ): Promise<void> {
   const [first, second] = process.stdin.isTTY
     ? await readHiddenLines(["New admin password: ", "Repeat admin password: "])
@@ -167,7 +197,8 @@ async function setPassword(
     }
     throw error
   }
-  const revoked = await signOutLocal(sessions, "the password was set")
+  const kind = AUDIT_KINDS.adminPasswordSet
+  const revoked = await signOutLocal(sessions, "the password was set", audit, kind)
 
   process.stdout.write(
     "local admin password set — the argon2id hash is in Postgres; the password itself is nowhere.\n" +
@@ -182,14 +213,18 @@ async function setPassword(
 async function deletePassword(
   credentials: LocalAdminCredentials,
   sessions: AdminSessionRepository,
+  audit: AuditChange,
 ): Promise<void> {
   const removed = await credentials.remove()
   // Even with no row: a password session that outlived its row is exactly what this cleans up.
   const revoked = await signOutLocal(
     sessions,
     removed ? "the password was removed" : "no password was set",
+    audit,
+    removed ? AUDIT_KINDS.adminPasswordRemoved : null,
   )
   if (!removed) {
+    if (revoked > 0) await audit(AUDIT_KINDS.adminSessionsRevoked, LOCAL_ADMIN_USERNAME, revoked)
     process.stdout.write(
       `no local admin password was set — nothing to remove.\n${signedOutLine(revoked)}`,
     )
@@ -231,14 +266,35 @@ try {
     repository: createAdminCredentialRepository(handle.db),
   })
   const sessions = createAdminSessionRepository(handle.db)
-  if (verb === "set-password") await setPassword(credentials, sessions)
-  else if (verb === "delete-password") await deletePassword(credentials, sessions)
+  const recorder = createAuditRecorder(
+    createAuditRepository(handle.db),
+    createLogger({ level: "error", write: (line) => void process.stderr.write(`${line}\n`) }),
+  )
+  const audit: AuditChange = (kind, subjectId, signedOut) =>
+    runWithAuditContext(systemAuditContext(`bin/admin ${verb}`), () =>
+      recorder.record({
+        kind,
+        subjectType: AUDIT_SUBJECTS.admin,
+        subjectId,
+        detail: { signedOut },
+      }),
+    ).catch((error: unknown) =>
+      fail(`the change was made, but its audit row was not written (${describeRedacted(error)}).`),
+    )
+  if (verb === "set-password") await setPassword(credentials, sessions, audit)
+  else if (verb === "delete-password") await deletePassword(credentials, sessions, audit)
   else {
     const revoked = await revokeSessions(sessions, target)
+    if (revoked > 0)
+      await audit(AUDIT_KINDS.adminSessionsRevoked, target ?? AUDIT_SUBJECTS.admin, revoked)
     process.stdout.write(
       `${target === null ? "every admin session" : `admin sessions for ${target}`} revoked.\n${signedOutLine(revoked)}`,
     )
   }
+} catch (error) {
+  // An uncaught error is printed whole, and a failed credential write names the new hash.
+  dropQueryParams(error)
+  throw error
 } finally {
   await handle.close()
 }

@@ -19,7 +19,7 @@ import { type HeldRefusalFacts, holdTranslated } from "./relay-translate-held"
  * **Incremental, per emitted event.** An upstream chunk is parsed into whole SSE frames, each frame
  * is pushed through the translator, and everything it emitted is written immediately — the router
  * never waits for a complete upstream event before flushing what it already has, and never
- * accumulates content (`docs/idea/06-protocol-translation.md#performance-rules`). A frame split
+ * accumulates content (`docs/idea/06-protocol-translation.md#performance-rules-hard-requirements-not-preferences`). A frame split
  * across two TCP reads is carried by the parser, not by a buffer here.
  *
  * **The observer sees the upstream's bytes, and the client's timing.** `onChunk` is handed the
@@ -235,6 +235,10 @@ function translatedStream(
     if (error === undefined) guard(() => observer.onEnd?.(bytes))
     else guard(() => observer.onError?.(error, bytes))
   }
+  /** Why the client was told this answer is not whole: settled at once, whatever the wire does next. */
+  const fault = (): Error | null =>
+    translator.translationFailure?.() ??
+    (translator.truncated?.() === true ? new UpstreamTruncatedError() : null)
 
   return pumpBody(
     upstream,
@@ -259,8 +263,8 @@ function translatedStream(
         }
         emit(controller, events, observe)
         observe()
-        const failure = translator.translationFailure?.()
-        if (failure != null) settle(failure)
+        const failure = fault()
+        if (failure !== null) settle(failure)
         return bytes !== before
       },
       end(controller) {
@@ -269,19 +273,14 @@ function translatedStream(
         const trailing: SseEvent[] = []
         for (const frame of parser.flush()) trailing.push(...translator.push(frame))
         emit(controller, [...trailing, ...translator.flush()], () => {})
-        const failure = translator.translationFailure?.()
+        const failure = fault()
         // Not one event for the client: a `200` over silence reads as an answer nobody can parse.
-        const silent = !contentWritten && failure == null
+        const silent = !contentWritten && failure === null
         if (silent) {
           const { ingress } = input.pair
           aside(controller, render([truncatedStreamEvent(ingress, input.context.fallbackId)]))
         }
-        settle(
-          failure ??
-            (silent || translator.truncated?.() === true
-              ? new UpstreamTruncatedError()
-              : undefined),
-        )
+        settle(failure ?? (silent ? new UpstreamTruncatedError() : undefined))
       },
       failed: (error) => settle(error ?? new Error("response stream cancelled")),
       // A cancelled translated stream settles from its signal's reason, like every other relay: a

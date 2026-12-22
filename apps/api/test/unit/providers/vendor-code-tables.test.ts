@@ -114,6 +114,19 @@ describe("groq", () => {
     expect(classify("groq", 404, { code: "model_not_found" })?.kind).toBe("model-unsupported")
     expect(httpDriver("groq")?.rateLimitsPerModel?.("openai/gpt-oss-120b")).toBe(true)
   })
+
+  // console.groq.com/docs/model-permissions, read 2026-12-22: a `403` about one model on a good key.
+  test.each(["model_permission_blocked_org", "model_permission_blocked_project"])(
+    "%s is the model's, never the key's",
+    (code) => {
+      const result = classify("groq", 403, {
+        message: "The model `openai/gpt-oss-120b` is blocked at the organization level.",
+        type: "permissions_error",
+        code,
+      })
+      expect(result?.kind).toBe("model-unsupported")
+    },
+  )
 })
 
 describe("Alibaba Model Studio, behind its preset", () => {

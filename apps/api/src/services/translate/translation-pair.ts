@@ -18,6 +18,8 @@ export interface TranslationContext {
    */
   readonly created: number
   readonly includeUsage?: boolean | undefined
+  /** The client's `response_format` constrains the answer to JSON (`structured-content.ts`). */
+  readonly structuredOutput?: boolean | undefined
   /** Exactly what the client asked for. Used until the upstream names a model of its own. */
   readonly model: string
   /**

@@ -65,7 +65,7 @@ export function anthropicToOpenAiChatResponse(
   let structured: string | null = null
   for (const block of message?.content ?? []) {
     if (block.type === "tool_use" && block.name === STRUCTURED_OUTPUT_TOOL) {
-      structured = JSON.stringify(block.input ?? {})
+      structured ??= JSON.stringify(block.input ?? {})
       continue
     }
     if (block.type === "text") {

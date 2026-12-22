@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Glob } from "bun"
 import { DEFAULT_SERVER_IDLE_TIMEOUT_SECONDS } from "../../src/config/env"
 import { listenOptions } from "../../src/config/listen"
 import { DEFAULT_STREAM_PACING } from "../../src/providers/claude-sdk/render"
@@ -12,12 +13,23 @@ import { DEFAULT_TRANSLATED_KEEPALIVE_MS } from "../../src/services/dataplane/re
 const BUN_SWEEP_MS = 4_000
 
 describe("listenOptions", () => {
-  test("hands Bun.serve the port, idle timeout, and explicit default transport ceiling", () => {
+  test("hands Bun.serve the port, idle timeout, and a ceiling the app's limits always sit under", () => {
     expect(listenOptions({ port: 8080, serverIdleTimeoutSeconds: 60 })).toEqual({
       port: 8080,
       idleTimeout: 60,
-      maxRequestBodySize: 32 * 1024 * 1024,
+      maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     })
+  })
+
+  test("so no source reads a request body except through a bounded reader", async () => {
+    const root = new URL("../../src/", import.meta.url).pathname
+    const unbounded =
+      /\breq(uest)?(\.raw)?\.(json|text|formData|parseBody|arrayBuffer|blob|bytes)\(/
+    const found: string[] = []
+    for (const path of new Glob("{routes,middleware,services}/**/*.ts").scanSync({ cwd: root })) {
+      if (unbounded.test(await Bun.file(root + path).text())) found.push(path)
+    }
+    expect(found).toEqual([])
   })
 
   test("zero passes through as zero: the operator's 'never' is not turned into a default", () => {

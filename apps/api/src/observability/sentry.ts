@@ -2,6 +2,7 @@ import { UNKNOWN_REVISION, VERSION } from "@multi-ai-router/core"
 import * as Sentry from "@sentry/bun"
 import type { Env } from "../config/env"
 import type { Logger } from "../logging/logger"
+import { dropQueryParams } from "../logging/query-error"
 import { redact } from "../logging/redact"
 
 /**
@@ -74,15 +75,16 @@ export function initSentry(
     enableRuntimeChannelInjection: false,
     tracePropagationTargets: [],
     sendClientReports: false,
-    // New SDK defaults must never silently install request or provider instrumentation.
+    // New SDK defaults must never silently install request or provider instrumentation. The SDK's
+    // own crash integrations are left out: `services/shutdown/crash-handlers.ts` captures both
+    // events, and theirs, listening first, took the error with a failed statement's values still in
+    // it and printed a rejection raw on stderr.
     defaultIntegrations: false,
     integrations: [
       Sentry.eventFiltersIntegration(),
       Sentry.functionToStringIntegration(),
       Sentry.linkedErrorsIntegration(),
       Sentry.dedupeIntegration(),
-      Sentry.onUncaughtExceptionIntegration(),
-      Sentry.onUnhandledRejectionIntegration(),
       Sentry.nodeContextIntegration(),
       Sentry.modulesIntegration(),
     ],
@@ -143,6 +145,9 @@ export function initSentry(
  *
  * `tags` are low-cardinality fields GlitchTip groups and filters on (error class, status, path);
  * `extra` carries the per-request id without bloating the tag index.
+ *
+ * The values a failed statement was bound to are dropped here, not only in `beforeSend`: by then the
+ * error is text, and a value can hold anything (`logging/query-error.ts`).
  */
 export function captureException(
   error: unknown,
@@ -151,6 +156,7 @@ export function captureException(
     readonly extra?: Record<string, unknown>
   },
 ): void {
+  dropQueryParams(error)
   Sentry.captureException(error, {
     ...(context?.tags ? { tags: context.tags } : {}),
     ...(context?.extra ? { extra: context.extra } : {}),

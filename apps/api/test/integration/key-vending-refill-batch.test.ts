@@ -22,7 +22,7 @@ describe.skipIf(ownDatabaseUrl === "")("vend refill batch", () => {
     const keys = [plainKey(), plainKey(), plainKey()]
     for (const [index, key] of keys.entries()) {
       const row = await harness.vendAccount([pool.id], `kubeez-batch-${index}`, key)
-      await harness.accounts.updateStatus(row.id, "exhausted", new Date())
+      await harness.accounts.update(row.id, { status: "exhausted" }, new Date())
     }
     harness.platform.balance = 0
     const task = createVendRefillTask({

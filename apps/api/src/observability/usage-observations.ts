@@ -1,5 +1,6 @@
 import type { EgressMode, ProviderId } from "@multi-ai-router/core"
 import { USAGE_OUTCOME_SUCCESS } from "@multi-ai-router/core"
+import { createAnsweredNames } from "../services/dataplane/served-models"
 import type { UsageRecord } from "../services/usage"
 import { bodySizeBucket } from "./body-size-bucket"
 import { labelText } from "./label"
@@ -23,6 +24,11 @@ export function createUsageObservations(
   settleFailover: (record: UsageRecord) => void,
   upstreamTtfb: (record: UsageRecord) => void,
 ) {
+  const answered = createAnsweredNames()
+  const modelLabel = (record: UsageRecord): string => {
+    if (record.model === null) return "unknown"
+    return answered(record.model, record) ? labelText(record.model) : "other"
+  }
   return function observeUsage(record: UsageRecord): void {
     // A preflight rejection reached no upstream and took no egress path: it has no provider to
     // attribute time to, and inventing one would put router-only failures on a provider's row.
@@ -43,12 +49,12 @@ export function createUsageObservations(
       )
     }
     settleFailover(record)
-    observeAttempt(s, record)
+    observeAttempt(s, record, modelLabel(record))
     upstreamTtfb(record)
   }
 }
 
-function observeAttempt(s: RouterSeries, record: UsageRecord): void {
+function observeAttempt(s: RouterSeries, record: UsageRecord, model: string): void {
   const provider = record.provider
   const accountId = record.accountId
   if (provider === null || accountId === null) return
@@ -58,12 +64,12 @@ function observeAttempt(s: RouterSeries, record: UsageRecord): void {
     { provider, account_id: accountId, streamed: String(record.streamed) },
     record.latencyMs / 1_000,
   )
-  observeTokens(s, record, provider, accountId)
+  observeTokens(s, record, model, provider, accountId)
   s.costBasis.inc({
     provider,
     // Labelled with the requested model, not the upstream one: an operator deciding what to price
     // next needs the name their clients ask for.
-    model: labelText(record.model ?? "unknown"),
+    model,
     basis: record.costBasis,
   })
   if (record.outcome === USAGE_OUTCOME_SUCCESS) return
@@ -80,10 +86,10 @@ function observeAttempt(s: RouterSeries, record: UsageRecord): void {
 function observeTokens(
   s: RouterSeries,
   record: UsageRecord,
+  model: string,
   provider: ProviderId,
   accountId: string,
 ): void {
-  const model = labelText(record.model ?? "unknown")
   const directions = [
     ["input", record.tokensIn],
     ["output", record.tokensOut],

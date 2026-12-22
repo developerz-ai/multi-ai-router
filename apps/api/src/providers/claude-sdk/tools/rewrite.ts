@@ -1,3 +1,5 @@
+import { parseExactJson } from "../../../services/translate/shared/exact-json"
+import { isRecord } from "../../../services/translate/shared/is-record"
 import type { WireEvent } from "../render/events"
 import type { Turn } from "../render/index-map"
 import { unprefixToolName } from "./names"
@@ -80,11 +82,11 @@ export interface ToolRewriter {
    * its race, and then this is the difference between a client running the model's tool call and a
    * client throwing on `JSON.parse("")`.
    *
-   * @param complete the arguments the `PreToolUse` hook saw, by tool-call id. Preferred over the
-   * held buffer, and not because it is more convenient: the hook is handed the input **assembled**,
-   * while the buffer holds only the fragments that reached us before the loop ended — so the buffer
-   * can be a truncated prefix of valid JSON, and the hook's copy is the call the SDK actually
-   * dispatched. Using it is reporting what the model asked for, not inventing it.
+   * @param complete the arguments the `PreToolUse` hook saw, by tool-call id. Used when the held
+   * buffer is only a prefix: the hook is handed the input **assembled**, while the buffer holds the
+   * fragments that reached us before the loop ended. The hook's copy is the call the SDK actually
+   * dispatched, so using it is reporting what the model asked for, not inventing it. A whole buffer
+   * is preferred, because the hook's copy has already lost integers past 2^53 to a parser.
    */
   flush(complete?: ReadonlyMap<string, unknown>): readonly WireRecord[]
 }
@@ -111,6 +113,13 @@ export function createToolRewriter(schemas: ReadonlyMap<string, ToolSchema>): To
     const schema = schemas.get(name)
     if (input === null || schema === undefined) return input
     return repairToolInput(input, schema).input
+  }
+
+  /** The arguments the client is sent: the model's own bytes unless a key had to be renamed. */
+  const argumentsOf = (tool: OpenTool, parsed: WireRecord): string => {
+    const input = repair(tool.name, parsed)
+    // Re-serializing respells numbers (`1.10` as `1.1`), so only a renamed input pays it.
+    return input === parsed ? tool.buffer : JSON.stringify(input)
   }
 
   const start = (event: WireEvent, index: number): ToolRewrite => {
@@ -167,22 +176,22 @@ export function createToolRewriter(schemas: ReadonlyMap<string, ToolSchema>): To
       return { kind: "replace", events: [inputDelta(index, tool.buffer), stopFrame(event, index)] }
     }
 
-    const input = repair(tool.name, parsed) ?? parsed
-    noteIfEmpty(input)
+    noteIfEmpty(parsed)
     return {
       kind: "replace",
-      events: [inputDelta(index, JSON.stringify(input)), stopFrame(event, index)],
+      events: [inputDelta(index, argumentsOf(tool, parsed)), stopFrame(event, index)],
     }
   }
 
   /** The arguments a still-open block should be closed with, best source first. */
   const closingInput = (tool: OpenTool, complete?: ReadonlyMap<string, unknown>): string | null => {
-    const captured = asRecord(complete?.get(tool.id))
-    if (captured !== null) return JSON.stringify(repair(tool.name, captured) ?? captured)
-    if (tool.buffer.length === 0) return null
+    // A buffer that parses is whole: no proper prefix of a JSON object is one.
     const parsed = parseObject(tool.buffer)
+    if (parsed !== null) return argumentsOf(tool, parsed)
+    const captured = asRecord(complete?.get(tool.id))
+    if (captured !== null) return JSON.stringify(repair(tool.name, captured))
     // Unparseable is still the model's answer, forwarded verbatim — the same rule `stop` follows.
-    return parsed === null ? tool.buffer : JSON.stringify(repair(tool.name, parsed) ?? parsed)
+    return tool.buffer.length === 0 ? null : tool.buffer
   }
 
   return {
@@ -236,7 +245,7 @@ function stopFrame(event: WireEvent, index: number): WireRecord {
 
 function parseObject(text: string): WireRecord | null {
   try {
-    return asRecord(JSON.parse(text))
+    return asRecord(parseExactJson(text))
   } catch {
     return null
   }
@@ -244,8 +253,4 @@ function parseObject(text: string): WireRecord | null {
 
 function asRecord(value: unknown): WireRecord | null {
   return isRecord(value) ? value : null
-}
-
-function isRecord(value: unknown): value is WireRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

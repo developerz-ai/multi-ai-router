@@ -106,6 +106,12 @@ export interface AttemptFailure {
    * ({@link planNextAttempt}). No strike and no hold: `client-error` never earns either.
    */
   readonly accountScoped?: boolean
+  /**
+   * How long an upstream's own HTTP `502`/`503`/`504` took to come back. Absent on every other
+   * failure. One that came at once is a gateway that lost its connection to the model server, which
+   * the planner treats as a dropped connection (`retryAfterReset`).
+   */
+  readonly gatewayMs?: number
 }
 
 /**

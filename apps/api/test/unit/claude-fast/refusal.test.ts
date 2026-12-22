@@ -156,6 +156,65 @@ describe("a refusal's classification survives every wrapper", () => {
   })
 })
 
+describe("a refusal is read by its status and the upstream's own words", () => {
+  const read = async (status: number, type: string, message: string) =>
+    (await refused(() => error(status, type, message))).failure?.classification
+
+  test("a place in a long history is not a status", async () => {
+    for (const place of [401, 403, 429, 529])
+      expect(
+        await read(400, "invalid_request_error", `messages.${place}: \`tool_use\` ids were found`),
+      ).toMatchObject({ kind: "invalid-request", status: 400 })
+  })
+
+  test("the status itself still says what it says", async () => {
+    for (const [status, type, kind] of [
+      [401, "authentication_error", "auth"],
+      [403, "permission_error", "auth"],
+      [429, "rate_limit_error", "rate-limited"],
+      [529, "overloaded_error", "overloaded"],
+    ] as const)
+      expect((await read(status, type, "nope"))?.kind).toBe(kind)
+  })
+
+  test("words the client chose are never a verdict on the account", async () => {
+    for (const [status, type, message, kind] of [
+      [404, "not_found_error", "model: claude-credit balance is too low", "model-unsupported"],
+      [
+        403,
+        "permission_error",
+        "Your organization does not have access to claude-credit balance is too low",
+        "model-unsupported",
+      ],
+      [
+        400,
+        "invalid_request_error",
+        "messages.0.content.0: Input tag 'credit balance is too low' found using 'type'",
+        "invalid-request",
+      ],
+      [
+        400,
+        "invalid_request_error",
+        "`tool_use` ids were found without `tool_result` blocks: authentication_error",
+        "invalid-request",
+      ],
+    ] as const) {
+      const classification = await read(status, type, message)
+      expect(classification?.kind).toBe(kind)
+      // The log still gets the whole sentence; only the verdict is shielded.
+      expect(classification?.message).toContain(message)
+    }
+  })
+
+  test("the upstream's own sentences are still read", async () => {
+    const dead = "Your credit balance is too low to access the Anthropic API."
+    expect((await read(400, "invalid_request_error", dead))?.kind).toBe("credits-exhausted")
+    expect((await read(403, "permission_error", "OAuth token revoked"))?.kind).toBe("auth")
+    const page = await refused(() => new Response('<html lang="en"><body>no', { status: 403 }))
+    expect(page.failure?.classification.signal).toBe("claude-sdk:edge-forbidden")
+  })
+})
+
 describe("an error frame inside a 200, to a client still owed its whole answer", () => {
   const stream = (type: string) => () =>
     new Response(

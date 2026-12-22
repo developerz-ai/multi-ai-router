@@ -116,3 +116,27 @@ test("a chunk carrying an `error` object or string still fails the stream", () =
     expect(events.some((event) => event.event === "error")).toBe(true)
   }
 })
+
+// OpenRouter states a provider that failed mid-answer on the choice, inside a 200.
+test("a chunk whose choice carries the error fails the stream, saying why", () => {
+  const failed = frame({
+    id: "c",
+    choices: [
+      {
+        index: 0,
+        delta: { content: "" },
+        finish_reason: "error",
+        error: { code: 502, message: "the provider went away" },
+      },
+    ],
+  })
+  for (const [translator, terminal] of [
+    [openAiChatToAnthropicStream(), "message_stop"],
+    [openAiChatToOpenAiResponsesStream({ created: 1 }), "response.completed"],
+  ] as const) {
+    translator.push(frame({ id: "c", choices: [{ delta: { content: "half an" } }] }))
+    const events = [...translator.push(failed), ...translator.flush()]
+    expect(events.map((event) => event.data).join("")).toContain("the provider went away")
+    expect(events.map((event) => event.event)).not.toContain(terminal)
+  }
+})

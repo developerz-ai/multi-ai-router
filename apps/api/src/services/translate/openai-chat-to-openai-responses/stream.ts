@@ -1,7 +1,7 @@
 import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { createOpenAiChatToolCallReader } from "../shared/openai-chat-tool-calls"
 import { createOpenAiChatAnswerReader, openAiChatChunkSchema } from "../shared/openai-chat-wire"
-import { carriesOpenAiChatError } from "../shared/response-error"
+import { openAiChatFailure } from "../shared/response-error"
 import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import { createResponsesStreamEmitter } from "../shared/responses-stream"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
@@ -80,8 +80,9 @@ export function openAiChatToOpenAiResponsesStream(
 
     const payload = frameJson(frame)
     if (payload === null || typeof payload !== "object") return NO_EVENTS
-    if (carriesOpenAiChatError(payload as Record<string, unknown>)) {
-      emitter.fail(out, payload)
+    const failed = openAiChatFailure(payload as Record<string, unknown>)
+    if (failed !== null) {
+      emitter.fail(out, failed)
       return out
     }
 

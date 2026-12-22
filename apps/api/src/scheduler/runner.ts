@@ -5,6 +5,7 @@ import {
 } from "@multi-ai-router/db"
 import type { Logger } from "../logging/logger"
 import { runWithAuditContext, systemAuditContext } from "../services/admin/audit-context"
+import { coveredForMs, firstDelayMs } from "./due"
 import { describe, indexTasks, runBounded } from "./runner-support"
 import type { ScheduledTask, TaskLock, TickResult } from "./types"
 
@@ -73,13 +74,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return Math.max(1, Math.round(intervalMs * spread))
   }
 
-  const tick = async (task: ScheduledTask): Promise<TickResult> => {
+  const tick = async (task: ScheduledTask, timed: boolean): Promise<TickResult> => {
     const signal = abort.signal
     const fence = new AbortController()
     fences.add(fence)
     const startedAt = now()
     const logger = deps.logger.child({ component: "scheduler", task: task.name })
     const elapsed = (): number => now().getTime() - startedAt.getTime()
+    let retryInMs = 0
 
     try {
       await deps.beforeTick?.(signal)
@@ -90,6 +92,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           const taskSignal =
             lockSignal === undefined ? signal : AbortSignal.any([signal, lockSignal])
           taskSignal.throwIfAborted()
+          if (timed) retryInMs = await coveredForMs(task, deps.repo, startedAt, deps.jitterFraction)
+          if (retryInMs > 0) return undefined
           const interruptedIds = await deps.repo.listInterruptedRunIds(
             task.name,
             startedAt,
@@ -113,14 +117,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         fence.signal,
       )
 
-      if (!run.acquired) {
-        const status = run.reason === "capacity" ? "skipped_capacity" : "skipped_locked"
+      if (!run.acquired || run.value === undefined) {
+        const capacity = !run.acquired && run.reason === "capacity"
+        const status = capacity ? "skipped_capacity" : "skipped_locked"
+        if (capacity) retryInMs = Math.min(task.intervalMs, deps.capacityRetryMs ?? 1000)
         logger.debug("scheduled task skipped", { status })
         return {
           task: task.name,
           status,
           itemsProcessed: 0,
           durationMs: elapsed(),
+          ...(retryInMs > 0 ? { retryInMs } : {}),
         }
       }
 
@@ -159,10 +166,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   /** One tick per task at a time: a sweep slower than its interval must not lap itself. */
-  const run = (task: ScheduledTask): Promise<TickResult> => {
+  const run = (task: ScheduledTask, timed = false): Promise<TickResult> => {
     const existing = inFlight.get(task.name)
     if (existing !== undefined) return existing
-    const pending = runWithAuditContext(systemAuditContext(task.name), () => tick(task))
+    const pending = runWithAuditContext(systemAuditContext(task.name), () => tick(task, timed))
       .then((result) => {
         // A throw here would reject `pending` and the timer would never re-arm.
         try {
@@ -194,15 +201,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       timers.delete(task.name)
       // Always the full interval from here on: `startupDelayMs` describes the *first* gap only,
       // and a task that kept using it would be running on a cadence nobody configured.
-      void run(task).then(
+      void run(task, true).then(
         (result) => {
-          if (started && epoch === ownedEpoch)
-            schedule(
-              task,
-              result.status === "skipped_capacity"
-                ? Math.min(task.intervalMs, deps.capacityRetryMs ?? 1000)
-                : task.intervalMs,
-            )
+          if (started && epoch === ownedEpoch) schedule(task, result.retryInMs)
         },
         (error: unknown) => {
           // Defence in depth: a timer never re-armed is a task silently stopped until restart.
@@ -225,13 +226,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const ownedEpoch = epoch
     let delayMs = task.startupDelayMs ?? task.intervalMs
     try {
-      const last = await deps.repo.lastRun(task.name)
-      if (last !== undefined) {
-        delayMs = Math.max(0, task.intervalMs - (now().getTime() - last.startedAt.getTime()))
-        // Overdue after a restart: spread over the jitter band instead of `jitter(0)` (1 ms), which
-        // fired every overdue task on every replica in the same millisecond.
-        if (delayMs === 0) delayMs = Math.round(random() * deps.jitterFraction * task.intervalMs)
-      }
+      delayMs = await firstDelayMs(task, deps.repo, now, () => random() * deps.jitterFraction)
     } catch (error) {
       deps.logger.warn("scheduled task last-run lookup failed; using the configured first gap", {
         component: "scheduler",

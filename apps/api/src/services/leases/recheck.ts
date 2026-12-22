@@ -7,21 +7,22 @@ import { type AdminResult, ok } from "../admin/result"
  * "Re-check now" for a key-vending account. The inference re-check publishes a recovery probe —
  * which for a vend account would be an inference request against a platform that serves none — so
  * a vend account never takes that path. Its re-check is the operator saying "try it again": a
- * stored `exhausted` is cleared to ready, and the next app to hit the wall reports it back. A
- * `needs_reauth` key stays parked: only a new key clears it (rule "every gate needs an exit").
+ * stored `exhausted` or a rate-limit cooldown is cleared to ready, and the next app to hit the wall
+ * reports it back. A `needs_reauth` key stays parked: only a new key clears it (rule "every gate
+ * needs an exit").
  */
 
 export interface VendRecheckDeps {
   readonly accounts: Pick<AccountRepository, "findById" | "list">
-  /** `exhausted` → `active`, announced to apps and the operator. */
-  readonly markReady: (accountId: string) => Promise<boolean>
+  /** Clears `exhausted` or a cooldown, announced. Whether it was `exhausted`. */
+  readonly clear: (accountId: string) => Promise<boolean>
   readonly now: () => Date
 }
 
 /** The inference re-check, with vend accounts routed around it. */
 export function withVendRecheck(inner: RecheckService, deps: VendRecheckDeps): RecheckService {
   const vendRecheck = async (row: AccountRow): Promise<RecheckResult> => {
-    const cleared = row.status === "exhausted" && (await deps.markReady(row.id))
+    const cleared = await deps.clear(row.id)
     const at = deps.now().toISOString()
     return {
       accountId: row.id,

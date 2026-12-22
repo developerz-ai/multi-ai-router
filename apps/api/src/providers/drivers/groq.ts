@@ -81,10 +81,17 @@ const UNSUPPORTED_PROPERTY = /\bproperty\s+is unsupported\b/i
 
 /**
  * Provenance: `model_decommissioned` (400) and `model_not_found` (404), console.groq.com/docs/changelog
- * (the batch error file "uses the same codes as the synchronous API"). Blast radius: without them a
- * retired id ends the chain as the client's mistake.
+ * (the batch error file "uses the same codes as the synchronous API"); `model_permission_blocked_*`
+ * (403), console.groq.com/docs/model-permissions, read 2026-12-22, a model an admin turned off. Blast
+ * radius: without them a retired id ends the chain as the client's mistake, and a blocked one parks
+ * the key as rejected for every model.
  */
-const MODEL_CODES = ["model_not_found", "model_decommissioned"]
+const MODEL_CODES = [
+  "model_not_found",
+  "model_decommissioned",
+  "model_permission_blocked_org",
+  "model_permission_blocked_project",
+]
 
 /**
  * Provenance: console.groq.com/docs/rate-limits states each limit per model, and the `429` names the

@@ -97,6 +97,11 @@ export function dialectForPath(path: string): Dialect | null {
   return null
 }
 
+/** The one listing both ecosystems call: its path says nothing about which one is asking. */
+export function isModelListingPath(path: string): boolean {
+  return path === "/v1/models" || path.startsWith("/v1/models/")
+}
+
 export function renderErrorBody(
   dialect: Dialect | null,
   status: number,

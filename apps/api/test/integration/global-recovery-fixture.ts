@@ -23,7 +23,16 @@ import type { UsageRecord } from "../../src/services/usage"
 
 export const databaseUrl = process.env.DATABASE_URL ?? ""
 const logger = createLogger({ level: "error", write: () => {} })
-export async function globalRecoveryFixture(fetch: FetchLike) {
+export async function globalRecoveryFixture(
+  fetch: FetchLike,
+  options: {
+    /** Recovery settings under test, by environment name. */
+    readonly env?: Parameters<typeof readRecoveryEnv>[0]
+    /** How long one request waits for a permit; absent, it answers at once. */
+    readonly requestWaitMs?: number
+  } = {},
+) {
+  const { recovery } = readRecoveryEnv(options.env ?? {})
   await runMigrations({ url: databaseUrl, migrationsFolder: defaultMigrationsFolder() })
   const handle = createDatabase({ url: databaseUrl, maxConnections: 6 })
   const accounts = createAccountRepository(handle.db)
@@ -56,7 +65,7 @@ export async function globalRecoveryFixture(fetch: FetchLike) {
         accounts,
         health,
         catalog,
-        config: readRecoveryEnv({}).recovery,
+        config: recovery,
         logger,
         now,
         // No transport attached: these replicas spend permits through client requests only.
@@ -87,6 +96,16 @@ export async function globalRecoveryFixture(fetch: FetchLike) {
         usage,
         fetch,
         recovery: components.access,
+        ...(options.requestWaitMs === undefined
+          ? {}
+          : {
+              options: {
+                recoveryWait: {
+                  budgetMs: options.requestWaitMs,
+                  intervalMs: recovery.intervalMs,
+                },
+              },
+            }),
       })
       const key: VerifiedKey = {
         id: crypto.randomUUID(),
@@ -97,7 +116,7 @@ export async function globalRecoveryFixture(fetch: FetchLike) {
         rateLimitWindowSeconds: null,
         expiresAt: null,
       }
-      const dispatch = () =>
+      const dispatch = (signal?: AbortSignal) =>
         dispatcher
           .dispatch({
             ingress: "openai-chat",
@@ -105,6 +124,7 @@ export async function globalRecoveryFixture(fetch: FetchLike) {
             requestId: crypto.randomUUID(),
             request: new Request("https://router.test/v1/chat/completions", {
               method: "POST",
+              ...(signal === undefined ? {} : { signal }),
               body: JSON.stringify({
                 model: "glm-4.7",
                 messages: [{ role: "user", content: "ping" }],

@@ -26,8 +26,7 @@ export const UNVERIFIED_KEY_ID = "none"
  * built on that counter (a customer deployment, 2.56.0).
  *
  * Mounted first on each inference route. A request the dispatcher took over is left to the
- * dispatcher, so nothing is counted twice. A body Bun itself refuses (over `maxRequestBodySize`)
- * never reaches the app and is not counted here.
+ * dispatcher, so nothing is counted twice.
  */
 export function countUndispatched(
   ingress: Dialect,

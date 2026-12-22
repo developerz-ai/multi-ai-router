@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { readSdkRequest } from "../../../src/providers"
+import { buildSdkPrompt, readSdkRequest } from "../../../src/providers"
 
 /**
  * The one parse of the body the Agent-SDK path performs (`request.ts`).
@@ -36,6 +36,16 @@ describe("what a launch reads out of an Anthropic Messages body", () => {
       { role: "user", content: "hello" },
       { role: "assistant", content: [{ type: "text", text: "hi" }] },
     ])
+  })
+
+  test("a replayed tool call reaches the prompt with an integer past 2^53 unrounded", () => {
+    const { messages } = readSdkRequest(
+      new TextEncoder().encode(
+        '{"messages":[{"role":"user","content":"ban them"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"ban","input":{"user_id":1234567890123456789}}]},{"role":"user","content":"and again"}]}',
+      ),
+    )
+    const prompt = buildSdkPrompt({ messages, plan: { kind: "fresh", reason: "no-session" } })
+    expect(JSON.stringify(prompt)).toContain("1234567890123456789")
   })
 
   test("unsupported message roles are rejected", () => {

@@ -59,6 +59,20 @@ function decode(bytes: Uint8Array): Record<string, unknown> {
 const SOURCE = new TextEncoder().encode(JSON.stringify({ model: "claude-opus-5", max_tokens: 64 }))
 
 describe("createTranslatedRequestBody", () => {
+  test("a tool call in the transcript keeps an integer no JS number can hold", () => {
+    const pair = translationPair("anthropic", "openai-chat")
+    if (pair === null) throw new Error("missing pair")
+    const transcript = `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"ban them"},
+      {"role":"assistant","content":[{"type":"tool_use","id":"t","name":"ban","input":{"user_id":1234567890123456789}}]},
+      {"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"done"}]}]}`
+    const sent = createTranslatedRequestBody(new TextEncoder().encode(transcript), CONTEXT).bodyFor(
+      pair,
+      "gpt-4o",
+      "max_tokens",
+    )
+    expect(new TextDecoder().decode(sent)).toContain('{\\"user_id\\":1234567890123456789}')
+  })
+
   test("converts once for a chain of accounts that want the same shape", () => {
     const { pair, calls } = recordingPair()
     const translated = createTranslatedRequestBody(SOURCE, CONTEXT)

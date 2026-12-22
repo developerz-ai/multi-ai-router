@@ -1,7 +1,9 @@
-import { NoHealthyAccountError, QuotaExhaustedError } from "@multi-ai-router/core"
+import { NoHealthyAccountError, QuotaExhaustedError, type RouterError } from "@multi-ai-router/core"
 import type { AttemptFailure } from "../routing"
 import type { ChainContext } from "./chain"
-import type { ChainFailure } from "./chain-error"
+import { type ChainFailure, foldChainFailure, routerFailure } from "./chain-error"
+import { recordUnrepresentable } from "./chain-preparation"
+import type { AttemptClock } from "./chain-relay"
 import { attemptRecord, errorClassOf, outcomeOf } from "./records"
 
 /**
@@ -43,6 +45,8 @@ export function createChainRefusals(ctx: ChainContext) {
   /** The soonest any refused account's probe hold ends: the earliest it could take a request. */
   let refusedUntil: Date | null = null
   let preparationFailed = false
+  /** The first account whose dialect could not state this body. */
+  let unrepresentable: { readonly error: RouterError; readonly at: AttemptClock } | null = null
   return {
     record(accountId: string) {
       const until = ctx.runtime.health.probeHoldUntil(accountId, ctx.runtime.clock.now())
@@ -51,8 +55,15 @@ export function createChainRefusals(ctx: ChainContext) {
     recordPreparation() {
       preparationFailed = true
     },
+    /**
+     * That account's limit, not the request's: the walk goes on, and this is the client's answer (and
+     * the request's one row) only when no other account was asked or had anything to say.
+     */
+    recordUnrepresentable(error: RouterError, at: AttemptClock) {
+      unrepresentable ??= { error, at }
+    },
     failIfAny(held: ChainFailure | null, lastFailure: AttemptFailure | null): void {
-      if (refusedUntil === null && !preparationFailed) return
+      if (refusedUntil === null && !preparationFailed && unrepresentable === null) return
       const now = ctx.runtime.clock.now()
       if (refusedUntil !== null && yieldsToRefusal(held)) {
         // The permit's arrival is not known here, so the honest wait is the probe hold — never the
@@ -69,18 +80,25 @@ export function createChainRefusals(ctx: ChainContext) {
         awaitingPermit.set(error, { owesRecord: held === null && lastFailure === null })
         throw error
       }
-      if (held !== null || lastFailure !== null) return
-      const error = new NoHealthyAccountError("upstream dispatch could not be prepared")
-      ctx.runtime.record(
-        attemptRecord({
-          ...ctx.runtime.preflightAttribution(),
-          timing: ctx.runtime.timing(now, ctx.runtime.requestStarted, 0),
-          outcome: outcomeOf(error),
-          streamed: false,
-          httpStatus: null,
-          errorClass: errorClassOf(error),
-        }),
-      )
+      if (lastFailure !== null) return
+      if (held === null && preparationFailed) {
+        const error = new NoHealthyAccountError("upstream dispatch could not be prepared")
+        ctx.runtime.record(
+          attemptRecord({
+            ...ctx.runtime.preflightAttribution(),
+            timing: ctx.runtime.timing(now, ctx.runtime.requestStarted, 0),
+            outcome: outcomeOf(error),
+            streamed: false,
+            httpStatus: null,
+            errorClass: errorClassOf(error),
+          }),
+        )
+        throw error
+      }
+      if (unrepresentable === null) return
+      const { error, at } = unrepresentable
+      if (foldChainFailure(held, routerFailure(error)) === held) return
+      recordUnrepresentable(ctx.runtime, error, at)
       throw error
     },
   }

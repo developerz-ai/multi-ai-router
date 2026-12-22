@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { EnvValidationError, parseEnv } from "../../src/config/env"
+import { ENV_FIELDS, EnvValidationError, parseEnv } from "../../src/config/env"
+import { boundedEnvSchema } from "../../src/config/env-schema"
+import { CLOCK_ONLY_DURATIONS, DURATION_UNITS, MAX_TIMER_MS } from "../../src/config/numeric-bounds"
 
 const base = {
   DATABASE_URL: "postgres://router:router@localhost/router",
@@ -68,6 +70,35 @@ describe("numeric configuration boundaries", () => {
           .janitorIntervalMinutes,
       ).toBe(maximum)
       rejects("JANITOR_INTERVAL_MINUTES", String(maximum + 1), extra)
+    }
+  })
+})
+
+describe("every duration setting", () => {
+  /** Each duration variable with the smallest value whose milliseconds overflow a timer. */
+  const overflowing = Object.keys(ENV_FIELDS).flatMap((name) => {
+    const unit = DURATION_UNITS.find(([suffix]) => name.endsWith(suffix))?.[1]
+    return unit === undefined ? [] : [{ name, value: Math.floor(MAX_TIMER_MS / unit) + 1 }]
+  })
+  const refused = (name: string, value: number): boolean => {
+    const parsed = boundedEnvSchema.safeParse({ ...base, [name]: String(value) })
+    return parsed.error?.issues.some((issue) => issue.path[0] === name) ?? false
+  }
+
+  // An overflowing delay fires at once and re-arms: a task or a poll with no pause between runs.
+  test("is refused past the timer range unless it is declared clock-only", () => {
+    const accepted = overflowing.filter(({ name, value }) => !refused(name, value))
+    expect(accepted.map(({ name }) => name).sort()).toEqual([...CLOCK_ONLY_DURATIONS].sort())
+  })
+
+  test("leaves room for the jitter its timer is armed with", () => {
+    for (const [name, maximum] of [
+      ["OPENROUTER_PRICE_REFRESH_HOURS", Math.floor(MAX_TIMER_MS / (3_600_000 * 1.2))],
+      ["MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS", Math.floor(MAX_TIMER_MS / 1_200)],
+      ["ACCOUNT_STATUS_WRITE_INTERVAL_MS", Math.floor(MAX_TIMER_MS / 1.2)],
+    ] as const) {
+      expect({ name, refused: refused(name, maximum) }).toEqual({ name, refused: false })
+      expect({ name, refused: refused(name, maximum + 1) }).toEqual({ name, refused: true })
     }
   })
 })

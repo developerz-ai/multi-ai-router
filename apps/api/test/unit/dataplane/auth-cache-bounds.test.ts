@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { KeyRevokedError, KeyVerificationUnavailableError } from "@multi-ai-router/core"
 import type { ApiKeyRow } from "@multi-ai-router/db"
-import { createRouterKeyVerifier, unscopedLoader } from "../../../src/services/dataplane"
-import { repositoryCandidateLoader } from "../../../src/services/dataplane/auth/scope"
+import { createRouterKeyVerifier, repositoryCandidateLoader } from "../../../src/services/dataplane"
 import { apiKeyRow, cipher, clock, keyRepository, newRouterKey } from "./fixtures"
 
 /**
@@ -21,10 +20,10 @@ function subject(
   let failing: Error | null = null
   let hold: Promise<void> | null = null
   const wrapped = {
-    async findUsableByPrefix(prefix: string, now: Date) {
+    async findUsableWithTargetsByPrefix(prefix: string, now: Date) {
       if (hold !== null) await hold
       if (failing !== null) throw failing
-      return repository.findUsableByPrefix(prefix, now)
+      return repository.findUsableWithTargetsByPrefix(prefix, now)
     },
   }
   return {
@@ -37,8 +36,7 @@ function subject(
       hold = gate
     },
     verifier: createRouterKeyVerifier({
-      repository: wrapped,
-      loadScope: unscopedLoader,
+      loadCandidates: repositoryCandidateLoader(wrapped),
       cipher: cipher(),
       now: testClock.now,
       cache: { ttlMs: TTL_MS, ...cache },
@@ -76,6 +74,49 @@ describe("an unknown-key spray (01.1)", () => {
     release()
     const outcomes = await Promise.allSettled([first, second])
     expect(outcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"])
+  })
+
+  test("cannot keep a key revoked on another replica alive past its TTL", async () => {
+    const key = newRouterKey()
+    const s = subject([apiKeyRow(key, cipher())], { maxPendingLoads: 2, staleOnErrorMs: 900_000 })
+    await s.verifier.verify(key)
+    s.repository.rows.length = 0
+    s.clock.advance(TTL_MS + 1)
+
+    let release: () => void = () => undefined
+    s.holdLoads(new Promise<void>((resolve) => (release = resolve)))
+    const spray = [1, 2, 3].map(() => s.verifier.verify(newRouterKey()).catch(() => "refused"))
+    const revoked = s.verifier.verify(key).then(
+      () => "served",
+      (error: unknown) => error,
+    )
+    release()
+
+    expect(await revoked).toBeInstanceOf(KeyRevokedError)
+    expect(await Promise.all(spray)).toEqual(["refused", "refused", "refused"])
+  })
+
+  test("with every re-check taken, an expired copy is served until the stale window closes", async () => {
+    const [key, other] = [newRouterKey(), newRouterKey()]
+    const otherId = "22222222-2222-4222-8222-222222222222"
+    const rows = [apiKeyRow(key, cipher()), apiKeyRow(other, cipher(), { id: otherId })]
+    const s = subject(rows, { maxPendingLoads: 1, staleOnErrorMs: 300_000 })
+    await s.verifier.verify(key)
+    await s.verifier.verify(other)
+    let release: () => void = () => undefined
+    s.holdLoads(new Promise<void>((resolve) => (release = resolve)))
+
+    // A store too slow to free a lookup is a store failure to this key: same copy, same bound.
+    s.clock.advance(TTL_MS + 299_000)
+    const recheck = s.verifier.verify(other)
+    const spray = s.verifier.verify(newRouterKey())
+    expect((await s.verifier.verify(key)).id).toBe("11111111-1111-4111-8111-111111111111")
+    s.clock.advance(1_001)
+    await expect(s.verifier.verify(key)).rejects.toThrow(KeyVerificationUnavailableError)
+
+    release()
+    expect((await recheck).id).toBe(otherId)
+    await expect(spray).rejects.toThrow(KeyRevokedError)
   })
 
   test("a zero negative TTL caches no refusal at all", async () => {

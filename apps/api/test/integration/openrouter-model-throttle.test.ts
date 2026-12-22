@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { account } from "../unit/dataplane/fixtures"
-import { bearer, CRYPTOR, harness, post } from "./harness"
+import { bearer, CRYPTOR, harness, post, settle } from "./harness"
 
 /**
  * Prod, 2026-11-14: one request for a free OpenRouter model (`google/gemma-4-31b-it:free`) drew an
@@ -96,4 +96,47 @@ describe("an openrouter throttle on one model, failure case first", () => {
     await (await app.request("/v1/chat/completions", post(chat(PAID), bearer()))).text()
     expect(health.stateOf("or").breaker.status).toBe("cooling_down")
   })
+})
+
+/**
+ * OpenRouter answers a request it has already admitted with a `200`, and a throttle met after that is
+ * `error.code: 429` inside it (`api_reference/limits.md`, "Mid-stream rate limits"). Its own limits
+ * refuse before that line, so a `429` here is always the provider serving the model.
+ */
+describe("the same throttle inside a 200", () => {
+  const error = {
+    code: 429,
+    message: "Rate limit exceeded",
+    metadata: { error_type: "rate_limit_exceeded" },
+  }
+  const chunk = (content: string, rest: object) =>
+    `data: ${JSON.stringify({
+      id: "gen-1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: PAID,
+      choices: [{ index: 0, delta: { content }, finish_reason: "error" in rest ? "error" : null }],
+      ...rest,
+    })}\n\n`
+  const sse = (...frames: string[]) =>
+    new Response(frames.join(""), { headers: { "content-type": "text/event-stream" } })
+
+  test.each([
+    ["as a JSON body", false, () => Response.json({ id: "gen-1", error })],
+    ["as the first event", true, () => sse(chunk("", { error }))],
+    ["after output", true, () => sse(chunk("ok", {}), chunk("", { error }))],
+  ] as const)(
+    "%s holds the model, and the account serves another",
+    async (_label, stream, wall) => {
+      const { app, health } = setup([wall, ok])
+      const body = JSON.stringify({ ...JSON.parse(chat(PAID)), stream })
+      await (await app.request("/v1/chat/completions", post(body, bearer()))).text()
+      await settle()
+      expect(health.stateOf("or").breaker.status).toBe("active")
+
+      const served = await app.request("/v1/chat/completions", post(chat("z-ai/glm-5.3"), bearer()))
+      expect(served.status).toBe(200)
+      await served.text()
+    },
+  )
 })

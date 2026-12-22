@@ -22,6 +22,18 @@ test("exact protocol errors are sticky through later completion and never expose
     ],
     ["openai-chat", { error: { message: "sensitive upstream text" } }],
     [
+      "openai-chat",
+      {
+        choices: [
+          {
+            delta: { content: "" },
+            finish_reason: "error",
+            error: { code: 502, message: "sensitive upstream text" },
+          },
+        ],
+      },
+    ],
+    [
       "openai-responses",
       { type: "response.failed", response: { error: { message: "sensitive upstream text" } } },
     ],

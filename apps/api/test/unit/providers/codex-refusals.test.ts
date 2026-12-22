@@ -112,3 +112,22 @@ describe("a 401 from a throttled token validator", () => {
     expect(codex?.classifyFailure(response(status, { body }))?.kind).toBe("auth")
   })
 })
+
+describe("a 403 from the edge", () => {
+  const PAGE =
+    '<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title></head></html>'
+
+  test("a page answered before the backend, so it says nothing about the credential", () => {
+    const verdict = codex?.classifyFailure(response(403, { body: PAGE }))
+    expect(verdict?.kind).toBe("server-error")
+    expect(verdict?.signal).toBe("openai-oauth:edge-forbidden")
+  })
+
+  test.each([
+    ["a JSON 403", 403, { error: { message: "forbidden" } }],
+    ["JSON that mentions a page", 403, { error: { message: "got <html> from the caller" } }],
+    ["a page on a 401", 401, PAGE],
+  ])("%s still parks the account", (_label, status, body) => {
+    expect(codex?.classifyFailure(response(status, { body }))?.kind).toBe("auth")
+  })
+})

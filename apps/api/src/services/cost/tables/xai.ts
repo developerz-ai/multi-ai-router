@@ -4,7 +4,8 @@ import { type ModelTable, rates, tiered } from "../rates"
  * xAI's published per-Mtok Grok prices.
  *
  * Provenance: docs.x.ai/docs/models (the Text API price table) and the model manifest beside it,
- * read 2026-11-03. Blast radius: the metered total for `xai` accounts.
+ * read 2026-11-03; every row still listed was checked again 2026-12-22. Blast radius: the metered
+ * total for `xai` accounts.
  *
  * Every current model is tiered at 200k, and xAI's rule is the strict one: once the prompt reaches
  * the threshold, the **whole** request bills at the long rate — which is exactly what

@@ -1,5 +1,6 @@
 import type { UpstreamStartGuard } from "../../providers/upstream-admission"
 import { type AttemptOutcome, runAttempt } from "./attempt"
+import { withGatewayTime } from "./attempt-failure"
 import { logPeekCommit } from "./attempt-log"
 import type { attemptQuota } from "./attempt-quota"
 import type { ChainContext } from "./chain"
@@ -66,13 +67,13 @@ export async function dispatch(
   )
   const namesConversation = servable.driver.sessionHeader?.(servable.account.driver) !== undefined
   const streamDeadlines = deadlinesFor(ctx, servable)
-  let started = false
+  let startedAt: number | undefined
   const outcome = await runAttempt({
     plan: servable,
     beforeUpstreamStart,
     onUpstreamStarted: () => {
       onUpstreamStarted?.()
-      started = true
+      startedAt = runtime.clock.elapsed()
     },
     method: ctx.request.method,
     clientHeaders: ctx.request.headers,
@@ -99,9 +100,15 @@ export async function dispatch(
   if (outcome.kind !== "failure") return outcome
   // Read here, while the attempt still holds its own count: the chain gives it back
   // (`lifetime.end()`) before the failure line is written, which would leave it out (#509).
-  const inFlight = started ? runtime.health.stateOf(servable.account.id).inFlight : undefined
+  const inFlight =
+    startedAt === undefined ? undefined : runtime.health.stateOf(servable.account.id).inFlight
+  const answered = outcome.answeredStatus ?? outcome.upstream?.status
   return {
     ...outcome,
+    failure:
+      startedAt === undefined
+        ? outcome.failure
+        : withGatewayTime(outcome.failure, answered, runtime.clock.elapsed() - startedAt),
     evidence: {
       model: servable.upstreamModel,
       ...(inFlight === undefined ? {} : { inFlight }),

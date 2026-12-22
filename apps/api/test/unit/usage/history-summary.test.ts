@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test"
-import type { UsageReadRepository } from "@multi-ai-router/db"
 import { foldFailures } from "../../../src/services/usage-read/failures"
 import { EMPTY_TOTALS } from "../../../src/services/usage-read/rollup"
 import { readSummary } from "../../../src/services/usage-read/summary"
-import { historyFixture } from "./history-fixture"
+import { historyFixture, type UsageFacts } from "./history-fixture"
 
 const now = new Date("2026-10-03T12:00:00Z")
 const earliestAt = new Date("2025-01-01T00:00:00Z")
 
 test("lifetime retains modern history, exact historical counts and explicit raw-detail coverage", async () => {
-  const raw: UsageReadRepository = {
+  const raw: UsageFacts = {
     tokensSince: async () => {
       throw new Error("summary must not read quota token spans")
     },
@@ -122,7 +121,7 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
 })
 
 test("the maximum group setting queries a sentinel and only charts selected groups", async () => {
-  const raw: UsageReadRepository = {
+  const raw: UsageFacts = {
     tokensSince: async () => {
       throw new Error("summary must not read quota token spans")
     },
@@ -175,7 +174,7 @@ test("the maximum group setting queries a sentinel and only charts selected grou
 })
 
 test("pending legacy detail keeps its numerator while disclosing the unfinished historical denominator", async () => {
-  const raw: UsageReadRepository = {
+  const raw: UsageFacts = {
     tokensSince: async () => {
       throw new Error("summary must not read quota token spans")
     },

@@ -21,6 +21,9 @@ async function requireLease(deps: LeaseServiceDeps, key: VerifiedKey, leaseId: s
   return lease
 }
 
+const leaseEnded = (leaseId: string) =>
+  new LeaseExpiredError(`lease ${leaseId} has expired or was released; take a new one`)
+
 export async function renewLease(
   deps: LeaseServiceDeps,
   key: VerifiedKey,
@@ -32,7 +35,7 @@ export async function renewLease(
   const renewed = await deps.leases.renew(holder, leaseExpiry(now, body.ttlSeconds, deps.config))
   if (renewed !== undefined) return { leaseId, expiresAt: renewed.expiresAt.toISOString() }
   await requireLease(deps, key, leaseId)
-  throw new LeaseExpiredError(`lease ${leaseId} has expired or was released; take a new one`)
+  throw leaseEnded(leaseId)
 }
 
 /** Idempotent: releasing an ended lease is a no-op, not an error. */
@@ -49,7 +52,7 @@ export async function releaseLease(
  * The app's word on the key: the account is parked **first** — durably and in process — and only
  * then is the lease ended with the report on it, so no issue racing this call can hand out the key
  * between the two. A lease that ran out between the check and the write still parked its account:
- * the report was made in time.
+ * the report was made in time. One ended by a re-key parks nothing: its verdict is on the old key.
  */
 export async function reportLease(
   deps: LeaseServiceDeps,
@@ -58,11 +61,12 @@ export async function reportLease(
   body: ReportLeaseBody,
 ): Promise<ReportOutcome> {
   const now = deps.now()
-  const lease = await requireLease(deps, key, leaseId)
+  // Read together: an active lease vouches that this account still holds the key it handed out.
+  const leased = await deps.leases.findLeasedAccount(leaseId, key.id)
+  if (leased === undefined) throw new LeaseNotFoundError(`no lease ${leaseId} for this key`)
+  const { lease, account } = leased
   if (lease.releasedAt !== null || lease.expiresAt.getTime() <= now.getTime())
-    throw new LeaseExpiredError(`lease ${leaseId} has expired or was released; take a new one`)
-  const account = await deps.accounts.findById(lease.accountId)
-  if (account === undefined) throw new LeaseNotFoundError(`lease ${leaseId}'s account is gone`)
+    throw leaseEnded(leaseId)
 
   const verdict = reportVerdict(
     body.state,
@@ -71,6 +75,7 @@ export async function reportLease(
     now,
   )
   const after = await applyReport(deps, account, verdict)
+  if (after === undefined) throw leaseEnded(leaseId)
   await deps.leases.report(
     { id: leaseId, routerKeyId: key.id, now },
     body.state,

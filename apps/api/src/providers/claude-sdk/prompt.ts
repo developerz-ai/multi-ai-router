@@ -193,10 +193,11 @@ function blocksOf(message: SdkRequestMessage | undefined): readonly PromptBlock[
       out.push(forwarded)
       continue
     }
-    const attachments = toolResultAttachments(block)
+    const { attachments, omitted } = toolResultAttachments(block)
     const rendered = renderBlock(block, {
       images: attachments.filter((nested) => nested.type === "image").length,
       documents: attachments.filter((nested) => nested.type === "document").length,
+      omitted,
     })
     if (rendered !== null) pending.push(rendered)
     // A `tool_result`'s nested images and documents are hoisted to sibling top-level blocks, after
@@ -243,18 +244,23 @@ function normalizeImageSource(source: unknown): unknown {
 
 /**
  * Every nested image and document a `tool_result` carries, in order. Empty for every other block
- * type. A nested block whose source this transport cannot forward stays out — `renderBlock` names
- * the omission on the transcript line.
+ * type. A nested block whose source this transport cannot forward is `omitted` — `renderBlock`
+ * names it on the transcript line.
  */
-function toolResultAttachments(block: Readonly<Record<string, unknown>>): readonly PromptBlock[] {
-  if (block.type !== "tool_result" || !Array.isArray(block.content)) return []
-  const out: PromptBlock[] = []
-  for (const nested of block.content) {
+function toolResultAttachments(block: Readonly<Record<string, unknown>>): {
+  readonly attachments: readonly PromptBlock[]
+  readonly omitted: ReadonlySet<unknown>
+} {
+  const attachments: PromptBlock[] = []
+  const omitted = new Set<unknown>()
+  const content = block.type === "tool_result" && Array.isArray(block.content) ? block.content : []
+  for (const nested of content) {
     if (!isRecord(nested)) continue
     const attachment = readImage(nested) ?? readDocument(nested)
-    if (attachment !== null) out.push(attachment)
+    if (attachment !== null) attachments.push(attachment)
+    else if (nested.type === "image" || nested.type === "document") omitted.add(nested)
   }
-  return out
+  return { attachments, omitted }
 }
 
 function text(value: string): PromptBlock {

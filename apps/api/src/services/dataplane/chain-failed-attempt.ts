@@ -73,7 +73,7 @@ export function finishFailedAttempt(
   logAttemptFailure(
     ctx.log,
     servable.account.id,
-    attempt,
+    winner.attempt,
     outcome,
     ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
   )

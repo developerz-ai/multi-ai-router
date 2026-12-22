@@ -122,6 +122,43 @@ describe("cooling down — temporary, a clock will fix it", () => {
   })
 })
 
+/**
+ * Requests already in flight when an account went down come back with the same news. Each used to
+ * step the backoff, so ten parallel `502`s cooled an account for the whole five-minute ceiling.
+ */
+describe("failures landing inside a running cooldown are one incident", () => {
+  for (const [kind, tripAfter] of [
+    ["rate-limited", 1],
+    ["server-error", 3],
+    ["connection", 3],
+  ] as const) {
+    test(`ten parallel ${kind} failures take the step the first ${tripAfter} earned`, () => {
+      let state = HEALTHY
+      for (let i = 0; i < 10; i++) state = recordFailure(state, failure(kind), NOW)
+
+      expect(state.consecutiveFailures).toBe(tripAfter)
+      expect(state.cooldownUntil).toEqual(at(backoffMs(tripAfter)))
+    })
+  }
+
+  test("a sibling that names a later reset still extends the cooldown", () => {
+    const first = recordFailure(HEALTHY, failure("rate-limited"), NOW)
+    const second = recordFailure(first, failure("rate-limited", { resetsAt: at(60_000) }), NOW)
+
+    expect(second.consecutiveFailures).toBe(1)
+    expect(second.cooldownUntil).toEqual(at(60_000))
+  })
+
+  test("once the cooldown has passed, the next failure is news and steps the backoff", () => {
+    const first = recordFailure(HEALTHY, failure("rate-limited"), NOW)
+    const retested = at(backoffMs(1))
+    const second = recordFailure(first, failure("rate-limited"), retested)
+
+    expect(second.consecutiveFailures).toBe(2)
+    expect(second.cooldownUntil).toEqual(new Date(retested.getTime() + backoffMs(2)))
+  })
+})
+
 describe("exhausted — permanent until a human acts", () => {
   const exhausted = recordFailure(HEALTHY, failure("credits-exhausted"), NOW)
 

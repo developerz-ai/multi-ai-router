@@ -103,6 +103,7 @@ function routable(
   provider: string,
   status: AccountStatus = "active",
   quotaWindows: readonly QuotaWindowState[] = [],
+  supportedModels: string[] = ["declared-model"],
 ) {
   return {
     id,
@@ -114,7 +115,7 @@ function routable(
     snapshot: account(id, {
       provider: provider as ReturnType<typeof account>["provider"],
       status,
-      supportedModels: ["declared-model"],
+      supportedModels,
       quotaWindows: [...quotaWindows],
     }),
   } as unknown as RoutableAccount
@@ -361,6 +362,26 @@ describe("the cooldown_recheck task", () => {
     expect(h.store.stateOf("a").breaker.status).toBe("cooling_down")
     expect(h.store.stateOf("a").breaker.cooldownUntil).toEqual(at(3 * DAY))
     expect(h.store.stateOf("a").breaker.cooldownSource).toBe("provider-reported")
+  })
+
+  test("one hanging model is asked once, and is no strike until every declared one has failed", async () => {
+    const h = harness(
+      [routable("a", "openai-oauth", "active", [], ["hangs", "also-hangs"])],
+      () => ({
+        kind: "answered",
+        ok: false,
+        message: "upstream attempt failed (timeout)",
+      }),
+    )
+    h.cool("a")
+    const strikes = () => h.store.stateOf("a").breaker.consecutiveFailures
+    const before = strikes()
+
+    await h.run()
+    expect(strikes()).toBe(before)
+    await h.run()
+    expect(strikes()).toBe(before + 1)
+    expect(h.sent.map(({ model }) => model)).toEqual(["hangs", "also-hangs"])
   })
 
   test("the parked verdict reaches the status writer, whose commit starts the refresh", async () => {

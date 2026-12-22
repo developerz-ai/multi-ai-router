@@ -59,9 +59,9 @@ export function modelTooLongError(): InvalidRequestError {
 }
 
 /**
- * The scanner found no top-level string `"model"`. An empty body is the one case worth its own
- * sentence, because it is the one the byte count alone identifies. Nonempty malformed JSON is
- * refused by grammar admission first; a valid object without a string model reaches this error.
+ * The scanner found no top-level string `"model"`, or an empty one. An empty body is the one case
+ * worth its own sentence, because it is the one the byte count alone identifies. Nonempty malformed
+ * JSON is refused by grammar admission first; a valid object that names no model reaches this error.
  */
 export function missingModelError(bodyBytes: number): InvalidRequestError {
   return new InvalidRequestError(
@@ -69,6 +69,13 @@ export function missingModelError(bodyBytes: number): InvalidRequestError {
       ? "The request body is empty: send a JSON object that names a model"
       : "The request body must name a model: a JSON object with a top-level string `model`",
   )
+}
+
+/** Never a model id's: a NUL is text Postgres refuses to store, a newline one no header can carry. */
+const CONTROL_CHARACTER = /\p{Cc}/u
+
+function modelControlCharacterError(): InvalidRequestError {
+  return new InvalidRequestError("The request body's model name holds a control character")
 }
 
 export function invalidRoutingBodyError(): InvalidRequestError {
@@ -83,6 +90,7 @@ export function admitRoutingModel(fields: ScanResult, bodyBytes: number): string
   if (fields.duplicateModel || fields.invalid) throw invalidRoutingBodyError()
   // Refuse rather than truncate: a shortened model would be a substituted model.
   if (fields.modelTooLong) throw modelTooLongError()
-  if (fields.model === null) throw missingModelError(bodyBytes)
+  if (fields.model === null || fields.model === "") throw missingModelError(bodyBytes)
+  if (CONTROL_CHARACTER.test(fields.model)) throw modelControlCharacterError()
   return fields.model
 }

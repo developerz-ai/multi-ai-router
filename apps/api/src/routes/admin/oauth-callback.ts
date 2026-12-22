@@ -1,7 +1,7 @@
 import { Hono } from "hono"
 import { type ConnectService, OAUTH_CALLBACK_PATH } from "../../services/accounts"
 import type { AppEnv } from "../../types"
-import { callbackPage } from "./auth-callback-page"
+import { callbackPage, sendCallbackPage } from "./auth-callback-page"
 
 /**
  * The OAuth redirect capture: where a provider sends the operator's browser back with a `code`.
@@ -38,8 +38,15 @@ export function oauthCallbackRoutes(deps: OAuthCallbackRoutesDeps): Hono<AppEnv>
     })
 
     if (!result.ok)
-      return c.html(callbackPage("Not connected", result.failure.message), result.failure.status)
-    return c.html(callbackPage("Connected", "This account is authorized. You can close this tab."))
+      return sendCallbackPage(
+        c,
+        callbackPage("Not connected", result.failure.message),
+        result.failure.status,
+      )
+    return sendCallbackPage(
+      c,
+      callbackPage("Connected", "This account is authorized. You can close this tab."),
+    )
   })
 
   return routes

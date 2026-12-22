@@ -11,7 +11,7 @@ export type { PricedOfferingWithoutPublishedId } from "./offerings"
 export { PRICED_OFFERINGS_WITHOUT_PUBLISHED_ID } from "./offerings"
 export { listShippedRates, lookupRates, PRICE_TABLE_AS_OF } from "./prices"
 export type { PriceSource } from "./provenance"
-export { KIMI_IDENTITY_SOURCE, PRICE_SOURCES } from "./provenance"
+export { PRICE_SOURCES } from "./provenance"
 export type {
   LongContextTier,
   ModelRates,

@@ -5,6 +5,7 @@ import type {
   UpstreamFailureKind,
   UpstreamResponse,
 } from "../types"
+import { wordingAmongQuotes, wordingOf } from "./wording"
 
 /**
  * Turning an upstream response into an outcome. The shared half is here; the half that differs
@@ -116,31 +117,6 @@ function verdictForStatus(status: number): StatusVerdict | null {
   return { kind: "invalid-request", signal }
 }
 
-/**
- * The longest message a wording rule reads. Every provenance sentence a rule here was written from is
- * under 200 characters; past this is a gateway's HTML page or an echoed request, and an unbounded
- * read hands a quadratic regex 64 KB of upstream-controlled text on the event loop. A safety bound on
- * regex input, not a tunable: no reading changes with it.
- */
-const WORDING_MAX_CHARS = 2048
-
-/**
- * Spans an upstream quotes are values it is echoing — a model name, a block `type`, a field — and
- * the client chose them. `'…'` only where the quote is not an apostrophe (`You've` stays whole).
- */
-const QUOTED_SPANS = /"[^"]*"|`[^`]*`|“[^”]*”|‘[^’]*’|(?<!\w)'[^'\n]*'(?!\w)/g
-
-/**
- * The text a wording rule is allowed to read: capped, and with every quoted span removed. Applied
- * once here, before any rule runs, so no driver can forget it — a client that names its model
- * `insufficient balance` must never read as a dead balance (docs/idea/05-routing-and-failover.md).
- * The classification still carries the upstream's whole message; only the verdict is shielded.
- */
-export function wordingOf(message: string | undefined): string | undefined {
-  if (message === undefined) return undefined
-  return message.slice(0, WORDING_MAX_CHARS).replace(QUOTED_SPANS, " ").trim()
-}
-
 export function classifyUpstreamFailure(
   options: ClassifyOptions,
   response: UpstreamResponse,
@@ -151,7 +127,10 @@ export function classifyUpstreamFailure(
     reset: rateLimit?.resetsAt !== undefined || rateLimit?.retryAfterSeconds !== undefined,
   }
   const wording = { ...facts, message: wordingOf(facts.message) }
-  const matched = options.rules.find((rule) => rule.when(wording, response.status, stated))
+  const amongQuotes = { ...facts, message: wordingAmongQuotes(facts.message) }
+  const matched = options.rules.find((rule) =>
+    rule.when(rule.kind === "invalid-request" ? amongQuotes : wording, response.status, stated),
+  )
   const verdict: StatusVerdict | null = matched
     ? { kind: matched.kind, signal: matched.signal }
     : verdictForStatus(response.status)

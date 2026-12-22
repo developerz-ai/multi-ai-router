@@ -6,6 +6,18 @@ export const REDACTED = "[REDACTED]"
 type ValuePattern = { readonly pattern: RegExp; readonly replacement: string }
 
 /**
+ * Where a key may start: a word boundary, or right after an escape whose last character is a word
+ * character and so hides one. An upstream's error quoted as raw JSON puts `\n` or `\u0022` before
+ * the key it echoes; a URL puts `%22`.
+ */
+const KEY_START = String.raw`(?:\b|(?<=\\[bfnrt]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}))`
+
+/** A key recognized by its shape alone, wherever it starts. */
+function keyShape(shape: string, flags = "g"): ValuePattern {
+  return { pattern: new RegExp(KEY_START + shape, flags), replacement: REDACTED }
+}
+
+/**
  * Values that are self-identifying secrets even under an innocent field name — the backstop for a
  * credential an upstream quoted back at us, or one a caller stuffed into a field called `note`.
  *
@@ -15,6 +27,14 @@ type ValuePattern = { readonly pattern: RegExp; readonly replacement: string }
  * redacts — a scrubbed log line costs a debugging session, a leaked one costs a credential.
  */
 export const SECRET_VALUE_PATTERNS: readonly ValuePattern[] = [
+  // The bound values of a failed statement (`query-error.ts`), in text that was flattened before the
+  // error object could be cleaned. To the very end: a value may hold a newline or a line shaped like
+  // a stack frame, so nothing after the marker can be told apart from one. The scan stops at the
+  // next statement, which keeps it linear.
+  {
+    pattern: /(Failed query: (?:(?!Failed query: )[\s\S])*?\nparams: )[\s\S]+/g,
+    replacement: `$1${REDACTED}`,
+  },
   {
     pattern: /(https:\/\/claude\.ai\/oauth\/authorize\?)[A-Za-z0-9_-]+(?![A-Za-z0-9_=&%-])/g,
     replacement: `$1${REDACTED}`,
@@ -52,26 +72,27 @@ export const SECRET_VALUE_PATTERNS: readonly ValuePattern[] = [
   },
   { pattern: new RegExp(`${ROUTER_KEY_PREFIX}[A-Za-z0-9_-]+`, "g"), replacement: REDACTED },
   // OpenAI and Anthropic API keys (`sk-…`, `sk-ant-…`, `sk-proj-…`).
-  { pattern: /\bsk-[A-Za-z0-9_-]{8,}/g, replacement: REDACTED },
+  keyShape("sk-[A-Za-z0-9_-]{8,}"),
   // Kubeez keys (`sk_live_…`, `sk_test_…`) — the first platform key vending leases (plan 101).
   // Stripe's secret keys share the shape, which is the same verdict.
-  { pattern: /\bsk_(?:live|test)_[A-Za-z0-9_-]{8,}/g, replacement: REDACTED },
+  keyShape("sk_(?:live|test)_[A-Za-z0-9_-]{8,}"),
   // The two HTTP auth schemes that put a credential straight into the header value. `Basic` is
   // base64 `user:pass`, so its charset is a subset of `Bearer`'s and one pattern covers both. It
   // will also eat the phrase "Basic authentication", which is the trade this module has already
   // chosen: a scrubbed log line costs a debugging session, a leaked one costs a credential.
-  { pattern: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]{8,}=*/gi, replacement: REDACTED },
+  keyShape(String.raw`(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]{8,}=*`, "gi"),
   // Any JWT — three base64url segments whose header starts `{"`. ChatGPT/Codex access tokens are
   // JWTs, so without this they travel unscrubbed under any field name the `token` marker misses.
   // The header segment is bounded to 512 characters (a typical header is well under that): unbounded,
   // a long `eyJaaaaa-…` run with no dot backtracked quadratically.
-  { pattern: /\beyJ[A-Za-z0-9_-]{5,512}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, replacement: REDACTED },
+  keyShape(String.raw`eyJ[A-Za-z0-9_-]{5,512}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`),
   // A header over that bound (a DPoP proof's embedded key, an x5c chain). Anchored on a non-token
   // character instead of `\b`, so a run can start a scan only once and the cost stays linear. The
   // price: a long-header JWT glued straight after `-`, `_` or a letter is not matched; allowing
   // those before it makes an `eyJ-eyJ-…` run quadratic again.
   {
-    pattern: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{513,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,
+    pattern:
+      /(?:(?<![A-Za-z0-9_-])|(?<=\\[bfnrt]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}))eyJ[A-Za-z0-9_-]{513,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,
     replacement: REDACTED,
   },
   // A credential passed in a query string, keeping the endpoint and the parameter that carried it.
@@ -117,21 +138,22 @@ export const SECRET_VALUE_PATTERNS: readonly ValuePattern[] = [
     replacement: `://${REDACTED}`,
   },
   // Google API keys: `AIza` + 35 base64url characters.
-  { pattern: /\bAIza[0-9A-Za-z_-]{35}/g, replacement: REDACTED },
+  keyShape("AIza[0-9A-Za-z_-]{35}"),
   // GitHub — classic tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) and fine-grained PATs.
-  {
-    pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
-    replacement: REDACTED,
-  },
+  keyShape("(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
   // xAI.
-  { pattern: /\bxai-[A-Za-z0-9_-]{16,}/g, replacement: REDACTED },
+  keyShape("xai-[A-Za-z0-9_-]{16,}"),
   // Groq.
-  { pattern: /\bgsk_[A-Za-z0-9]{20,}/g, replacement: REDACTED },
-  // Cerebras. DeepSeek's keys are `sk-…` and are covered above; Mistral's and Together's carry no
-  // prefix at all, so nothing here can recognize one — their field names are what protects them.
-  { pattern: /\bcsk-[A-Za-z0-9-]{16,}/g, replacement: REDACTED },
+  keyShape("gsk_[A-Za-z0-9]{20,}"),
+  // NVIDIA (`nvapi-` + 64) and Together (`tgp_v1_` project keys, `tgo_v1_` organization keys).
+  keyShape("nvapi-[A-Za-z0-9_-]{16,}"),
+  keyShape("tg[op]_v1_[A-Za-z0-9_-]{16,}"),
+  // Cerebras. DeepSeek's keys are `sk-…` and are covered above; Mistral's and Together's legacy keys
+  // carry no prefix at all, so nothing here can recognize one — their field names protect them.
+  keyShape("csk-[A-Za-z0-9-]{16,}"),
   // OpenCode Console keys: `oc_sk_<id>_<secret>`, with `-` and `_` in the secret.
-  { pattern: /\boc_sk_[A-Za-z0-9_-]{16,}/g, replacement: REDACTED }, // A provider's key-management URL names the key by its hash — OpenRouter's "Key limit exceeded …
+  keyShape("oc_sk_[A-Za-z0-9_-]{16,}"),
+  // A provider's key-management URL names the key by its hash — OpenRouter's "Key limit exceeded …
   // Manage it using https://openrouter.ai/workspaces/default/keys/<64 hex>". The hash identifies the
   // credential, so it is credential material under non-negotiable 3; the path before it stays, it
   // says which provider and workspace refused. 32+ hex so a short numeric id is not swallowed.

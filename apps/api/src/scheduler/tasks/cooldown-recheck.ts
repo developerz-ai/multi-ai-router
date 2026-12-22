@@ -14,6 +14,7 @@ import { failoverKind } from "../../services/dataplane/attempt"
 import { accountHealthFacts } from "../../services/dataplane/health-observation"
 import { strikeProbeFailure } from "../../services/dataplane/probe-verdict"
 import { probeModel, type RecoveryProbeSend } from "../../services/dataplane/recovery-probe"
+import { modelFailure } from "../../services/dataplane/recovery-probe-verdict"
 import type { RoutableAccount } from "../../services/dataplane/types"
 import type { AccountSnapshot } from "../../services/routing"
 import {
@@ -59,7 +60,13 @@ export interface CooldownRecheckPorts {
   readonly rows: Pick<AccountRepository, "findById">
   readonly health: Pick<
     HealthStore,
-    "captureAttempt" | "recordSuccess" | "recordFailure" | "applyRateLimit"
+    | "captureAttempt"
+    | "recordSuccess"
+    | "recordFailure"
+    | "applyRateLimit"
+    | "probeHistory"
+    | "completionAnswered"
+    | "probeFailed"
   >
   /** The real-request half: `recoveryProbeSender` over the admin plane's "Test now". */
   readonly send: RecoveryProbeSend
@@ -205,7 +212,7 @@ async function byRequest(
   before: AccountSnapshot,
   now: Date,
 ): Promise<Verdict> {
-  const choice = probeModel(before, deps.models)
+  const choice = probeModel(before, deps.models, deps.health.probeHistory(account.id))
   if (choice === undefined) return "skipped"
   const observation = deps.health.captureAttempt(account.id, accountHealthFacts(account))
   const seen: { reading?: RateLimitSignal } = {}
@@ -232,6 +239,7 @@ async function byRequest(
     if (held !== null) deps.health.applyRateLimit(account.id, held, now, observation)
   }
   if (result.ok) {
+    deps.health.completionAnswered(account.id, choice.model)
     if (!spentByProvider(deps, account, now)) {
       deps.health.recordSuccess(account.id, observation)
       if (reading !== undefined) fold(reading)
@@ -248,7 +256,10 @@ async function byRequest(
   const kind = failoverKind(result.failureKind ?? null, 0)
   // A busy provider backend (`overloaded`) says nothing about this account: still cooling, no strike.
   const stillCooling = kind === "rate-limited" || kind === "overloaded"
-  if (!stillCooling)
+  const failed = modelFailure(before.provider, choice.model, kind)
+  if (failed !== null) deps.health.probeFailed(account.id, failed)
+  // One model's failure is no strike while another is untried (`recovery-probe-verdict.ts`).
+  if (!stillCooling && (failed === null || choice.others !== "untried"))
     strikeProbeFailure(
       deps.health,
       account,

@@ -1,3 +1,4 @@
+import { describeError } from "@multi-ai-router/core"
 import type { UsageHistoryRepository } from "@multi-ai-router/db"
 import type { ScheduledTask } from "../types"
 
@@ -17,27 +18,45 @@ export interface UsageRollupDeps {
 export function createUsageRollupTask(deps: UsageRollupDeps): ScheduledTask {
   let lastFullScanAt: number | undefined
 
+  const drain = async (signal: AbortSignal, onBatch: (count: number) => void, fullScan = false) => {
+    let remaining = true
+    while (remaining && !signal.aborted) {
+      const batch = await deps.history.backfill({
+        limit: deps.batchSize,
+        ...(fullScan ? { fullScan: true } : {}),
+      })
+      onBatch(batch.processed)
+      remaining = batch.remaining
+      // No progress with more pending work must yield, rather than busy-loop on locked rows.
+      if (remaining && batch.processed === 0) break
+    }
+    return remaining
+  }
+
   return {
     name: "usage_rollup",
     intervalMs: deps.intervalMs,
     run: async ({ now, logger, signal }) => {
+      let processed = 0
+      const count = (batch: number): void => {
+        processed += batch
+      }
+      let remaining = await drain(signal, count)
       const fullScan =
         deps.fullScanEveryMs !== undefined &&
         (lastFullScanAt === undefined || now.getTime() - lastFullScanAt >= deps.fullScanEveryMs)
-      let processed = 0
-      let remaining = true
-      while (remaining && !signal.aborted) {
-        const batch = await deps.history.backfill({
-          limit: deps.batchSize,
-          ...(fullScan ? { fullScan: true } : {}),
-        })
-        processed += batch.processed
-        remaining = batch.remaining
-        // No progress with more pending work must yield, rather than busy-loop on locked rows.
-        if (remaining && batch.processed === 0) break
+      if (fullScan) {
+        try {
+          // Only a full scan that reached the end counts; an interrupted one resumes next tick.
+          if (await drain(signal, count, true)) remaining = true
+          else lastFullScanAt = now.getTime()
+        } catch (error) {
+          // One that outran the statement timeout would again next tick: it waits its own period.
+          lastFullScanAt = now.getTime()
+          const reason = describeError(error, Number.POSITIVE_INFINITY)
+          return { outcome: "failed", itemsProcessed: processed, error: reason }
+        }
       }
-      // Only a full scan that reached the end counts; an interrupted one resumes next tick.
-      if (fullScan && !remaining) lastFullScanAt = now.getTime()
       const outcome = remaining ? "partial" : "success"
       if (processed > 0 || remaining)
         logger.info("usage history registration", { outcome, processed, fullScan })

@@ -72,9 +72,9 @@ describe("bounded admin/login JSON prototype", () => {
     expect(pulled).toBe(0)
     expect(cancelled).toBe(1)
   })
-  test("malformed JSON preserves validation failure; empty JSON body is not a500", async () => {
+  test("malformed JSON and an empty body are neither a 500, and tell apart", async () => {
     expect(await readBoundedJsonBody(request("not JSON"), { maximumBytes: 64 })).toBeNull()
-    expect(await readBoundedJsonBody(request(""), { maximumBytes: 64 })).toBeNull()
+    expect(await readBoundedJsonBody(request(""), { maximumBytes: 64 })).toBeUndefined()
   })
   test("caller abort releases blocked read without awaiting hung source cancellation", async () => {
     const controller = new AbortController()

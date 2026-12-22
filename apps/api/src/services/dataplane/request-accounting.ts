@@ -2,6 +2,7 @@ import { toErrorResponse } from "../../errors/render"
 import type { UsageRecord, UsageRequestTerminal } from "../usage"
 import type { UsageRequestIdentity } from "../usage/request-identity"
 import { RequestAdmissionUnavailableError, RouterShutdownError } from "./active-requests"
+import { isAwaitingRecoveryPermit } from "./chain-refusals"
 import type { DispatchInput } from "./dispatcher-config"
 import type { RequestProgress } from "./observe"
 import { outcomeForResponse } from "./observe"
@@ -31,6 +32,9 @@ export function createRequestAccounting(
   // Upstream attempts so far, and each attempted account's latest outcome: `error.router`'s
   // `attempts` and its fallback `accounts` (`errors/router-object.ts`).
   let attempts = 0
+  let attemptsMs = 0
+  /** Where a row of the router's own starts: the request, or the end of the attempt before it. */
+  let lastSettled = { at: progress.startedAt, elapsed: progress.requestStarted }
   const attempted = new Map<string, string>()
   const finalize = (event: UsageRecord | undefined) => {
     if (finalized || event === undefined) return
@@ -86,8 +90,10 @@ export function createRequestAccounting(
       : latest
   const record = (event: UsageRecord) => {
     latest = event
+    lastSettled = { at: event.finishedAt, elapsed: clock.elapsed() }
     if (event.accountId !== null) {
       attempts += 1
+      attemptsMs += event.latencyMs
       attempted.delete(event.accountId)
       attempted.set(event.accountId, event.outcome)
     }
@@ -96,6 +102,15 @@ export function createRequestAccounting(
     if (responseStatus !== undefined) write({ ...event, responseStatus })
     else pending = event
   }
+  /**
+   * The router answered for itself after attempts that failed: the last chain it ran sent nothing
+   * and is still owed a recovery permit. None of those rows is the answer, so it writes its own.
+   */
+  const ownRefusal = (error: unknown): boolean =>
+    winnerSelected &&
+    winner === undefined &&
+    latest?.accountId !== null &&
+    isAwaitingRecoveryPermit(error)
   return {
     record,
     facts: () => ({
@@ -118,6 +133,9 @@ export function createRequestAccounting(
       finalize(event)
     },
     abandon() {
+      // No attempt was in flight to settle: every row is written, and the shutdown ends the request.
+      if (latest?.errorClass !== "router_shutdown" && !finalized)
+        return this.fail(new RouterShutdownError())
       flush(responseStatus ?? pending?.responseStatus ?? null)
       finalize(latest)
     },
@@ -136,7 +154,7 @@ export function createRequestAccounting(
     },
     fail(error: unknown) {
       const status = toErrorResponse(error, ingress).status
-      if (!recorded) {
+      if (!recorded || ownRefusal(error)) {
         const finished = clock.elapsed()
         const elapsed = Math.max(0, finished - progress.requestStarted)
         const bodyReadMs =
@@ -147,7 +165,7 @@ export function createRequestAccounting(
         record(
           attemptRecord({
             ...identity,
-            attempt: 1,
+            attempt: (latest?.attempt ?? 0) + 1,
             apiKeyId,
             accountId: null,
             poolId: null,
@@ -159,12 +177,13 @@ export function createRequestAccounting(
             egressMode: null,
             priced: false,
             timing: {
-              startedAt: progress.startedAt,
+              startedAt: lastSettled.at,
               finishedAt: clock.now(),
-              latencyMs: elapsed,
+              latencyMs: finished - lastSettled.elapsed,
               totalMs: elapsed,
-              upstreamMs: 0,
+              upstreamMs: attemptsMs,
               bodyReadMs,
+              recoveryWaitMs: progress.recoveryWaitMs,
             },
             outcome: error instanceof ClientCancelledError ? "client_error" : outcomeOf(error),
             streamed: false,

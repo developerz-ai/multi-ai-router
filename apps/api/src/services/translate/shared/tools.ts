@@ -6,6 +6,7 @@ import type {
   ParsedAnthropicToolChoice,
 } from "./anthropic"
 import { type DropSink, IGNORE_DROPS } from "./drops"
+import { parseExactJson } from "./exact-json"
 import type { OpenAiChatTool, OpenAiChatToolChoice } from "./openai-chat"
 import type { OpenAiResponsesTool, OpenAiResponsesToolChoice } from "./openai-responses"
 import { rejectField } from "./reject"
@@ -223,7 +224,7 @@ export function inputFromArguments(
 
   let decoded: unknown
   try {
-    decoded = JSON.parse(raw)
+    decoded = parseExactJson(raw)
   } catch {
     rejectField(field, NOT_JSON)
   }
@@ -232,6 +233,14 @@ export function inputFromArguments(
   const parsed = jsonObject.safeParse(decoded)
   if (!parsed.success) rejectField(field, NOT_AN_OBJECT)
   return parsed.data
+}
+
+/**
+ * An upstream call's `arguments` for a client that parses them: a no-argument call its upstream
+ * left absent or blank is `{}`, because `""` is not JSON.
+ */
+export function upstreamArguments(raw: string | null | undefined): string {
+  return raw === null || raw === undefined || raw.trim().length === 0 ? "{}" : raw
 }
 
 /**
@@ -245,7 +254,7 @@ export function upstreamToolInput(raw: string | null | undefined): Record<string
   if (raw === null || raw === undefined || raw.trim().length === 0) return {}
   let decoded: unknown
   try {
-    decoded = JSON.parse(raw)
+    decoded = parseExactJson(raw)
   } catch {
     return null
   }

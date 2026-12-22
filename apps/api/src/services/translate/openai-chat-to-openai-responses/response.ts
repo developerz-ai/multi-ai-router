@@ -4,6 +4,7 @@ import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
 import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
+import { upstreamArguments } from "../shared/tools"
 import { openAiChatUsageToResponses, parseOpenAiChatUsage } from "../shared/usage"
 
 /**
@@ -70,7 +71,7 @@ export function openAiChatToOpenAiResponsesResponse(
       id: responsesItemId("function_call", id, items.length),
       call_id: call.id ?? "",
       name: call.function?.name ?? "",
-      arguments: call.function?.arguments ?? "",
+      arguments: upstreamArguments(call.function?.arguments),
     })
   }
 

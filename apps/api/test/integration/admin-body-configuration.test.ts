@@ -43,32 +43,15 @@ describe("body configuration and actual listener", () => {
     })
     expect(() => parseEnv({ ...base, ADMIN_LOGIN_JSON_MAX_BYTES: "0" })).toThrow(EnvValidationError)
   })
-  test("listener preserves expanded dataplane ceiling above runtime128MiB default", () => {
-    const options = listenOptions({
-      port: 0,
-      serverIdleTimeoutSeconds: 60,
-      dataPlane: { ...parseEnv(baseEnv()).dataPlane, maxRequestBodyBytes: 512 * 1024 * 1024 },
-      adminBodies: { maximumJsonBytes: 1024, maximumLoginJsonBytes: 128 },
-    })
-    expect(options.maxRequestBodySize).toBe(512 * 1024 * 1024)
-    expect(
-      listenOptions({
-        port: 0,
-        serverIdleTimeoutSeconds: 60,
-        dataPlane: { ...parseEnv(baseEnv()).dataPlane, maxRequestBodyBytes: 128 },
-        adminBodies: { maximumJsonBytes: 256, maximumLoginJsonBytes: 512 },
-      }).maxRequestBodySize,
-    ).toBe(512)
+  test("listener never answers before an expanded dataplane ceiling does", () => {
+    const env = parseEnv({ ...baseEnv(), MAX_REQUEST_BODY_BYTES: String(512 * 1024 * 1024) })
+    expect(env.dataPlane.maxRequestBodyBytes).toBe(512 * 1024 * 1024)
+    expect(listenOptions(env).maxRequestBodySize).toBeGreaterThan(env.dataPlane.maxRequestBodyBytes)
   })
   test("actual small listener returns413 for known and chunked admin overflow", async () => {
     const fixture = login()
     const server = Bun.serve({
-      ...listenOptions({
-        port: 0,
-        serverIdleTimeoutSeconds: 60,
-        dataPlane: { ...parseEnv(baseEnv()).dataPlane, maxRequestBodyBytes: 256 },
-        adminBodies: { maximumJsonBytes: 64, maximumLoginJsonBytes: 32 },
-      }),
+      ...listenOptions({ port: 0, serverIdleTimeoutSeconds: 60 }),
       hostname: "127.0.0.1",
       fetch: fixture.app.fetch,
     })
@@ -92,31 +75,32 @@ describe("body configuration and actual listener", () => {
       server.stop(true)
     }
   })
-  test("actual transport ceiling refuses known and chunked oversize without credentialwork", async () => {
+  test("actual listener lets the login ceiling refuse, typed, without credentialwork", async () => {
     const fixture = login()
     const server = Bun.serve({
-      ...listenOptions({
-        port: 0,
-        serverIdleTimeoutSeconds: 60,
-        dataPlane: { ...parseEnv(baseEnv()).dataPlane, maxRequestBodyBytes: 32 },
-        adminBodies: { maximumJsonBytes: 16, maximumLoginJsonBytes: 32 },
-      }),
+      ...listenOptions({ port: 0, serverIdleTimeoutSeconds: 60 }),
       hostname: "127.0.0.1",
       fetch: fixture.app.fetch,
     })
     try {
       const url = `http://127.0.0.1:${server.port}/api/admin/auth/login`
       const body = JSON.stringify({ password: "x".repeat(128) })
-      expect((await fetch(url, { method: "POST", body })).status).toBe(413)
+      const known = await fetch(url, { method: "POST", body })
+      expect(known.status).toBe(413)
+      expect(await known.json()).toMatchObject({ error: { code: "request_too_large" } })
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode(body))
           c.close()
         },
       })
-      expect(
-        (await fetch(url, { method: "POST", body: stream, duplex: "half" } as RequestInit)).status,
-      ).toBe(413)
+      const chunked = await fetch(url, {
+        method: "POST",
+        body: stream,
+        duplex: "half",
+      } as RequestInit)
+      expect(chunked.status).toBe(413)
+      expect(await chunked.json()).toMatchObject({ error: { code: "request_too_large" } })
       expect(fixture.calls()).toBe(0)
     } finally {
       server.stop(true)

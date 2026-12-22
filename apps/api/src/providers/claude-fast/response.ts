@@ -3,6 +3,7 @@ import { readErrorBody, sanitizeErrorBody } from "../../services/dataplane/error
 import { createSseParser, frameJson } from "../../services/translate/sse/parse"
 import { classifySdkFailure, type SdkFailure } from "../claude-sdk/errors"
 import { FORCED_TOOL_UNMET } from "../claude-sdk/failure-rules-request"
+import { stoppedBeforeCall } from "../claude-sdk/forced-tool"
 import { createMessageFold } from "../claude-sdk/render/message"
 import { refusedModelClaim } from "./quota"
 
@@ -117,7 +118,8 @@ export async function collectFastResponse(
   if (streamError !== null || invalid || !started || !stopped || openBlocks.size > 0)
     return safeError(502, "Claude ended the response before completion")
   const body = fold.body()
-  if (requireToolUse && !hasToolUse(body.content)) throw new FastForcedToolUnmet()
+  if (requireToolUse && !hasToolCall(body.content) && !stoppedBeforeCall(body.stop_reason))
+    throw new FastForcedToolUnmet()
   return Response.json(body)
 }
 
@@ -145,11 +147,14 @@ function readStreamError(data: Record<string, unknown>): FastStreamError {
   return { status: status ?? 500, body: JSON.stringify(data) }
 }
 
-function hasToolUse(content: unknown): boolean {
+/** A forced tool may be the client's or one Anthropic runs itself (web search, an MCP toolset). */
+const TOOL_CALLS: ReadonlySet<unknown> = new Set(["tool_use", "server_tool_use", "mcp_tool_use"])
+
+function hasToolCall(content: unknown): boolean {
   return (
     Array.isArray(content) &&
     content.some(
-      (block) => typeof block === "object" && block !== null && block.type === "tool_use",
+      (block) => typeof block === "object" && block !== null && TOOL_CALLS.has(block.type),
     )
   )
 }

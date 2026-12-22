@@ -61,6 +61,49 @@ describe("anthropic-api", () => {
     expect(result?.signal).toBe("anthropic:credit-balance-too-low")
   })
 
+  // platform.claude.com/docs/en/api/rate-limits, "Spend limits", read 2026-12-22.
+  test.each([
+    [400, "invalid_request_error", "You have reached your specified API usage limits."],
+    [400, "invalid_request_error", "You have reached your specified workspace API usage limits."],
+    [
+      429,
+      "rate_limit_error",
+      "You have reached your API usage limits: your organization has crossed its monthly API usage threshold, set based on your organization's API tier.",
+    ],
+  ])("a %d %s spend limit cools until the date it states: %s", (status, type, sentence) => {
+    const message = `${sentence} You will regain access on 2026-09-01 at 00:00 UTC.`
+    const result = anthropic?.classifyFailure(
+      response(status, { body: { type: "error", error: { type, message } } }),
+    )
+
+    expect(result?.kind).toBe("rate-limited")
+    expect(result?.signal).toBe("anthropic:spend-limit")
+    expect(result?.rateLimit?.limited).toBe(true)
+    expect(result?.rateLimit?.resetsAt).toEqual(new Date("2026-09-01T00:00:00.000Z"))
+    expect(result?.rateLimit?.resetSource).toBe("provider-reported")
+  })
+
+  test("a spend limit that states no date is still a cooldown, with no invented reset", () => {
+    const message = "You have reached your specified API usage limits."
+    const result = anthropic?.classifyFailure(
+      response(400, { body: { type: "error", error: { type: "invalid_request_error", message } } }),
+    )
+
+    expect(result?.kind).toBe("rate-limited")
+    expect(result?.rateLimit).toBeNull()
+  })
+
+  test("the same words echoed by any other refusal are the client's", () => {
+    const message =
+      "model: You have reached your specified API usage limits. You will regain access on 2026-09-01 at 00:00 UTC."
+    const result = anthropic?.classifyFailure(
+      response(404, { body: { type: "error", error: { type: "not_found_error", message } } }),
+    )
+
+    expect(result?.kind).toBe("invalid-request")
+    expect(result?.rateLimit).toBeNull()
+  })
+
   test("401 is an auth failure, and the chain walks on to the next account's own credential", () => {
     const result = anthropic?.classifyFailure(response(401, { body: anthropicAuthBody }))
 
@@ -100,6 +143,20 @@ describe("openai-api", () => {
     const requests = result?.rateLimit?.windows.find((window) => window.limiter === "requests")
     expect(requests?.resetAfterSeconds).toBe(360)
     expect(requests?.resetSource).toBe("provider-reported")
+  })
+
+  test("a model the project may not use is the model's, never the key's", () => {
+    const refusals = [
+      [403, "Project `proj_test` does not have access to model `gpt-6-pro`"],
+      [404, "The model `gpt-6-pro` does not exist or you do not have access to it."],
+    ] as const
+    for (const [status, message] of refusals) {
+      const error = { message, type: "invalid_request_error", param: null, code: "model_not_found" }
+      const result = openai?.classifyFailure(response(status, { body: { error } }))
+
+      expect(result?.kind).toBe("model-unsupported")
+      expect(result?.signal).toBe("openai:model_not_found")
+    }
   })
 
   test("401 with invalid_api_key is auth", () => {
@@ -173,12 +230,22 @@ describe("toRouterError", () => {
   })
 
   test("a 403 from the upstream is the same failure as a 401", () => {
-    const classification = openrouter?.classifyFailure(
-      response(403, { body: { error: { code: 403, message: "Key disabled" } } }),
+    const error = { type: "permission_error", message: "Your API key may not use this resource." }
+    const classification = anthropic?.classifyFailure(
+      response(403, { body: { type: "error", error } }),
     )
 
     expect(classification?.kind).toBe("auth")
     expect(classification ? toRouterError(classification) : null).toBeInstanceOf(UpstreamAuthError)
+  })
+
+  test("a declined request is the caller's 400, naming what declined it", () => {
+    const body = { error: { code: 403, message: "Request blocked: prompt injection patterns" } }
+    const classification = openrouter?.classifyFailure(response(403, { body }))
+    const error = classification ? toRouterError(classification) : null
+
+    expect(error?.status).toBe(400)
+    expect(error?.message).toBe("upstream declined the request (openrouter:forbidden)")
   })
 
   test("a bad request stays the upstream's own error to pass through", () => {

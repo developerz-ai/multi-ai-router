@@ -60,3 +60,41 @@ test("a translated answer with undecodable tool arguments fails honestly, with i
     responseStatus: 502,
   })
 })
+
+// Discord, X and Snowflake ids are 64-bit: rounded to a JS number, the call names somebody else.
+test("a 64-bit integer the model wrote reaches the client digit for digit", async () => {
+  const { app } = harness({
+    accounts: [account("or-1", { provider: "openrouter", apiKey: "sk-or", cipher: CRYPTOR })],
+    responses: [
+      () =>
+        jsonResponse(200, {
+          id: "chatcmpl-1",
+          model: "gpt-4o",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "ban", arguments: '{"user_id":1234567890123456789}' },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+          usage: { prompt_tokens: 3, completion_tokens: 4 },
+        }),
+    ],
+  })
+
+  const res = await app.request("/v1/messages", post(undefined, bearer()))
+  const text = await res.text()
+  await settle()
+
+  expect(res.status).toBe(200)
+  expect(text).toContain('"input":{"user_id":1234567890123456789}')
+})

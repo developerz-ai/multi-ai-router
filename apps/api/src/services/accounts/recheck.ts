@@ -58,9 +58,6 @@ export interface OperatorRecoveryRepository {
     | undefined
   >
   releaseOperatorCheck: RecoveryRepository["releaseOperatorCheck"]
-  readOperatorCooldown(
-    accountId: string,
-  ): ReturnType<OperatorRecoveryRepository["beginOperatorRecovery"]>
   beginOperatorRecovery(input: Parameters<RecoveryRepository["beginOperatorRecovery"]>[0]): Promise<
     | {
         account: AccountRow

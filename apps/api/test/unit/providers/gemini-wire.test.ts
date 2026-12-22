@@ -60,6 +60,34 @@ describe("gemini errors arrive wrapped in an array", () => {
   })
 })
 
+describe("a gemini balance and a gemini cap", () => {
+  const exhausted = (code: number, message: string) => ({
+    error: { code, message, status: "RESOURCE_EXHAUSTED" },
+  })
+  const PREPAY =
+    "Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing."
+
+  // aistudio.google.com/docs/billing states `402`; discuss.ai.google.dev/t/169541 and /t/185524 show
+  // the sentence on a `429` and on a `402`, both under the status name a throttle uses.
+  test.each([
+    [402, PREPAY],
+    [429, PREPAY],
+    [402, "Payment required"],
+  ])("%d %s is a human's", (status, message) => {
+    expect(classify(status, exhausted(status, message)).kind).toBe("credits-exhausted")
+  })
+
+  test("a monthly spending cap reopens on a clock, asked once an hour", () => {
+    const message = "Your project has exceeded its monthly spending cap."
+    const result = classify(429, exhausted(429, message))
+
+    expect(result.kind).toBe("rate-limited")
+    expect(result.signal).toBe("gemini:monthly-cap")
+    expect(result.rateLimit?.retryAfterSeconds).toBe(3600)
+    expect(result.rateLimit?.resetSource).toBe("estimated")
+  })
+})
+
 describe("a spent gemini day", () => {
   const daily = (quotaId: string) => ({
     error: {

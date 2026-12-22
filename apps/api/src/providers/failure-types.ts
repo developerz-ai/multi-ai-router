@@ -25,10 +25,10 @@ export interface RateLimitWindow {
 
 /**
  * Normalized rate-limit / quota reading. `resetSource` is `provider-reported` when the upstream said
- * something and `unknown` when it did not. `estimated` marks a reset that is ours, and only two
+ * something and `unknown` when it did not. `estimated` marks a reset that is ours, and only three
  * places mint one: a classification rule's pinned re-test cadence for a limit that names no instant
- * (`failure/classify.ts`, `withEstimatedReset` — Kimi, OpenRouter), and an inferred epoch-seconds
- * unit (`rate-limit/duration.ts`). Every other "unknown" becomes a backoff guess in the circuit
+ * (`failure/classify.ts`, `withEstimatedReset`), an inferred epoch-seconds unit
+ * (`rate-limit/duration.ts`), and Gemini's daily midnight (`drivers/gemini-quota.ts`). Every other "unknown" becomes a backoff guess in the circuit
  * breaker, not here.
  */
 export interface RateLimitSignal {

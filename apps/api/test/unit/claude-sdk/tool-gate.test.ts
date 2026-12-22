@@ -188,6 +188,41 @@ describe("what the client is handed for a tool call", () => {
     })
   })
 
+  test("arguments that need no repair keep the model's own bytes, big integers included", async () => {
+    const spelled = '{"cityName":"Berlin","order_id":12345678901234567890,"amount":1.10}'
+    const closed = await through(passthroughFor(), [
+      MESSAGE_START,
+      ...toolBlock(0, "toolu_1", [spelled]),
+    ])
+    // The early stop can end the loop before the block's own stop: the flush keeps them too, and
+    // the hook's copy of the same input has already been through a parser.
+    const cut = passthroughFor()
+    await hookOf(cut)(preToolUse("toolu_1", JSON.parse(spelled)), undefined, {
+      signal: AbortSignal.abort(),
+    })
+    const flushed = await through(cut, [
+      MESSAGE_START,
+      ...toolBlock(0, "toolu_1", [spelled]).slice(0, -1),
+    ])
+
+    for (const seen of [closed, flushed]) {
+      const delta = events(seen).find((e) => e.type === "content_block_delta")
+      expect(delta?.delta).toEqual({ type: "input_json_delta", partial_json: spelled })
+    }
+  })
+
+  test("a renamed argument leaves the integers beside it unrounded", async () => {
+    const seen = await through(passthroughFor(), [
+      MESSAGE_START,
+      ...toolBlock(0, "toolu_1", ['{"city_name":"Berlin","order_id":1234567890123456789}']),
+    ])
+    const delta = events(seen).find((e) => e.type === "content_block_delta")
+    expect(delta?.delta).toEqual({
+      type: "input_json_delta",
+      partial_json: '{"cityName":"Berlin","order_id":1234567890123456789}',
+    })
+  })
+
   test("text blocks are never held — buffering is the tool path's cost alone", async () => {
     const passthrough = passthroughFor()
     const text = [

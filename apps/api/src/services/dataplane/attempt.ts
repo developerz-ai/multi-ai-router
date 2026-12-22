@@ -197,6 +197,9 @@ async function decideAnswer(
       peeked = await peekSuccess(watched, {
         ...plan,
         maxBytes: errorMaxBytes,
+        streamOnly:
+          plan.dialect === "openai-responses" &&
+          plan.driver.resolveResponsesEgress(plan.account.driver).requireStream,
         ...(input.stream === undefined
           ? {}
           : { preambleMaxBytes: input.stream.wallPreambleMaxBytes }),

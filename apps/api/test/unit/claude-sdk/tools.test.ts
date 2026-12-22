@@ -212,6 +212,21 @@ describe("registration is deterministic, because order is the system prompt", ()
     expect(passthrough?.registered).toEqual(["a"])
   })
 
+  test.each(["constructor", "toString", "__proto__"])(
+    "a tool named %s, which the SDK's registry cannot hold, is refused by name",
+    (name) => {
+      expect(() => createPassthrough({ tools: [{ name }] })).toThrow(
+        `the tool name "${name}" is taken inside the Claude Agent SDK`,
+      )
+      // Not registered, so not in the way.
+      const others = { tools: [{ name }, { name: "search" }] }
+      expect(
+        createPassthrough({ ...others, toolChoice: { type: "tool", name: "search" } })?.registered,
+      ).toEqual(["search"])
+      expect(createPassthrough({ ...others, toolChoice: { type: "none" } })).toBeNull()
+    },
+  )
+
   test("a client that sent no tools gets no passthrough machinery at all", () => {
     expect(createPassthrough({ tools: [] })).toBeNull()
   })

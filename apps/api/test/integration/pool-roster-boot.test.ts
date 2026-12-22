@@ -7,17 +7,13 @@ const marker = "SYNTHETIC_CREDENTIAL_DO_NOT_PRINT"
 const pool = { name: "demo", members: ["primary", "overflow"], overflow: "overflow" }
 const bootUrl = new URL("../../src/boot.ts", import.meta.url).href
 
-async function boot(path?: string, forbidRead = false) {
+async function run(script: string, path?: string) {
   const child = Bun.spawn(
     [
       process.execPath,
       "--no-env-file",
       "-e",
-      `import { readEnv } from ${JSON.stringify(bootUrl)};\n${
-        forbidRead
-          ? 'const fs = await import("node:fs"); fs.default.readFileSync = () => { throw new Error("unexpected filesystem read") };'
-          : ""
-      }\n     process.stdout.write(JSON.stringify(readEnv().poolRoster));`,
+      `import { readEnv } from ${JSON.stringify(bootUrl)};\n${script}`,
     ],
     {
       env: {
@@ -37,6 +33,47 @@ async function boot(path?: string, forbidRead = false) {
   return { exit, stdout, stderr }
 }
 
+function boot(path?: string, forbidRead = false) {
+  return run(
+    `${
+      forbidRead
+        ? 'const fs = await import("node:fs"); fs.default.readFileSync = () => { throw new Error("unexpected filesystem read") };'
+        : ""
+    }\n     process.stdout.write(JSON.stringify(readEnv().poolRoster));`,
+    path,
+  )
+}
+
+interface Refusal {
+  readonly exit: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/**
+ * What `readEnv` does with each file, read in one child: loading the module graph is nearly all a
+ * boot costs. Only the exit is held back, so the next file can be read; the text is what a real
+ * boot writes, and the tests above it prove the process really ends.
+ */
+async function refusalsOf(paths: readonly string[]): Promise<Refusal[]> {
+  const child = await run(`
+    const exited = Symbol("exited");
+    const print = process.stdout.write.bind(process.stdout);
+    const results = [];
+    for (const path of ${JSON.stringify(paths)}) {
+      const result = { exit: null, stdout: "", stderr: "" };
+      process.env.POOL_ROSTER_PATH = path;
+      process.stdout.write = (text) => { result.stdout += text; return true };
+      process.stderr.write = (text) => { result.stderr += text; return true };
+      process.exit = (code) => { result.exit = code; throw exited };
+      try { readEnv() } catch (error) { if (error !== exited) result.stderr += "threw: " + error }
+      results.push(result);
+    }
+    print(JSON.stringify(results));`)
+  expect(child.stderr).toBe("")
+  return JSON.parse(child.stdout) as Refusal[]
+}
+
 async function fixture(run: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "pool-roster-"))
   try {
@@ -46,7 +83,7 @@ async function fixture(run: (directory: string) => Promise<void>) {
   }
 }
 
-function refused(result: Awaited<ReturnType<typeof boot>>, path: string, issue: string) {
+function refused(result: Refusal, path: string, issue: string) {
   expect(result.exit).toBe(1)
   expect(result.stdout).toBe("")
   expect(result.stderr).toBe(
@@ -57,11 +94,11 @@ function refused(result: Awaited<ReturnType<typeof boot>>, path: string, issue: 
 
 /**
  * Spawning the real boot module graph costs more than bun's default 5000 ms per-test budget
- * on a loaded box: the two-child cases below measured 4121 ms and 4162 ms at rest, and
+ * on a loaded box: two children one after the other measured 4121 ms and 4162 ms at rest, and
  * 12897 ms and 14607 ms under six CPU spinners, so they timed out at 5000 ms and left a
- * child the runner had to kill. Single-child cases measured 1.5-2.5 s.
+ * child the runner had to kill. A single child measured 1.5-2.5 s.
  *
- * The budget is raised for the four spawn-based sites below alone, never globally: a
+ * The budget is raised for the spawn-based sites below alone, never globally: a
  * bunfig or `--timeout` change would hand every other suite in the repo 30 s of hang
  * slack, and hang detection is the only thing a per-test timeout is for. 30 s leaves about
  * twice the worst measured two-spawn total: headroom for a slower runner, still cheap enough
@@ -75,8 +112,8 @@ function bootTest(name: string, run: () => Promise<void>) {
 }
 
 bootTest("actual readEnv skips filesystem reads when unset or blank", async () => {
-  for (const path of [undefined, " \t"]) {
-    expect(await boot(path, true)).toEqual({ exit: 0, stdout: "null", stderr: "" })
+  for (const result of await Promise.all([boot(undefined, true), boot(" \t", true)])) {
+    expect(result).toEqual({ exit: 0, stdout: "null", stderr: "" })
   }
 })
 
@@ -85,12 +122,11 @@ bootTest("actual readEnv loads valid mounted snapshot and a real read is detecta
     const path = join(directory, "roster.json")
     const roster = { version: 1, pools: [pool] }
     await writeFile(path, JSON.stringify(roster))
-    const normal = await boot(path)
+    // Forbidding reads must fail the boot: a real roster read happened.
+    const [normal, forbidden] = await Promise.all([boot(path), boot(path, true)])
     expect(normal.exit).toBe(0)
     expect(normal.stderr).toBe("")
     expect(JSON.parse(normal.stdout)).toEqual(roster)
-    // Forbidding reads must fail the boot: a real roster read happened.
-    const forbidden = await boot(path, true)
     expect(forbidden.exit).toBe(1)
     expect(forbidden.stdout).toBe("")
     expect(forbidden.stderr).toContain("unexpected filesystem read")
@@ -99,9 +135,17 @@ bootTest("actual readEnv loads valid mounted snapshot and a real read is detecta
 
 bootTest("missing file and directory refuse boot without relying on permission bits", async () => {
   await fixture(async (directory) => {
-    for (const path of [join(directory, "missing.json"), directory]) {
-      refused(await boot(path), path, "cannot read roster file")
-    }
+    const paths = [join(directory, "missing.json"), directory]
+    const results = await Promise.all(paths.map(async (path) => ({ path, got: await boot(path) })))
+    for (const { path, got } of results) refused(got, path, "cannot read roster file")
+  })
+})
+
+bootTest("a refused roster ends the process, printing nothing of what the file held", async () => {
+  await fixture(async (directory) => {
+    const path = join(directory, "roster.json")
+    await writeFile(path, `{${marker}`)
+    refused(await boot(path), path, "invalid JSON")
   })
 })
 
@@ -156,12 +200,21 @@ const refusals: Array<[string, string, string]> = [
   ],
 ]
 
-for (const [name, contents, issue] of refusals) {
-  bootTest(`actual readEnv refuses ${name} with only a sanitized first issue`, async () => {
-    await fixture(async (directory) => {
-      const path = join(directory, "roster.json")
-      await writeFile(path, contents)
-      refused(await boot(path), path, issue)
-    })
+bootTest("actual readEnv refuses each bad roster with only a sanitized first issue", async () => {
+  await fixture(async (directory) => {
+    const cases = refusals.map(([name, contents, issue]) => ({
+      path: join(directory, `${name}.json`),
+      contents,
+      issue,
+    }))
+    await Promise.all(cases.map(({ path, contents }) => writeFile(path, contents)))
+    const results = await refusalsOf(cases.map(({ path }) => path))
+    expect(results).toHaveLength(cases.length)
+    // The refusal names its own file, so a failure here says which case it was.
+    for (const [index, { path, issue }] of cases.entries()) {
+      const result = results[index]
+      if (result === undefined) throw new Error(`no result for ${path}`)
+      refused(result, path, issue)
+    }
   })
-}
+})

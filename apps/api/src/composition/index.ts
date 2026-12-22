@@ -191,6 +191,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     closeAdmission: () => {
       activeRequests.closeAdmission()
       recoveryComponents.closeIssuance()
+      vend.events.close()
     },
     stop: async () => {
       vend.stop()

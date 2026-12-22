@@ -78,6 +78,8 @@ describe("login_lifetime_watch", () => {
     const { task } = harness([], {})
     expect(task.name).toBe("login_lifetime_watch")
     expect(task.intervalMs).toBe(DAY)
+    // One alert line per day, not one per replica per day.
+    expect(task.oncePerInterval).toBe(true)
   })
 
   test("warns once per subscription inside the window, with the alert fields", async () => {

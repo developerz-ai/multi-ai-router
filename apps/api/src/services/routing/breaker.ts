@@ -56,6 +56,8 @@ export interface BreakerOptions {
   readonly failureThreshold?: number
   /** Actual designated recovery attempts retrip on an account failure. */
   readonly recoveryProbe?: boolean
+  /** The failed ask was the in-place retry of a request already struck for its first one. */
+  readonly retriedInPlace?: boolean
   /** Jitter fraction in `[0, 1)`, supplied by the caller. 0 keeps the math deterministic. */
   readonly jitter?: number
   /** Decides where an auth failure lands — see {@link AUTH_FAILURE_LANDING}. */
@@ -183,11 +185,11 @@ export function recordFailure(
     // above is not absorbed: it authenticated, and a drained balance is the truer, terminal state.
     case "rate-limited":
       if (refusalStands(state, now)) return state
-      return trip(state, failure, now, options, state.consecutiveFailures + 1)
+      return trip(state, failure, now, options, nextStreak(state, now, options))
 
     default: {
       if (refusalStands(state, now)) return state
-      const failures = state.consecutiveFailures + 1
+      const failures = nextStreak(state, now, options)
       if (
         !options.recoveryProbe &&
         phase(state, now) !== "half-open" &&
@@ -208,6 +210,18 @@ export function recordFailure(
  */
 export function recordSuccess(): BreakerState {
   return HEALTHY
+}
+
+/**
+ * A failure that lands while the cooldown still runs was in flight when the account went down, or is
+ * the limiter reading of the same refusal: one incident, one backoff step. So is the second failure
+ * of a request asked again in place, unless a success cleared the first one's strike meanwhile. A
+ * designated recovery attempt is always news.
+ */
+function nextStreak(state: BreakerState, now: Date, options: BreakerOptions): number {
+  if (options.recoveryProbe === true) return state.consecutiveFailures + 1
+  if (options.retriedInPlace === true) return Math.max(1, state.consecutiveFailures)
+  return phase(state, now) === "open" ? state.consecutiveFailures : state.consecutiveFailures + 1
 }
 
 function trip(

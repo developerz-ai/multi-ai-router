@@ -60,7 +60,9 @@ export function anthropicToOpenAiResponsesStream(
   const emitter = createResponsesStreamEmitter(options)
   /** Tool blocks with no argument delta yet → the arguments their start stated (`startedArguments`). */
   const emptyTools = new Map<number, string>()
-  let startUsage: AnthropicUsage | null = null
+  let usage: AnthropicUsage | null = null
+  /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
+  let ending = false
   let unrecognized: string | null = null
   const watch = createTruncationWatch("openai-responses", options.requestId)
 
@@ -71,7 +73,7 @@ export function anthropicToOpenAiResponsesStream(
     // minted one would make the router's view and the client's view of one response disagree.
     emitter.identify(message?.id, message?.model)
     emitter.start(out)
-    startUsage = parseAnthropicUsage(message?.usage)
+    usage = parseAnthropicUsage(message?.usage)
   }
 
   function onBlockStart(out: SseEvent[], payload: unknown): void {
@@ -120,26 +122,42 @@ export function anthropicToOpenAiResponsesStream(
   }
 
   /**
+   * Anthropic sends "one or more" of these. The response completes with the one that states the stop
+   * reason; one that states none waits for the next, or for the message to end ({@link end}).
+   */
+  function onMessageDelta(out: SseEvent[], payload: unknown): void {
+    const parsed = messageDeltaSchema.safeParse(payload)
+    if (!parsed.success) return
+    ending = true
+    usage = mergeUsage(usage, parseAnthropicUsage(parsed.data.usage))
+    const stopReason = parsed.data.delta?.stop_reason
+    if (stopReason != null) complete(out, stopReason)
+  }
+
+  /**
    * The terminal object: the status, the incompleteness reason, and the token counts.
    *
    * A count the upstream never sent stays null rather than becoming a zero
    * (`06-protocol-translation.md#usage-and-token-fields`), and the counts go through the openai-chat
    * shape so the Anthropic prompt arithmetic is stated in exactly one place.
    */
-  function onMessageDelta(out: SseEvent[], payload: unknown): void {
-    const parsed = messageDeltaSchema.safeParse(payload)
-    if (!parsed.success) return
-
-    const mapped = toOpenAiFinishReason(parsed.data.delta?.stop_reason)
-    unrecognized = mapped.unrecognized ?? unrecognized
+  function complete(out: SseEvent[], stopReason: string | null): void {
+    const mapped = toOpenAiFinishReason(stopReason)
+    unrecognized = mapped.unrecognized
     const completion = toResponsesCompletion(mapped.value)
-    const usage = mergeUsage(startUsage, parseAnthropicUsage(parsed.data.usage))
-
     emitter.complete(out, {
       status: completion.status,
       incompleteReason: completion.incompleteReason,
       usage: usage === null ? null : openAiChatUsageToResponses(usageToOpenAiChat(usage)),
     })
+  }
+
+  /** The message is over. With no `message_delta` it was cut, and is never given a completion. */
+  function end(): readonly SseEvent[] {
+    if (!ending) return watch.end()
+    const out: SseEvent[] = []
+    complete(out, null)
+    return out
   }
 
   return {
@@ -168,11 +186,8 @@ export function anthropicToOpenAiResponsesStream(
           onMessageDelta(out, payload)
           break
         case "message_stop":
-          // Nothing is owed. `response.completed` went out on `message_delta`, which is where
-          // Anthropic states the stop reason and the token counts a Responses client reads off it.
-          // A `message_stop` with no `message_delta` before it means the stream was truncated, and
-          // that gets no synthesized ending.
-          break
+          // The upstream may keep the connection, or drop it: the client hears now, not at its end.
+          return end()
         case "error":
           emitter.fail(out, payload)
           break
@@ -184,9 +199,9 @@ export function anthropicToOpenAiResponsesStream(
     },
 
     // Never a terminator: the Responses one *is* `response.completed`, already emitted the moment
-    // the finish reason landed. A stream that ended before stating one was truncated, and is told
-    // so (`shared/stream-truncated.ts`) rather than handed a completion that never happened.
-    flush: () => (emitter.isTerminated() ? NO_EVENTS : watch.end()),
+    // the finish reason landed. A stream that ended before its `message_delta` was truncated, and is
+    // told so (`shared/stream-truncated.ts`) rather than handed a completion that never happened.
+    flush: () => (emitter.isTerminated() ? NO_EVENTS : end()),
 
     truncated: watch.truncated,
     unrecognizedStopReason: () => unrecognized,

@@ -87,6 +87,22 @@ export interface IdleAccountProbeDeps {
 const ABORTED = "stopped between accounts by shutdown"
 
 export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): ScheduledTask {
+  const providers = ProviderId.options.filter((provider) => deps.models[provider] !== undefined)
+  /**
+   * Accounts already taken in this pass over the idle ones. A probe does not stamp `last_used_at`,
+   * so without it the oldest batch would be billed on every tick and the rest never. The pass ends
+   * when a batch comes back short, and every account is eligible again; a restart starts it over.
+   */
+  const pass = new Set<string>()
+  const nextBatch = async (before: Date): Promise<AccountRow[]> => {
+    const query = { before, limit: deps.batchSize, providers }
+    const batch = await deps.accounts.findIdle({ ...query, exclude: [...pass] })
+    if (batch.length > 0 || pass.size === 0) return batch
+    // The last batch was exactly full: this tick opens the next pass rather than probing nobody.
+    pass.clear()
+    return deps.accounts.findIdle({ ...query, exclude: [] })
+  }
+
   return {
     name: "idle_account_probe",
     intervalMs: deps.intervalMs,
@@ -147,12 +163,13 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
         }
 
         const before = new Date(now.getTime() - deps.idleAfterMs)
-        const idle = await deps.accounts.findIdle({ before, limit: deps.batchSize })
+        const idle = await nextBatch(before)
 
         for (const observed of idle) {
           const account = Object.freeze({ ...observed })
           // Between accounts, never mid-turn: a shutdown must not orphan a `claude` subprocess.
           if (signal.aborted) return partial(logger, tally, processed())
+          pass.add(account.id)
 
           const model = deps.models[account.provider]
           if (model === undefined) {
@@ -175,6 +192,7 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
         // A full batch means there may be more idle accounts than one tick bills: resumable, so
         // the next tick continues, and `partial` is what tells an operator it will.
         const outcome = idle.length >= deps.batchSize && idle.length > 0 ? "partial" : "success"
+        if (outcome === "success") pass.clear()
         logger.info("idle account probe", { outcome, ...tally, idle: idle.length })
         return { outcome, itemsProcessed: processed() }
       } catch (error) {

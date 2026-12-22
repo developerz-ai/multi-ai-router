@@ -156,7 +156,8 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
 
   // Throws `ModelNotFoundError` (404) when the presenting key's scope can't reach the id; the
   // error handler renders it in the client's dialect same as any other thrown `RouterError`.
-  routes.get("/v1/models/:id", guard, (c) => {
+  // `.+`: an aggregator's ids hold a slash (`liquid/lfm-3-1.7b:free`), and not every client encodes it.
+  routes.get("/v1/models/:id{.+}", guard, (c) => {
     const at = now()
     const model = reachableModel(
       deps.catalog,

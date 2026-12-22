@@ -95,6 +95,7 @@ for (const designated of [false, true]) {
         translated: {
           includeUsage: () => false,
           clientStreams: () => false,
+          structuredOutput: () => false,
           promptCacheKey: () => undefined,
           surfaceDropped: () => [],
           bodyFor: () => body,

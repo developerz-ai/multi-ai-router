@@ -86,10 +86,8 @@ export function fixture() {
       reserveOperatorCheck: async () => undefined,
       finalizeOperatorCheck: async () => undefined,
       releaseOperatorCheck: async () => undefined,
-      readOperatorCooldown: async () => undefined,
       beginOperatorRecovery: async () => undefined,
       beginAutomaticRecovery: async () => row,
-      cancel: async () => undefined,
       hydrateIssued: async (input) =>
         row.state === "issued" &&
         row.ownerBootId === input.ownerBootId &&

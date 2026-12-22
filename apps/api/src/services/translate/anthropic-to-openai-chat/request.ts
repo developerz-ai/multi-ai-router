@@ -104,6 +104,7 @@ export function anthropicToOpenAiChatRequestFromParsed(
   }
 
   const tools = request.tools === undefined ? undefined : toolsToOpenAiChat(request.tools, onDrop)
+  const emptied = tools?.length === 0
   const toolChoice = toolChoiceForOpenAiChat(request.tool_choice, tools, onDrop)
   const reasoning = reasoningBesideToolChoice(request, forcesOpenAiChatTool(toolChoice), onDrop)
 
@@ -122,9 +123,10 @@ export function anthropicToOpenAiChatRequestFromParsed(
     stream_options: request.stream === true ? { include_usage: true } : undefined,
     // An empty list is not "no tools" to every compatible upstream — several refuse `tools: []`
     // outright — so a toolkit that translated to nothing is omitted rather than sent empty.
-    tools: tools === undefined || tools.length === 0 ? undefined : tools,
+    tools: emptied ? undefined : tools,
+    // OpenAI refuses a parallel policy beside no tools, so it goes with the list it governed.
     parallel_tool_calls:
-      request.tool_choice?.disable_parallel_tool_use === undefined
+      emptied || request.tool_choice?.disable_parallel_tool_use === undefined
         ? undefined
         : !request.tool_choice.disable_parallel_tool_use,
     tool_choice: toolChoice,

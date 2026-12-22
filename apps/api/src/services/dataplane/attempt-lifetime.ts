@@ -22,11 +22,13 @@ export function attemptLifetime(
   let started = false
   let ended = false
   const end = () => {
-    if (!started || ended) return
+    if (ended) return
     ended = true
-    runtime.health.endAttempt(servable.account.id)
+    if (started) runtime.health.endAttempt(servable.account.id)
   }
   runtime.activeRequest?.setAbandon(() => {
+    // The chain is between attempts (an overload pause, a recovery wait): this one has its row.
+    if (ended) return
     try {
       recovery?.finish("uncertain")
       end()

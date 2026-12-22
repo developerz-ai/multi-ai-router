@@ -56,10 +56,7 @@ interface Stub {
 
 function service(rows: readonly UsageGroupRow[], stub: Stub = {}) {
   const raw: UsageReadRepository = {
-    totals: async () => stub.totals ?? ZERO,
     breakdown: async () => [...rows],
-    series: async () => [],
-    seriesByDimension: async () => [],
     latency: async () => ({ p50Ms: null, p95Ms: null, routerOverheadP95Ms: null, ttfbP95Ms: null }),
     outcomes: async () => [...(stub.outcomes ?? [])],
     tokensSince: async () => {

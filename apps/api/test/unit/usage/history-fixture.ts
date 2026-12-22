@@ -2,17 +2,37 @@ import type {
   UsageColumnDimension,
   UsageDimension,
   UsageFilter,
+  UsageGroupSeriesPoint,
   UsageHistoryCoverage,
   UsageHistoryRepository,
   UsageKeyAttribution,
+  UsageRawTotals,
   UsageReadRepository,
+  UsageSeriesPoint,
   UsageSummaryAggregates,
   UsageWindow,
 } from "@multi-ai-router/db"
 
+/** What a service test states about its window: the raw reads, and the facts history serves. */
+export interface UsageFacts extends UsageReadRepository {
+  totals(window: UsageWindow, filter: UsageFilter): Promise<UsageRawTotals>
+  series(
+    window: UsageWindow,
+    bucket: "hour" | "day",
+    filter: UsageFilter,
+  ): Promise<UsageSeriesPoint[]>
+  seriesByDimension(
+    window: UsageWindow,
+    bucket: "hour" | "day",
+    dimension: UsageDimension,
+    filter: UsageFilter,
+    attribution?: UsageKeyAttribution,
+  ): Promise<UsageGroupSeriesPoint[]>
+}
+
 /** A coherent injected history view for service tests; SQL semantics have independent PG tests. */
 export function historyFixture(
-  raw: UsageReadRepository,
+  raw: UsageFacts,
   now: Date,
   overrides: Partial<UsageHistoryCoverage> = {},
 ): UsageHistoryRepository {
@@ -44,11 +64,9 @@ export function historyFixture(
     filter: UsageFilter,
     attribution?: UsageKeyAttribution,
   ) =>
-    dimension === "owner" || dimension === "tool"
-      ? attribution === undefined
-        ? Promise.reject(new Error("owner/tool requires a key attribution"))
-        : raw.seriesByDimension(window, bucket, dimension, filter, attribution)
-      : raw.seriesByDimension(window, bucket, dimension, filter)
+    (dimension === "owner" || dimension === "tool") && attribution === undefined
+      ? Promise.reject(new Error("owner/tool requires a key attribution"))
+      : raw.seriesByDimension(window, bucket, dimension, filter, attribution)
   const history: UsageHistoryRepository = {
     clock: async () => {
       const c = await history.coverage()

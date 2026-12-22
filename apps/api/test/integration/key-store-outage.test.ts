@@ -5,7 +5,7 @@ import { errorHandler } from "../../src/middleware/errorHandler"
 import { requestLogger } from "../../src/middleware/logger"
 import { requestId } from "../../src/middleware/requestId"
 import { type RouterKeyEnv, routerKeyAuth } from "../../src/middleware/routerKeyAuth"
-import { createRouterKeyVerifier, unscopedLoader } from "../../src/services/dataplane"
+import { createRouterKeyVerifier, repositoryCandidateLoader } from "../../src/services/dataplane"
 import type { AppEnv } from "../../src/types"
 import { apiKeyRow, cipher, clock, newRouterKey } from "../unit/dataplane/fixtures"
 
@@ -18,13 +18,12 @@ test("a store outage serves a warm key stale and refuses an unknown one 503 + Re
   const testClock = clock()
   let down = false
   const verifier = createRouterKeyVerifier({
-    repository: {
-      findUsableByPrefix: async () => {
+    loadCandidates: repositoryCandidateLoader({
+      findUsableWithTargetsByPrefix: async () => {
         if (down) throw new Error("getaddrinfo ENOTFOUND pg-production-0.pg-production")
-        return [apiKeyRow(key, cipher())]
+        return [{ key: apiKeyRow(key, cipher()), poolIds: [], accountIds: [] }]
       },
-    },
-    loadScope: unscopedLoader,
+    }),
     cipher: cipher(),
     now: testClock.now,
     cache: { ttlMs: 60_000, staleOnErrorMs: 900_000 },

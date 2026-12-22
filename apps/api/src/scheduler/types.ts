@@ -59,12 +59,19 @@ export interface ScheduledTask {
    * Jittered like any other delay, so replicas restarting together do not converge on one instant.
    */
   readonly startupDelayMs?: number
+  /**
+   * Set when each run is felt outside the process, like an alert line: the lock only keeps two runs
+   * from overlapping, so a second replica's timer would repeat it. A tick that finds a run already
+   * covers the interval skips. Leave it out for a task that also feeds this replica's own memory.
+   */
+  readonly oncePerInterval?: boolean
   run(ctx: TaskContext): Promise<TaskOutcome>
 }
 
 /**
  * `skipped_locked` is the normal outcome on every replica that lost the advisory
- * lock race — not an error, and never a `scheduled_task_runs` row. It is a
+ * lock race, or came second to a `oncePerInterval` task's run — not an error, and
+ * never a `scheduled_task_runs` row. It is a
  * distinct label on `router_task_runs_total`
  * (docs/idea/08-observability.md#scheduled-task-visibility) precisely so nobody
  * alerts on it. Local capacity is separate and retries after its configured short delay.
@@ -78,6 +85,8 @@ export interface TickResult {
   readonly itemsProcessed: number
   readonly durationMs: number
   readonly error?: string
+  /** After a skip that is due again sooner than a full interval: when. */
+  readonly retryInMs?: number
 }
 
 /**

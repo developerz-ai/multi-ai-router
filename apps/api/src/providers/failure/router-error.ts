@@ -110,7 +110,7 @@ export function toRouterError(
   }
 
   if (classification.kind === "invalid-request" && classification.status === 403) {
-    return new InvalidRequestError("upstream rejected the request under its content policy", {
+    return new InvalidRequestError(`upstream declined the request (${classification.signal})`, {
       detail,
     })
   }

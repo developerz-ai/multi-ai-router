@@ -134,7 +134,12 @@ describe.skipIf(!historyUrl)("GET /api/admin/usage — the calendar's figures", 
 
     expect(body.bucket).toBe("day")
     // Money crosses as numeric text, never a float: a number here would round spend through JSON.
-    expect(body.series.length).toBeGreaterThan(0)
+    // Three whole days: `to` is exclusive, so its midnight opens no fourth, empty-looking day.
+    expect(body.series.map((point) => point.at.slice(0, 10))).toEqual([
+      "1984-01-02",
+      "1984-01-03",
+      "1984-01-04",
+    ])
     for (const point of body.series) {
       expect(typeof point.costMetered).toBe("string")
       expect(typeof point.costNotional).toBe("string")

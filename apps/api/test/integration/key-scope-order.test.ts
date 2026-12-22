@@ -17,7 +17,7 @@ import {
   createDispatcher,
   createHealthStore,
   createRouterKeyVerifier,
-  repositoryScopeLoader,
+  repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import type { PoolSnapshot } from "../../src/services/routing"
 import type { AppEnv } from "../../src/types"
@@ -173,12 +173,10 @@ describe.skipIf(!runnable)("a pool-scoped key's listed order", () => {
     const testClock = clock()
     const store = catalog(accounts, pools)
     const verifier = createRouterKeyVerifier({
-      repository: db.keys,
+      // The production wiring over the real repository, so persisted order is
+      // what selection sees.
+      loadCandidates: repositoryCandidateLoader(db.keys),
       cipher: cryptor,
-      // The production wiring, not the harness's options-built scope: the real
-      // repository behind repositoryScopeLoader, so persisted order is what
-      // selection sees.
-      loadScope: repositoryScopeLoader(db.keys),
       now: testClock.now,
     })
     const logger = createLogger({ level: "error", write: () => undefined })

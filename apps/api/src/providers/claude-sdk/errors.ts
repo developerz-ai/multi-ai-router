@@ -1,5 +1,7 @@
 import { InvalidRequestError } from "@multi-ai-router/core"
 import { isRetryableFailureKind } from "../failure/classify"
+import { readFlatErrorFacts } from "../failure/error-body"
+import { wordingOf } from "../failure/wording"
 import type { FailureClassification } from "../types"
 import {
   any,
@@ -13,6 +15,7 @@ import {
   UNCLASSIFIED_SDK_RULE,
   WINDOW_SPENT,
 } from "./failure-rules"
+import { SDK_RESULT_ERROR_PREFIX } from "./result-error"
 
 /**
  * What an Agent-SDK failure *is* (docs/idea/11-anthropic-agent-sdk.md §9).
@@ -32,6 +35,11 @@ import {
  *   maps a generic `exit 1` to `401` on a heuristic and so reports every crash as an auth failure —
  *   which marks a perfectly good Account `needs_reauth` and drops it from routing until a human
  *   logs in again. A `401` somewhere in a megabyte of stderr is not evidence about *this* failure.
+ *   And only when no status was stated: `400 messages.401.content.0: …` names a place in the
+ *   client's history, not the credential.
+ * - **What Anthropic quotes back is the client's, not Anthropic's.** Every rule but the client's own
+ *   `invalid-request` reads the sentence without its quoted values, and, once the API has answered,
+ *   without the subprocess's stderr beside it.
  * - **The SDK's own words never reach a client.** Every class carries a router-authored sentence;
  *   the raw text rides `FailureClassification.message`, whose contract already says it is for logs.
  *
@@ -82,20 +90,6 @@ export interface SdkFailure {
  */
 const STATUS_RULES: readonly SdkRule[] = [
   {
-    // A `403` about one model on this plan. Parking the subscription for it took every other model
-    // out of rotation until the six-hourly credential check put it back.
-    kind: "model-unsupported",
-    signal: "claude-sdk:model-forbidden",
-    status: 404,
-    clientMessage: "the Claude subscription does not serve the requested model",
-    match: (text) =>
-      apiStatus(403)(text) &&
-      text.message.includes("permission_error") &&
-      /\baccess to (?:the |this )?(?:requested )?model\b|\bmodel[:\s][^"]{0,200}\bnot (?:available|allowed|permitted)\b|\baccess to claude-/.test(
-        text.message,
-      ),
-  },
-  {
     // A page, not an answer: an edge or proxy refused the call before Anthropic saw it, so it says
     // nothing about the credential.
     kind: "server-error",
@@ -143,6 +137,28 @@ const STATUS_RULES: readonly SdkRule[] = [
 
 const RULES: readonly SdkRule[] = [...SDK_FAILURE_RULES, ...STATUS_RULES]
 
+/** Where the CLI, or its wrapper, puts Anthropic's raw error body. A brace later on is a quote. */
+const BEFORE_BODY = new RegExp(
+  `^(?:${SDK_RESULT_ERROR_PREFIX})?(?:[\\w .]*API Error: )?(?:\\d{3} )?(?=\\{)`,
+  "i",
+)
+
+/** The sentence as Anthropic or the CLI wrote it, without the values it quotes (`wordingOf`). */
+function ownWords(message: string): string {
+  const before = BEFORE_BODY.exec(message)?.[0]
+  if (before === undefined) return wordingOf(message) ?? ""
+  const end = message.lastIndexOf("}") + 1
+  try {
+    const { type, message: sentence } = readFlatErrorFacts(
+      JSON.parse(message.slice(before.length, end)),
+    )
+    const said = [type, wordingOf(sentence)].filter(Boolean).join(": ")
+    return `${before}${said}${wordingOf(message.slice(end)) ?? ""}`
+  } catch {
+    return wordingOf(message) ?? ""
+  }
+}
+
 export function classifySdkFailure(error: unknown): SdkFailure {
   const text = readSdkFailure(error)
   if (error instanceof InvalidRequestError) {
@@ -158,13 +174,18 @@ export function classifySdkFailure(error: unknown): SdkFailure {
       text,
     }
   }
-  const haystack: Haystack = {
-    message: text.message.toLowerCase(),
-    all: `${text.message}\n${text.stderrTail}`.toLowerCase(),
+  const read = (message: string, stderr: string): Haystack => ({
+    message: message.toLowerCase(),
+    all: `${message}\n${stderr}`.toLowerCase(),
     apiErrorStatus: text.apiErrorStatus,
     terminalReason: text.terminalReason,
-  }
-  const rule = RULES.find((candidate) => candidate.match(haystack)) ?? UNCLASSIFIED_SDK_RULE
+  })
+  const whole = read(text.message, text.stderrTail)
+  const own = read(ownWords(text.message), text.apiErrorStatus === null ? text.stderrTail : "")
+  const rule =
+    RULES.find((candidate) =>
+      candidate.match(candidate.kind === "invalid-request" ? whole : own),
+    ) ?? UNCLASSIFIED_SDK_RULE
 
   return {
     classification: {

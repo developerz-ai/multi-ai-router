@@ -76,20 +76,6 @@ export type UnservableOutcome =
   | { readonly kind: "refusal"; readonly error: RouterError }
   | { readonly kind: "estimate" }
 
-/**
- * The refusal for a chain that could not be planned.
- *
- * The refusal half of {@link unservableOutcome}, on its own: the health verdict when there is one,
- * and the plan's own message otherwise. A caller that can only fail uses this; the router's own
- * path asks for the decision, because a subscription-only scope has a third answer and this
- * function has no way to name it.
- */
-export function unservableError(input: UnservableInput): RouterError {
-  const health = healthVerdict(input)
-  if (health !== null) return health
-  return planRefusal(input.plan)
-}
-
 /** The three-way decision for a chain that could not be planned, in the order stated above. */
 export function unservableOutcome(input: UnservableInput): UnservableOutcome {
   if (input.plan.estimable === true) return { kind: "estimate" }

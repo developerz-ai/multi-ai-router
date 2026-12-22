@@ -31,6 +31,15 @@ const CODEX_MODEL_REFUSED = /model is not supported when using codex/i
  */
 const CODEX_AUTH_BACKEND_THROTTLED = /^authentication failed \(status=(?:429|5\d\d)\)/i
 
+/**
+ * A page, not an answer: Cloudflare in front of chatgpt.com refused the call before the backend read
+ * the token, so it says nothing about the credential. Provenance: openai/codex, `codex-rs` (read
+ * 2026-12-22) retries a `403` that carries none of its terminal auth codes; the Claude transport reads
+ * the same page the same way (`claude-sdk:edge-forbidden`). Blast radius: a real refusal that ever
+ * arrives as HTML costs breaker strikes instead of a `needs_reauth`.
+ */
+const EDGE_PAGE = /^(?:<!doctype html|<html[\s>])/i
+
 /** The two account-level types the CLI reads off a `429` (`codex-api/src/api_bridge.rs`). */
 const QUOTA_TYPES: readonly string[] = ["insufficient_quota", "usage_not_included"]
 
@@ -52,6 +61,7 @@ export const CODEX_HTTP_RULES: readonly ClassificationRule[] = [
   messageRule("overloaded", "openai-oauth:auth-backend-throttled", CODEX_AUTH_BACKEND_THROTTLED, {
     statuses: [401],
   }),
+  messageRule("server-error", "openai-oauth:edge-forbidden", EDGE_PAGE, { statuses: [403] }),
   // "The '<model>' model is not supported when using Codex with a ChatGPT account." (prod
   // 2026-10-04): the model is wrong, not the request, so fail over instead of `invalid-request`.
   messageRule("model-unsupported", "openai-oauth:model-unsupported", CODEX_MODEL_REFUSED, {

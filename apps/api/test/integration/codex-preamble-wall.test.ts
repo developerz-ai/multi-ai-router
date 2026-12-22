@@ -107,6 +107,12 @@ function served(): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
 }
 
+/** The same answer with no `content-type` at all, as the Codex backend has sent it (prod, 2026-10-04). */
+function untyped(response: Response): Response {
+  response.headers.delete("content-type")
+  return response
+}
+
 const CHAT = JSON.stringify({
   model: "gpt-5.6-terra",
   stream: true,
@@ -141,6 +147,29 @@ describe("a Codex wall behind a preamble larger than the wall bound", () => {
     expect(commit).toMatchObject({ trigger: "event" })
     expect(typeof commit?.bytes).toBe("number")
   })
+
+  test.each([
+    ["streaming", true],
+    ["non-streaming", false],
+  ] as const)(
+    "a wall in an untyped stream moves a %s client to the sibling",
+    async (_ask, stream) => {
+      const { app, upstream, usage } = harness({
+        accounts: [codexAccount("a"), codexAccount("b")],
+        responses: [() => untyped(walled("rate_limit_exceeded")()), () => untyped(served())],
+      })
+      const body = JSON.stringify({ ...JSON.parse(CHAT), stream })
+
+      const res = await app.request("/v1/chat/completions", post(body, bearer()))
+      const text = await res.text()
+      await settle()
+
+      expect(upstream.calls).toHaveLength(2)
+      expect(res.status).toBe(200)
+      expect(text).toContain("served")
+      expect(usage.rows.map((row) => row.errorClass)).toEqual(["success_wall", null])
+    },
+  )
 
   test("a cyber_policy refusal is the client's 400, never a 200", async () => {
     const { app, upstream } = harness({

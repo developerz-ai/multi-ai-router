@@ -12,7 +12,7 @@ import { geminiExtraContentSchema } from "./thought-signature"
  *
  * Nothing here runs on the passthrough path. Same-dialect egress keeps the body as opaque bytes,
  * and a full parse happens only when a cross-dialect conversion is genuinely required
- * (docs/idea/06-protocol-translation.md#performance-rules). Unknown top-level keys are stripped
+ * (docs/idea/06-protocol-translation.md#performance-rules-hard-requirements-not-preferences). Unknown top-level keys are stripped
  * rather than carried: a field this schema does not name has no counterpart in the target dialect,
  * and forwarding it would ship a body the upstream never agreed to.
  *

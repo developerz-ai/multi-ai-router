@@ -1,3 +1,5 @@
+import { parseExactJson } from "../../../services/translate/shared/exact-json"
+import { isRecord } from "../../../services/translate/shared/is-record"
 import type { ClientFrame } from "./envelope"
 
 /**
@@ -77,6 +79,9 @@ export function createMessageFold(): MessageFold {
 
       case "message_delta": {
         if (message === null) break
+        // Anthropic states some of the message beside `delta` (`context_management`).
+        const { type: _type, delta: _delta, usage: _usage, ...stated } = frame
+        Object.assign(message, stated)
         if (isRecord(frame.delta)) Object.assign(message, frame.delta)
         if (isRecord(frame.usage)) {
           message.usage = { ...(isRecord(message.usage) ? message.usage : {}), ...frame.usage }
@@ -169,12 +174,8 @@ function text(value: unknown): string {
 
 function parseJson(raw: string): unknown {
   try {
-    return JSON.parse(raw)
+    return parseExactJson(raw)
   } catch {
     return null
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

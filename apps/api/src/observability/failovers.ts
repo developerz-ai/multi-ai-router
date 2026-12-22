@@ -38,12 +38,15 @@ function failoverReason(outcome: UsageOutcome): string {
 export function createFailoverTracker(count: (hop: FailoverHop) => void) {
   const pending = new Map<string, FailoverHop>()
   return (record: UsageRecord): void => {
+    // A row that reached no account (the router's own refusal) moved the request nowhere: it proves
+    // no hop, and is none itself.
+    if (record.provider === null) return
     const prior = pending.get(record.correlationId)
     if (prior !== undefined) {
       pending.delete(record.correlationId)
       count(prior)
     }
-    if (record.outcome === USAGE_OUTCOME_SUCCESS || record.provider === null) return
+    if (record.outcome === USAGE_OUTCOME_SUCCESS) return
     if (pending.size >= MAX_PENDING_HOPS) {
       const oldest = pending.keys().next()
       if (!oldest.done) pending.delete(oldest.value)

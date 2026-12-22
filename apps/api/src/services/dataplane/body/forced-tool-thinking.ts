@@ -23,6 +23,7 @@
  * A body that is not a JSON object is returned untouched for the upstream to judge.
  */
 
+import { isRecord } from "../../translate/shared/is-record"
 import { memberValue, topLevelMembers, withMember } from "./members"
 
 const MARKER = new TextEncoder().encode('"tool_choice"')
@@ -75,10 +76,6 @@ export function disableThinkingForForcedTool(bytes: Uint8Array): Uint8Array {
     return withMember(bytes, top, "thinking", { type: "disabled" })
   }
   return bytes
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function typeOf(value: unknown): unknown {

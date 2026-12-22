@@ -83,53 +83,83 @@ describe("the usage history registration task", () => {
 
   // 08.2 / 10.5 / 12.9: the floored backfill never sees rows a lock-free writer landed below the
   // watermark, so a full pass runs on its own long cadence.
-  test("runs a full scan first and then once per configured period, floored otherwise", async () => {
-    const modes: boolean[] = []
-    const task = createUsageRollupTask({
-      history: {
-        backfill: async ({ fullScan }) => {
-          modes.push(fullScan === true)
-          return { processed: 0, remaining: false }
-        },
-      },
-      intervalMs: 60_000,
-      batchSize: 2,
-      fullScanEveryMs: 24 * 3_600_000,
-    })
-    const tick = (offsetHours: number) =>
-      task.run({
-        now: new Date(NOW.getTime() + offsetHours * 3_600_000),
-        logger: silentLogger(),
-        signal: new AbortController().signal,
-      })
-    await tick(0)
-    await tick(1)
-    await tick(23)
-    await tick(24)
-    await tick(25)
-    expect(modes).toEqual([true, false, false, true, false])
-  })
+  describe("the full scan", () => {
+    const HOUR_MS = 3_600_000
+    type Backfill = (input: {
+      readonly limit: number
+      readonly fullScan?: boolean
+    }) => Promise<{ processed: number; remaining: boolean }>
 
-  test("an interrupted full scan resumes as a full scan", async () => {
-    const modes: boolean[] = []
-    let first = true
-    const task = createUsageRollupTask({
-      history: {
-        backfill: async ({ fullScan }) => {
-          modes.push(fullScan === true)
-          const remaining = first
-          first = false
-          return { processed: 0, remaining }
+    /** Ticks at the given hours; each answers with its outcome and the mode of every batch it ran. */
+    const ticks = async (hours: readonly number[], backfill: Backfill) => {
+      let modes: string[] = []
+      const task = createUsageRollupTask({
+        history: {
+          backfill: (input) => {
+            modes.push(input.fullScan === true ? "full" : "recent")
+            return backfill(input)
+          },
         },
-      },
-      intervalMs: 60_000,
-      batchSize: 2,
-      fullScanEveryMs: 24 * 3_600_000,
+        intervalMs: HOUR_MS,
+        batchSize: 2,
+        fullScanEveryMs: 24 * HOUR_MS,
+      })
+      const seen: { outcome: string; modes: string[]; error?: string }[] = []
+      for (const hour of hours) {
+        modes = []
+        const { outcome, error } = await task.run({
+          now: new Date(NOW.getTime() + hour * HOUR_MS),
+          logger: silentLogger(),
+          signal: new AbortController().signal,
+        })
+        seen.push({ outcome, modes, ...(error === undefined ? {} : { error }) })
+      }
+      return seen
+    }
+
+    test("follows the incremental pass on the first tick, then once per configured period", async () => {
+      const seen = await ticks([0, 1, 23, 24, 25], async () => ({ processed: 0, remaining: false }))
+      expect(seen.map((tick) => tick.modes)).toEqual([
+        ["recent", "full"],
+        ["recent"],
+        ["recent"],
+        ["recent", "full"],
+        ["recent"],
+      ])
     })
-    const signal = new AbortController().signal
-    await task.run({ now: NOW, logger: silentLogger(), signal })
-    await task.run({ now: NOW, logger: silentLogger(), signal })
-    await task.run({ now: NOW, logger: silentLogger(), signal })
-    expect(modes).toEqual([true, true, false])
+
+    test("resumes on the next tick, after the incremental pass, when it was interrupted", async () => {
+      let interrupted = true
+      const seen = await ticks([0, 1, 2], async ({ fullScan }) => {
+        const remaining = fullScan === true && interrupted
+        if (remaining) interrupted = false
+        return { processed: 0, remaining }
+      })
+      expect(seen).toEqual([
+        { outcome: "partial", modes: ["recent", "full"] },
+        { outcome: "success", modes: ["recent", "full"] },
+        { outcome: "success", modes: ["recent"] },
+      ])
+    })
+
+    // A scan of the whole table can outrun the statement timeout every time it is tried. Run first
+    // and retried every tick, it kept the incremental pass from ever registering anything.
+    test("one that always times out costs its own period, never the incremental passes", async () => {
+      let batches = 0
+      const seen = await ticks([0, 1, 23, 24, 25], async ({ fullScan }) => {
+        if (fullScan !== true) return { processed: 0, remaining: false }
+        // The first attempt gets one batch in, so what fails from then on is a resumed scan.
+        if (batches++ === 0) return { processed: 2, remaining: true }
+        throw new Error("canceling statement due to statement timeout")
+      })
+      const error = "canceling statement due to statement timeout"
+      expect(seen).toEqual([
+        { outcome: "failed", modes: ["recent", "full", "full"], error },
+        { outcome: "success", modes: ["recent"] },
+        { outcome: "success", modes: ["recent"] },
+        { outcome: "failed", modes: ["recent", "full"], error },
+        { outcome: "success", modes: ["recent"] },
+      ])
+    })
   })
 })

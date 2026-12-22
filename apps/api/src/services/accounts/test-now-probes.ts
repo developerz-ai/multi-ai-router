@@ -1,4 +1,4 @@
-import { type Dialect, isRouterError, type OpenAiChatCeiling } from "@multi-ai-router/core"
+import { type Dialect, isRouterError } from "@multi-ai-router/core"
 import type { AccountRow } from "@multi-ai-router/db"
 import {
   accountLevelReading,
@@ -10,14 +10,12 @@ import {
 } from "../../providers"
 import { UpstreamAdmissionRefused } from "../../providers/upstream-admission"
 import { type FetchLike, routableStandIn, runAttempt, upstreamUrl } from "../dataplane"
+import { attemptDeadline } from "../dataplane/attempt"
 import { bounded } from "../dataplane/attempt-log"
-import {
-  applyResponsesEgressRules,
-  collectResponsesStream,
-  type ResponsesEgressRules,
-} from "../translate"
+import { collectResponsesStream } from "../translate"
 import { createResponseObserver } from "../usage"
 import type { TestNowServiceDeps } from "./test-now"
+import { probeBody } from "./test-now-body"
 
 const NO_SDK_PROBE = "this router has no Agent-SDK test probe configured"
 
@@ -36,6 +34,7 @@ export async function runSdkProbe(
   model: string,
   fold: (signal: RateLimitSignal) => void,
   beforeBackgroundUpstreamStart?: () => Promise<void>,
+  cancelled?: AbortSignal,
 ): Promise<ProbeOutcome> {
   if (deps.sdkProbe === undefined) return { ok: false, message: NO_SDK_PROBE }
   const configDir = account.configDir?.trim()
@@ -55,7 +54,7 @@ export async function runSdkProbe(
       accountId: account.id,
       configDir,
       model,
-      signal: AbortSignal.timeout(deps.timeoutMs),
+      signal: attemptDeadline(deps.timeoutMs, cancelled),
       ...(beforeBackgroundUpstreamStart === undefined ? {} : { beforeBackgroundUpstreamStart }),
     })
   } catch (error) {
@@ -105,6 +104,7 @@ export async function runHttpProbe(
   requestedModel: string,
   fold: (signal: RateLimitSignal) => void,
   beforeBackgroundUpstreamStart?: () => Promise<void>,
+  bounds: { readonly signal?: AbortSignal; readonly deadlineMs?: number } = {},
 ): Promise<ProbeOutcome> {
   const driver = httpDriver(account.provider)
   if (driver === null) {
@@ -157,7 +157,8 @@ export async function runHttpProbe(
             return call(request, init)
           },
     cipher: deps.cipher,
-    timeoutMs: deps.timeoutMs,
+    timeoutMs: Math.min(deps.timeoutMs, bounds.deadlineMs ?? deps.timeoutMs),
+    ...(bounds.signal === undefined ? {} : { signal: bounds.signal }),
   })
 
   // Folded as the SDK half folds its readings: a provider-reported reset must reach the health store
@@ -251,44 +252,6 @@ function refusedProbe(deps: TestNowServiceDeps, refusal: FailureClassification):
     failureKind: refusal.kind,
     ...(detail === undefined || detail.length === 0 ? {} : { detail }),
   }
-}
-
-/**
- * The smallest real call each dialect states. openai-chat's ceiling is the one field two vendors
- * name differently, and the account's own driver says which — an OpenAI reasoning model answers the
- * other name with a `400` the operator would read as "this account is broken"
- * (docs/idea/06-protocol-translation.md#the-output-ceiling-one-field-two-names).
- */
-function probeBody(
-  dialect: Dialect,
-  model: string,
-  ceiling: OpenAiChatCeiling,
-  responses: ResponsesEgressRules,
-): Uint8Array {
-  const text = new TextEncoder()
-  if (dialect === "openai-responses") {
-    // The surface's own rules, exactly as a translated request gets them: the Codex backend refuses
-    // a ceiling, a non-streaming call and a missing `instructions` (`translate/shared/responses-egress.ts`).
-    // A list of items, not the string shorthand: the Codex backend refuses a string with `400 Input
-    // must be a list` (prod, 2026-10-04), and every Responses surface accepts the list.
-    const input = [
-      { type: "message", role: "user", content: [{ type: "input_text", text: "ping" }] },
-    ]
-    const body = { model, input, max_output_tokens: 16, store: false }
-    return text.encode(JSON.stringify(applyResponsesEgressRules(body, responses, undefined)))
-  }
-  if (dialect === "anthropic") {
-    return text.encode(
-      JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "ping" }] }),
-    )
-  }
-  return text.encode(
-    JSON.stringify({
-      model,
-      [ceiling]: 1,
-      messages: [{ role: "user", content: "ping" }],
-    }),
-  )
 }
 
 function messageOf(error: unknown): string {

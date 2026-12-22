@@ -74,9 +74,7 @@ export async function refreshCredential(
     body = null
   }
   if (!response.ok) {
-    return signal.aborted
-      ? skipped()
-      : failed(transient(response.status) ? "unreachable" : "refused")
+    return signal.aborted ? skipped() : failed(transient(response) ? "unreachable" : "refused")
   }
   const tokens = flow.readTokens(body, {
     ...(held.providerAccountId === null
@@ -121,6 +119,12 @@ function readHeld(deps: RefreshExchangeDeps, row: AccountRow): StoredOAuthCreden
     return null
   }
 }
-function transient(status: number): boolean {
+
+/**
+ * Whether the issuer has not judged the grant yet. An HTML `403` is the edge in front of it refusing
+ * the caller; the issuer's own refusals are JSON, whatever their status, and stay final.
+ */
+function transient({ status, headers }: Response): boolean {
+  if (status === 403) return headers.get("content-type")?.startsWith("text/html") === true
   return status === 408 || status === 429 || status >= 500
 }

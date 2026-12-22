@@ -135,6 +135,54 @@ describe("an OpenRouter 404 caused by the account's own provider filter", () => 
   })
 })
 
+describe("an OpenRouter 403 is about the request, a 401 about the key", () => {
+  // `api_reference/errors-and-debugging.md`, "Guardrail errors", verbatim.
+  const blocked = () =>
+    Response.json(
+      {
+        error: {
+          code: 403,
+          message: "Request blocked: prompt injection patterns detected",
+          metadata: { patterns: ["ignore all previous instructions"] },
+        },
+      },
+      { status: 403 },
+    )
+  const revoked = () =>
+    Response.json({ error: { code: 401, message: "User not found." } }, { status: 401 })
+
+  test("a prompt every key blocks is the client's 400, and both keys serve the next one", async () => {
+    const { app, upstream, health } = setup(["one", "two"], [blocked, blocked, ok])
+
+    const refused = await send(app)
+    expect(refused.status).toBe(400)
+    expect(await refused.text()).toContain("openrouter:forbidden")
+    for (const id of ["one", "two"]) expect(health.stateOf(id).breaker.status).toBe("active")
+
+    const next = await send(app)
+    expect(next.status).toBe(200)
+    await next.text()
+    expect(upstream.calls).toHaveLength(3)
+  })
+
+  test("a revoked key leaves rotation and its sibling serves", async () => {
+    const { app, upstream, health } = setup(["revoked", "live"], [revoked, ok, ok])
+
+    for (let i = 0; i < 2; i++) {
+      const served = await send(app)
+      expect(served.status).toBe(200)
+      await served.text()
+    }
+
+    expect(health.stateOf("revoked").breaker.status).toBe("cooling_down")
+    expect(hosts(upstream.calls)).toEqual([
+      "revoked.openrouter.test",
+      "live.openrouter.test",
+      "live.openrouter.test",
+    ])
+  })
+})
+
 test("a Groq tier TPM 413 retries a paid sibling without cooling the first account", async () => {
   const ids = ["free", "paid"]
   const { app, upstream, health, usage } = harness({

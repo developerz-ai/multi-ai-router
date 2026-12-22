@@ -250,6 +250,59 @@ describe("x-router-* headers on every answer", () => {
     expect(res.headers.get("x-router-served-model")).toBe("claude-opus-5-20261101")
   })
 
+  describe("a model name a header cannot carry as it is", () => {
+    const named = (model: string) =>
+      JSON.stringify({ model, max_tokens: 64, messages: [{ role: "user", content: "hello" }] })
+
+    test("a served answer reaches the client, percent-encoded in the header and accounted for", async () => {
+      const { app, usage, health } = harness({
+        responses: [
+          () =>
+            jsonResponse(200, {
+              type: "message",
+              content: [{ type: "text", text: "hi" }],
+              usage: { input_tokens: 7, output_tokens: 3 },
+            }),
+        ],
+      })
+
+      const res = await app.request("/v1/messages", post(named("通义 qwen-3"), bearer()))
+      await res.text()
+      await settle()
+
+      expect(res.status).toBe(200)
+      expect(res.headers.get("x-router-served-model")).toBe("%E9%80%9A%E4%B9%89 qwen-3")
+      expect(usage.rows).toHaveLength(1)
+      expect(usage.rows[0]).toMatchObject({
+        outcome: "success",
+        accountId: "acct-1",
+        upstreamModel: "通义 qwen-3",
+        tokensOut: 3,
+      })
+      expect(health.stateOf("acct-1").inFlight).toBe(0)
+    })
+
+    test("the upstream's own 404 for a pasted U+2011 hyphen is relayed, never a 500", async () => {
+      const { app } = harness({
+        responses: [() => jsonResponse(404, { type: "error", error: { type: "not_found_error" } })],
+      })
+
+      const res = await app.request("/v1/messages", post(named("claude\u2011opus-5"), bearer()))
+
+      expect(res.status).toBe(404)
+      expect(res.headers.get("x-router-served-model")).toBe("claude%E2%80%91opus-5")
+    })
+
+    test("half a surrogate pair is replaced, not thrown on", async () => {
+      const { app } = harness({ responses: [() => jsonResponse(200, { ok: true })] })
+
+      const res = await app.request("/v1/messages", post(named("m\ud800"), bearer()))
+
+      expect(res.status).toBe(200)
+      expect(res.headers.get("x-router-served-model")).toBe("m%EF%BF%BD")
+    })
+  })
+
   test("an upstream's own error, relayed, names the account that said it", async () => {
     const { app } = harness({
       responses: [

@@ -198,6 +198,34 @@ describe("resolving a turn against an account", () => {
     expect(written?.lineageState?.assistantUuids).toEqual(["", "uuid-1"])
   })
 
+  test("a compaction forgets the uuids it moved, so a later undo cannot rewind to the wrong answer", () => {
+    const store = storeWith(memorySessions())
+    const said = (role: "user" | "assistant", text: string) => ({ role, text })
+    const full = ["q1", "a1", "q2", "a2", "q3", "a3", "q4"].map((text) =>
+      said(text.startsWith("q") ? "user" : "assistant", text),
+    )
+    for (const [index, length] of [1, 3, 5, 7].entries())
+      turn(store, messagesBody(full.slice(0, length)), "sess_1", `uuid-a${index + 1}`)
+
+    // The client compacts: a summary, then its recent turns verbatim, then a new question.
+    const compacted = [
+      said("user", "summary of q1 to a2"),
+      ...full.slice(5),
+      said("assistant", "a4"),
+      said("user", "q5"),
+    ]
+    expect(turn(store, messagesBody(compacted), "sess_1", "uuid-a5")).toMatchObject({
+      kind: "resume",
+      lineage: "compaction",
+    })
+
+    // q5 is taken back. "a3" now sits where "a1" was stored, and that uuid must not answer for it.
+    expect(turn(store, messagesBody(compacted.slice(0, 3)), null)).toEqual({
+      kind: "fresh",
+      reason: "no-rollback-point",
+    })
+  })
+
   test("nothing is written until the SDK names a session — an unbound account is not a pin", () => {
     const repository = memorySessions()
     const store = storeWith(repository)

@@ -171,10 +171,12 @@ describe("the terminal events", () => {
   test("a terminal chunk always states a finish reason, even when the upstream named none", () => {
     const stream = translator()
     stream.push(messageStart)
-    const finish = payloads(stream.push(messageDelta(null))) as Chunk[]
+    // Anthropic may send another `message_delta` that names it, so the claim waits for the end.
+    expect(stream.push(messageDelta(null))).toEqual([])
+    const [finish, done] = stream.push(anthropicFrame("message_stop"))
 
-    expect(finish[0]?.choices[0]?.finish_reason).toBe("stop")
-    expect(stream.push(anthropicFrame("message_stop"))).toEqual([{ data: "[DONE]" }])
+    expect(JSON.parse(finish?.data ?? "null").choices[0].finish_reason).toBe("stop")
+    expect(done).toEqual({ data: "[DONE]" })
   })
 
   test("an absent stop reason is still not an unrecognized one — nothing to report", () => {

@@ -199,7 +199,7 @@ function hasMarker(request: ParsedOpenAiChatRequest): boolean {
 
 function assistantBlocks(
   content: ParsedOpenAiChatContent | null | undefined,
-  toolCalls: readonly ParsedOpenAiChatToolCall[] | undefined,
+  toolCalls: readonly ParsedOpenAiChatToolCall[] | null | undefined,
   calls: Set<string>,
   at: string,
 ): AnthropicBlock[] {

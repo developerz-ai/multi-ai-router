@@ -14,6 +14,12 @@ import {
  * something that looks like it works.
  */
 
+test("every provider has its row in the docs/idea/03-providers.md registry table", async () => {
+  const doc = await Bun.file(`${import.meta.dir}/../../../../../docs/idea/03-providers.md`).text()
+
+  expect(ProviderId.options.filter((id) => !doc.includes(`\n| \`${id}\` | `))).toEqual([])
+})
+
 const HTTP_PROVIDERS = [
   "anthropic-api",
   "openai-api",

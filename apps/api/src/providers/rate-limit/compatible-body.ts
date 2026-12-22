@@ -1,4 +1,5 @@
 import { readErrorFacts } from "../failure/error-body"
+import { wordingOf } from "../failure/wording"
 import type { RateLimitSignal, UpstreamResponse } from "../types"
 import { parseRateLimitHeaders } from "./parse"
 
@@ -12,7 +13,7 @@ export const COMPATIBLE_BODY_RESET =
 /** Exact sanitized audit fixture only; response Date supplies its omitted year. */
 export function compatibleBodyReset(response: UpstreamResponse): Date | undefined {
   if (response.status !== 429) return undefined
-  const message = readErrorFacts(response.body).message
+  const message = wordingOf(readErrorFacts(response.body).message)
   const match = message?.match(COMPATIBLE_BODY_RESET)
   const reference = response.headers.get("date")
   if (!match || !reference) return undefined

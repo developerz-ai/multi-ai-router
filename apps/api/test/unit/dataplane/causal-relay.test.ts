@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
+import type { Dialect } from "@multi-ai-router/core"
 import { createDispatcher, createHealthStore } from "../../../src/services/dataplane"
 import { createActiveRequestRegistry } from "../../../src/services/dataplane/active-requests"
 import type { UsageRecord } from "../../../src/services/usage"
@@ -10,13 +11,13 @@ const usage =
   'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":7}}}\n\n'
 const failure =
   'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"offline"}}\n\n'
-async function fixture() {
+async function fixture(ingress: Dialect = "anthropic", upstream = account("a")) {
   let source: ReadableStreamDefaultController<Uint8Array> | undefined
   const rows: UsageRecord[] = []
   const health = createHealthStore({ jitter: () => 0 })
   const registry = createActiveRequestRegistry({ maximumEntries: 10 })
   const requestAbort = new AbortController()
-  const routing = catalog([account("a")])
+  const routing = catalog([upstream])
   const finished: string[] = []
   let started = false
   const dispatcher = createDispatcher({
@@ -60,7 +61,7 @@ async function fixture() {
       ),
   })
   const response = await dispatcher.dispatch({
-    ingress: "anthropic",
+    ingress,
     requestId: crypto.randomUUID(),
     key: {
       id: "key",
@@ -77,7 +78,9 @@ async function fixture() {
       body: JSON.stringify({
         model: "claude",
         max_tokens: 1,
-        messages: [{ role: "user", content: "offline" }],
+        [ingress === "openai-responses" ? "input" : "messages"]: [
+          { role: "user", content: "offline" },
+        ],
       }),
     }),
   })
@@ -136,6 +139,103 @@ test("clean completion settles once and later abort cannot relabel success", asy
   expect(f.finished).toEqual(["succeeded"])
 })
 
+describe.each([
+  ["passthrough", "anthropic", 'data: {"type":"message_stop"}\n\n'],
+  ["translated", "openai-chat", "data: [DONE]\n\n"],
+] as const)("after the whole answer, %s", (_path, ingress, last) => {
+  /** Relays one complete answer, with the upstream still holding its socket open. */
+  async function answered() {
+    const f = await fixture(ingress)
+    f.source.enqueue(
+      encoder.encode(
+        `${usage}event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\nevent: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n`,
+      ),
+    )
+    const chunk = await f.reader.read()
+    expect(new TextDecoder().decode(chunk.value)).toEndWith(last)
+    return f
+  }
+  const expectSuccess = (f: Awaited<ReturnType<typeof answered>>) => {
+    expect(f.rows).toHaveLength(1)
+    expect(f.rows[0]).toMatchObject({ outcome: "success", errorClass: null, tokensOut: 3 })
+    expect(f.health.stateOf("a")).toMatchObject({ inFlight: 0 })
+    expect(f.health.stateOf("a").breaker.consecutiveFailures).toBe(0)
+    expect(f.finished).toEqual(["succeeded"])
+    expect(f.registry.size).toBe(0)
+  }
+
+  test("a client that hangs up is a success", async () => {
+    const f = await answered()
+    f.requestAbort.abort()
+    await f.reader.read().catch(() => {})
+    expectSuccess(f)
+  })
+
+  test("a reader that cancels is a success", async () => {
+    const f = await answered()
+    await f.reader.cancel()
+    expectSuccess(f)
+  })
+
+  test("an upstream reset is a success, and the client hears nothing more", async () => {
+    const f = await answered()
+    f.source.error(new TypeError("socket closed"))
+    expect(await f.reader.read()).toEqual({ done: true, value: undefined })
+    expectSuccess(f)
+  })
+
+  test("a router shutdown is a success", async () => {
+    const f = await answered()
+    await f.registry.stop()
+    expect(await f.reader.read()).toEqual({ done: true, value: undefined })
+    expectSuccess(f)
+  })
+})
+
+describe.each([
+  ["passthrough", "openai-responses", "response.incomplete"],
+  ["to anthropic", "anthropic", "message_stop"],
+  ["to openai-chat", "openai-chat", "[DONE]"],
+] as const)("an answer its output limit ended, %s", (_path, ingress, last) => {
+  test("is whole: an upstream reset behind it adds no error event", async () => {
+    const f = await fixture(
+      ingress,
+      account("a", { provider: "openai-api", dialect: "openai-responses" }),
+    )
+    const response = {
+      id: "resp_1",
+      object: "response",
+      model: "claude",
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [],
+      usage: { input_tokens: 7, output_tokens: 3, total_tokens: 10 },
+    }
+    const events = [
+      { type: "response.output_text.delta", item_id: "m", output_index: 0, delta: "hi" },
+      { type: "response.incomplete", response },
+    ]
+    const bytes = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    f.source.enqueue(encoder.encode(bytes.join("")))
+    let heard = ""
+    while (!heard.includes(last)) {
+      const { done, value } = await f.reader.read()
+      if (done) throw new Error(`closed before ${last}`)
+      heard += new TextDecoder().decode(value)
+    }
+    f.source.error(new TypeError("socket closed"))
+
+    expect(await f.reader.read()).toEqual({ done: true, value: undefined })
+    expect(f.rows).toHaveLength(1)
+    expect(f.rows[0]).toMatchObject({
+      outcome: "upstream_error",
+      errorClass: "upstream_incomplete",
+      tokensOut: 3,
+    })
+    expect(f.health.stateOf("a").breaker.consecutiveFailures).toBe(0)
+  })
+})
+
 test("shutdown settles partial counts before abort and releases the active lease", async () => {
   const f = await fixture()
   f.source.enqueue(encoder.encode(usage))
@@ -153,6 +253,45 @@ test("shutdown settles partial counts before abort and releases the active lease
   await f.reader.read().catch(() => {})
   expect(f.rows).toHaveLength(1)
 })
+
+test("an answer told to the client as cut short is not a success once the wire breaks", async () => {
+  const f = await fixture("openai-chat")
+  // `message_stop` with no `message_delta`: the answer never stated how it finished.
+  f.source.enqueue(encoder.encode(`${usage}event: message_stop\ndata: {"type":"message_stop"}\n\n`))
+  let heard = ""
+  while (!heard.includes("upstream_incomplete")) {
+    const { done, value } = await f.reader.read()
+    if (done) throw new Error("closed without a word")
+    heard += new TextDecoder().decode(value)
+  }
+  f.source.error(new TypeError("socket closed"))
+  await f.reader.read()
+
+  expect(f.rows).toHaveLength(1)
+  expect(f.rows[0]).toMatchObject({
+    outcome: "upstream_error",
+    errorClass: "upstream_incomplete",
+    tokensIn: 7,
+  })
+  expect(f.health.stateOf("a").breaker.consecutiveFailures).toBe(0)
+  expect(f.registry.size).toBe(0)
+})
+
+test.each(["anthropic", "openai-chat", "openai-responses"] as const)(
+  "a shutdown mid-answer is said to the client as one event, %s",
+  async (ingress) => {
+    const f = await fixture(ingress)
+    f.source.enqueue(encoder.encode(usage))
+    await f.registry.stop()
+
+    let heard = ""
+    for (let read = await f.reader.read(); !read.done; read = await f.reader.read())
+      heard += new TextDecoder().decode(read.value)
+    expect(heard.match(/"signal":"router_shutdown"/g)).toHaveLength(1)
+    expect(f.rows).toHaveLength(1)
+    expect(f.rows[0]).toMatchObject({ outcome: "router_error", errorClass: "router_shutdown" })
+  },
+)
 
 test("transport error settles before a later request abort", async () => {
   const f = await fixture()
@@ -178,6 +317,6 @@ test("downstream reader cancellation is observed even without request abort", as
   expect(f.requestAbort.signal.aborted).toBe(false)
   expect(f.rows).toHaveLength(1)
   expect(f.rows[0]).toMatchObject({ outcome: "client_error", errorClass: "client_cancelled" })
-  expect(f.finished).toEqual(["uncertain"])
+  expect(f.finished).toEqual(["abandoned"])
   expect(f.health.stateOf("a").breaker.consecutiveFailures).toBe(0)
 })

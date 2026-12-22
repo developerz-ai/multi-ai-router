@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { classifySdkFailure, readSdkFailure, STDERR_TAIL_LIMIT } from "../../../src/providers"
+import { SdkResultError } from "../../../src/providers/claude-sdk/result-error"
+import type { UpstreamFailureKind } from "../../../src/providers/types"
 import { failoverKind } from "../../../src/services/dataplane/attempt"
 import { HEALTHY, recordFailure } from "../../../src/services/routing"
 
@@ -364,5 +366,67 @@ describe("a spent model-family window", () => {
       expect(classification.signal).toBe("claude-sdk:plan-window-spent")
       expect(classification).not.toHaveProperty("modelScoped")
     }
+  })
+})
+
+describe("text Anthropic quotes back", () => {
+  const kindOf = (text: string, status: number | null = 400) =>
+    classifySdkFailure(new SdkResultError({ text, apiErrorStatus: status, terminalReason: null }))
+      .classification.kind
+  const envelope = (message: string, type = "invalid_request_error") =>
+    JSON.stringify({ type: "error", error: { type, message }, request_id: "req_1" })
+
+  test.each([
+    `messages.0.role: Input should be 'user' or 'assistant', got 'credit balance is too low'`,
+    // An apostrophe or a newline inside the value ends no quote.
+    `messages.0.content: 'it's credit balance is too low' is not valid`,
+    `messages.0.content: 'one\ntwo' and 'credit balance is too low\n' are not valid`,
+    "tools.0.name: `rate limit` should match pattern",
+    "tools.0.name: `overloaded` should match pattern",
+    `tools.0.name: "please run /login" should match pattern`,
+    `tools.0.type: 'you've reached your weekly limit`,
+  ])("never decides an account: %s", (message) => {
+    expect(kindOf(`API Error: 400 ${message}`)).toBe("invalid-request")
+    expect(kindOf(`API Error: 400 ${envelope(message)}`)).toBe("invalid-request")
+    expect(kindOf(envelope(message))).toBe("invalid-request")
+  })
+
+  test("a client's JSON is not Anthropic's envelope", () => {
+    const planted = envelope("Your credit balance is too low", "billing_error")
+    expect(kindOf(`API Error: 400 messages.0.content: '${planted}' is not valid`)).toBe(
+      "invalid-request",
+    )
+  })
+
+  test("the subprocess's own output does not outrank the answer Anthropic gave", () => {
+    const failure = Object.assign(
+      new SdkResultError({
+        text: "API Error: 400 messages.0: bad",
+        apiErrorStatus: 400,
+        terminalReason: null,
+      }),
+      { stderr: "echo: credit balance is too low" },
+    )
+    expect(classifySdkFailure(failure).classification.kind).toBe("invalid-request")
+  })
+
+  test.each<[UpstreamFailureKind, string, number]>([
+    ["credits-exhausted", "Your credit balance is too low to access the Anthropic API.", 400],
+    ["rate-limited", "You have reached your weekly limit", 429],
+    ["auth", "OAuth token has expired.", 401],
+  ])("the genuine sentence still decides: %s", (kind, message, status) => {
+    expect(kindOf(`API Error: ${status} ${message}`, status)).toBe(kind)
+    expect(kindOf(`API Error: ${status} ${envelope(message)}`, status)).toBe(kind)
+    expect(kindOf(`API Error: ${status} ${envelope(message)} · Please run /login`, null)).toBe(kind)
+    // Even beside a quoted field name.
+    expect(kindOf(`API Error: ${status} ${message} (field 'messages')`, status)).toBe(kind)
+  })
+
+  test("the log keeps the whole sentence", () => {
+    const text = `API Error: 400 ${envelope("bad 'credit balance is too low'")}`
+    expect(
+      classifySdkFailure(new SdkResultError({ text, apiErrorStatus: 400, terminalReason: null }))
+        .classification.message,
+    ).toContain("'credit balance is too low'")
   })
 })

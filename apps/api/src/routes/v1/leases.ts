@@ -5,7 +5,7 @@ import { z } from "zod"
 import { holdIdleClock } from "../../middleware/idleClock"
 import { type RouterKeyEnv, routerKeyAuth } from "../../middleware/routerKeyAuth"
 import { readJsonBody, validate } from "../../services/admin"
-import type { RouterKeyVerifier } from "../../services/dataplane"
+import { presentedRouterKey, type RouterKeyVerifier } from "../../services/dataplane"
 import {
   issueLeaseBody,
   type LeaseService,
@@ -13,6 +13,7 @@ import {
   reportLeaseBody,
   type VendEventHub,
 } from "../../services/leases"
+import { followPool } from "./pool-events"
 
 /**
  * Key vending's data plane (docs/plans/2026/12/06/101-key-vending/overview.md): lease a pooled
@@ -39,14 +40,10 @@ const LEASE_ID = z.uuid()
 /** Small on purpose: the largest body is a report with a 500-character detail. */
 const LEASE_BODY_MAX_BYTES = 16_384
 
-async function body<T>(request: Request, schema: z.ZodType<T>, empty: unknown): Promise<T> {
-  const raw =
-    request.headers.get("content-length") === "0"
-      ? empty
-      : await readJsonBody(request, {
-          maximumBytes: LEASE_BODY_MAX_BYTES,
-        })
-  const parsed = validate(schema, raw ?? empty)
+/** `absent` stands in for a request with no body; one that is there and not JSON is refused. */
+async function body<T>(request: Request, schema: z.ZodType<T>, absent: unknown): Promise<T> {
+  const raw = await readJsonBody(request, { maximumBytes: LEASE_BODY_MAX_BYTES })
+  const parsed = validate(schema, raw === undefined ? absent : raw)
   if (!parsed.ok) throw new InvalidRequestError(parsed.failure.message)
   return parsed.value
 }
@@ -85,29 +82,16 @@ export function leaseRoutes(deps: LeaseRoutesDeps): Hono<RouterKeyEnv> {
     holdIdleClock(deps.serverIdleTimeoutSeconds),
     async (c) => {
       const pool = await deps.leases.subscribable(c.get("routerKey"), c.req.param("pool"))
-      const signal = c.req.raw.signal
-      return streamSSE(c, async (stream) => {
-        // A write after the client left rejects; the stream is ending anyway.
-        const send = (write: Promise<unknown>) => write.catch(() => undefined)
-        const unsubscribe = deps.events.subscribe(pool.id, (event) => {
-          void send(stream.writeSSE({ event: event.event, data: JSON.stringify(event.data) }))
-        })
-        const ping = setInterval(
-          () => void send(stream.write(": ping\n\n")),
-          deps.keepaliveSeconds * 1_000,
-        )
-        try {
-          await stream.write(": ping\n\n")
-          await new Promise<void>((resolve) => {
-            if (signal.aborted) return resolve()
-            signal.addEventListener("abort", () => resolve(), { once: true })
-            stream.onAbort(resolve)
-          })
-        } finally {
-          clearInterval(ping)
-          unsubscribe()
-        }
-      })
+      // Hono answers HEAD by running this handler and dropping the body, which nobody would end.
+      if (c.req.method === "HEAD") return c.body(null, 200, { "content-type": "text/event-stream" })
+      const watcher = {
+        pool,
+        // Read now: the request is gone by the time a ping asks for it.
+        presented: presentedRouterKey(c.req.header("authorization"), c.req.header("x-api-key")),
+        signal: c.req.raw.signal,
+        log: c.get("log"),
+      }
+      return streamSSE(c, (stream) => followPool(deps, stream, watcher))
     },
   )
 

@@ -34,6 +34,9 @@ export function finishSuccessfulAttempt(
     servable.upstreamModel,
     ctx.runtime.clock.now(),
   )
+  // What the router's own probe asks next time: a chat model known to answer here.
+  if (ctx.runtime.operation === "messages")
+    ctx.runtime.health.completionAnswered(servable.account.id, servable.upstreamModel)
   // This model's own limiter read spent on a served reply: hold it to the refill the vendor named,
   // before the next request draws the `429` (`health-model-holds.ts`, `depletedHeld`).
   const reading = outcome.rateLimit

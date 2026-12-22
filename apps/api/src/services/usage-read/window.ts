@@ -1,6 +1,5 @@
 import { isoDatetimeSchema } from "@multi-ai-router/core"
 import type { UsageWindow } from "@multi-ai-router/db"
-import { startOfUtcDay } from "@multi-ai-router/db"
 import { z } from "zod"
 
 /**
@@ -66,7 +65,13 @@ export function resolveWindow(query: UsageWindowQuery, now: Date): ResolvedWindo
   // unfinished day would read as a drop every morning.
   switch (window) {
     case "today":
-      return { from: startOfUtcDay(now), to: now, label: "today", bucket: "hour" }
+      // UTC midnight: every Unix-time day is exactly DAY_MS long.
+      return {
+        from: new Date(now.getTime() - (now.getTime() % DAY_MS)),
+        to: now,
+        label: "today",
+        bucket: "hour",
+      }
     case "7d":
       return { from: new Date(now.getTime() - 7 * DAY_MS), to: now, label: "7d", bucket: "day" }
     case "30d":

@@ -18,7 +18,12 @@ export interface RecoveryOutcome {
   permitId: string
   ownershipEpoch: number
   expected: AccountObservation
-  state: "succeeded" | "failed" | "uncertain"
+  /**
+   * Two are stored `uncertain`, with the next generation open at once. `abandoned`: the client left
+   * before any model output (`abandoned.ts` spaces a run of them). `yielded`: the router's own probe
+   * gave the permit back, to a waiting client or to a model it has not asked yet.
+   */
+  state: "succeeded" | "failed" | "uncertain" | "abandoned" | "yielded"
 }
 export interface RecoveryCapability {
   readonly revision: number

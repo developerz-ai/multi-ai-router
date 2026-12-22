@@ -59,8 +59,25 @@ export function waitOutOverload(
 }
 
 /**
- * The walk ran out on a dropped connection (`connection`: reset or refused, no byte to the client):
- * one socket failed, not the account, and with one account in scope there is nobody to walk to. So
+ * The connection failed, ours or the one behind a gateway: `connection`, or a gateway's own
+ * `502`/`503`/`504` that came back within `gatewayRetryWithinMs` ({@link AttemptFailure.gatewayMs}).
+ * A later one waited out the gateway's deadline, and one that names its own wait is the provider
+ * speaking: neither is a lost socket.
+ */
+function connectionDropped(failure: AttemptFailure, options: FailoverOptions): boolean {
+  if (failure.kind === "connection") return true
+  return (
+    failure.kind === "server-error" &&
+    failure.gatewayMs !== undefined &&
+    failure.gatewayMs < (options.gatewayRetryWithinMs ?? 0) &&
+    failure.retryAfterSeconds === undefined &&
+    failure.resetsAt === undefined
+  )
+}
+
+/**
+ * The walk ran out on a dropped connection ({@link connectionDropped}, no byte to the client): one
+ * socket failed, not the account, and with one account in scope there is nobody to walk to. So
  * that account is asked again after `connectionRetryMs`, `connectionRetries` times (prod v2.83.1: a
  * single reset on a one-account pool was the client's `503`). Bounded by the option; a timeout is
  * not retried here — its deadline already waited.
@@ -75,7 +92,8 @@ function retryAfterReset(
   const cap = Math.max(0, Math.trunc(options.connectionRetries ?? 0))
   const lastId = progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
   const candidate = ordered.find((entry) => entry.account.id === lastId)
-  if (lastFailure.kind !== "connection" || (progress.connectionRetries ?? 0) >= cap || !candidate)
+  const spent = (progress.connectionRetries ?? 0) >= cap
+  if (!connectionDropped(lastFailure, options) || spent || candidate === undefined)
     return waitOutThrottle(ordered, progress, options, exhausted)
   return {
     action: "retry-in-place",
@@ -224,11 +242,6 @@ export function noteGateFull(
   const gated = refused.gateRefusedProviders ?? []
   if (gated.includes(provider)) return refused
   return { ...refused, gateRefusedProviders: [...gated, provider] }
-}
-
-/** Called the instant the first byte reaches the client. From here nothing may be retried. */
-export function markStreamed(progress: FailoverProgress): FailoverProgress {
-  return { ...progress, bytesStreamed: true }
 }
 
 /** Folds one failed attempt into the request-attributable count. Pure; returns a new value. */

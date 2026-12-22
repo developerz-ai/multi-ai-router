@@ -8,6 +8,18 @@ import { openAiChatReasoningSchema } from "./openai-chat-reasoning"
  * retried. One copy, so a fix to the reading lands in both pairs.
  */
 
+/**
+ * A JSON string by the dialect; Mistral's schema also allows the object itself, and reading that as
+ * absent would hand the client a call whose arguments the model did write.
+ */
+const toolArgumentsSchema = z
+  .unknown()
+  .transform((value) =>
+    typeof value === "string" || value === null || value === undefined
+      ? value
+      : JSON.stringify(value),
+  )
+
 /** A streamed call carries its `index`; the completion's calls are positional. */
 const streamedToolCallSchema = z.looseObject({
   index: z.number().int().nonnegative().nullish().catch(null),
@@ -15,7 +27,7 @@ const streamedToolCallSchema = z.looseObject({
   function: z
     .looseObject({
       name: z.string().nullish().catch(null),
-      arguments: z.string().nullish().catch(null),
+      arguments: toolArgumentsSchema.optional(),
     })
     .nullish()
     .catch(null),

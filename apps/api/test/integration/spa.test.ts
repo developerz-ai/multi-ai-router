@@ -26,6 +26,7 @@ import {
   createDispatcher,
   createHealthStore,
   createRouterKeyVerifier,
+  repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import { createKeysService } from "../../src/services/keys"
 import { createPoolReaper, createPoolsService } from "../../src/services/pools"
@@ -331,9 +332,10 @@ describe("the full app, mounted end to end", () => {
     const routingCatalog = catalog(routableAccounts, [])
     const health = createHealthStore()
     const verifier = createRouterKeyVerifier({
-      repository: keyRepository([apiKeyRow(newRouterKey(), routingCipher, { scope: "all" })]),
+      loadCandidates: repositoryCandidateLoader(
+        keyRepository([apiKeyRow(newRouterKey(), routingCipher, { scope: "all" })]),
+      ),
       cipher: routingCipher,
-      loadScope: async () => ({ kind: "all" }),
       now,
     })
     const dispatcher = createDispatcher({
@@ -512,8 +514,6 @@ describe("the full app, mounted end to end", () => {
             finalizeOperatorCheck: () =>
               Promise.reject(new Error("not exercised by an unauthenticated request")),
             releaseOperatorCheck: () =>
-              Promise.reject(new Error("not exercised by an unauthenticated request")),
-            readOperatorCooldown: () =>
               Promise.reject(new Error("not exercised by an unauthenticated request")),
             beginOperatorRecovery: () =>
               Promise.reject(new Error("not exercised by an unauthenticated request")),

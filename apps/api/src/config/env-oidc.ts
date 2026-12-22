@@ -9,7 +9,7 @@ export function readAdminOidcEnv(
   raw: ParsedEnv,
   ctx: z.RefinementCtx,
 ): AdminOidcConfig | null | undefined {
-  // OIDC is all-or-nothing at parse time. Every variable below absent means "local login only",
+  // OIDC is all-or-nothing at parse time. Every `ADMIN_OIDC_*` variable absent means "local login only",
   // which is legal — whether *some* sign-in method exists is decided after migrations, because the
   // local credential's existence is a row in the database (`services/admin-auth/boot.ts`). Any of
   // them set makes it a block, and a block needs the issuer, the client id, the redirect URI and at
@@ -26,7 +26,12 @@ export function readAdminOidcEnv(
   const claimsSpec = raw.ADMIN_OIDC_REQUIRED_CLAIMS
   const missingOidc = requiredOidc.filter((env) => !isSet(raw[env]))
   const gateSet = isSet(emailSpec) || isSet(claimsSpec)
-  if (missingOidc.length === requiredOidc.length && !gateSet) return null
+  // Every name, the optional ones too: a client secret with nothing beside it is a misspelled or
+  // half-removed block, and reading it as "OIDC off" would hide that behind a missing button.
+  const anySet = Object.entries(raw).some(
+    ([env, value]) => env.startsWith("ADMIN_OIDC_") && value !== undefined && value !== "",
+  )
+  if (!anySet) return null
 
   let valid = true
   const refuse = (env: string, message: string): void => {

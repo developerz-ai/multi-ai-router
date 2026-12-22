@@ -9,7 +9,7 @@ import { createQueryLaunch } from "../../../src/providers/claude-sdk/options"
  * the `query()` boundary and the advertised line is reconstructed from it. When the cwd was the
  * Account's config directory, that line named the router-side credential path *and* the Account's
  * internal id to any key holder's model, and misled it about where its tools run — they run on
- * the client (issue #296, docs/idea/07-security.md#subprocess-isolation).
+ * the client (issue #296, docs/idea/07-security.md#subprocess-isolation--settingsources-).
  */
 
 const ACCOUNT_ID = "3f1c0a6e-2b7d-4a51-9c88-0d21e5b7a410"

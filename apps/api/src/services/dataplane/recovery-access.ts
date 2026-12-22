@@ -3,7 +3,7 @@ import {
   UpstreamAdmissionRefused,
   type UpstreamStartGuard,
 } from "../../providers/upstream-admission"
-import type { AutomaticRecoveryRequest, RecoveryCoordinator } from "../recovery"
+import type { AutomaticRecoveryRequest, RecoveryCoordinator, RecoveryOutcome } from "../recovery"
 import {
   type AccountSnapshot,
   type Candidate,
@@ -25,7 +25,7 @@ export interface RecoveryAttempt {
   awaitsPermit?(): boolean
   started(): boolean
   readonly beforeUpstreamStart?: UpstreamStartGuard
-  finish(state: "succeeded" | "failed" | "uncertain"): void
+  finish(state: RecoveryOutcome["state"]): void
 }
 export interface RecoveryAccess {
   readonly quotaStaleAfterMs: number
@@ -36,6 +36,11 @@ export interface RecoveryAccess {
    * its probe is on the wire and settles the account one way or the other.
    */
   probing?(accountId: string): boolean
+  /**
+   * A request is waiting for this account: the router's own probe of it, if one is on the wire, gives
+   * its permit back (`recovery-probe.ts`). False when there is none; a client's probe is never cut.
+   */
+  readonly yieldProbe?: (accountId: string) => boolean
   hint(accountId: string, reason: AutomaticRecoveryRequest["reason"]): void
   prepare(
     account: RoutableAccount,

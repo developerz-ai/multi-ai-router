@@ -43,7 +43,7 @@ export interface AttemptRelay {
   readonly translation: TranslationContext
   readonly translated?: Pick<
     import("./translate-body").TranslatedRequestBody,
-    "includeUsage" | "clientStreams"
+    "includeUsage" | "clientStreams" | "structuredOutput"
   >
   readonly log: Logger | undefined
   /**

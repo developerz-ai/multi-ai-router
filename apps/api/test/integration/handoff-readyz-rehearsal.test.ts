@@ -21,8 +21,8 @@ import type { ReadinessProbes } from "../../src/services/health/readiness"
  * the successor while the incumbent is still serving: Kubernetes may only SIGTERM the incumbent
  * after the successor answers 200, so no termination is available to break a lease deadlock.
  *
- * The probe cadence is one second and exercises the HTTP route. Each tick asks the question the Service
- * asks: is at least one of the two endpoints ready?
+ * The probe exercises the HTTP route every {@link PROBE_EVERY_MS}, oftener than Kubernetes would.
+ * Each tick asks the question the Service asks: is at least one of the two endpoints ready?
  *
  * The successor's repository refuses its first two acquisitions. Production reconciles ownership on
  * its own timer, so those refusals are real retries through `assembleRuntimeLifecycle`, not a test
@@ -30,6 +30,10 @@ import type { ReadinessProbes } from "../../src/services/health/readiness"
  * failure gate: remove the retry and the successor never answers 200 after the incumbent closes.
  */
 const fixture = ownDatabaseFixture("handoff_readyz_rehearsal")
+
+const PROBE_EVERY_MS = 200
+/** Ten seconds of probes: a successor still not ready by then fails the assertions below. */
+const HANDOFF_MAX_PROBES = 50
 
 function probesFor(
   startup: () => "none" | "pending" | "acquired",
@@ -126,7 +130,7 @@ function runtimeFor(
 }
 
 describe.skipIf(!ownDatabaseUrl)("two-pod handoff readyz rehearsal", () => {
-  test("a 1s /readyz probe sees zero 503s across startup, handoff and old-pod exit", async () => {
+  test("a repeated /readyz probe sees zero 503s across startup, handoff and old-pod exit", async () => {
     const other = createDatabase({ url: fixture.url(), maxConnections: 1 })
     const root = await mkdtemp(join(tmpdir(), "replica-rehearsal-"))
     const helper = join(root, "attach")
@@ -248,7 +252,7 @@ print(json.dumps(r))
       const probeLoop = (async () => {
         while (probing) {
           await serviceProbe()
-          await Bun.sleep(1000)
+          await Bun.sleep(PROBE_EVERY_MS)
         }
       })()
       const waitForProbe = async (count: number) => {
@@ -272,7 +276,9 @@ print(json.dumps(r))
       } finally {
         finishReconciliation.resolve()
       }
-      await waitForProbe(5)
+      while (successorReadyTicks === 0 && probes < HANDOFF_MAX_PROBES) {
+        await waitForProbe(probes + 1)
+      }
       expect(held.valid()).toBe(false)
       expect(incumbent.startupOwnership()).toBe("acquired")
       // A readable gate: with no retry past the two refusals this stays undefined and the

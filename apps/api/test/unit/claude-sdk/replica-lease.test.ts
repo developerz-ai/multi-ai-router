@@ -329,6 +329,10 @@ describe("replica-lease conservative local authority", () => {
 })
 
 test("authority ends at the deadline even when nothing asks", async () => {
+  // The test asserts the deadline falls inside its own safety margin. A loaded runner can add
+  // tens of milliseconds of timer slack, so leave room above the margin without changing the
+  // ordering being proved (deadline before TTL).
+  const policy = { ttlMs: 2_500, heartbeatMs: 80, safetyMarginMs: 1_000, batchSize: 1 }
   // A heartbeat that throws or hangs used to leave the signal open until a later beat looked.
   for (const hangs of [false, true]) {
     const beat = Promise.withResolvers<boolean>()
@@ -355,10 +359,7 @@ test("authority ends at the deadline even when nothing asks", async () => {
         release: async () => true,
       },
       { identity: "volume", attach: async () => {} },
-      // The test asserts the deadline falls inside its own safety margin. A loaded runner can add
-      // tens of milliseconds of timer slack, so leave room above the margin without changing the
-      // ordering being proved (deadline before TTL).
-      { ttlMs: 5_000, heartbeatMs: 80, safetyMarginMs: 1_000, batchSize: 1 },
+      policy,
     )
     const started = performance.now()
     const handle = await manager.ensure("a")
@@ -369,9 +370,9 @@ test("authority ends at the deadline even when nothing asks", async () => {
     )
     try {
       const at = await Promise.race([aborted, Bun.sleep(8_000).then(() => Number.NaN)])
-      expect(at).toBeGreaterThanOrEqual(3_500)
+      expect(at).toBeGreaterThanOrEqual(policy.ttlMs - policy.safetyMarginMs - 500)
       // Before the row's own TTL, which is when another replica may take it.
-      expect(at).toBeLessThan(5_000)
+      expect(at).toBeLessThan(policy.ttlMs)
     } finally {
       // The beat still in flight is settled and the timer stopped, so nothing outlives the test.
       beat.resolve(false)

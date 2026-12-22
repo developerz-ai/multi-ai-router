@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { ProviderId } from "@multi-ai-router/core"
 import { httpDriver } from "../../../src/providers"
-import { wordingOf } from "../../../src/providers/failure/classify"
+import { fastRefusal } from "../../../src/providers/claude-fast/response"
+import { wordingOf } from "../../../src/providers/failure/wording"
 import { kimiQuotaBody, response } from "./fixtures"
 
 /**
@@ -303,15 +304,127 @@ describe("04.4 — wording rules read a bounded message", () => {
   })
 })
 
+/**
+ * A value the client chose, printed back between quotes, may hold quotes of its own. Read as the
+ * provider's sentence, one request parked every account it was tried on until an operator stepped in.
+ */
+describe("a quoted client value never decides an account verdict", () => {
+  const BALANCE = "credit balance is too low, insufficient credits"
+  const VALUES: readonly (readonly [string, string])[] = [
+    ["an apostrophe", `'it's ${BALANCE}'`],
+    ["a newline", `'line one\n${BALANCE}'`],
+    ["an apostrophe between typographic quotes", `‘it’s ${BALANCE}’`],
+    ["double quotes inside double quotes", `"say "hi" ${BALANCE}"`],
+    ["double quotes inside single quotes", `'say "it's ${BALANCE}" now'`],
+    ["typographic double quotes inside their own kind", `“say “hi” ${BALANCE}”`],
+    ["backticks inside backticks", `\`run \`x\` ${BALANCE}\``],
+    ["one unbalanced quote", `"5" screen, ${BALANCE}"`],
+    ["a quote that never closes", `'${BALANCE}`],
+    ["a double quote that never closes, after a closed one", `'role': "${BALANCE}`],
+    ["a plural possessive", `'the users' ${BALANCE}'`],
+    ["the value quoted twice", `'it's ${BALANCE}' is not 'it's ${BALANCE}'`],
+    ["a Python repr with both kinds of quote", `'He said "it\\'s broken" and ${BALANCE}'`],
+    ["a JSON string escaped twice", `{\\"model\\":\\"it's ${BALANCE}\\"}`],
+    ["a value longer than the cap", `'${"word ".repeat(300)}${BALANCE} ${"word ".repeat(300)}'`],
+    ["a possessive in a value the cap cuts", `'the users' ${BALANCE} ${"word ".repeat(500)}'`],
+    ["a value the cap cuts after a closed one", `'role': 'it's ${BALANCE} ${"word ".repeat(500)}'`],
+  ]
+
+  test.each(VALUES)("%s", (_, value) => {
+    const message = `messages.0.content: Invalid value: ${value}`
+
+    expect(wordingOf(message)).not.toMatch(/credit/)
+    for (const [provider, body] of [
+      ["anthropic-api", anthropicError("invalid_request_error", message)],
+      ["openai-compatible", openAiError(message)],
+      ["together", openAiError(message, { type: "BadRequestError" })],
+      ["xai", openAiError(message)],
+    ] as const) {
+      const result = classify(provider, 400, body)
+      expect(result?.kind).toBe("invalid-request")
+      expect(result?.message).toBe(message)
+    }
+    const fast = fastRefusal(
+      new Response(null, { status: 400 }),
+      JSON.stringify(anthropicError("invalid_request_error", message)),
+    )
+    expect(fast.failure.classification.kind).toBe("invalid-request")
+  })
+})
+
+test("a quoted value never sets a reset either", () => {
+  const zai = classify("zai", 500, openAiError("failed on 'it's resets at 2099-01-01 00:00:00'"))
+  expect(zai?.rateLimit).toBeNull()
+
+  const quoted = "no model 'it's quota exhausted. The quota will reset at 11-20 00:00:00 UTC.'"
+  const compatible = httpDriver("openai-compatible")?.classifyFailure(
+    response(429, {
+      body: openAiError(quoted),
+      headers: { date: "Thu, 19 Nov 2026 00:00:00 GMT" },
+    }),
+  )
+  expect(compatible?.signal).toBe("http-status:429")
+  expect(compatible?.rateLimit?.resetsAt).toBeUndefined()
+})
+
+/** The other half: a provider's own sentence still decides, with a quoted value before or after it. */
+describe("the provider's own wording around a quoted value still decides", () => {
+  test.each([
+    ["openai-compatible", 400, "Insufficient credits for model 'x'.", "credits-exhausted"],
+    ["openai-compatible", 402, "Key 'my team's key' has insufficient balance", "credits-exhausted"],
+    ["gemini", 403, "Consumer 'api_key:x' has been suspended.", "credits-exhausted"],
+    [
+      "openai-oauth",
+      400,
+      "The 'gpt-6' model is not supported when using Codex with a ChatGPT account.",
+      "model-unsupported",
+    ],
+  ] as const)("%s %d: %s", (provider, status, message, kind) => {
+    expect(classify(provider, status, openAiError(message))?.kind).toBe(kind)
+  })
+
+  test("Anthropic's drained balance and spent limit, on the key and on fast mode", () => {
+    const drained =
+      "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."
+    const limit =
+      "You have reached your specified API usage limits. You will regain access on 2126-09-01 at 00:00 UTC."
+    const body = anthropicError("invalid_request_error", drained)
+    const fast = fastRefusal(new Response(null, { status: 400 }), JSON.stringify(body))
+
+    expect(classify("anthropic-api", 400, body)?.kind).toBe("credits-exhausted")
+    expect(fast.failure.classification.kind).toBe("credits-exhausted")
+    expect(
+      classify("anthropic-api", 400, anthropicError("invalid_request_error", limit))?.kind,
+    ).toBe("rate-limited")
+  })
+})
+
 describe("wordingOf", () => {
   test("strips quoted and backticked spans, keeps apostrophes", () => {
     expect(wordingOf("You've reached the 'x' limit")).toBe("You've reached the   limit")
-    expect(wordingOf('model "a b" `c` “d” ‘e’ end')).toBe("model         end")
+    for (const quoted of ['"a b"', "`c`", "“d”", "‘e’", '"a b" `c` “d” ‘e’'])
+      expect(wordingOf(`model ${quoted} end`)).toBe("model   end")
     expect(wordingOf("it’s the users' quota")).toBe("it’s the users' quota")
   })
 
   test("caps the text a rule reads", () => {
     expect(wordingOf("a".repeat(10_000))?.length).toBe(2048)
     expect(wordingOf(undefined)).toBeUndefined()
+  })
+
+  test("a hostile message is read in linear time", () => {
+    for (const unit of [`'`, `"`, " '", "'a ", "“", "‘a", `\\"`, `x' `]) {
+      const flood = unit.repeat(100_000)
+      wordingOf(flood)
+      const started = performance.now()
+      for (let round = 0; round < 10; round += 1) wordingOf(flood)
+      expect(performance.now() - started).toBeLessThan(20)
+    }
+  })
+
+  test("a span the cap cuts open is dropped with it", () => {
+    for (const quote of ["'", '"', "`"])
+      expect(wordingOf(`input ${quote}${"x ".repeat(2000)}${quote}`)).toBe("input")
+    expect(wordingOf(`You've reached ${"the ".repeat(1000)}`)).toStartWith("You've reached the the")
   })
 })

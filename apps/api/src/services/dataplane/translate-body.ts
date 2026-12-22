@@ -4,6 +4,7 @@ import { applyResponsesModelDials, disableThinkingDefaultForForcedTool } from ".
 import { type ParsedIngressRequest, parseIngressRequest } from "../translate/parse-ingress"
 import type { TranslationContext, TranslationPair } from "../translate/registry"
 import type { TranslationDrop } from "../translate/shared/drops"
+import { parseExactJson } from "../translate/shared/exact-json"
 import { REFUSED_BY_SURFACE, type ResponsesEgressRules } from "../translate/shared/responses-egress"
 import { effectiveCacheKey } from "./egress/cache-key-header"
 import { type AccountReasoningSeal, withReasoningSeal } from "./reasoning-seal-context"
@@ -70,6 +71,12 @@ export interface TranslatedRequestBody {
   /** Whether the client asked for a stream — read from the cached parse; false before one. */
   clientStreams(): boolean
   /**
+   * Whether an openai-chat client constrained the answer to JSON (`response_format`) — read from
+   * the cached parse; false before one. The two other dialects' spellings are refused or kept
+   * native, so no answer of theirs is ever the router's structured-output call.
+   */
+  structuredOutput(): boolean
+  /**
    * The caller's `prompt_cache_key` — read from the cached parse; undefined before one. Both OpenAI
    * dialects spell it this way and Anthropic states none, so the ingress name is the only one read.
    */
@@ -125,7 +132,7 @@ export function createTranslatedRequestBody(
     parsed = true
     if (bytes.length === 0) throw new TranslationError(EMPTY)
     try {
-      source = JSON.parse(new TextDecoder("utf-8").decode(bytes))
+      source = parseExactJson(new TextDecoder("utf-8").decode(bytes))
     } catch {
       throw new TranslationError(NOT_JSON)
     }
@@ -158,6 +165,22 @@ export function createTranslatedRequestBody(
         source !== null &&
         "stream" in source &&
         source.stream === true
+      )
+    },
+    structuredOutput() {
+      if (
+        !parsed ||
+        typeof source !== "object" ||
+        source === null ||
+        !("response_format" in source)
+      )
+        return false
+      const format = source.response_format
+      return (
+        typeof format === "object" &&
+        format !== null &&
+        "type" in format &&
+        (format.type === "json_object" || format.type === "json_schema")
       )
     },
     promptCacheKey: callerCacheKey,

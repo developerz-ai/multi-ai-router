@@ -123,11 +123,13 @@ export async function verifyIdToken(
   const [headerB64, payloadB64, signatureB64] = parts.data
   let header: JWSHeader
   let claims: IdTokenClaims
+  let signatureBytes: Uint8Array
   try {
     header = b64urlDecodeJson<JWSHeader>(headerB64)
     claims = idTokenClaimsSchema.parse(b64urlDecodeJson<unknown>(payloadB64))
+    signatureBytes = b64urlDecode(signatureB64)
   } catch {
-    throw new OIDCIdTokenInvalidError("id_token header or payload is malformed", "malformed")
+    throw new OIDCIdTokenInvalidError("id_token does not decode", "malformed")
   }
 
   if (header.alg !== ALG) {
@@ -149,7 +151,6 @@ export async function verifyIdToken(
   // to bytes then re-encoding would round-trip through the wire alphabet and is
   // not what the signature was computed over.
   const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`)
-  const signatureBytes = b64urlDecode(signatureB64)
   const verified = await crypto.subtle.verify(
     { name: "RSASSA-PKCS1-v1_5" },
     keyHolder.key,

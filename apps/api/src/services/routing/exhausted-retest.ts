@@ -77,13 +77,6 @@ export function retestWaitCapMs(schedule: ExhaustedRetestSchedule): number {
 }
 
 /**
- * The maximum re-test-to-re-test span: the capped wait plus one worst-case timer-and-two-runs span.
- */
-export function retestMaxGapMs(schedule: ExhaustedRetestSchedule): number {
-  return retestWaitCapMs(schedule) + schedule.tickMs
-}
-
-/**
  * The wait after `retests` re-tests: `firstMs`, doubled per re-test, never past
  * {@link retestWaitCapMs}.
  */
@@ -92,9 +85,11 @@ export function retestWait(retests: number, schedule: ExhaustedRetestSchedule): 
 }
 
 /**
- * One look at one account. A re-tested account that reads healthy keeps its watch until it has
+ * One look at one account. A re-tested account that reads healthy keeps its count until it has
  * served a full `maxMs`: between the re-test and the probe's verdict it reads `active`, and a balance
- * that drains again inside a day resumes the doubling instead of starting over at `firstMs`.
+ * that drains again inside a day resumes the doubling instead of starting over at `firstMs`. Each
+ * healthy look moves the due instant on, so the resumed wait runs from there and a fresh verdict is
+ * never re-tested at once.
  */
 export function stepExhaustedWatch(
   watch: ExhaustedWatch | undefined,
@@ -107,7 +102,12 @@ export function stepExhaustedWatch(
       watch?.lastRetestAt !== null &&
       watch?.lastRetestAt !== undefined &&
       nowMs - watch.lastRetestAt < schedule.maxMs
-    return { watch: probation ? watch : undefined, retest: false }
+    return {
+      watch: probation
+        ? { ...watch, dueAt: nowMs + retestWait(watch.retests, schedule) }
+        : undefined,
+      retest: false,
+    }
   }
   if (watch === undefined)
     return {

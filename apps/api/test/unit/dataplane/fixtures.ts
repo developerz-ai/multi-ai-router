@@ -11,12 +11,13 @@ import {
   type ProviderPreferences,
   routerKeyDisplayPrefix,
 } from "@multi-ai-router/core"
-import type { ApiKeyRow } from "@multi-ai-router/db"
+import type { ApiKeyRow, ApiKeyWithTargets } from "@multi-ai-router/db"
 import { providerCarriesSession } from "../../../src/providers/registry"
 import { type CredentialCipher, createCredentialCipher } from "../../../src/services/crypto/cipher"
 import {
   createHealthStore,
   type HealthStore,
+  type KeyScopeTargets,
   type RoutableAccount,
   type RoutingCatalog,
   routingView,
@@ -64,24 +65,33 @@ export function newRouterKey(): string {
 
 /** A repository whose only query is the indexed prefix lookup, counted so a test can assert it. */
 export interface StubKeyRepository {
-  findUsableByPrefix(prefix: string, now: Date): Promise<ApiKeyRow[]>
+  findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]>
   readonly queries: number
   rows: ApiKeyRow[]
 }
 
-export function keyRepository(rows: ApiKeyRow[]): StubKeyRepository {
+/** `targets` are every row's scope targets; a key whose scope is `all` ignores them. */
+export function keyRepository(
+  rows: ApiKeyRow[],
+  targets: Partial<KeyScopeTargets> = {},
+): StubKeyRepository {
   let queries = 0
   const repo = {
     rows,
-    findUsableByPrefix(prefix: string, now: Date): Promise<ApiKeyRow[]> {
+    findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]> {
       queries += 1
+      const usable = repo.rows.filter(
+        (row) =>
+          row.prefix === prefix &&
+          !row.revoked &&
+          (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()),
+      )
       return Promise.resolve(
-        repo.rows.filter(
-          (row) =>
-            row.prefix === prefix &&
-            !row.revoked &&
-            (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()),
-        ),
+        usable.map((key) => ({
+          key,
+          poolIds: targets.poolIds ?? [],
+          accountIds: targets.accountIds ?? [],
+        })),
       )
     },
     get queries() {

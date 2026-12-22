@@ -59,6 +59,53 @@ function scenario(options: { probeBudgetMs?: number; probing: boolean }) {
   return { run, clock: testClock, waited: () => waited }
 }
 
+describe("the router's own probe gives way to a waiting request", () => {
+  /** The account answers `yield` asks; the permit is back `backAfterMs` after the first one. */
+  function givingWay(options: { budgetMs: number; probeBudgetMs?: number; backAfterMs: number }) {
+    const testClock = clock()
+    const asked: string[] = []
+    let backAt: number | undefined
+    const waiter = createRecoveryWaiter({
+      options: { ...options, intervalMs: 250 },
+      clock: testClock,
+      sleep: async (ms) => testClock.advance(ms),
+      signal: new AbortController().signal,
+    })
+    const select = (): SelectionResult => {
+      const decision = held(testClock.now().getTime() + 1_000)
+      return backAt !== undefined && testClock.elapsed() >= backAt
+        ? { ok: true, candidates: [], decision: { ...decision, rejected: [] } }
+        : { ok: false, error: new QuotaExhaustedError("held"), decision }
+    }
+    const yieldProbe = (accountId: string) => {
+      asked.push(accountId)
+      backAt ??= testClock.elapsed() + options.backAfterMs
+      return true
+    }
+    const run = () => selectThroughRecovery(select, waiter, testClock.now, () => false, yieldProbe)
+    return { run, asked, clock: testClock }
+  }
+
+  test("asked once, however often the request looks again", async () => {
+    const it = givingWay({ budgetMs: 5_000, backAfterMs: 1_000 })
+    expect((await it.run()).ok).toBe(true)
+    expect(it.asked).toEqual(["zai"])
+    expect(it.clock.elapsed()).toBe(1_000)
+  })
+
+  test("the request then waits for that permit like a probe on the wire", async () => {
+    const it = givingWay({ budgetMs: 0, probeBudgetMs: 30_000, backAfterMs: 2_000 })
+    expect((await it.run()).ok).toBe(true)
+    expect(it.clock.elapsed()).toBe(2_000)
+  })
+
+  test("a request that never waits cuts no probe short", async () => {
+    const it = givingWay({ budgetMs: 0, backAfterMs: 0 })
+    expect((await it.run()).ok).toBe(false)
+    expect(it.asked).toEqual([])
+  })
+})
+
 describe("riding a recovery probe in flight", () => {
   test("a probe settling at 8 s serves a waiter whose budget is 5 s", async () => {
     const it = scenario({ probeBudgetMs: 30_000, probing: true })

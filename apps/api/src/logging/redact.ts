@@ -1,4 +1,5 @@
 import { describeError } from "@multi-ai-router/core"
+import { dropQueryParams } from "./query-error"
 import { REDACTED, SECRET_VALUE_PATTERNS } from "./redact-patterns"
 
 /**
@@ -176,6 +177,7 @@ function redactUnknown(value: unknown, depth: number, maxDepth: number): unknown
  * credential and leave its tail in the kept half.
  */
 export function describeRedacted(error: unknown): string {
+  dropQueryParams(error)
   const scrubbed = redactValue(describeError(error, Number.POSITIVE_INFINITY))
   return scrubbed.length <= MAX_ERROR_CHARS
     ? scrubbed

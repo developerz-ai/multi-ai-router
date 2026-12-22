@@ -7,7 +7,6 @@ import {
   EMBED_FIELDS_MAX,
   EMBED_TITLE_MAX_CHARS,
   EMBED_TOTAL_MAX_CHARS,
-  MESSAGE_CONTENT_MAX_CHARS,
 } from "../../../src/services/usage-report/discord-limits"
 import type { DiscordWebhookPayload } from "../../../src/services/usage-report/discord-render"
 import {
@@ -46,14 +45,13 @@ describe("discord-limits — the documented numbers, checked at build time", () 
   // Provenance: Discord developer docs, "Embed Object — Embed limits" and the message limits,
   // read 2026-10-15. If Discord changes a limit, this fails and the constants are re-read — the
   // renderer must not drift silently past a 400.
-  test("pin the documented embed, message and attachment limits", () => {
+  test("pin the documented embed and attachment limits", () => {
     expect(EMBED_TOTAL_MAX_CHARS).toBe(6000)
     expect(EMBED_TITLE_MAX_CHARS).toBe(256)
     expect(EMBED_DESCRIPTION_MAX_CHARS).toBe(4096)
     expect(EMBED_FIELDS_MAX).toBe(25)
     expect(EMBED_FIELD_NAME_MAX_CHARS).toBe(256)
     expect(EMBED_FIELD_VALUE_MAX_CHARS).toBe(1024)
-    expect(MESSAGE_CONTENT_MAX_CHARS).toBe(2000)
     expect(ATTACHMENT_MAX_BYTES).toBe(25 * 1024 * 1024)
   })
 })

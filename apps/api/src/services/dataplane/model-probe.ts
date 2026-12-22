@@ -1,5 +1,5 @@
 import { type AccountBilling, isStandingBlock, ModelNotFoundError } from "@multi-ai-router/core"
-import { FREE_MODEL_RANKING, listableModels } from "../models"
+import { FREE_MODEL_RANKING, type ListedModel, listableModels } from "../models"
 import {
   type AccountSnapshot,
   type FilterReason,
@@ -12,6 +12,7 @@ import type { VerifiedKey } from "./auth/verifier"
 import { isFreeRequest, selectFree } from "./free-select"
 import type { HealthStore } from "./health"
 import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
+import { smallest } from "./model-sizes"
 import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
@@ -59,15 +60,14 @@ export function reachableModel(
   // What the id resolves to under the account that would serve it, if that account's catalog knows
   // — a subscription's `sonnet` — or under its own alias map. Null for a concrete id. For `free`, the
   // ranked id the selection put first: what a request for it would send now.
-  const account = head.account
-  const listed = listableModels(account, models?.modelsOf(account.id) ?? []).find(
-    (model) => model.id === id,
-  )
-  // A passthrough account serves ids it never advertised; its upstream's listing may still have
-  // sized the one asked for.
-  const described =
-    listed === undefined ? models?.describe(account.id, head.upstreamModel) : undefined
-  const reasoning = listed?.reasoning ?? described?.reasoning
+  const { listed, said } = knownOf(head, id, models)
+  const reasoning = said?.reasoning
+  const listing = listingAccounts(catalog, snapshot, key, id, models)
+  // Every account the request may land on, a cooling one included, as the listing folds them.
+  const sizes = [
+    ...servers.map((server) => knownOf(server, id, models).said),
+    ...listing.map((entry) => entry.model),
+  ]
   const billingOf = billingIn(catalog)
   // `free` is never billed, whatever the class of the account that gives a ranked id away.
   const billing: { billingClass: AccountBilling; billingClasses: AccountBilling[] } = free
@@ -77,19 +77,16 @@ export function reachableModel(
         billingClass: cheapestOf(servers.map(billingOf)),
         // Those plus every listing account that is only cooling: it will take one again.
         billingClasses: spendOrdered(
-          new Set([
-            ...servers.map(billingOf),
-            ...listingClasses(catalog, snapshot, key, id, models),
-          ]),
+          new Set([...servers.map(billingOf), ...listing.map((entry) => entry.billing)]),
         ),
       }
   return {
     ...(reasoning === undefined ? {} : { reasoning }),
     id,
-    owner: account.provider,
+    owner: head.account.provider,
     resolvedModel: listed?.resolvedModel ?? (free && selection.ok ? head.upstreamModel : null),
-    contextTokens: listed?.contextTokens ?? described?.contextTokens ?? null,
-    maxOutputTokens: listed?.maxOutputTokens ?? described?.maxOutputTokens ?? null,
+    contextTokens: smallest(sizes.map((model) => model?.contextTokens)),
+    maxOutputTokens: smallest(sizes.map((model) => model?.maxOutputTokens)),
     ...billing,
   }
 }
@@ -98,6 +95,18 @@ export function reachableModel(
 interface Server {
   readonly account: AccountSnapshot
   readonly upstreamModel: string
+}
+
+/**
+ * What the warm catalog says about the id under one account: its listed row, or — a passthrough
+ * account serves ids it never advertised — what its upstream's own listing said of the one asked for.
+ */
+function knownOf(server: Server, id: string, models: ReachableModelsCatalog) {
+  const { account, upstreamModel } = server
+  const listed = listableModels(account, models?.modelsOf(account.id) ?? []).find(
+    (model) => model.id === id,
+  )
+  return { listed, said: listed ?? models?.describe(account.id, upstreamModel) }
 }
 
 /** Turned away for one of these, an account needs a human or a client change, not a clock. */
@@ -126,28 +135,25 @@ function waitingOn(
 }
 
 /**
- * The billing of each in-scope account that lists `id` and is not under a standing block — the
- * same accounts {@link reachableModels} folds for that id, cooling ones included.
+ * The billing and the row of each in-scope account that lists `id` and is not under a standing
+ * block — the same accounts {@link reachableModels} folds for that id, cooling ones included.
  */
-function listingClasses(
+function listingAccounts(
   catalog: RoutingCatalog,
   snapshot: ReturnType<typeof buildSnapshot>,
   key: VerifiedKey,
   id: string,
   models: ReachableModelsCatalog,
-): AccountBilling[] {
+): { readonly billing: AccountBilling; readonly model: ListedModel }[] {
   const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
   const inScope = namedServers(groups)
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
-  return catalog
-    .accounts()
-    .filter(
-      (account) =>
-        inScope.has(account.id) &&
-        !isStandingBlock((live.get(account.id) ?? account.snapshot).status) &&
-        listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).some(
-          (model) => model.id === id,
-        ),
+  return catalog.accounts().flatMap((account) => {
+    if (!inScope.has(account.id)) return []
+    if (isStandingBlock((live.get(account.id) ?? account.snapshot).status)) return []
+    const model = listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).find(
+      (row) => row.id === id,
     )
-    .map((account) => account.billing)
+    return model === undefined ? [] : [{ billing: account.billing, model }]
+  })
 }

@@ -6,13 +6,15 @@ import type { CredentialCipher } from "../services/crypto/cipher"
 import { createRotationCounters } from "../services/dataplane/rotation"
 import type { FetchLike } from "../services/dataplane/types"
 import {
-  announceCooldownEnd,
+  announceReady,
   createLeaseService,
   createVendCooling,
   createVendEventHub,
   createVendNotifier,
   type LeaseService,
   markReady,
+  operatorEdited,
+  operatorRecheck,
   probeVendBalance,
   type VendEventHub,
 } from "../services/leases"
@@ -29,8 +31,10 @@ export interface VendPlane {
   readonly events: VendEventHub
   readonly leaseSweep: LeaseSweepPorts
   readonly vendRefill: VendRefillPorts
-  /** The operator's "Re-check now" on an exhausted vend account (`services/leases/recheck.ts`). */
-  readonly operatorReady: (accountId: string) => Promise<boolean>
+  /** The operator's "Re-check now" on a vend account (`services/leases/recheck.ts`). */
+  readonly operatorRecheck: (accountId: string) => Promise<boolean>
+  /** An operator's edit that replaced the key or enabled the account (`operator-edits.ts`). */
+  readonly operatorEdited: (accountId: string, edit: { readonly rekeyed: boolean }) => Promise<void>
   /** Cancels the cooldown timers. */
   stop(): void
 }
@@ -62,12 +66,12 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
     now,
     // Runs only after `cooling` exists: a timer fires no sooner than the next tick.
     onExpired: (accountId) => {
-      announceCooldownEnd(transitions, accountId).catch((error: unknown) =>
+      announceReady(transitions, accountId, "cooldown_expired").catch((error: unknown) =>
         log.error("vend cooldown end could not be announced", { accountId, error: String(error) }),
       )
     },
   })
-  const transitions = { accounts: repositories.accounts, cooling, notifier, now }
+  const transitions = { accounts: repositories.accounts, vendAccounts, cooling, notifier, now }
 
   const service = createLeaseService({
     leases,
@@ -108,7 +112,8 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
         ),
       markReady: (accountId, cause) => markReady(transitions, accountId, cause),
     },
-    operatorReady: (accountId) => markReady(transitions, accountId, "operator"),
+    operatorRecheck: (accountId) => operatorRecheck(transitions, accountId),
+    operatorEdited: (accountId, edit) => operatorEdited(transitions, accountId, edit),
     stop: () => cooling.stop(),
   }
 }

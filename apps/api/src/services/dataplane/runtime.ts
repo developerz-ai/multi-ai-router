@@ -16,6 +16,7 @@ import type { CredentialCipher } from "../crypto/cipher"
 import type { ReasoningSealer } from "../crypto/reasoning-seal"
 import type { UsageRecord } from "../usage"
 import type { ActiveRequestLease } from "./active-requests"
+import { createAttemptNumbering } from "./attempt-numbering"
 import type { SessionKeySource } from "./body/session"
 import type { HealthStore } from "./health"
 import type { ServableCandidate } from "./plan"
@@ -164,6 +165,7 @@ export interface DispatchRuntime extends RuntimeInput {
    * re-run of the chain is the same request and shares it. Undefined: no bound is configured.
    */
   readonly gateWait: (() => SdkGateWait) | undefined
+  /** `attempt` is the running chain's own; the row carries the request's (`attempt-numbering.ts`). */
   attribution(attempt: number, servable: ServableCandidate): AttemptAttribution
   /**
    * Router overhead is total router time minus time spent waiting on upstreams.
@@ -200,6 +202,7 @@ export function createRuntime(input: RuntimeInput): DispatchRuntime {
     ...(input.prices === undefined ? {} : { prices: input.prices }),
   }
 
+  const numbering = createAttemptNumbering()
   const store = input.sessions
   const queueWaitMs = input.queueWaitMs
   let gateWait: SdkGateWait | undefined
@@ -236,9 +239,14 @@ export function createRuntime(input: RuntimeInput): DispatchRuntime {
             clientToolLoop: input.clientToolLoop === true,
           },
 
+    selectTerminal: (winner) => {
+      numbering.chainEnded()
+      input.selectTerminal?.(winner)
+    },
+
     attribution: (attempt, servable) => ({
       ...shared,
-      attempt,
+      attempt: numbering.of(attempt),
       accountId: servable.account.id,
       // The pool whose policy ordered this account. Not recoverable by a later join: an account
       // sits in many pools and membership changes, so which one was in play is a fact about the
@@ -255,7 +263,7 @@ export function createRuntime(input: RuntimeInput): DispatchRuntime {
 
     preflightAttribution: () => ({
       ...shared,
-      attempt: 1,
+      attempt: numbering.next(),
       // No account was selected, so there is no pool and no egress path. Null is the honest
       // value here, not a default standing in for one.
       accountId: null,

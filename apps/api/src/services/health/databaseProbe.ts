@@ -20,13 +20,12 @@ export interface DatabaseProbeOptions {
 
 export function createDatabaseProbe(options: DatabaseProbeOptions): () => Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const statementTimeoutMs = options.handle.sql.options.connection.statement_timeout ?? 0
 
   const probe = async (): Promise<boolean> => {
     const query = options.handle.sql`select 1`
     try {
-      // On the deadline the query is cancelled, not abandoned: a wedged database polled every
-      // second would otherwise queue one more statement per poll on the pool requests share.
-      await withTimeout(query, timeoutMs, () => query.cancel())
+      await withTimeout(query, timeoutMs, () => cancelOnceDead(query, statementTimeoutMs))
       return true
     } catch (error) {
       // The connection string carries a password, so only the failure class is logged.
@@ -48,6 +47,29 @@ export function createDatabaseProbe(options: DatabaseProbeOptions): () => Promis
     flight = owned
     return owned
   }
+}
+
+/**
+ * A probe past its deadline is left where it is, because it rarely has a connection to itself: with
+ * every connection busy the driver pipelines it between other statements, and a cancel reaches
+ * whichever of them the server is running by then. Queued, it costs nothing and is answered in turn.
+ *
+ * Unanswered a statement timeout later, nothing ahead of it can still be running: the connection is
+ * dead. The cancel is then what makes the driver close it, and what bounds how many probes a dead
+ * database collects. `0` is Postgres' own "no limit", under which only TCP can tell.
+ */
+function cancelOnceDead(
+  query: PromiseLike<unknown> & { cancel(): Promise<void> },
+  statementTimeoutMs: number,
+): void {
+  if (statementTimeoutMs === 0) return
+  const timer = setTimeout(() => {
+    // Refused when the database is down; the poll that gave up on this query already said so.
+    query.cancel().catch(() => undefined)
+  }, statementTimeoutMs)
+  timer.unref()
+  const answered = (): void => clearTimeout(timer)
+  query.then(answered, answered)
 }
 
 async function withTimeout<T>(

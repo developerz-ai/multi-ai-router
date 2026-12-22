@@ -74,11 +74,12 @@ export function createWarmState(
     },
     // A probe hold is the other half of the half-open gate: taken on one replica, honoured by every
     // other within one flush interval plus one catalog refresh (05-routing-and-failover.md).
-    onProbeHold: (accountId, heldUntil, observation) =>
+    onProbeHold: (accountId, heldUntil, observation, released) =>
       breakerWriter.recordProbeHold({
         accountId,
         expected: observation,
         probeHeldUntil: heldUntil,
+        ...(released === undefined ? {} : { releasedHolds: released }),
       }),
     failureThreshold: env.failover.failureThreshold,
     baseBackoffMs: env.failover.baseBackoffMs,

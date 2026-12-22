@@ -2,7 +2,10 @@ import { RequestTooLargeError } from "@multi-ai-router/core"
 export interface JsonBodyOptions {
   readonly maximumBytes: number
 }
-/** Content-Length is only an early hint; streamed bytes are authoritative. */
+/**
+ * Content-Length is only an early hint; streamed bytes are authoritative. `undefined` is a request
+ * with no body, a chunked one that ended before its first byte included; `null` is one not JSON.
+ */
 export async function readBoundedJsonBody(
   request: Request,
   { maximumBytes }: JsonBodyOptions,
@@ -17,7 +20,7 @@ export async function readBoundedJsonBody(
     void request.body?.cancel(tooLarge()).catch(() => {})
     throw tooLarge()
   }
-  if (request.body === null) return null
+  if (request.body === null) return undefined
   const reader = request.body.getReader()
   let buffer = new Uint8Array(Math.min(maximumBytes, 1024))
   let bytes = 0
@@ -41,6 +44,7 @@ export async function readBoundedJsonBody(
       buffer.set(chunk.value, bytes)
       bytes = nextBytes
     }
+    if (bytes === 0) return undefined
     try {
       return JSON.parse(new TextDecoder().decode(buffer.subarray(0, bytes)))
     } catch {

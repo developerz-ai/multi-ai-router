@@ -20,6 +20,7 @@ export function recordChainFailure(
   observation: HealthObservation,
   recovery: RecoveryAttempt | undefined,
   applyQuota = true,
+  retriedInPlace = false,
 ): number | null {
   // SDK preparation can fail before the final start guard consumes any provider authority.
   if (recovery !== undefined && !recovery.started()) return null
@@ -76,6 +77,7 @@ export function recordChainFailure(
     {
       ...breakerOptionsFor(servable.driver.authKind),
       recoveryProbe: recovery?.designated ?? servable.candidate.halfOpen,
+      retriedInPlace,
     },
     observation,
   )

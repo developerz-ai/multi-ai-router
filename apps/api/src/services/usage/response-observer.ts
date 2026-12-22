@@ -27,6 +27,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   const finish = createFinishWatch(spec.dialect)
   let finishStated = false
   let answerBody: boolean | null = null
+  let empty = true
   const sse = spec.contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/event-stream"
   let failure: ResponseObservationFacts["failure"] = null
   let incompleteReason: ResponseObservationFacts["incompleteReason"] = null
@@ -170,6 +171,7 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
   })
   return {
     observe(chunk) {
+      if (chunk.byteLength > 0) empty = false
       if (!finished) framing.observe(chunk)
     },
     snapshot,
@@ -187,6 +189,8 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
         changed()
         framing.finish()
         finished = true
+        // No bytes at all is no answer in any dialect; a stream says so by its missing terminal.
+        if (empty && !sse) answerBody = false
         if (
           spec.operation === "messages" &&
           sse &&

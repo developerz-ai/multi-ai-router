@@ -1,3 +1,4 @@
+import { createAbandonedRuns, storedState } from "./abandoned"
 import { createExposer, observation, readAccounts, standingBlock } from "./expose"
 import { createRecoveryLoop } from "./loop"
 import { createRecoveryQueues } from "./queues"
@@ -12,6 +13,7 @@ import type {
 export function createRecoveryCoordinator(deps: RecoveryCoordinatorDeps): RecoveryCoordinator {
   const bootId = crypto.randomUUID()
   const queues = createRecoveryQueues(deps.config.demandCapacity, deps.config.outcomeCapacity)
+  const abandoned = createAbandonedRuns(deps.config, deps.now)
   // Retain the last offered permit across stop/start. Consumed capabilities never reinstall.
   const offered = new Map<string, string>()
   let flight: Promise<void> | undefined
@@ -52,14 +54,18 @@ export function createRecoveryCoordinator(deps: RecoveryCoordinatorDeps): Recove
     dirty = true
     const committed = await deps.repository.outcome({
       ...rest,
+      state: storedState(outcome.state),
       expectedEpoch: ownershipEpoch,
       ownerBootId: bootId,
-      cooldownMs: deps.config.cooldownMs,
+      cooldownMs: abandoned.cooldownMs(outcome),
       quotaSpentThreshold: deps.config.quotaSpentThreshold,
     })
     // Undefined means fenced by newer account/generation; never resend a provider probe.
     queues.completed(outcome)
-    if (committed !== undefined) dirty = true
+    if (committed !== undefined) {
+      dirty = true
+      abandoned.settled(outcome)
+    }
     deps.retire(outcome.accountId, outcome.generation)
   }
   /**
@@ -229,6 +235,7 @@ export function createRecoveryCoordinator(deps: RecoveryCoordinatorDeps): Recove
     bootId,
     forget: (id) => {
       offered.delete(id)
+      abandoned.forget(id)
       queues.forget(id)
     },
     requestAutomatic: (request) => !stopped && queues.automatic(request),

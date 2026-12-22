@@ -137,7 +137,7 @@ export function resolveLineage(input: ResolveLineageInput): SessionPlan {
         kind: "fork",
         sdkSessionId: session.sdkSessionId,
         resumeSessionAt: point.uuid,
-        deltaFrom: overlap.deltaFrom,
+        deltaFrom: point.at + 1,
       }
     }
     case "replay":

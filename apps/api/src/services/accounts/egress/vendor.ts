@@ -87,3 +87,10 @@ export function listOnce(
     return listing
   }
 }
+
+/** A sticky-session label for a vendor's username or password. Not a secret. */
+export function randomToken(chars: string, length: number): string {
+  let out = ""
+  for (let i = 0; i < length; i++) out += chars[Math.floor(Math.random() * chars.length)]
+  return out
+}

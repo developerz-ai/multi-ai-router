@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import type { UsageReadRepository } from "@multi-ai-router/db"
 import { EMPTY_TOTALS } from "../../../src/services/usage-read/rollup"
 import { readSummary } from "../../../src/services/usage-read/summary"
 import {
@@ -8,7 +7,7 @@ import {
   type SummaryFactsInput,
   type SummaryFactsReader,
 } from "../../../src/services/usage-read/summary-facts"
-import { historyFixture } from "./history-fixture"
+import { historyFixture, type UsageFacts } from "./history-fixture"
 
 /**
  * 07.7 / 10.11: the summary's totals and six breakdowns go through one injected reader, so a single
@@ -19,7 +18,7 @@ import { historyFixture } from "./history-fixture"
 const now = new Date("2026-10-03T12:00:00Z")
 const labels = { keys: new Map(), accounts: new Map(), pools: new Map() }
 
-function raw(): UsageReadRepository {
+function raw(): UsageFacts {
   const row = (id: string | null, attempts: number) => ({
     ...EMPTY_TOTALS,
     id,

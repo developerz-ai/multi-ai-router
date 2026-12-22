@@ -1,6 +1,7 @@
 import { PoolNotFoundError, ScopeViolationError } from "@multi-ai-router/core"
 import type { PoolRow } from "@multi-ai-router/db"
 import { z } from "zod"
+import { noNul } from "../admin/parse"
 import type { VerifiedKey } from "../dataplane"
 import type { LeaseServiceDeps } from "./types"
 
@@ -13,13 +14,13 @@ import type { LeaseServiceDeps } from "./types"
 
 const isUuid = (value: string): boolean => z.uuid().safeParse(value).success
 
-/** A pool by id (when the reference is one) or by name. */
+/** A pool by id (when the reference is one) or by name. No pool's name holds a NUL. */
 export async function findPool(
   deps: Pick<LeaseServiceDeps, "pools">,
   reference: string,
 ): Promise<PoolRow> {
   const byId = isUuid(reference) ? await deps.pools.findById(reference) : undefined
-  const pool = byId ?? (await deps.pools.findByName(reference))
+  const pool = byId ?? (noNul(reference) ? await deps.pools.findByName(reference) : undefined)
   if (pool === undefined) throw new PoolNotFoundError(`no pool named "${reference}"`)
   return pool
 }

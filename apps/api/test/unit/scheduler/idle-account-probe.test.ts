@@ -82,7 +82,8 @@ function harness(options: HarnessOptions) {
   const task = createIdleAccountProbeTask({
     accounts: {
       list: async () => [...(options.all ?? options.idle)],
-      findIdle: async ({ limit }) => options.idle.slice(0, limit),
+      findIdle: async ({ limit, exclude }) =>
+        options.idle.filter((row) => !exclude.includes(row.id)).slice(0, limit),
       readEligibleBackgroundAccount: async (id, expected) => {
         const row = (options.all ?? options.idle).find((current) => current.id === id)
         return row !== undefined &&
@@ -455,6 +456,77 @@ describe("what the run row says about the sweep itself", () => {
 
     expect(tested).toHaveLength(2)
     expect(result.outcome).toBe("partial")
+  })
+
+  // Nothing stamps a probed account, so it stays the oldest: the pass is what moves past it.
+  describe("a backlog larger than one batch", () => {
+    const idle = (...ids: string[]) => ids.map((id) => account({ id, provider: "minimax" }))
+    const sweeps = async (rows: AccountRow[], ticks: number, between?: (tick: number) => void) => {
+      const h = harness({ idle: rows, outcome: "ok", batchSize: 2 })
+      const batches: string[][] = []
+      for (let tick = 0; tick < ticks; tick++) {
+        between?.(tick)
+        h.tested.length = 0
+        await h.run()
+        batches.push(h.tested.map((entry) => entry.accountId))
+      }
+      return batches
+    }
+
+    test("probes every idle account once before any of them twice", async () => {
+      expect(await sweeps(idle("a", "b", "c", "d", "e"), 4)).toEqual([
+        ["a", "b"],
+        ["c", "d"],
+        ["e"],
+        ["a", "b"],
+      ])
+    })
+
+    test("starts the next pass at once when the last batch was exactly full", async () => {
+      expect(await sweeps(idle("a", "b"), 3)).toEqual([
+        ["a", "b"],
+        ["a", "b"],
+        ["a", "b"],
+      ])
+    })
+
+    test("an account used mid-pass and idle again is probed in the next pass", async () => {
+      const rows = idle("a", "b", "c", "d", "e")
+      const a = rows[0] as AccountRow
+      const batches = await sweeps(rows, 6, (tick) => {
+        if (tick === 1) rows.shift()
+        // Idle again, now the most recently used of them, while the pass is still running.
+        if (tick === 2) rows.push(a)
+      })
+      expect(batches).toEqual([["a", "b"], ["c", "d"], ["e"], ["b", "c"], ["d", "e"], ["a"]])
+    })
+  })
+
+  test("asks only for providers it has a model to probe with", async () => {
+    let asked: readonly string[] = []
+    const task = createIdleAccountProbeTask({
+      accounts: {
+        list: async () => [],
+        readEligibleBackgroundAccount: async () => undefined,
+        findIdle: async ({ providers }) => {
+          asked = providers
+          return []
+        },
+      },
+      test: async () => ({ tested: false }),
+      models: { zai: "glm-4.6", minimax: "MiniMax-M2" },
+      intervalMs: 1,
+      idleAfterMs: SEVEN_DAYS_MS,
+      batchSize: 1,
+      paidTurn: true,
+      warmCredentials: true,
+    })
+    await task.run({
+      now: NOW,
+      signal: new AbortController().signal,
+      logger: createLogger({ level: "error", write: () => {} }),
+    })
+    expect([...asked].sort()).toEqual(["minimax", "zai"])
   })
 
   test("a probe that throws fails the run and says why", async () => {

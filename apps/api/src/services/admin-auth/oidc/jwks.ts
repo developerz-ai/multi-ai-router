@@ -16,6 +16,7 @@
  */
 
 import { z } from "zod"
+import type { IdpFetch } from "./discovery"
 
 /** The one algorithm `idToken.ts` accepts. */
 const SIGNING_ALG = "RS256"
@@ -93,36 +94,6 @@ export interface JWKSCache {
   invalidate(): void
 }
 
-export interface JWKSFetch {
-  fetch(url: string): Promise<Response>
-}
-
-export function defaultJWKSFetch(): JWKSFetch {
-  return {
-    async fetch(url) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 10_000)
-      try {
-        return await fetch(url, { signal: controller.signal })
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-  }
-}
-
-/** Accepts a `fetch`-style function so callers can pass the global without a wrapper. */
-function asFetch(fetcher: typeof fetch | JWKSFetch): JWKSFetch {
-  if (typeof fetcher === "function") {
-    return {
-      async fetch(url: string) {
-        return fetcher(url)
-      },
-    }
-  }
-  return fetcher
-}
-
 interface CacheEntry {
   key: CryptoKeyHolder
   loadedAtMs: number
@@ -149,15 +120,14 @@ function parseMaxAge(header: string | null, defaultMs: number): number {
 
 export function createJWKSCache(
   jwksUri: string,
-  fetcher: typeof fetch | JWKSFetch = defaultJWKSFetch(),
+  fetcher: IdpFetch,
   clock: () => number = () => Date.now(),
   defaultMaxAgeMs: number = DEFAULT_JWKS_TTL_MS,
 ): JWKSCache {
-  const fetcherNorm = asFetch(fetcher)
   const cache = new Map<string, CacheEntry>()
 
   async function fetchAndPopulate(): Promise<void> {
-    const res = await fetcherNorm.fetch(jwksUri)
+    const res = await fetcher.fetch(jwksUri)
     if (!res.ok) {
       throw new OIDCJWKSError(`jwks endpoint returned ${res.status}`, "fetch_failed")
     }

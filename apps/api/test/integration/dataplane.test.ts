@@ -1368,9 +1368,9 @@ describe("the Agent-SDK transport", () => {
 
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("partial")
 
-    // The subprocess's stream breaks after bytes are already on the wire. `chain.ts`'s
-    // `markStreamed` (set the instant `outcome.kind === "success"`) makes this structurally
-    // unreachable from another account — the loop already returned control before the break — and
+    // The subprocess's stream breaks after bytes are already on the wire. `chain.ts` returns the
+    // instant `outcome.kind === "success"`, which makes this structurally unreachable from
+    // another account — the loop already returned control before the break — and
     // this is the Agent-SDK transport's proof of the same guarantee `slowStream`'s HTTP sibling
     // asserts above.
     slow.abort()
@@ -1432,14 +1432,14 @@ describe("usage accounting", () => {
     await (await app.request("/v1/messages", post(asking("gpt-5.6-sol"), bearer()))).text()
     await settle()
 
-    // $8/Mtok, not $4: a 1M-token prompt is past this family's 272k long-context threshold, and a
+    // $10/Mtok, not $5: a 1M-token prompt is past this family's 272k long-context threshold, and a
     // tier replaces the standard card for the whole request rather than charging only the excess.
     // Before this table shipped every OpenAI request in this deployment recorded `null` /
     // `unknown`, whatever it actually cost.
     expect(usage.rows[0]).toMatchObject({
       provider: "openai-api",
       upstreamModel: "gpt-5.6-sol",
-      costEstimate: "8.000000",
+      costEstimate: "10.000000",
       costBasis: "metered",
     })
   })
@@ -1869,6 +1869,43 @@ describe("GET /v1/models/:id", () => {
 
     expect(res.status).toBe(404)
     expect(body.error.message).toContain("no-such-model")
+  })
+
+  test("answers an id with a slash as the listing spells it, encoded or not", async () => {
+    const id = "liquid/lfm-3-1.7b:free"
+    const { app } = harness({
+      accounts: [account("acct-1", { cipher: CRYPTOR, snapshot: { supportedModels: [id] } })],
+      responses: [],
+    })
+
+    for (const path of [id, encodeURIComponent(id)]) {
+      const res = await app.request(`/v1/models/${path}`, { headers: bearer() })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ id })
+    }
+  })
+
+  test("a refusal takes the shape the credential header asks for, as the answer does", async () => {
+    const { app } = harness({ accounts: aliased, responses: [] })
+
+    const anthropic = { type: "error", error: { type: "not_found_error" } }
+    const missing = await app.request("/v1/models/nope", { headers: { "x-api-key": KEY } })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject(anthropic)
+
+    for (const path of ["/v1/models", "/v1/models/sonnet"]) {
+      const refused = await app.request(path, { headers: { "x-api-key": "mar_live_nope" } })
+      expect(refused.status).toBe(401)
+      expect(await refused.json()).toMatchObject({
+        type: "error",
+        error: { type: "authentication_error" },
+      })
+    }
+
+    const bearerMiss = await app.request("/v1/models/nope", { headers: bearer() })
+    expect(await bearerMiss.json()).toMatchObject({
+      error: { code: "model_not_found", param: null },
+    })
   })
 
   test("404s an id outside the presenting key's scope, never leaking it exists", async () => {

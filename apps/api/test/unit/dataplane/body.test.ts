@@ -17,6 +17,7 @@ import {
   resolveSessionKey,
   rewriteModel,
 } from "../../../src/services/dataplane"
+import { admitRoutingModel } from "../../../src/services/dataplane/body/preflight"
 
 /**
  * The passthrough body is opaque: two fields come out of it incrementally and the bytes go
@@ -282,6 +283,23 @@ describe("preflight refusals", () => {
         body.length === 0 ? "empty" : "must name a model",
       )
     }
+  })
+
+  test("an empty model names no model", async () => {
+    const read = await readRequestBody(sent('{"model":""}'))
+
+    expect(() => admitRoutingModel(read.fields, read.bytes.length)).toThrow("must name a model")
+  })
+
+  test("a control character is refused: no model id holds one, and Postgres cannot store a NUL", async () => {
+    for (const escaped of ["\\u0000", "\\n", "\\u007f", "\\u0085"]) {
+      const read = await readRequestBody(sent(`{"model":"a${escaped}b"}`))
+      const admit = () => admitRoutingModel(read.fields, read.bytes.length)
+      expect(admit).toThrow(InvalidRequestError)
+      expect(admit).toThrow("control character")
+    }
+    const plain = await readRequestBody(sent('{"model":"通义/qwen 3:free"}'))
+    expect(admitRoutingModel(plain.fields, plain.bytes.length)).toBe("通义/qwen 3:free")
   })
 
   test("a model name past the ceiling is an invalid request that names the ceiling", () => {

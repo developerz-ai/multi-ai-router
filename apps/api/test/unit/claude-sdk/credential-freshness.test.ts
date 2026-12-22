@@ -221,6 +221,26 @@ describe("credential freshness", () => {
     owner.release()
   })
 
+  test("a refresh that lands inside the last poll before the cap still admits the waiter", async () => {
+    const h = harness(credential(60_000))
+    let slept = 0
+    const gate = createCredentialFreshness({
+      ...h.deps,
+      sleep: async (ms) => {
+        h.advance(ms)
+        slept += ms
+        if (slept >= h.deps.maxWaitMs) h.setMetadata(credential(8 * 3_600_000))
+      },
+    })
+
+    const owner = await gate.ensureFresh(ACCOUNT, never)
+    await gate.ensureFresh(ACCOUNT, never)
+
+    expect(slept).toBe(h.deps.maxWaitMs)
+    expect(h.warnings()).toEqual([])
+    owner.release()
+  })
+
   test("a blanked credential is let straight through — parking it is routing's job, not this gate's", async () => {
     const h = harness(credential(60_000, false))
     const gate = createCredentialFreshness(h.deps)
@@ -401,18 +421,58 @@ describe("claims — every admission carries an exit", () => {
     expect(state.acquires).toBe(1)
     expect(steps.parked()).toBe(1)
 
-    // The holder's subprocess refreshes mid-wait and exits its turn, releasing the lease. The file
-    // reads fresh BEFORE the waiter's next poll is stepped, so it is the re-classification, not the
-    // cap, that ends the wait — but only a re-won lease grants a claim.
+    // The holder's subprocess refreshes and goes on answering, still holding the lease. The waiter's
+    // next poll reads a verified fresh token, so it passes exactly as a newcomer would: nothing is
+    // left to refresh, and it takes no lease of its own.
     h.setMetadata(credential(8 * 3_600_000))
-    owner.release()
     steps.step()
     const claim = await pending
-    expect(state.holds).toBe(true)
     expect(h.warnings()).toEqual([])
-    expect(state.acquires).toBe(2)
-    expect(state.releases).toBe(1)
+    expect(state.acquires).toBe(1)
+    expect(state.releases).toBe(0)
+
+    // Its release is a no-op: the holder's lease is not the waiter's to give back.
     claim.release()
+    expect(state.holds).toBe(true)
+    owner.release()
+    expect(state.releases).toBe(1)
+  })
+
+  test.each([
+    ["a file caught mid-write, with no tokens to read", credential(null, false)],
+    ["an expiry the file does not state", credential(null)],
+  ])("a waiter is never admitted on %s", async (_name, unverified) => {
+    const h = harness(credential(60_000))
+    const { lock, state } = fakeLock()
+    const gate = createCredentialFreshness({ ...h.deps, refreshLock: lock })
+    const owner = await gate.ensureFresh(ACCOUNT, never)
+
+    // Both read as "not refreshing", and neither proves the refresh landed while the owner is still
+    // inside its turn: only the lease admits here, and it is held.
+    const pending = gate.ensureFresh(ACCOUNT, never)
+    h.setMetadata(unverified)
+    await expect(pending).rejects.toBeInstanceOf(CredentialRefreshLeaseUnavailable)
+    expect(state.acquires).toBe(1)
+    expect(state.holds).toBe(true)
+    owner.release()
+  })
+
+  test("an owner that queued past the cap still owns its window on the re-ask", async () => {
+    const h = harness(credential(60_000))
+    const { lock, state } = fakeLock()
+    const gate = createCredentialFreshness({ ...h.deps, refreshLock: lock })
+    const owner = await gate.ensureFresh(ACCOUNT, never)
+
+    // `CLAUDE_SDK_QUEUE_WAIT_MS` (60 s) outlasts the 20 s cap, so a slow slot ages the claim. The
+    // lease is still held, so the re-ask must not wait on the caller's own release.
+    h.advance(30_000)
+    const recheck = await gate.ensureFresh(ACCOUNT, never, owner)
+    expect(h.warnings()).toEqual([])
+    expect(state.acquires).toBe(1)
+    recheck.release()
+    expect(state.holds).toBe(true)
+    owner.release()
+    expect(state.holds).toBe(false)
   })
 
   test("of N concurrent admissions exactly one owns the open window, and the winner's release frees the next", async () => {

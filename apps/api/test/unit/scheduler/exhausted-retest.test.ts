@@ -20,7 +20,6 @@ import {
 import type { RoutableAccount } from "../../../src/services/dataplane/types"
 import {
   type ExhaustedWatch,
-  retestMaxGapMs,
   retestWait,
   retestWaitCapMs,
   stepExhaustedWatch,
@@ -46,8 +45,8 @@ describe("the re-test clock", () => {
   test("the cap leaves room for the tick that fires the re-test, so no gap passes a day", () => {
     expect(retestWaitCapMs(SCHEDULE)).toBe(SCHEDULE.maxMs - SCHEDULE.tickMs)
     expect(retestWait(5, SCHEDULE)).toBe(SCHEDULE.maxMs - SCHEDULE.tickMs)
-    expect(retestMaxGapMs(SCHEDULE)).toBe(SCHEDULE.maxMs)
-    expect(retestMaxGapMs(SCHEDULE)).toBeLessThanOrEqual(SCHEDULE.maxMs)
+    for (let retests = 0; retests < 10; retests += 1)
+      expect(retestWait(retests, SCHEDULE) + SCHEDULE.tickMs).toBeLessThanOrEqual(SCHEDULE.maxMs)
   })
 
   test("a tick's worst case includes its timer and bounded work before and after re-tests", () => {
@@ -111,8 +110,23 @@ describe("the re-test clock", () => {
   test("a re-tested account that is serving keeps its count until it has served a full day", () => {
     const watch: ExhaustedWatch = { retests: 3, dueAt: T0 + 8 * HOUR, lastRetestAt: T0 }
 
-    expect(stepExhaustedWatch(watch, false, T0 + HOUR, SCHEDULE).watch).toEqual(watch)
+    expect(stepExhaustedWatch(watch, false, T0 + HOUR, SCHEDULE).watch?.retests).toBe(3)
     expect(stepExhaustedWatch(watch, false, T0 + DAY, SCHEDULE).watch).toBeUndefined()
+  })
+
+  test("a balance that drains again waits its resumed step from there, not from the old due time", () => {
+    // Re-tested at T0 (next due T0 + 2 h), serving until the tick at 9 h, drained by the one at 10 h.
+    let watch: ExhaustedWatch | undefined = {
+      retests: 1,
+      dueAt: T0 + 2 * HOUR,
+      lastRetestAt: T0,
+    }
+    for (let hour = 1; hour < 10; hour += 1)
+      watch = stepExhaustedWatch(watch, false, T0 + hour * HOUR, SCHEDULE).watch
+
+    expect(stepExhaustedWatch(watch, true, T0 + 10 * HOUR, SCHEDULE).retest).toBe(false)
+    const resumed = stepExhaustedWatch(watch, true, T0 + 11 * HOUR, SCHEDULE)
+    expect(resumed).toMatchObject({ retest: true, watch: { retests: 2 } })
   })
 
   test("an account that was never re-tested and is not exhausted is not watched", () => {

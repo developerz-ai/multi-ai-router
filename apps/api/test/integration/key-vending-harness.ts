@@ -10,7 +10,7 @@ import {
   type DatabaseHandle,
 } from "@multi-ai-router/db"
 import { Hono, type MiddlewareHandler } from "hono"
-import { createVendPlane } from "../../src/composition/vend"
+import { createVendPlane, type VendPlane } from "../../src/composition/vend"
 import { createLogger } from "../../src/logging/logger"
 import type { AdminAuthEnv } from "../../src/middleware/adminAuth"
 import { errorHandler, notFoundHandler } from "../../src/middleware/errorHandler"
@@ -53,6 +53,9 @@ export interface PlatformCall {
 
 export interface VendHarnessOptions {
   readonly now?: () => Date
+  readonly keepaliveSeconds?: number
+  /** Serve another plane's leases and events: the production runtime's, whose wiring is under test. */
+  readonly plane?: Pick<VendPlane, "leases" | "events">
 }
 
 export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOptions = {}) {
@@ -67,6 +70,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
   const balances = createAccountBalanceRepository(db)
   const auditEvents = createAuditRepository(db)
   const leaseRepository = createKeyLeaseRepository(db)
+  const vendAccounts = createVendAccountRepository(db)
   const platform = { balance: 0, status: 200, calls: [] as PlatformCall[] }
 
   const vend = createVendPlane({
@@ -91,7 +95,7 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
       balances,
       auditEvents,
       keyLeases: leaseRepository,
-      vendAccounts: createVendAccountRepository(db),
+      vendAccounts,
     },
     cipher: crypt,
     logger,
@@ -101,6 +105,8 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
       return Response.json({ credits: platform.balance }, { status: platform.status })
     },
   })
+
+  const served = options.plane ?? vend
 
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader(keys),
@@ -116,15 +122,15 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
     "/",
     leaseRoutes({
       verifier,
-      leases: vend.leases,
-      events: vend.events,
-      keepaliveSeconds: 20,
+      leases: served.leases,
+      events: served.events,
+      keepaliveSeconds: options.keepaliveSeconds ?? 20,
       serverIdleTimeoutSeconds: 120,
     }),
   )
   app.route(
     "/api/admin/pools",
-    adminPoolRoutes({ guard: pass, service: {} as PoolsService, leases: vend.leases }),
+    adminPoolRoutes({ guard: pass, service: {} as PoolsService, leases: served.leases }),
   )
 
   return {
@@ -137,6 +143,8 @@ export function vendHarness(handle: () => DatabaseHandle, options: VendHarnessOp
     keys,
     auditEvents,
     leaseRepository,
+    vendAccounts,
+    verifier,
     /** A `generic-key` account holding `key`, member of `poolId`. */
     async vendAccount(poolIds: readonly string[], label: string, key: string, balance = true) {
       const row = await accounts.create({

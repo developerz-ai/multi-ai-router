@@ -18,7 +18,6 @@ export {
   type UsageRecord,
 } from "./record"
 export {
-  createNullUsageRecorder,
   createUsageRecorder,
   DEFAULT_USAGE_BATCH_SIZE,
   DEFAULT_USAGE_FLUSH_INTERVAL_MS,
@@ -37,10 +36,7 @@ export type {
   ResponseObserver,
 } from "./response-observer-types"
 export {
-  createTokenObserver,
-  NO_TOKEN_OBSERVER,
   type TokenCounts,
-  type TokenObserver,
   ZERO_TOKENS,
 } from "./tokens"
 export { type UsageUnread, usageUnread } from "./usage-unread"

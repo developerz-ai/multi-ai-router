@@ -56,45 +56,17 @@ export interface DiscoveryService {
   invalidate(): void
 }
 
-/** Injects the network so the unit tests can stub it. */
-export interface DiscoveryFetch {
+/** The network, as both IdP readers take it: the flow's own bounded `fetch`, or a test's stub. */
+export interface IdpFetch {
   fetch(url: string): Promise<Response>
-}
-
-/** A reasonable default: a fetch with a sensible timeout and only the headers we need. */
-export function defaultDiscoveryFetch(): DiscoveryFetch {
-  return {
-    async fetch(url) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 10_000)
-      try {
-        return await fetch(url, { signal: controller.signal })
-      } finally {
-        clearTimeout(timer)
-      }
-    },
-  }
-}
-
-/** Accepts a `fetch`-style function so callers can pass the global without a wrapper. */
-function asFetch(fetcher: typeof fetch | DiscoveryFetch): DiscoveryFetch {
-  if (typeof fetcher === "function") {
-    return {
-      async fetch(url: string) {
-        return fetcher(url)
-      },
-    }
-  }
-  return fetcher
 }
 
 export function createDiscoveryService(
   issuerUrl: string,
-  fetcher: typeof fetch | DiscoveryFetch = defaultDiscoveryFetch(),
+  fetcher: IdpFetch,
   clock: () => number = () => Date.now(),
   ttlMs: number = DEFAULT_DISCOVERY_TTL_MS,
 ): DiscoveryService {
-  const fetcherNorm = asFetch(fetcher)
   /** Normalize: drop any trailing slash. The spec is permissive; we are not. */
   const issuer = issuerUrl.replace(/\/+$/u, "")
   const url = `${issuer}/.well-known/openid-configuration`
@@ -103,7 +75,7 @@ export function createDiscoveryService(
   let pending: Promise<DiscoveryDocument> | null = null
 
   async function fetchDocument(): Promise<DiscoveryDocument> {
-    const res = await fetcherNorm.fetch(url)
+    const res = await fetcher.fetch(url)
     if (!res.ok) {
       throw new OIDCDiscoveryError(
         `discovery endpoint returned ${res.status} for ${url}`,

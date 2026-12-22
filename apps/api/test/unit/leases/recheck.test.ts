@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { AccountRow } from "@multi-ai-router/db"
 import type { RecheckService } from "../../../src/services/accounts"
-import { operatorPatch } from "../../../src/services/accounts/operator-patch"
+import { operatorPatch, unparksVend } from "../../../src/services/accounts/operator-patch"
 import { ok } from "../../../src/services/admin/result"
 import { inferenceAccounts, withVendRecheck } from "../../../src/services/leases"
 import { accountRow } from "../../support/account-row"
@@ -23,7 +23,7 @@ const vendRow = (overrides: Partial<AccountRow> = {}) =>
 const llmRow = accountRow({ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", provider: "zai" })
 
 describe("Re-check now on a vend account", () => {
-  test("never reaches the inference re-check (no inference probe); it clears exhausted", async () => {
+  test("never reaches the inference re-check (no inference probe); it clears the account", async () => {
     const innerCalls: string[] = []
     const inner: RecheckService = {
       recheck: async (accountId) => {
@@ -44,7 +44,7 @@ describe("Re-check now on a vend account", () => {
         findById: async (id) => rows.find((row) => row.id === id),
         list: async () => rows,
       },
-      markReady: async (id) => {
+      clear: async (id) => {
         readied.push(id)
         return true
       },
@@ -72,18 +72,13 @@ describe("Re-check now on a vend account", () => {
 })
 
 describe("re-keying a parked vend account", () => {
-  test("a new key on a needs_reauth or exhausted vend account makes it active", () => {
-    const crypt = cipher()
-    for (const status of ["needs_reauth", "exhausted"] as const)
-      expect(operatorPatch(vendRow({ status }), { credential: "new-key" }, crypt).status).toBe(
-        "active",
-      )
-    // Never the operator's own `disabled`, and never an inference account.
-    expect(
-      operatorPatch(vendRow({ status: "disabled" }), { credential: "k" }, crypt).status,
-    ).toBeUndefined()
-    expect(
-      operatorPatch({ ...llmRow, status: "needs_reauth" }, { credential: "k" }, crypt).status,
-    ).toBeUndefined()
+  test("a new key asks for the parked status to be lifted, and names no status itself", () => {
+    const rekey = { credential: "new-key" }
+    expect(unparksVend(vendRow(), rekey)).toBe(true)
+    expect(operatorPatch(rekey, cipher()).status).toBeUndefined()
+    // Never past a status the operator names, never without a key, never an inference account.
+    expect(unparksVend(vendRow(), { ...rekey, status: "disabled" })).toBe(false)
+    expect(unparksVend(vendRow(), {})).toBe(false)
+    expect(unparksVend(llmRow, rekey)).toBe(false)
   })
 })

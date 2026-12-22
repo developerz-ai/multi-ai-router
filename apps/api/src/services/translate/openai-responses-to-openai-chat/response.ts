@@ -2,6 +2,7 @@ import type { OpenAiChatToolCall } from "../shared/openai-chat"
 import type { TranslatedResponse } from "../shared/response"
 import { readResponsesBody } from "../shared/responses-read"
 import { chatFinishFromResponses } from "../shared/stop-reason"
+import { upstreamArguments } from "../shared/tools"
 import { responsesUsageToOpenAiChat } from "../shared/usage"
 
 /**
@@ -66,7 +67,7 @@ export function openAiResponsesToOpenAiChatResponse(
     toolCalls.push({
       id: item.callId,
       type: "function",
-      function: { name: item.name, arguments: item.arguments },
+      function: { name: item.name, arguments: upstreamArguments(item.arguments) },
     })
   }
 

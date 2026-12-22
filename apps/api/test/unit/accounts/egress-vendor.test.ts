@@ -118,6 +118,8 @@ describe("the CONNECT probe", () => {
   // host that actively declined the tunnel is reported as a timeout. Keep the classification
   // thresholds while giving a loaded runner room to answer.
   const probe = createProxyProbe(2_000)
+  // For an endpoint that never answers: load can only delay the timeout it is expected to end in.
+  const impatient = createProxyProbe(100)
   const answers = (head: string) => proxy((socket) => socket.end(head))
 
   test("asks for the tunnel with the proxy's own credentials and nothing else", async () => {
@@ -145,7 +147,9 @@ describe("the CONNECT probe", () => {
   }
 
   test("a proxy that says nothing is a timeout", async () => {
-    expect(await probe(await proxy(() => {}), "h.test:443")).toMatchObject({ outcome: "timeout" })
+    expect(await impatient(await proxy(() => {}), "h.test:443")).toMatchObject({
+      outcome: "timeout",
+    })
   })
 
   test("nothing listening is unreachable", async () => {
@@ -155,12 +159,15 @@ describe("the CONNECT probe", () => {
   })
 
   test("a live proxy whose tunnel to one host hangs or closes is alive: the host declined it", async () => {
+    const patientWithControl = withNeutralControl((url, target, signal) =>
+      (target.startsWith("example.com:") ? probe : impatient)(url, target, signal),
+    )
     for (const declined of [(_: Socket) => {}, (socket: Socket) => void socket.destroy()]) {
       const url = await proxy((socket, head) => {
         if (head.startsWith("CONNECT example.com:443")) socket.write("HTTP/1.1 200 OK\r\n\r\n")
         else declined(socket)
       })
-      expect(await withNeutralControl(probe)(url, "api.vendor.test:443")).toMatchObject({
+      expect(await patientWithControl(url, "api.vendor.test:443")).toMatchObject({
         outcome: "refused",
       })
     }
@@ -168,7 +175,7 @@ describe("the CONNECT probe", () => {
 
   test("one silent to a neutral host too is dead", async () => {
     expect(
-      await withNeutralControl(probe)(await proxy(() => {}), "api.vendor.test:443"),
+      await withNeutralControl(impatient)(await proxy(() => {}), "api.vendor.test:443"),
     ).toMatchObject({ outcome: "timeout" })
   })
 

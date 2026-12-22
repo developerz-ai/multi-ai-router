@@ -118,8 +118,11 @@ describe("operator credential and status intent", () => {
     expect(events).toEqual([`barrier:${row?.id}`, "audit"])
   })
 
-  test("rejected writes do not trigger a committed callback", async () => {
-    const { service, events } = harness()
+  test("reads and rejected writes do not trigger a committed callback", async () => {
+    const { store, service, events } = harness()
+    const initial = await seeded(store)
+    expect((await service.list({})).ok).toBe(true)
+    expect((await service.get(initial.id)).ok).toBe(true)
     expect((await service.update("missing", { status: "active" })).ok).toBe(false)
     expect(
       (

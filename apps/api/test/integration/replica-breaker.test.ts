@@ -166,8 +166,13 @@ describe.skipIf(!url)("replica breaker propagation", () => {
             ...breaker,
             cooldownSource: breaker.cooldownSource ?? "unknown",
           }),
-        onProbeHold: (accountId, heldUntil, observed) =>
-          writer.recordProbeHold({ accountId, expected: observed, probeHeldUntil: heldUntil }),
+        onProbeHold: (accountId, heldUntil, observed, released) =>
+          writer.recordProbeHold({
+            accountId,
+            expected: observed,
+            probeHeldUntil: heldUntil,
+            ...(released === undefined ? {} : { releasedHolds: released }),
+          }),
       })
       const refresh = async () => {
         const loaded = (await loadCatalog(snapshots)).accounts.find((row) => row.id === account.id)
@@ -206,9 +211,24 @@ describe.skipIf(!url)("replica breaker propagation", () => {
     // Replica B never admitted this probe and has no local memory of it.
     expect(b.health.admitProbe(account.id, probe).admitted).toBe(false)
     a.health.releaseProbe(account.id, admission.token)
+    // A client that polls and leaves before the flush: its release takes the queued one's place.
+    const polled = a.health.admitProbe(account.id, new Date(probe.getTime() + 200))
+    a.health.releaseProbe(account.id, polled.token)
     await writerA.flush()
     await b.refresh()
-    expect(b.health.admitProbe(account.id, probe).admitted).toBe(true)
+    const theirs = b.health.admitProbe(account.id, probe)
+    expect(theirs.admitted).toBe(true)
+
+    // A has not read B's hold and admits its own later probe. B's release must leave that one.
+    const later = new Date(probe.getTime() + 5_000)
+    expect(a.health.admitProbe(account.id, later).admitted).toBe(true)
+    await writerB.flush()
+    await writerA.flush()
+    await b.refresh()
+    b.health.releaseProbe(account.id, theirs.token)
+    await writerB.flush()
+    await b.refresh()
+    expect(b.health.admitProbe(account.id, later).admitted).toBe(false)
 
     // A hold is a half-open gate only: a parked account is never admitted, hold or no hold.
     for (const parked of ["exhausted", "needs_reauth"] as const) {
@@ -258,8 +278,13 @@ describe.skipIf(!url)("replica breaker propagation", () => {
         published.set(input, breaker)
         writer.record(input)
       },
-      onProbeHold: (accountId, heldUntil, observed) =>
-        writer.recordProbeHold({ accountId, expected: observed, probeHeldUntil: heldUntil }),
+      onProbeHold: (accountId, heldUntil, observed, released) =>
+        writer.recordProbeHold({
+          accountId,
+          expected: observed,
+          probeHeldUntil: heldUntil,
+          ...(released === undefined ? {} : { releasedHolds: released }),
+        }),
     })
     const refresh = async () => {
       const row = (await loadCatalog(snapshots)).accounts.find(({ id }) => id === account.id)
@@ -298,6 +323,74 @@ describe.skipIf(!url)("replica breaker propagation", () => {
 
     expect(health.stateOf(account.id).breaker.status).toBe("active")
     expect((await refresh()).breaker).toMatchObject({ status: "active", cooldownUntil: null })
+    await writer.stop()
+  })
+
+  test("a wall met before the catalog re-reads a flushed breaker still takes the account out", async () => {
+    const account = await createAccountRepository(fixture.db()).create({
+      provider: "zai",
+      label: "acknowledged-breaker",
+    })
+    const published = new Map<BreakerObservation, BreakerState>()
+    const writer = createBreakerWriter({
+      repository: createAccountBreakerRepository(fixture.db()),
+      logger: createLogger({ level: "error", write: () => undefined }),
+      flushIntervalMs: 60_000,
+      shutdownDrainMs: 1000,
+      acknowledge: (input, row) => {
+        const breaker = published.get(input)
+        if (breaker !== undefined) health.acknowledgeBreaker(input.accountId, breaker, row)
+      },
+    })
+    const health = createHealthStore({
+      jitter: () => 0,
+      onBreaker: (accountId, breaker, observed) => {
+        const input = {
+          accountId,
+          expected: observed,
+          observedRevision: observed.breaker?.revision ?? 0,
+          ...breaker,
+          cooldownSource: breaker.cooldownSource ?? ("unknown" as const),
+        }
+        published.set(input, breaker)
+        writer.record(input)
+      },
+    })
+    const stored = async () => {
+      const { accounts: rows } = await loadCatalog(createCatalogSnapshotRepository(fixture.db()))
+      const row = rows.find(({ id }) => id === account.id)
+      if (row === undefined) throw new Error("fixture account absent")
+      return accountHealthFacts(row)
+    }
+    // Read once and never again: every attempt below starts from the same catalog row.
+    const planned = await stored()
+    const attempt = () => health.captureAttempt(account.id, planned)
+    const now = new Date()
+
+    health.recordFailure(account.id, { kind: "server-error", message: "502" }, now, {}, attempt())
+    await writer.flush()
+    health.recordSuccess(account.id, attempt())
+    await writer.flush()
+    // The success was stored too: its write is fenced on the acknowledged revision.
+    expect((await stored()).breaker).toMatchObject({ status: "active", consecutiveFailures: 0 })
+
+    const resetsAt = new Date(now.getTime() + 600_000)
+    health.recordFailure(
+      account.id,
+      { kind: "rate-limited", resetsAt, message: "429" },
+      now,
+      {},
+      attempt(),
+    )
+    expect(health.stateOf(account.id).breaker).toMatchObject({
+      status: "cooling_down",
+      cooldownUntil: resetsAt,
+    })
+    await writer.flush()
+    expect((await stored()).breaker).toMatchObject({
+      status: "cooling_down",
+      cooldownUntil: resetsAt,
+    })
     await writer.stop()
   })
 

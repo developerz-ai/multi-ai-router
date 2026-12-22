@@ -156,6 +156,7 @@ function deliveryHarness(
     readonly maxDeliveryAttempts?: number
     readonly rows?: readonly UsageReportRow[]
     readonly stored?: boolean
+    readonly anchorOffsetMs?: number
   } = {},
 ) {
   const stub = webhookStub(...(opts.outcomes ?? []))
@@ -179,7 +180,7 @@ function deliveryHarness(
     tasks: [
       createUsageWeeklyReportTask({
         reports,
-        anchorOffsetMs: 30 * MINUTE,
+        anchorOffsetMs: opts.anchorOffsetMs ?? 30 * MINUTE,
         intervalMs: 60 * MINUTE,
         delivery,
       }),
@@ -258,6 +259,43 @@ describe("the weekly report task — delivery", () => {
     expect(after.itemsProcessed).toBe(0)
     expect(h.stub.requests).toHaveLength(1)
     expect(h.captured).toHaveLength(1)
+  })
+
+  describe("a schedule late in the week, with Discord down over Monday 00:00", () => {
+    // USAGE_REPORT_WEEKDAY=7, USAGE_REPORT_HOUR_UTC=20, 75 minutes to settle: due Sunday 21:15.
+    const SUNDAY_EVENING = (6 * 1440 + 20 * 60 + 75) * MINUTE
+    const down = { status: 503 }
+
+    test("the retries go on until the cap gives up, once", async () => {
+      const h = deliveryHarness({
+        anchorOffsetMs: SUNDAY_EVENING,
+        outcomes: [down, down, down, down],
+        maxDeliveryAttempts: 4,
+      })
+      await h.tickAt("2026-10-18T21:30:00.000Z")
+      await h.tickAt("2026-10-18T22:30:00.000Z")
+      await h.tickAt("2026-10-18T23:30:00.000Z")
+      expect(h.rows.get("2026-10-05")).toMatchObject({
+        deliveryStatus: "pending",
+        deliveryAttempts: 3,
+      })
+      const last = await h.tickAt("2026-10-19T00:30:00.000Z")
+      expect(last.status).toBe("failed")
+      expect(h.rows.get("2026-10-05")?.deliveryStatus).toBe("failed")
+      expect(h.captured).toHaveLength(1)
+      await h.tickAt("2026-10-19T01:30:00.000Z")
+      expect(h.stub.requests).toHaveLength(4)
+      expect(h.captured).toHaveLength(1)
+    })
+
+    test("a Discord that comes back on Monday gets the report, and no early one is made", async () => {
+      const h = deliveryHarness({ anchorOffsetMs: SUNDAY_EVENING, outcomes: [down] })
+      await h.tickAt("2026-10-18T23:30:00.000Z")
+      const monday = await h.tickAt("2026-10-19T00:30:00.000Z")
+      expect(monday.itemsProcessed).toBe(1)
+      expect(h.rows.get("2026-10-05")?.deliveryStatus).toBe("sent")
+      expect(h.reports.generated).toHaveLength(0)
+    })
   })
 
   test("an unset webhook records not_configured and makes no request", async () => {

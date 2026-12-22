@@ -58,7 +58,7 @@ function wordsDeadBalance(message: string, status: number, statedReset: boolean)
  * A model-not-found refusal is about the *name*, and the name is the client's: "The model
  * `insufficient balance` does not exist" must never read as a dead balance (sweep 101, 04.1). So the
  * wording never reads a `404`, nor a body whose code or type names a missing model. Quoted echoes
- * are already stripped before any rule runs (`failure/classify.ts`, `wordingOf`); this covers the
+ * are already stripped before any rule runs (`failure/wording.ts`); this covers the
  * unquoted ones.
  */
 const MODEL_NOT_FOUND: readonly string[] = ["model_not_found", "not_found_error", "NotFoundError"]

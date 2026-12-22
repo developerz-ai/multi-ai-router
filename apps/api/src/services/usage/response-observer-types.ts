@@ -73,8 +73,9 @@ export interface ResponseObservationFacts {
   readonly finishStated?: boolean
   /**
    * For a body that is not SSE and was parsed whole under the bound: whether it holds its
-   * dialect's answer container (`response-answer.ts`). Null when no whole body was read — a stream,
-   * an over-cap body read only by the salvage scanner, or one that did not parse. Optional, as above.
+   * dialect's answer container (`response-answer.ts`); false for a body that ended with no bytes.
+   * Null when no whole body was read — a stream, an over-cap body read only by the salvage scanner,
+   * or one that did not parse. Optional, as above.
    */
   readonly answerBody?: boolean | null
   readonly failure: FailureClassification | null

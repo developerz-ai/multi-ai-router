@@ -232,6 +232,52 @@ describe("the SDK's structured status, read after every phrase", () => {
     expect(classification.status).toBe(402)
   })
 
+  test("a number in the words never outranks the status stated beside them", () => {
+    // `messages.401` is a place in a long history, not a verdict on the credential.
+    for (const place of [401, 403, 429, 529])
+      expect(
+        classifySdkFailure(resultError(`API Error: 400 messages.${place}.content.0: bad`, 400))
+          .classification,
+      ).toMatchObject({ kind: "invalid-request", signal: "claude-sdk:api-status-400" })
+  })
+
+  test("each account and capacity status is still read as itself, stated or in words alone", () => {
+    for (const [status, kind] of [
+      [401, "auth"],
+      [429, "rate-limited"],
+      [529, "overloaded"],
+    ] as const) {
+      expect(classifySdkFailure(resultError("nope", status)).classification.kind).toBe(kind)
+      expect(classifySdkFailure(resultError(`API Error: ${status} {}`)).classification.kind).toBe(
+        kind,
+      )
+    }
+    expect(classifySdkFailure(resultError("nope", 403)).classification.kind).toBe("auth")
+  })
+
+  test("an id the request chose is not a dead credential under a request status", () => {
+    const words = "`tool_use` ids were found without `tool_result` blocks: authentication_error"
+    expect(classifySdkFailure(resultError(words, 400)).classification.kind).toBe("invalid-request")
+    expect(classifySdkFailure(resultError(words, 401)).classification.kind).toBe("auth")
+    // The CLI's own sentence for a dead login still outranks whatever status came beside it.
+    expect(
+      classifySdkFailure(resultError("OAuth token has expired", 400)).classification.kind,
+    ).toBe("auth")
+  })
+
+  test("a 404 naming the model is the model's, whatever the client called it", () => {
+    for (const model of ["claude-foo-9", "claude-credit balance is too low", "rate limit"])
+      expect(
+        classifySdkFailure(resultError(`API Error: 404 not_found_error: model: ${model}`, 404))
+          .classification,
+      ).toMatchObject({ kind: "model-unsupported", signal: "claude-sdk:model-unsupported" })
+    // Something else that is missing says nothing about the model.
+    expect(
+      classifySdkFailure(resultError("API Error: 404 not_found_error: no such file", 404))
+        .classification.kind,
+    ).toBe("unknown")
+  })
+
   test("a foreign error's own `status` property is not the SDK's word", () => {
     const foreign = Object.assign(new Error("fetch failed"), { status: 401 })
     expect(classifySdkFailure(foreign).classification.kind).toBe("unknown")

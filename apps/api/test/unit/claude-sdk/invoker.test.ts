@@ -907,6 +907,39 @@ describe("a forced tool_choice the turn did not honour", () => {
     expect(answered.content).toEqual([{ type: "text", text: "pong" }])
   })
 
+  // Another Account would stop the same way, so failing over spends a turn on each and then answers
+  // a 502 that hides why. The client gets the answer and its stop reason instead.
+  test.each(["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"])(
+    "a turn that ended in %s before it could call is returned, not refused",
+    async (stopReason) => {
+      const spy = spyQuery(() =>
+        sdkQueryStream({
+          turns: [
+            sdkTurn({
+              blocks: [
+                [
+                  { type: "text", text: "" },
+                  { type: "text_delta", text: "I can" },
+                ],
+              ],
+              stopReason,
+            }),
+          ],
+          result: { stop_reason: stopReason },
+        }),
+      )
+      const { invoke } = invoker(spy)
+
+      const response = await invoke(invocation({ body: forced() }))
+
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        stop_reason: stopReason,
+        content: [{ type: "text", text: "I can" }],
+      })
+    },
+  )
+
   test("a streaming turn is returned, not refused — the refusal is not attempted there (v1 scope)", async () => {
     const spy = spyQuery()
     const { invoke } = invoker(spy)

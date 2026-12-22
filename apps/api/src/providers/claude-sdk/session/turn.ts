@@ -97,7 +97,10 @@ export interface HeldTurnContext {
 
 /** A turn that owns its conversation: it prepares, launches, and records what the SDK named. */
 export function heldTurn(ctx: HeldTurnContext, plan: SessionPlan): SessionTurn {
-  const uuids = plan.kind === "fresh" ? [] : ctx.storedUuids
+  // A uuid is stored at its message's position. A compaction moved every one of them, so they would
+  // rewind a later undo to an unrelated answer: without them that undo starts fresh.
+  const moved = plan.kind === "resume" && plan.lineage === "compaction"
+  const uuids = plan.kind === "fresh" || moved ? [] : ctx.storedUuids
   // A fork's uuids past its rollback point name the abandoned branch. A carried transcript is the
   // same file byte for byte (paths aside), so its uuids still name the same messages.
   const carried = plan.kind === "fork" ? uuids.slice(0, plan.deltaFrom) : uuids

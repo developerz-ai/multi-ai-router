@@ -76,7 +76,7 @@ function inspectFile(path: string): FileFacts {
   return { kind: "executable", bytes }
 }
 
-function safeHomeDir(): string | null {
+export function safeHomeDir(): string | null {
   try {
     const home = homedir()
     return home.length > 0 ? home : null

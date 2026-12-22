@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createTokenObserver } from "../../../src/services/usage"
+import { createResponseObserver } from "../../../src/services/usage"
 
 /**
  * Token counts are read off the stream as it passes. The record stores the **upstream's own**
@@ -14,14 +14,14 @@ function observe(
   contentType: string,
   ...chunks: readonly string[]
 ) {
-  const observer = createTokenObserver({
+  const observer = createResponseObserver({
     dialect,
     operation: "messages",
     contentType,
     maximumObservationBytes: 4096,
   })
   for (const chunk of chunks) observer.observe(encoder.encode(chunk))
-  return observer.counts()
+  return observer.finish().counts
 }
 
 describe("token observer", () => {

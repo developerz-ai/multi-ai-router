@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { KeyRevokedError } from "@multi-ai-router/core"
+import { redactValue } from "../../../src/logging/redact"
 import {
   createRouterKeyVerifier,
   keyScopeSnapshot,
   presentedRouterKey,
-  unscopedLoader,
+  repositoryCandidateLoader,
 } from "../../../src/services/dataplane"
 import { apiKeyRow, cipher, clock, keyRepository, NOW, newRouterKey } from "./fixtures"
 
@@ -34,6 +35,19 @@ describe("presented key", () => {
     expect(() => presentedRouterKey(undefined, undefined)).toThrow(KeyRevokedError)
   })
 
+  test("the no-key refusal survives the redactor: the caller reads which headers to send", () => {
+    let message = ""
+    try {
+      presentedRouterKey(undefined, undefined)
+    } catch (error) {
+      message = (error as Error).message
+    }
+
+    expect(message).toContain("Authorization: Bearer")
+    expect(message).toContain("x-api-key")
+    expect(redactValue(message)).toBe(message)
+  })
+
   test("ignores a non-bearer Authorization scheme", () => {
     expect(() => presentedRouterKey("Basic abc", undefined)).toThrow(KeyRevokedError)
   })
@@ -53,11 +67,15 @@ describe("scope snapshot", () => {
     })
   })
 
-  test("a limited scope with unloadable targets fails closed, never widening to `all`", async () => {
-    const cryptor = cipher()
-    const key = newRouterKey()
-    const scope = await unscopedLoader(apiKeyRow(key, cryptor, { scope: "pools" }))
-    expect(scope).toEqual({ kind: "pools", poolIds: [] })
+  test("a limited scope with no targets fails closed, never widening to `all`", async () => {
+    for (const [scope, expected] of [
+      ["pools", { kind: "pools", poolIds: [] }],
+      ["accounts", { kind: "accounts", accountIds: [] }],
+    ] as const) {
+      const key = newRouterKey()
+      const { subject } = verifier([apiKeyRow(key, cipher(), { scope })])
+      expect((await subject.verify(key)).scope).toEqual(expected)
+    }
   })
 })
 
@@ -67,9 +85,8 @@ function verifier(rows: ReturnType<typeof apiKeyRow>[], test_clock = clock()) {
     repository,
     clock: test_clock,
     subject: createRouterKeyVerifier({
-      repository,
+      loadCandidates: repositoryCandidateLoader(repository),
       cipher: cipher(),
-      loadScope: unscopedLoader,
       now: test_clock.now,
     }),
   }
@@ -124,6 +141,15 @@ describe("router key verification", () => {
     const { subject } = verifier(rows)
     const verified = await subject.verify(key)
     expect(verified.id).toBe("11111111-1111-4111-8111-111111111111")
+  })
+
+  test("a row that will not decrypt is skipped, not a failure for the keys sharing its prefix", async () => {
+    const key = newRouterKey()
+    const row = apiKeyRow(key, cipher())
+    const corrupt = { ...row, id: "22222222-2222-4222-8222-222222222222", value: "not-an-envelope" }
+
+    const { subject } = verifier([corrupt, row])
+    expect((await subject.verify(key)).id).toBe(row.id)
   })
 
   test("caches a verified key: the second request costs no query", async () => {

@@ -204,8 +204,3 @@ function resolveAccountList(
 function scoped(account: AccountSnapshot, poolId: string | null, order: number): ScopedAccount {
   return { account, poolId, weight: account.weight, priority: account.priority, order }
 }
-
-/** True when the account is admitted by the scope. The one question every other layer asks. */
-export function isInScope(resolution: ScopeResolution, accountId: string): boolean {
-  return resolution.diagnostics.inScopeAccountIds.includes(accountId)
-}

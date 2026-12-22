@@ -152,11 +152,11 @@ describe("a translated stream truncated at a clean upstream EOF", () => {
       [],
     )
 
-    // The Responses client of the same upstream: nothing on `message_stop`, the one event at EOF.
+    // The Responses client of the same upstream hears it at the same moment, and once.
     const responses = stream("openai-responses", "anthropic")
     for (const f of UPSTREAM.anthropic.started) responses.push(f)
-    expect(responses.push(stop)).toEqual([])
-    const end = responses.flush()
+    const end = responses.push(stop)
+    expect(responses.flush()).toEqual([])
     expect(end).toHaveLength(1)
     expect(end[0]?.data.includes("response.completed")).toBe(false)
     expect(responses.truncated?.()).toBe(true)

@@ -13,6 +13,7 @@ import {
   anthropicToOpenAiChatResponse,
   openAiChatToAnthropicResponse,
   openAiResponsesToAnthropicResponse,
+  translationPair,
 } from "../../../src/services/translate/index"
 import { anthropicUsageWire, openAiChatUsageWire } from "./fixtures"
 
@@ -268,6 +269,27 @@ describe("openai-chat -> anthropic response", () => {
       })
       expect(out.translationFailure).toBeUndefined()
       expect((out.body as { content: { input: unknown }[] }).content[0]?.input).toEqual({})
+    }
+  })
+
+  test("an error stated on the choice is the answer, never the partial text beside it", () => {
+    for (const ingress of ["anthropic", "openai-responses"] as const) {
+      const out = translationPair(ingress, "openai-chat")?.response(
+        {
+          id: "c",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "half an" },
+              finish_reason: "error",
+              error: { code: 502, message: "the provider went away" },
+            },
+          ],
+        },
+        { created: CREATED, model: "m", fallbackId: "id" },
+      )
+      expect(JSON.stringify(out?.body)).toContain("the provider went away")
+      expect(JSON.stringify(out?.body)).not.toContain("half an")
     }
   })
 

@@ -34,6 +34,7 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
       overloadRetryBaseMs: failover.overloadRetryBaseMs,
       connectionRetries: failover.connectionRetries,
       connectionRetryMs: failover.connectionRetryMs,
+      gatewayRetryWithinMs: failover.gatewayRetryWithinMs,
       modelThrottleWaitMs: failover.modelThrottleWaitMs,
     },
     selection: {

@@ -166,6 +166,7 @@ export function createEarlyStop(input: EarlyStopInput): EarlyStop {
     } finally {
       // A held deny must never outlive the stream: the SDK would wait on a turn that has ended.
       release()
+      input.onAnswerEnd?.()
       iterator.return?.().catch(() => {})
     }
 

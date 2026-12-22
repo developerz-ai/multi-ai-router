@@ -18,6 +18,7 @@ import {
   assertUnstartedCancellation,
   cancelledBeforeRelay,
   isCancelledOutcome,
+  unprovenRecovery,
 } from "./chain-cancellation"
 import { capacityRetryAfterSeconds } from "./chain-capacity"
 import type { ChainContext } from "./chain-context"
@@ -30,7 +31,7 @@ import {
 import { type ChainFailure, foldChainFailure, routerFailure } from "./chain-error"
 import { finishFailedAttempt, noteFailure } from "./chain-failed-attempt"
 import { finishChain } from "./chain-finish"
-import { invalidPreparation, recordUnrepresentable } from "./chain-preparation"
+import { invalidPreparation } from "./chain-preparation"
 import { recordChainFailure } from "./chain-recovery"
 import { createChainRefusals } from "./chain-refusals"
 import { finishSuccessfulAttempt, rateEvidence } from "./chain-success"
@@ -77,7 +78,6 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
 
   for (;;) {
     if (ctx.request.signal.aborted) {
-      runtime.activeRequest?.release()
       if (held !== null)
         return finishChain(held, lastFailure, refusals.failIfAny, runtime.selectTerminal)
       throw ctx.request.signal.reason ?? new ClientCancelledError()
@@ -132,16 +132,16 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     const attemptStarted = runtime.clock.elapsed()
     const at = { startedAt: attemptStartedAt, started: attemptStarted, upstreamMs }
 
-    // Reject an unrepresentable request before opening an upstream span.
+    // A body this account's dialect cannot state is refused before an upstream span opens.
     let upstreamBody: Uint8Array | null
     try {
       upstreamBody = bodyFor(ctx, servable)
     } catch (error) {
       probe.release()
       if (!isRouterError(error)) throw error
-      held = foldChainFailure(held, routerFailure(error))
-      lastFailure = { kind: "client-error", message: error.message }
-      recordUnrepresentable(runtime, error, at)
+      refusals.recordUnrepresentable(error, at)
+      progress = priorProgress
+      ordered = ordered.filter((candidate) => candidate.account.id !== accountId)
       continue
     }
 
@@ -159,6 +159,13 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       servable.kind === "sdk"
         ? attemptQuota(runtime, accountId, observation, lifetime.started, ctx.request.signal)
         : undefined
+    /** Gives back all an attempt with no verdict still holds, before any way out of this turn. */
+    const giveBack = () => {
+      quota?.close()
+      lifetime.end()
+      if (recovery?.started()) recovery.finish(unprovenRecovery(ctx.request.signal))
+      probe.release()
+    }
     let outcome: AttemptOutcome
     try {
       outcome = await dispatch(
@@ -179,11 +186,8 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       if (lifetime.started() && !ctx.request.signal.aborted && !isRouterError(error))
         outcome = thrownAttemptFailure(error)
       else {
-        quota?.close()
         // Preparation has no upstream verdict and cannot outrank an earlier provider response.
-        lifetime.end()
-        if (recovery?.started()) recovery.finish("uncertain")
-        probe.release()
+        giveBack()
         if (ctx.request.signal.aborted)
           throw ctx.request.signal.reason ?? new ClientCancelledError()
         held = foldChainFailure(held, isRouterError(error) ? routerFailure(error) : null)
@@ -198,7 +202,6 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     if (outcome.kind !== "admission-refused" && outcome.evidence?.transport === "fast")
       servable = { ...servable, egressMode: "claude-fast" }
     lifetime.assertRunning(outcome.kind === "success" ? outcome.response : undefined)
-    assertUnstartedCancellation(outcome, lifetime.started(), ctx.request.signal)
     if (outcome.kind === "success") lifetime.onStarted()
 
     // A request-attributable refusal or a full gate is a verdict even unstarted: failure tail.
@@ -207,10 +210,8 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       outcome.kind === "admission-refused" ||
       (outcome.kind === "failure" && !lifetime.started() && !verdict)
     ) {
-      quota?.close()
-      lifetime.end()
-      if (recovery?.started()) recovery.finish("uncertain")
-      probe.release()
+      giveBack()
+      assertUnstartedCancellation(outcome, ctx.request.signal)
       const invalid = invalidPreparation(runtime, outcome, at)
       if (invalid !== undefined) {
         held = foldChainFailure(held, routerFailure(invalid))
@@ -226,10 +227,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     }
 
     if (ctx.request.signal.aborted && (outcome.kind === "success" || isCancelledOutcome(outcome))) {
-      quota?.close()
-      recovery?.finish("uncertain")
-      lifetime.end()
-      probe.release()
+      giveBack()
       upstreamMs += runtime.clock.elapsed() - lifetime.opened()
       return cancelledBeforeRelay(runtime, servable, decision.attempt, outcome, {
         ...at,
@@ -267,6 +265,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       observation,
       recovery,
       servable.kind !== "sdk",
+      inPlaceReason(decision) === "reset",
     )
     if (recovery?.designated)
       ordered = ordered.filter((candidate) => candidate.account.id !== accountId)
@@ -288,7 +287,6 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     )
   }
 
-  runtime.activeRequest?.release()
   return finishChain(held, lastFailure, refusals.failIfAny, runtime.selectTerminal, {
     requestWall,
     capacityRetryAfterSeconds: capacityRetryAfterSeconds(

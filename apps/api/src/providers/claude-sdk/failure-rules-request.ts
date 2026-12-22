@@ -7,6 +7,7 @@ import {
   type SdkRule,
 } from "./failure-rules-vocabulary"
 import { SERVER_TOOLS_UNCARRIED, STRUCTURED_OUTPUT_UNCARRIED } from "./request"
+import { TOOL_NAME_UNCARRIED } from "./tools/register"
 
 /**
  * The request rows of the Agent-SDK failure classification table
@@ -20,7 +21,7 @@ import { SERVER_TOOLS_UNCARRIED, STRUCTURED_OUTPUT_UNCARRIED } from "./request"
  * table: these rows come before every quota and account row.
  */
 /**
- * Thrown by both Claude transports when a forced tool call never came (`claude-sdk/invoker.ts`,
+ * Thrown by both Claude transports when a forced tool call never came (`claude-sdk/forced-tool.ts`,
  * `claude-fast/response.ts`). Its tail is the phrase the `forced-tool-unmet` row matches.
  */
 export const FORCED_TOOL_UNMET =
@@ -29,7 +30,7 @@ export const FORCED_TOOL_UNMET =
 export const SDK_REQUEST_FAILURE_RULES: readonly SdkRule[] = [
   {
     // The rules that are **not** CLI prose: every sentence here is one of this router's own throws
-    // (`request.ts`, `tools/register.ts`, `invoker.ts`). Provenance is our source rather than the
+    // (`request.ts`, `tools/register.ts`). Provenance is our source rather than the
     // binary's; a reworded throw site degrades to `unknown`. `invalid-request`, because all three
     // are client request-shape bugs Anthropic's own API answers `400`: no failover, no breaker
     // strike — `failoverKind` maps the kind to `client-error`, which `breaker.ts` exempts.
@@ -92,6 +93,18 @@ export const SDK_REQUEST_FAILURE_RULES: readonly SdkRule[] = [
     requestAttributable: true,
     permanentForRequest: true,
     match: messagePhrase(SERVER_TOOLS_UNCARRIED.toLowerCase()),
+  },
+  {
+    // Our own throw (`tools/register.ts`), same reason and same classification: the SDK's registry
+    // cannot hold the name, while fast mode and API-key accounts carry it.
+    kind: "server-error",
+    signal: "claude-sdk:tool-name-unsupported",
+    status: 400,
+    clientMessage:
+      "a tool in the request has a name the Claude Agent SDK transport cannot carry (such as constructor or toString); no account that carries it natively served the request",
+    requestAttributable: true,
+    permanentForRequest: true,
+    match: messagePhrase(TOOL_NAME_UNCARRIED.toLowerCase()),
   },
   {
     // The turn *ran* and answered free-form text where a tool call was forced: an upstream that

@@ -116,6 +116,9 @@ export const openAiResponsesItemSchema = z.union([
   unsupportedItem,
 ])
 
+/** OpenAI's own types let a tool state `null` for "none"; downstream reads one absence, not two. */
+const noneAsAbsent = <T>(value: T | null | undefined): T | undefined => value ?? undefined
+
 /**
  * A Responses tool is **flat** — `{type:"function", name, parameters}` — where a chat tool nests the
  * same fields under `function`. A built-in (`web_search_preview`, `file_search`, …) declares no
@@ -124,8 +127,8 @@ export const openAiResponsesItemSchema = z.union([
 export const openAiResponsesToolSchema = z.looseObject({
   type: z.string().optional(),
   name: z.string().optional(),
-  description: z.string().optional(),
-  parameters: z.record(z.string(), z.unknown()).optional(),
+  description: z.string().nullish().transform(noneAsAbsent),
+  parameters: z.record(z.string(), z.unknown()).nullish().transform(noneAsAbsent),
   strict: z.boolean().nullish().catch(undefined),
 })
 

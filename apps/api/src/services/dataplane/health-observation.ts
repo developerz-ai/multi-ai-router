@@ -37,16 +37,22 @@ export interface HealthObservation extends HealthAccountFacts {
   readonly verdictVersion: number
 }
 
-export function sameAccountFacts(left: HealthAccountFacts, right: HealthAccountFacts): boolean {
+/** The same account state, whatever has been written to its breaker row. */
+function sameAccount(left: HealthAccountFacts, right: HealthAccountFacts): boolean {
   return (
     left.lifecycleVersion === right.lifecycleVersion &&
     left.healthRecoveryVersion === right.healthRecoveryVersion &&
     left.authRecoveryVersion === right.authRecoveryVersion &&
     left.authMaterial === right.authMaterial &&
     left.status === right.status &&
-    (left.breaker?.revision ?? 0) === (right.breaker?.revision ?? 0) &&
     (left.recoveryGeneration ?? null) === (right.recoveryGeneration ?? null)
   )
+}
+
+const breakerRevision = (facts: HealthAccountFacts): number => facts.breaker?.revision ?? 0
+
+export function sameAccountFacts(left: HealthAccountFacts, right: HealthAccountFacts): boolean {
+  return sameAccount(left, right) && breakerRevision(left) === breakerRevision(right)
 }
 
 /** Independent epochs survive replicas missing intermediate commits. */
@@ -107,7 +113,7 @@ export function createHealthObservations() {
         (facts.healthRecoveryVersion === previous.facts.healthRecoveryVersion &&
           facts.authRecoveryVersion === previous.facts.authRecoveryVersion &&
           facts.authMaterial === previous.facts.authMaterial &&
-          (facts.breaker?.revision ?? 0) < (previous.facts.breaker?.revision ?? 0)))
+          breakerRevision(facts) < breakerRevision(previous.facts)))
     ) {
       return null
     }
@@ -134,6 +140,14 @@ export function createHealthObservations() {
       // Existing facts may be newer than this plan, especially after a same-L token rotation.
       if (!held.has(accountId)) reconcile(accountId, facts)
       const current = held.get(accountId)
+      // An acknowledged flush of our own is ahead of the catalog until its next refresh. Captured at
+      // the catalog's revision, every verdict in between would be fenced off as stale.
+      const { breaker } =
+        current !== undefined &&
+        sameAccount(current.facts, facts) &&
+        breakerRevision(current.facts) > breakerRevision(facts)
+          ? current.facts
+          : facts
       return {
         lifecycleVersion: facts.lifecycleVersion,
         healthRecoveryVersion: facts.healthRecoveryVersion,
@@ -141,7 +155,7 @@ export function createHealthObservations() {
         authMaterial: facts.authMaterial,
         status: facts.status,
         recoveryGeneration: facts.recoveryGeneration ?? null,
-        ...(facts.breaker === undefined ? {} : { breaker: facts.breaker }),
+        ...(breaker === undefined ? {} : { breaker }),
         observationGeneration: current?.generation ?? 0,
         verdictVersion: current?.verdictVersion ?? 0,
       }

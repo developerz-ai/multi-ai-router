@@ -26,13 +26,20 @@ const broke: RelayVerdict = {
   recovery: "failed",
 }
 
-function relay(options: { readonly designated?: boolean; readonly limited?: boolean } = {}) {
+function relay(
+  options: {
+    readonly designated?: boolean
+    readonly limited?: boolean
+    readonly struck?: boolean
+  } = {},
+) {
   const upstream = account("a")
   const published: unknown[] = []
   const health = createHealthStore({
     jitter: () => 0,
     onBreaker: (_id, breaker) => void published.push(breaker),
   })
+  if (options.struck) health.recordFailure("a", { kind: "connection", message: "reset" }, NOW)
   const observation = health.captureAttempt("a", accountHealthFacts(upstream))
   const servable = planCandidates(
     [candidate(upstream.snapshot, 0, { halfOpen: options.designated ?? true })],
@@ -141,11 +148,14 @@ describe("a designated probe", () => {
 })
 
 test("an ordinary answer publishes its one success at its end, not at its first token", () => {
-  const r = relay({ designated: false })
+  // One earlier strike, so the success has something to clear.
+  const r = relay({ designated: false, struck: true })
   r.subject.firstOutput()
   expect(r.published).toHaveLength(0)
   r.subject.settle(CLEAN)
-  expect(r.published).toHaveLength(1)
+  expect(r.published).toEqual([
+    expect.objectContaining({ status: "active", consecutiveFailures: 0 }),
+  ])
 })
 
 test("an in-stream refusal of the request proves the account answered, and holds a refused model", () => {

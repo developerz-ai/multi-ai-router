@@ -108,7 +108,7 @@ for (const protocolErrorFirst of [false, true]) {
     expect(health.stateOf("offline").inFlight).toBe(0)
     expect(health.stateOf("offline").breaker.consecutiveFailures).toBe(protocolErrorFirst ? 1 : 0)
     expect(ends).toBe(1)
-    expect(finishes).toEqual([protocolErrorFirst ? "failed" : "uncertain"])
+    expect(finishes).toEqual([protocolErrorFirst ? "failed" : "abandoned"])
     expect(registry.size).toBe(0)
     const next = registry.register()
     expect(next).toBeDefined()

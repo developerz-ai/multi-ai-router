@@ -1,6 +1,7 @@
 import { InvalidRequestError } from "@multi-ai-router/core"
 import { z } from "zod"
 import type { DropSink } from "../../services/translate/shared/drops"
+import { parseExactJson } from "../../services/translate/shared/exact-json"
 import {
   type ScrubRuleName,
   scrubSystemPromptWithReport,
@@ -36,7 +37,8 @@ const request = z.looseObject({
       }),
     )
     .min(1),
-  tools: z.array(z.looseObject({ name: z.string() })).optional(),
+  // Anthropic's toolsets (`computer_toolset_20260801`, `mcp_toolset`) are named by `type` alone.
+  tools: z.array(z.looseObject({ name: z.string().optional() })).optional(),
   stream: z.boolean().nullish(),
 })
 export type FastRequest = z.infer<typeof request>
@@ -49,7 +51,10 @@ const WITHOUT_CACHE_CONTROL = new WeakSet<FastRequest>()
 export function readFastRequest(bytes: Uint8Array | null): FastRequest {
   try {
     const text = new TextDecoder().decode(bytes ?? new Uint8Array())
-    const result = request.safeParse(JSON.parse(text))
+    const parsed = request.safeParse(JSON.parse(text))
+    const result = parsed.data?.messages.some(callsWithLongInteger)
+      ? request.safeParse(parseExactJson(text))
+      : parsed
     if (result.success) {
       // A key spelled with a `\u` escape still parses as `cache_control`, so any escape keeps the walk.
       if (!text.includes("cache_control") && !text.includes("\\u"))
@@ -60,6 +65,16 @@ export function readFastRequest(bytes: Uint8Array | null): FastRequest {
     /* No parser error may retain request content. */
   }
   throw new InvalidRequestError("invalid Claude Messages request for fast mode")
+}
+
+/** Checked first because `parseExactJson` costs milliseconds on any history quoting a long number. */
+function callsWithLongInteger({ content }: FastRequest["messages"][number]): boolean {
+  if (typeof content === "string") return false
+  return content.some((entry) => entry.type === "tool_use" && holdsLongInteger(entry.input))
+}
+function holdsLongInteger(value: unknown): boolean {
+  if (typeof value === "number") return Number.isInteger(value) && !Number.isSafeInteger(value)
+  return typeof value === "object" && value !== null && Object.values(value).some(holdsLongInteger)
 }
 
 /** Native histories/tool names/signatures/cache controls survive; no host context or tools are added. */

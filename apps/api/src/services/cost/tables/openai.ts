@@ -4,9 +4,9 @@ import { type ModelTable, rates, tiered } from "../rates"
  * OpenAI's published per-Mtok prices, **standard service tier**.
  *
  * Provenance: developers.openai.com/api/docs/pricing (the "Text API" tables) plus the per-model
- * pages for the long-context rule, all read 2026-11-03. Blast radius: the metered total for
- * `openai-api` accounts and the notional total for ChatGPT/Codex subscriptions, which are valued
- * against this same table.
+ * pages for the long-context rule, read 2026-11-03; every row the page still lists was checked
+ * again 2026-12-22. Blast radius: the metered total for `openai-api` accounts and the notional
+ * total for ChatGPT/Codex subscriptions, which are valued against this same table.
  *
  * Three deliberate omissions, each because the published number is not the one a `UsageRecord` can
  * be priced against:
@@ -37,18 +37,21 @@ const LONG_CONTEXT_FROM = 272_000
  * GPT-5.6 Sol — the current default flagship, and the first family to publish a **cache write**
  * price of its own rather than folding writes into ordinary input. `gpt-5.6` is its alias.
  *
- * $4 / $20 standard, which the pricing page states is promotional "until November 30, 2026" (read
- * 2026-11-24; it said "at least through November 21" on 2026-11-03), so this row is due a re-read
- * in December. The long-context card doubles the input and 1.5x's the output, per the model page.
+ * $5 / $30 standard, read 2026-12-22 from developers.openai.com/api/docs/pricing and the model's own
+ * page (/api/docs/models/gpt-5.6-sol); the $4 / $20 promotion ended November 30, 2026. The
+ * long-context card doubles the input and 1.5x's the output, per the model page.
  */
 const GPT_5_6_SOL = tiered(
-  rates(4, 20, { read: 0.4, write: 5 }),
+  rates(5, 30, { read: 0.5, write: 6.25 }),
   LONG_CONTEXT_FROM,
-  rates(8, 30, { read: 0.8, write: 10 }),
+  rates(10, 45, { read: 1, write: 12.5 }),
 )
 
-/** The two `pro` models of the 5.4/5.5 generation, which share one price and publish no long tier. */
-const GPT_5_PRO_TIER = rates(30, 180)
+/**
+ * The two `pro` models of the 5.4/5.5 generation, which share one card. The long-context half was
+ * read 2026-12-22 from the pricing page's "Long context" columns.
+ */
+const GPT_5_PRO_TIER = tiered(rates(30, 180), LONG_CONTEXT_FROM, rates(60, 270))
 
 export const OPENAI_MODELS: ModelTable = {
   "gpt-5.6-sol": GPT_5_6_SOL,

@@ -3,7 +3,7 @@ import type {
   LoginThrottleNamespace,
 } from "@multi-ai-router/db"
 import type { AdminAuthConfig } from "./config"
-import { AdminAuthUnavailableError } from "./login-outcomes"
+import { answered } from "./login-outcomes"
 import { createLoginThrottle, type ThrottleDecision } from "./throttle"
 
 export interface SharedThrottle {
@@ -16,20 +16,8 @@ export function createSharedThrottle(
   config: AdminAuthConfig,
 ): SharedThrottle {
   return {
-    async consume(namespace, key) {
-      try {
-        return await repository.consume(namespace, key, config)
-      } catch (cause) {
-        throw new AdminAuthUnavailableError({ cause })
-      }
-    },
-    async reset(namespace, key) {
-      try {
-        await repository.reset(namespace, key)
-      } catch (cause) {
-        throw new AdminAuthUnavailableError({ cause })
-      }
-    },
+    consume: (namespace, key) => answered(repository.consume(namespace, key, config)),
+    reset: (namespace, key) => answered(repository.reset(namespace, key)),
   }
 }
 

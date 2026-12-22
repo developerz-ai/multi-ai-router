@@ -1,6 +1,8 @@
 import type { Dialect } from "@multi-ai-router/core"
 import type { FailureClassification, UpstreamFailureKind } from "../../providers"
+import { openAiChatFailure } from "../translate/shared/response-error"
 import { protocolFailure, readResponseTerminal } from "../usage/response-terminal"
+import { responseObject } from "../usage/response-usage"
 import type { SuccessPeekInput } from "./success-wall"
 
 /** What the success peek reads off one frame: a wall, a preamble to read past, or neither. */
@@ -53,9 +55,18 @@ export function classifyPayload(
   const terminal = readResponseTerminal(input.dialect, payload, event)
   if (terminal.failure === null) return null
   return (
-    input.driver.classifyFailure({ status: 200, headers, body: payload }) ??
-    protocolFailure("protocol:explicit-error")
+    input.driver.classifyFailure({
+      status: 200,
+      headers,
+      body: errorBody(input.dialect, payload),
+    }) ?? protocolFailure("protocol:explicit-error")
   )
+}
+
+/** The error a payload states, at the top, where the rules and a client's SDK look: OpenRouter states one on the choice. */
+export function errorBody(dialect: Dialect, payload: unknown): unknown {
+  if (dialect !== "openai-chat") return payload
+  return openAiChatFailure(responseObject(payload) ?? {}) ?? payload
 }
 
 /** The declared media type, lowercased, without its parameters. */

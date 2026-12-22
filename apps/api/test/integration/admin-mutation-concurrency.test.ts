@@ -75,18 +75,11 @@ describe.skipIf(url === "")("serialized admin mutations against PostgreSQL", () 
         const first = await service.create({ name: db.name("first") })
         const second = await service.create({ name: db.name("second") })
         if (!first.ok || !second.ok) throw new Error("seed failed")
-        // Delay after the duplicate check. Without the advisory name lock both transactions
-        // observe no row before either insert/update, deterministically opening the name race.
+        // Delay after the pool duplicate check. Without the advisory name lock both transactions
+        // observe no row before either insert/update, deterministically opening the name race. A
+        // key name has no such check: the unique index decides, whatever the interleaving.
         db.transform((scope) => ({
           ...scope,
-          keys: {
-            ...scope.keys,
-            findByName: async (name) => {
-              const found = await scope.keys.findByName(name)
-              await Bun.sleep(25)
-              return found
-            },
-          },
           pools: {
             ...scope.pools,
             findByName: async (name) => {
@@ -233,7 +226,7 @@ describe.skipIf(url === "")("serialized admin mutations against PostgreSQL", () 
       ok: false,
       failure: { status: 409, code: "reference_deleted" },
     })
-    expect(await db.keys.findByName(db.name("too-late"))).toBeUndefined()
+    expect((await db.keys.list()).map((row) => row.name)).not.toContain(db.name("too-late"))
   })
   test("a PostgreSQL deadlock retries the entire mutation after rollback", async () => {
     const db = fixture()

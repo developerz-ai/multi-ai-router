@@ -156,7 +156,6 @@ export function createMemoryStore(): MemoryStore {
         if (written === undefined) throw new Error("editSupportedModels: row disappeared")
         return { kind: "written", row: written }
       },
-      updateStatus: async (id, status, now) => replace(accounts, id, { status }, now),
       // The guard, honestly: the point of this method is that it does *not* apply when the row
       // holds something outside `from`, and a stand-in that always wrote would let a test pass on
       // a repository that overwrote the operator's `disabled`.
@@ -305,13 +304,6 @@ export function createMemoryStore(): MemoryStore {
         if (row === undefined) return undefined
         row.consumedAt = now
         return { ...row }
-      },
-      abandonForAccount: async (accountId, now) => {
-        const live = oauthStates.filter(
-          (row) => row.accountId === accountId && row.consumedAt === null && row.expiresAt > now,
-        )
-        for (const row of live) row.consumedAt = now
-        return live.length
       },
       findLive: async (id, now) => {
         const row = oauthStates.find(

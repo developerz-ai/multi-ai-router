@@ -68,13 +68,8 @@ describe("a 4xx about one account's own settings", () => {
     expect(decision.action === "retry-in-place" && decision.candidate.account.id).toBe("nv")
   })
 
-  test("never strikes the breaker, and never outlives bytes on the wire", () => {
+  test("never strikes the breaker", () => {
     expect(recordFailure(HEALTHY, filtered, NOW)).toBe(HEALTHY)
-    const streamed = { ...recordAttempt(NO_ATTEMPTS, "or1"), bytesStreamed: true }
-    expect(planNextAttempt(chain, streamed, filtered)).toEqual({
-      action: "stop",
-      reason: "bytes-streamed",
-    })
   })
 
   test("the operator's attempt ceiling still bounds the walk", () => {

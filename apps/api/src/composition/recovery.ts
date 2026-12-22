@@ -86,6 +86,7 @@ export function createRecoveryComponents(deps: {
     quotaStaleAfterMs: deps.config.quotaStaleAfterMs,
     quotaSpentThreshold,
   })
+  const longestWaitMs = Math.max(deps.config.requestWaitMs, deps.config.probeWaitMs)
   const probe = createRecoveryProbe({
     access,
     accounts: () => [...held.values()],
@@ -101,6 +102,8 @@ export function createRecoveryComponents(deps: {
     health: deps.health,
     models: deps.probeModels,
     graceMs: deps.config.requestWaitMs,
+    yieldGraceMs: deps.config.retryAfterMs,
+    ...(longestWaitMs > 0 ? { deadlineMs: longestWaitMs } : {}),
     quotaSpentThreshold,
     schedule,
     now: deps.now,
@@ -110,7 +113,7 @@ export function createRecoveryComponents(deps: {
     repository,
     coordinator,
     capabilities,
-    access,
+    access: { ...access, yieldProbe: probe.yieldTo },
     /** `attach` the transport once the admin plane has built it (`composition/index.ts`). */
     probe,
     /** The shutdown signal: no new permit, and no grace timer left to spend one. */
@@ -141,14 +144,14 @@ const RECOVERY_AUDIT_CONTEXT = systemAuditContext("router-recovery")
  * otherwise have spent.
  */
 export function recoveryProbeSender(testNow: Pick<TestNowService, "test">): RecoveryProbeSend {
-  return async ({ accountId, model, startGuard, rateLimitSink, trigger }) => {
+  return async ({ accountId, model, trigger, ...recovery }) => {
     // The router's own act: a permit fires on a timer armed by whichever request or re-check
     // demanded it, and must not be stamped with that caller (multi-ai-router#453).
     const result = await runWithAuditContext(RECOVERY_AUDIT_CONTEXT, () =>
       testNow.test(accountId, {
         model,
         confirmed: true,
-        recovery: { startGuard, rateLimitSink, ...(trigger === undefined ? {} : { trigger }) },
+        recovery: { ...recovery, ...(trigger === undefined ? {} : { trigger }) },
       }),
     )
     if (!result.ok)

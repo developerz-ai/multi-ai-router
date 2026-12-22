@@ -57,3 +57,48 @@ test("a citation is appended to one list the fold owns, never a fresh copy or th
   expect(list).toEqual(["stated", "one", "two"])
   expect(stated).toEqual(["stated"])
 })
+
+test("what the last frame states beside `delta` belongs to the message", () => {
+  const context_management = {
+    applied_edits: [{ type: "clear_tool_uses_20250919", cleared_tool_uses: 8 }],
+  }
+  const fold = createMessageFold()
+  fold.push([
+    { type: "message_start", message: { id: "m", type: "message", usage: { input_tokens: 3 } } },
+    {
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+      usage: { output_tokens: 4 },
+      context_management,
+    },
+  ])
+  expect(fold.body()).toEqual({
+    id: "m",
+    type: "message",
+    stop_reason: "end_turn",
+    usage: { input_tokens: 3, output_tokens: 4 },
+    context_management,
+    content: [],
+  })
+})
+
+test("a tool call keeps an integer no JS number can hold", () => {
+  const fold = createMessageFold()
+  const input = (partial_json: string) => ({
+    type: "content_block_delta",
+    index: 0,
+    delta: { type: "input_json_delta", partial_json },
+  })
+  fold.push([
+    { type: "message_start", message: { id: "m" } },
+    {
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "tool_use", id: "t", name: "ban", input: {} },
+    },
+    input('{"user_id":12345678901'),
+    input("23456789}"),
+    { type: "content_block_stop", index: 0 },
+  ])
+  expect(JSON.stringify(fold.body())).toContain('"input":{"user_id":1234567890123456789}')
+})

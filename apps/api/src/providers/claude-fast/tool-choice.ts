@@ -1,5 +1,6 @@
 import { anthropicOutputSchema } from "../../services/translate/shared/anthropic-output-schema"
 import { type DropSink, IGNORE_DROPS } from "../../services/translate/shared/drops"
+import { isRecord } from "../../services/translate/shared/is-record"
 import { STRUCTURED_OUTPUT_TOOL } from "../../services/translate/shared/structured-output-anthropic"
 import { nativeStructuredSchema } from "./native-schema"
 
@@ -107,8 +108,4 @@ export function adaptFastToolChoice(
     },
     adapted: "forced-tool",
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

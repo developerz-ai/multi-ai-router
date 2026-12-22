@@ -25,33 +25,35 @@ async function account(maximumOwners = 64, termGraceMs = 1_000) {
     assert() {},
     remainingMs: () => 60_000,
   }
-  const owners = createAccountCliOwnership({
-    root,
-    helperPath: resolve("native/config-owner"),
-    maximumOwners,
-    termGraceMs,
-    pollMs: 5,
-    maximumChildren: 16,
-    admissionTimeoutMs: 5_000,
-    cleanupMaximumEntries: 100,
-    cleanupMaximumDepth: 8,
-    operationTimeoutMs: 5_000,
-    shutdownDrainMs: 5_000,
-    generation: () => generation,
-  })
+  const restart = () =>
+    createAccountCliOwnership({
+      root,
+      helperPath: resolve("native/config-owner"),
+      maximumOwners,
+      termGraceMs,
+      pollMs: 5,
+      maximumChildren: 16,
+      admissionTimeoutMs: 5_000,
+      cleanupMaximumEntries: 100,
+      cleanupMaximumDepth: 8,
+      operationTimeoutMs: 5_000,
+      shutdownDrainMs: 5_000,
+      generation: () => generation,
+    })
+  const owners = restart()
   const configDir = join(root, id)
   await owners.provisionAccount({ id, configDir })
   const launch = (script: string, signal = new AbortController().signal) => {
     const scope = owners.ownerLaunch(id)
     void scope.ready.catch(() => {})
-    scope.spawn({
+    const child = scope.spawn({
       command: "/bin/sh",
       args: ["-c", script],
       cwd: configDir,
       env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDir },
       signal,
     })
-    return scope
+    return { ...scope, pid: Reflect.get(child, "pid") as unknown }
   }
   const start = async (script: string) => {
     const scope = launch(script)
@@ -62,7 +64,8 @@ async function account(maximumOwners = 64, termGraceMs = 1_000) {
     return scope
   }
   const markers = () => readdir(join(root, ".ownership", id, "owners"))
-  return { root, id, owners, launch, start, markers, close: () => rm(root, { recursive: true }) }
+  const close = () => rm(root, { recursive: true })
+  return { root, id, owners, restart, launch, start, markers, close }
 }
 
 describe("neverRegistered", () => {
@@ -133,6 +136,30 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
       await expect(scope.exited).rejects.toThrow("exit is uncertain")
       expect(() => a.owners.ownerLaunch(a.id)).toThrow("retirement uncertain")
       expect(await a.markers()).toHaveLength(1)
+    } finally {
+      await a.close()
+    }
+  })
+
+  /** Every SDK turn, credential read and re-login takes an owner, so the ceiling refuses them all. */
+  test("markers of killed guardians count to the ceiling until an operator removes them", async () => {
+    const a = await account(1)
+    try {
+      const scope = a.launch("sleep 30")
+      await scope.ready
+      if (typeof scope.pid !== "number") throw new Error("guardian has no pid")
+      process.kill(scope.pid, "SIGKILL")
+      await expect(scope.exited).rejects.toThrow("exit is uncertain")
+
+      // A restarted router: nothing of the old one runs, and the marker still counts.
+      const restarted = a.restart()
+      await expect(restarted.withMetadataOwner(a.id, async () => "read")).rejects.toThrow(
+        "credential metadata owner unavailable",
+      )
+      // The documented exit (docs/idea/09-deployment.md), taken with every router stopped.
+      for (const marker of await a.markers())
+        await rm(join(a.root, ".ownership", a.id, "owners", marker))
+      expect(await a.restart().withMetadataOwner(a.id, async () => "read")).toBe("read")
     } finally {
       await a.close()
     }
