@@ -159,9 +159,10 @@ export function createMemoryStore(): MemoryStore {
       // The guard, honestly: the point of this method is that it does *not* apply when the row
       // holds something outside `from`, and a stand-in that always wrote would let a test pass on
       // a repository that overwrote the operator's `disabled`.
-      updateStatusWhen: async (id, from, to, now) => {
+      updateStatusWhen: async (id, from, to, now, authMaterial) => {
         const row = accounts.find((candidate) => candidate.id === id)
         if (row === undefined || !from.includes(row.status)) return undefined
+        if (authMaterial !== undefined && row.authMaterial !== authMaterial) return undefined
         return replace(accounts, id, { status: to }, now)
       },
       disable: (id, now) =>

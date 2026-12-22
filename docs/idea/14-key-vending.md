@@ -126,9 +126,9 @@ which is fenced on inference observations.
   disabled stays `disabled`. What was known about the old key goes with it: in the same transaction
   every open lease on the account ends, so an app still holding the old key gets `410` on its next
   report or renew and leases the new one. A cooldown belongs to the key that hit the limit, so the
-  new key starts without one. `account.ready` is announced whenever the account ends up ready, also
-  when the old key was healthy. Moving `baseUrl` to another origin without a new `credential` is
-  refused, as for any provider.
+  new key starts without one, and a late report on the old key is not announced. `account.ready` is
+  announced whenever the account ends up ready, also when the old key was healthy. Moving `baseUrl`
+  to another origin without a new `credential` is refused, as for any provider.
 
 - **Re-enabling** a disabled account announces `account.ready`. Disabling one is the operator's own
   act and is not announced.

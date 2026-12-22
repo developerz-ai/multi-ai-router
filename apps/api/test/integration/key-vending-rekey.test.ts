@@ -178,7 +178,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
   })
 
   for (const seen of ["old", "new"] as const) {
-    test(`a report on the old key that reads the ${seen} one late leaves the new key's cooldown alone`, async () => {
+    test(`a report on the old key that reads the ${seen} one late leaves the new key's cooldown alone and says nothing`, async () => {
       const h = vendHarness(fixture.get)
       const pool = await h.pools.create({ name: `rekey-both-cool-${seen}` })
       const account = await h.vendAccount([pool.id], `rekey-both-cool-${seen}-1`, plainKey())
@@ -189,6 +189,11 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
           retryAfterSeconds,
         })
       const lease = await h.issue(key, { pool: pool.id })
+      const heard: string[] = []
+      h.vend.events.subscribe(pool.id, ({ event, data }) => {
+        const minutes = (Date.parse(data.resetAt ?? data.at) - Date.now()) / 60_000
+        heard.push(`${event} ${Math.round(minutes)}`)
+      })
       const read = h.accounts.findById
       // While the old key's report waits for the row, the key is replaced and the new one is limited.
       h.accounts.findById = async (id) => {
@@ -206,7 +211,8 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
         return seen === "old" ? before : read(id)
       }
 
-      await report(lease.leaseId, 604_800)
+      expect((await report(lease.leaseId, 604_800)).status).toBe(410)
+      expect(heard).toEqual(["account.ready 0", "account.cooling_down 10"])
 
       const refused = await h.call("POST", "/v1/leases", key, { pool: pool.id })
       expect(refused.status).toBe(429)
@@ -215,6 +221,85 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
       expect((await h.call("POST", "/v1/leases", key, { pool: pool.id })).status).toBe(201)
     })
   }
+
+  test("a verdict on the old key that is answered after the re-key is not announced over it", async () => {
+    const h = vendHarness(fixture.get)
+    const pool = await h.pools.create({ name: "rekey-late-reply" })
+    const account = await h.vendAccount([pool.id], "rekey-late-reply-1", plainKey())
+    const key = await h.routerKey("rekey-late-reply", "pools", [pool.id])
+    const lease = await h.issue(key, { pool: pool.id })
+    const heard: string[] = []
+    h.vend.events.subscribe(pool.id, ({ event }) => heard.push(event))
+    const park = h.vendAccounts.park
+    h.vendAccounts.park = async (input) => {
+      const parked = await park(input)
+      await h.accounts.updateOperatorAccount({
+        id: account.id,
+        patch: { authMaterial: cipher().encrypt(plainKey()) },
+        unpark: true,
+        now: new Date(),
+      })
+      await h.vend.operatorEdited(account.id)
+      return parked
+    }
+
+    const late = await h.call("POST", `/v1/leases/${lease.leaseId}/report`, key, {
+      state: "exhausted",
+    })
+
+    expect(late.status).toBe(410)
+    expect(heard).toEqual(["account.ready"])
+  })
+
+  test("the new key's report counts before the edit that stored it is announced", async () => {
+    const h = vendHarness(fixture.get)
+    const pool = await h.pools.create({ name: "rekey-window" })
+    const account = await h.vendAccount([pool.id], "rekey-window-1", plainKey())
+    const key = await h.routerKey("rekey-window", "pools", [pool.id])
+    const limited = async () => {
+      const { leaseId } = await h.issue(key, { pool: pool.id })
+      return h.call("POST", `/v1/leases/${leaseId}/report`, key, { state: "rate_limited" })
+    }
+    expect((await limited()).status).toBe(200)
+    const heard: string[] = []
+    h.vend.events.subscribe(pool.id, ({ event }) => heard.push(event))
+
+    await h.accounts.updateOperatorAccount({
+      id: account.id,
+      patch: { authMaterial: cipher().encrypt(plainKey()) },
+      unpark: true,
+      now: new Date(),
+    })
+    expect((await limited()).status).toBe(200)
+    await h.vend.operatorEdited(account.id)
+
+    expect(heard).toEqual(["account.cooling_down"])
+    expect((await h.call("POST", "/v1/leases", key, { pool: pool.id })).status).toBe(429)
+  })
+
+  test("an enable overtaken by a report does not announce ready after it", async () => {
+    const h = vendHarness(fixture.get)
+    const pool = await h.pools.create({ name: "recheck-overtaken" })
+    const account = await h.vendAccount([pool.id], "recheck-overtaken-1", plainKey())
+    const key = await h.routerKey("recheck-overtaken", "pools", [pool.id])
+    const lease = await h.issue(key, { pool: pool.id })
+    const heard: string[] = []
+    h.vend.events.subscribe(pool.id, ({ event }) => heard.push(event))
+    const pools = h.pools.findByIds
+    // The enable is looking up whom to tell when the app's report comes in and is told.
+    h.pools.findByIds = async (ids) => {
+      h.pools.findByIds = pools
+      const reported = await h.call("POST", `/v1/leases/${lease.leaseId}/report`, key, {
+        state: "rate_limited",
+      })
+      expect(reported.status).toBe(200)
+      return pools(ids)
+    }
+
+    await h.vend.operatorEdited(account.id)
+
+    expect(heard).toEqual(["account.cooling_down"])
+  })
 
   test("a re-key landing between a report's read and its write wins", async () => {
     const h = vendHarness(fixture.get)

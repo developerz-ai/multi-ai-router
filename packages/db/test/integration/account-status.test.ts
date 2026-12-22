@@ -109,6 +109,17 @@ describe.skipIf(!runnable)("the observed-status guard against a live database", 
     expect((await repository.findById(disabled.id))?.status).toBe("disabled")
   })
 
+  test("a verdict that names its credential moves nothing once another took its place", async () => {
+    const row = await seed("exhausted")
+    await repository.update(row.id, { authMaterial: "sealed-new" }, NOW)
+    const ready = (key: string) =>
+      repository.updateStatusWhen(row.id, ["exhausted"], "active", NOW, key)
+
+    expect(await ready("sealed-old")).toBeUndefined()
+    expect((await repository.findById(row.id))?.status).toBe("exhausted")
+    expect((await ready("sealed-new"))?.status).toBe("active")
+  })
+
   test("an unknown id changes nothing rather than erroring", async () => {
     const missing = "00000000-0000-0000-0000-0000000000ff"
     expect(await repository.updateStatusWhen(missing, OBSERVABLE, "exhausted", NOW)).toBeUndefined()

@@ -183,7 +183,7 @@ export function createAccountRepository(
         }),
       ),
 
-    updateStatusWhen: async (id, from, to, now) => {
+    updateStatusWhen: async (id, from, to, now, authMaterial) => {
       // An empty guard admits nothing, and `in ()` is not a predicate postgres
       // accepts — returning early keeps "nothing may be overwritten" from
       // rendering as a statement that means something else.
@@ -191,7 +191,15 @@ export function createAccountRepository(
       const rows = await db
         .update(accounts)
         .set({ status: to, updatedAt: now })
-        .where(and(eq(accounts.id, id), inArray(accounts.status, [...from])))
+        .where(
+          and(
+            eq(accounts.id, id),
+            inArray(accounts.status, [...from]),
+            authMaterial === undefined
+              ? undefined
+              : sql`${accounts.authMaterial} is not distinct from ${authMaterial}`,
+          ),
+        )
         .returning()
       return rows[0]
     },

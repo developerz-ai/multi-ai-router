@@ -45,4 +45,32 @@ describe.skipIf(ownDatabaseUrl === "")("vend refill batch", () => {
     expect(probed).toHaveLength(3)
     expect(new Set(probed)).toEqual(new Set(keys))
   })
+
+  test("a balance read off a key replaced meanwhile does not ready the drained one that took its place", async () => {
+    const harness = vendHarness(fixture.get)
+    const pool = await harness.pools.create({ name: "kv-refill-rekey" })
+    const row = await harness.vendAccount([pool.id], "kubeez-refill-rekey", plainKey())
+    await harness.accounts.update(row.id, { status: "exhausted" }, new Date())
+    harness.platform.balance = 100
+    const { vendRefill } = harness.vend
+    const task = createVendRefillTask({
+      ...vendRefill,
+      probe: async (probed, signal) => {
+        const read = await vendRefill.probe(probed, signal)
+        if (probed.id === row.id) {
+          const patch = { authMaterial: "sealed-replacement" }
+          await harness.accounts.updateOperatorAccount({ id: row.id, patch, now: new Date() })
+        }
+        return read
+      },
+      intervalMs: 15 * 60_000,
+      batchSize: 10,
+      minBalance: 0,
+      schedule: { firstMs: 3_600_000, maxMs: 86_400_000, tickMs: 960_000 },
+    })
+
+    await task.run({ now: new Date(), logger: quiet, signal: new AbortController().signal })
+
+    expect((await harness.accounts.findById(row.id))?.status).toBe("exhausted")
+  })
 })

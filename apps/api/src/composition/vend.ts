@@ -113,7 +113,7 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
           row,
           signal,
         ),
-      markReady: (accountId, cause) => markReady(transitions, accountId, cause),
+      markReady: (row, cause) => markReady(transitions, row.id, cause, row.authMaterial),
     },
     operatorRecheck: (accountId) => operatorRecheck(transitions, accountId),
     operatorEdited: (accountId) => operatorEdited(transitions, accountId),

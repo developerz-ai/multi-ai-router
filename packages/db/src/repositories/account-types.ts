@@ -77,13 +77,15 @@ export interface AccountRepository
    * the same account concurrently and a check in TypeScript would be a race.
    *
    * `undefined` means nothing changed: no account has that id, the row holds a
-   * status outside `from`, or `from` is empty.
+   * status outside `from`, or `from` is empty. With `authMaterial`, also when the
+   * account no longer holds that credential: the verdict was reached on it.
    */
   updateStatusWhen(
     id: string,
     from: readonly AccountStatus[],
     to: AccountStatus,
     now: Date,
+    authMaterial?: string | null,
   ): Promise<AccountRow | undefined>
   /**
    * The soft delete. Rows are never removed: usage history, audit events, and

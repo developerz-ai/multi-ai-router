@@ -47,23 +47,24 @@ function stateOf(deps: VendTransitionDeps, row: AccountRow): VendStateNow {
 
 /**
  * Applies an app's report to the account that held the leased key, and says what it now reads as.
- * `undefined`: the key was replaced meanwhile, so the verdict is about a key nobody holds.
+ * `undefined`: the key was replaced meanwhile, so the verdict is about a key nobody holds, and
+ * nothing is said of it.
  */
 export async function applyReport(
   deps: VendTransitionDeps,
   account: AccountRow,
   verdict: ReportVerdict,
 ): Promise<VendStateNow | undefined> {
+  const announce = await deps.notifier.audience(account.id)
   if (verdict.kind === "cooling_down") {
     const held = await deps.accounts.findById(account.id)
     if (held?.authMaterial !== account.authMaterial) return undefined
     // Only a ready account cools: a durable block already speaks louder than a rate limit.
     const current = stateOf(deps, held)
     if (current.state !== "ready" && current.state !== "cooling_down") return current
-    deps.cooling.set(held, verdict.until)
-    await deps.notifier.announce({
-      accountId: account.id,
-      label: account.label,
+    if (!deps.cooling.set(held, verdict.until)) return undefined
+    announce({
+      label: held.label,
       state: "cooling_down",
       resetAt: verdict.until,
       cause: "report",
@@ -88,26 +89,33 @@ export async function applyReport(
     // Already there, or `disabled`: nothing changed, so nothing is announced.
     return stateOf(deps, current)
   }
+  if (!deps.cooling.holds(moved)) return undefined
   deps.cooling.clear(moved)
-  await deps.notifier.announce({
-    accountId: moved.id,
-    label: moved.label,
-    state: verdict.kind,
-    cause: "report",
-  })
+  announce({ label: moved.label, state: verdict.kind, cause: "report" })
   return stateOf(deps, moved)
 }
 
-/** `exhausted` → `active`: a refill read, the bounded re-test, or the operator's re-check. */
+/**
+ * `exhausted` → `active`: a refill read, the bounded re-test, or the operator's re-check. A verdict
+ * reached on one key names it, still sealed, and moves nothing once another took its place.
+ */
 export async function markReady(
   deps: VendTransitionDeps,
   accountId: string,
   cause: "refill" | "retest" | "operator",
+  judgedKey?: string | null,
 ): Promise<boolean> {
-  const moved = await deps.accounts.updateStatusWhen(accountId, ["exhausted"], "active", deps.now())
-  if (moved === undefined) return false
+  const announce = await deps.notifier.audience(accountId)
+  const moved = await deps.accounts.updateStatusWhen(
+    accountId,
+    ["exhausted"],
+    "active",
+    deps.now(),
+    judgedKey,
+  )
+  if (moved === undefined || !deps.cooling.holds(moved)) return false
   deps.cooling.clear(moved)
-  await deps.notifier.announce({ accountId, label: moved.label, state: "ready", cause })
+  announce({ label: moved.label, state: "ready", cause })
   return true
 }
 
@@ -120,11 +128,11 @@ export async function operatorRecheck(
   accountId: string,
 ): Promise<boolean> {
   if (await markReady(deps, accountId, "operator")) return true
-  const row = await deps.accounts.findById(accountId)
-  if (row !== undefined && deps.cooling.until(row, deps.now()) !== undefined) {
+  await announceReady(deps, accountId, "operator", (row) => {
+    const cooling = deps.cooling.until(row, deps.now()) !== undefined
     deps.cooling.clear(row)
-    await announceReady(deps, row, "operator")
-  }
+    return cooling
+  })
   return false
 }
 
@@ -133,22 +141,31 @@ export async function operatorRecheck(
  * account is announced too.
  */
 export async function operatorEdited(deps: VendTransitionDeps, accountId: string): Promise<void> {
-  const row = await deps.accounts.findById(accountId)
-  if (row !== undefined) await announceReady(deps, row, "operator")
+  await announceReady(deps, accountId, "operator", deps.cooling.holds)
 }
 
 /** A cooldown ran out. A replaced key's says nothing about the key the account holds now. */
 export async function cooldownExpired(deps: VendTransitionDeps, key: VendKey): Promise<void> {
-  const row = await deps.accounts.findById(key.id)
-  if (row?.authMaterial === key.authMaterial) await announceReady(deps, row, "cooldown_expired")
+  await announceReady(
+    deps,
+    key.id,
+    "cooldown_expired",
+    (row) => row.authRecoveryVersion === key.authRecoveryVersion,
+  )
 }
 
-/** Apps hear `account.ready` if nothing, durable or cooling, still holds the account. */
+/**
+ * Apps hear `account.ready` if `due` says so of the account as it stands and nothing, durable or
+ * cooling, still holds it. `due` is synchronous: nothing waits between the row and the event.
+ */
 async function announceReady(
   deps: VendTransitionDeps,
-  row: AccountRow,
+  accountId: string,
   cause: "cooldown_expired" | "operator",
+  due: (row: AccountRow) => boolean,
 ): Promise<void> {
-  if (stateOf(deps, row).state !== "ready") return
-  await deps.notifier.announce({ accountId: row.id, label: row.label, state: "ready", cause })
+  const announce = await deps.notifier.audience(accountId)
+  const row = await deps.accounts.findById(accountId)
+  if (row === undefined || !due(row) || stateOf(deps, row).state !== "ready") return
+  announce({ label: row.label, state: "ready", cause })
 }
