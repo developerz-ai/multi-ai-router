@@ -2,8 +2,8 @@
  * `@multi-ai-router/core` — the shared types, errors, and Zod schemas every other package builds
  * on. It imports nothing from the apps and has no runtime dependency on the server.
  *
- * This barrel is the package's entire public API. Callers import from `@multi-ai-router/core`,
- * never from a path inside `src/`.
+ * This barrel is the package's entire public API; `./browser` repeats the few values the console
+ * needs, without Zod. Callers import from one of the two, never from a path inside `src/`.
  */
 
 export { describeError } from "./describe-error"
@@ -111,8 +111,10 @@ export {
   ROUTER_KEY_RANDOM_LENGTH,
   routerKeyDisplayPrefix,
 } from "./ids"
-export { isIsoDateTime, isoDatetimeSchema } from "./iso-datetime"
+export { isIsoDateTime } from "./iso-datetime"
+export { isoDatetimeSchema } from "./iso-datetime-schema"
 export { ownEntry } from "./own-entry"
+export { CONSOLE_POLICY, pageHeaders } from "./page-headers"
 export { DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS, latestResetDeadline } from "./reset-deadline"
 export { scrubCredentials } from "./scrub-credentials"
 export { UNKNOWN_REVISION, VERSION } from "./version"

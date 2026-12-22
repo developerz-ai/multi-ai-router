@@ -22,22 +22,23 @@ moves here on the day a second consumer exists, and not before.
 
 ```
 src/
-  index.ts            Public API barrel — the only import surface
-  errors.ts           RouterError base, the 8 subclasses, isRouterError
+  index.ts            Public API barrel
+  browser.ts          `@multi-ai-router/core/browser`: the few values the console needs, without Zod
+  errors-base.ts      RouterError, the code list, isRouterError
+  errors.ts           Upstream, quota and key failures
+  errors-client.ts    Requests refused as sent, and the console's own
+  errors-lease.ts     Key vending
   ids.ts              mar_live_ key format: generate, validate, display prefix
-  domain/
-    account.ts        AccountStatus, quota window kinds + sources, QuotaWindowState
-    dialect.ts        Dialect, EgressMode
-    key.ts            KeyScope
-    provider.ts       ProviderId, AuthKind
-    routing.ts        RoutingPolicy, DEFAULT_ROUTING_POLICY
+  version.ts          The release version every surface reports
+  domain/             One file per concept: account, dialect, key, provider, routing, usage, vend, …
 test/unit/            Pure tests — bun:test, no mocks, no I/O
 ```
 
 ## Public API
 
 **Anything not exported from `src/index.ts` is internal.** Import from `@multi-ai-router/core`,
-never from a path inside `src/`.
+never from a path inside `src/`. Console code takes types from there and runtime values from
+`@multi-ai-router/core/browser`, because one value from the barrel ships all of Zod.
 
 ### Errors — each class fixes its `code` and `status` at declaration, not at the call site
 
@@ -50,11 +51,23 @@ never from a path inside `src/`.
 | `ScopeViolationError` | `scope_violation` | 403 | Key scope ∩ pool members is empty, or names an out-of-scope account |
 | `KeyRevokedError` | `key_revoked` | 401 | Presented key is unknown, revoked, or expired |
 | `KeyVerificationUnavailableError` | `key_verification_unavailable` | 503 | Key-verification capacity is full or repeated invalidation prevents a stable lookup. Carries `retryAfterSeconds` |
+| `KeyRateLimitedError` | `key_rate_limited` | 429 | The router key passed its own ceiling. Nothing upstream was asked |
+| `UpstreamAuthError` | `upstream_auth_failed` | 502 | The provider refused the account's credential, not the caller's |
+| `UpstreamOverloadedError` | `upstream_overloaded` | 503 | The provider's shared backend is busy; no account is out of anything. Carries `retryAfterSeconds` |
+| `AccountAtCapacityError` | `account_at_capacity` | 429 | Every eligible account stayed at its in-flight limit for the whole wait |
 | `UpstreamTimeoutError` | `upstream_timeout` | 504 | Upstream or SDK subprocess missed its deadline |
 | `CredentialDecryptError` | `credential_decrypt_failed` | 500 | Wrong/rotated `ENCRYPTION_KEY`, or a corrupt record |
 | `TranslationError` | `translation_failed` | 400 | A cross-dialect conversion would be unfaithful — raised *before* the upstream call |
 | `InvalidRequestError` | `invalid_request` | 400 | Refused at the edge before routing: empty body, no `model`, or a model name past the ceiling. Nothing was translated |
 | `UnsupportedContentEncodingError` | `unsupported_content_encoding` | 415 | The body arrived under a `Content-Encoding`; the router does not decode request bodies |
+| `RequestTooLargeError` | `request_too_large` | 413 | The body is past the configured ceiling |
+| `ModelNotFoundError` | `model_not_found` | 404 | No account in the key's scope serves the named model |
+| `AdminAuthError` | `admin_auth_failed` | 401 | Console sign-in or session refused |
+| `CsrfTokenError` | `csrf_token_invalid` | 403 | A console write without its CSRF token |
+| `PoolNotFoundError` | `pool_not_found` | 404 | A lease named a pool that does not exist |
+| `LeaseNotFoundError` | `lease_not_found` | 404 | No such lease for this key |
+| `LeaseExpiredError` | `lease_expired` | 410 | The lease is over; take a new one |
+| `LeaseAccountUnavailableError` | `lease_account_unavailable` | 409 | A lease pinned to one account whose key is refused or disabled |
 
 Plus `RouterError` (abstract base), `ROUTER_ERROR_CODES`, `RouterErrorCode`, `isRouterError`,
 `QuotaExhaustedInit`.
@@ -76,14 +89,14 @@ Each is a Zod schema and its inferred type under one name.
 
 | Export | Members |
 |---|---|
-| `ProviderId` | `anthropic-oauth`, `anthropic-api`, `openai-oauth`, `openai-api`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `ollama`, `openai-compatible`, `anthropic-compatible` |
+| `ProviderId` | `anthropic-oauth`, `anthropic-api`, `openai-oauth`, `openai-api`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `opencode-go`, `opencode-oauth`, `ollama`, `openai-compatible`, `anthropic-compatible`, `generic-key` (key vending only) |
 | `AuthKind` | `oauth` · `api-key` · `none` (a local endpoint that authenticates nobody; the credential is optional) |
 | `AccountStatus` | `active` · `disabled` · `cooling_down` · `exhausted` · `needs_reauth` |
-| `RoutingPolicy` | `sticky` · `round-robin` · `weighted` · `least-used` · `priority-failover` · `quota-aware` (+ `DEFAULT_ROUTING_POLICY`) |
+| `RoutingPolicy` | `sticky` · `round-robin` · `weighted` · `least-used` · `priority-failover` · `quota-aware` · `cost-tier` (+ `DEFAULT_ROUTING_POLICY`) |
 | `KeyScope` | `all` · `pools` · `accounts` |
 | `Dialect` | `anthropic` · `openai-chat` · `openai-responses` |
-| `EgressMode` | `passthrough` · `translate` · `agent-sdk` |
-| `QuotaWindowKind` | `five_hour` · `seven_day` · `seven_day_opus` · `seven_day_sonnet` |
+| `EgressMode` | `passthrough` · `translate` · `agent-sdk` · `claude-fast` |
+| `QuotaWindowKind` | `five_hour` · `seven_day` · `seven_day_opus` · `seven_day_sonnet` · `overage` · `spend_limit` |
 | `UtilizationSource` | `continuous` · `threshold-triggered` · `none` |
 | `ResetSource` | `provider-reported` · `estimated` · `unknown` |
 | `QuotaWindowState` | Value object: window, optional `utilization`, both source fields, optional `resetsAt`, `lastCheckedAt` |
@@ -110,7 +123,7 @@ import { generateRouterKey, routerKeyDisplayPrefix, RoutingPolicy } from "@multi
 const value = generateRouterKey() // mar_live_xK3f9QpZ…
 const prefix = routerKeyDisplayPrefix(value) // mar_live_xK3f9QpZ — indexed, stored in clear
 
-const policy = RoutingPolicy.parse(body.policy) // ZodError on anything but the six
+const policy = RoutingPolicy.parse(body.policy) // ZodError on anything but a policy name
 const maybe = RoutingPolicy.safeParse(body.policy) // when you want to answer 400 yourself
 ```
 

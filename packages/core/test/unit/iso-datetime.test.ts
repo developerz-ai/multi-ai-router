@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { isIsoDateTime } from "../../src/iso-datetime"
+import { ISO_DATETIME_PATTERN, isIsoDateTime } from "../../src/iso-datetime"
+import { isoDatetimeSchema } from "../../src/iso-datetime-schema"
 
 /** The contract the usage read's `from`/`to` and the console's URL parser both gate on. */
 
@@ -18,5 +19,12 @@ describe("isIsoDateTime", () => {
   test("refuses offsets and missing seconds — z.iso.datetime is Z-only here", () => {
     expect(isIsoDateTime("2026-10-01T00:00:00+02:00")).toBe(false)
     expect(isIsoDateTime("2026-10-01T00:00Z")).toBe(false)
+  })
+
+  test("is exactly what the API's schema checks", () => {
+    expect(isoDatetimeSchema._zod.pattern.source).toBe(ISO_DATETIME_PATTERN.source)
+    for (const value of ["2024-02-29T00:00:00Z", "2026-02-29T00:00:00Z", "2026-10-01T24:00:00Z"]) {
+      expect(isIsoDateTime(value)).toBe(isoDatetimeSchema.safeParse(value).success)
+    }
   })
 })
