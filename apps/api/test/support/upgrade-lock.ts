@@ -12,6 +12,9 @@ const HOST_LOCK = "multi-ai-router-pg-upgrade-lock"
  * deployment could overwrite each other's restore. The two real-server tests run side by side on
  * projects of their own, so the name is swapped here, in front of the script, and not by a setting
  * an operator could reach. Everything else goes to the real `docker` untouched.
+ *
+ * That neither script takes the name from its environment is `pg-upgrade-19.test.ts`'s to prove
+ * (`OTHER_LOCK`): it runs both against a held lock with no shim in front.
  */
 export function upgradeLockShim(project: string): { path: string; remove: () => void } {
   const docker = spawnSync("which", ["docker"], { encoding: "utf8" }).stdout.trim()

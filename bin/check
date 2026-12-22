@@ -114,8 +114,27 @@ stage() {
   passed "$name" "$(seconds_since "$started")"
 }
 
-# Same flag CI uses, so a stale lockfile fails here rather than on the PR.
-stage install bun install --frozen-lockfile
+# Whether every error in an install's output is the registry not answering. Any other one (a stale
+# lockfile, a 404, a bad checksum) is the change's own.
+registry_down() {
+  grep '^error:' "$1" >"$logs/install.errors" || return 1
+  ! grep -Evq '^error: ([A-Za-z]+ downloading |GET .* - (429|5[0-9][0-9])$)' "$logs/install.errors"
+}
+
+# Same flag CI uses, so a stale lockfile fails here rather than on the PR. Not a `stage`: it is the
+# one that uses the network, and a registry that is down says nothing about the change.
+install_started=$(date +%s)
+install_status=0
+bun install --frozen-lockfile >"$logs/install.log" 2>&1 || install_status=$?
+[ -z "$verbose" ] || { printf '\n▸ install\n'; cat "$logs/install.log"; }
+if [ "$install_status" -ne 0 ]; then
+  if registry_down "$logs/install.log"; then
+    [ -n "$verbose" ] || cat "$logs/install.log" >&2
+    refuse "the package registry did not answer, so nothing was graded."
+  fi
+  failed install "$(seconds_since "$install_started")"
+fi
+passed install "$(seconds_since "$install_started")"
 
 # Cheapest first: a formatting slip stops the gate in a second, not after the suite.
 # Read-only, the same script as CI's lint job; `bin/fmt` is the writing counterpart.

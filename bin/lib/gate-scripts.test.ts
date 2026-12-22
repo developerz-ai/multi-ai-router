@@ -269,6 +269,29 @@ describe("bin/test workers", () => {
   }
 })
 
+test("bin/test returns only once a worker that outlives the coordinator is gone", async () => {
+  const { dir, env } = tree(
+    ["test"],
+    fakeBun(
+      ARMS.ensureOk,
+      `test) sh -c 'echo $$ > "$OUT/pid.worker"; exec sleep 1' &
+    echo $$ > "$OUT/pid.suite"; exec sleep 60 ;;`,
+    ),
+  )
+  const run = Bun.spawn(["sh", "bin/test"], { cwd: dir, env, stdout: "ignore", stderr: "ignore" })
+  const files = ["pid.suite", "pid.worker"].map((name) => join(dir, name))
+  try {
+    await until(() => files.every((file) => existsSync(file) && pidIn(file) > 0), "the worker")
+    const worker = pidIn(join(dir, "pid.worker"))
+
+    run.kill("SIGTERM")
+    expect(await run.exited).toBe(130)
+    expect(alive(worker)).toBe(false)
+  } finally {
+    run.kill("SIGKILL")
+  }
+})
+
 describe("bin/test on the real bun", () => {
   test("a signal leaves no worker behind", async () => {
     // A stub is one process; the real coordinator has workers of its own to take down.
@@ -303,8 +326,7 @@ test("hangs", async () => {
 
       run.kill("SIGTERM")
       expect(await run.exited).toBe(130)
-      // They follow the coordinator out on their own, a few milliseconds behind it.
-      await until(() => !workers.some(alive), "the workers to go")
+      expect(workers.some(alive)).toBe(false)
     } finally {
       run.kill("SIGKILL")
     }
@@ -477,6 +499,53 @@ describe("bin/check", () => {
     expect(run.exitCode).toBe(75)
     expect(run.stderr.toString()).toContain(reason)
     expect(existsSync(join(dir, "ran"))).toBe(false)
+  })
+
+  // Printed by the pinned Bun: a refused connection, a name that does not resolve, a 5xx.
+  const UNREACHABLE = [
+    "error: ConnectionRefused downloading tarball is-odd@3.0.1",
+    "error: DNSResolveFailed downloading package manifest is-odd",
+    "error: GET https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz - 503",
+  ]
+  test.each<[string, number, readonly string[]]>([
+    ["a registry that does not answer", 75, UNREACHABLE],
+    ["a stale lockfile", 1, ["error: lockfile had changes, but lockfile is frozen"]],
+    ["a version nobody published", 1, ["error: GET https://registry.npmjs.org/x.tgz - 404"]],
+    [
+      "a stale lockfile while the registry is down",
+      1,
+      [...UNREACHABLE, "error: lockfile had changes, but lockfile is frozen"],
+    ],
+    ["an install that says nothing", 1, []],
+  ])("%s: the install stage exits %i with its output", (_, code, errors) => {
+    const said = errors.map((line) => `echo ${JSON.stringify(line)} >&2;`).join(" ")
+    const { dir, env } = tree(["check"], fakeBun(`install) ${said} exit 1 ;;`))
+    for (const args of [[], ["--verbose"]]) {
+      const run = Bun.spawnSync(["sh", "bin/check", ...args], {
+        cwd: dir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const printed = run.stdout.toString() + run.stderr.toString()
+
+      expect(run.exitCode).toBe(code)
+      // Once each: neither hidden, nor repeated under --verbose.
+      for (const line of errors) expect(printed.split(line).length - 1).toBe(1)
+    }
+  })
+
+  test("the database that is asked is the one the suite will use", () => {
+    const { dir, env } = tree(
+      ["check"],
+      fakeBun(`bin/lib/probe-test-database.ts) cat > "$OUT/asked" ;;`),
+    )
+    script(join(dir, "bin", "lib", "database-url"), "echo postgres://the-suite/uses")
+    script(join(dir, "bin", "test"), "exit 0")
+    const run = Bun.spawnSync(["sh", "bin/check"], { cwd: dir, env, stdout: "ignore" })
+
+    expect(run.exitCode).toBe(0)
+    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://the-suite/uses")
   })
 
   test("a failing stage prints its own output and names itself last", () => {

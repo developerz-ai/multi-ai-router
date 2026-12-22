@@ -75,18 +75,41 @@ database_url="$(bin/lib/database-url)"
 # A signal that lands before the pid is saved is noted, then honoured by `supervise`.
 child=""
 stopping=""
-trap 'stopping=1; [ -z "$child" ] || kill "$child" 2>/dev/null || true' INT TERM
+# The child's own children, which are the parallel workers. Noted before the signal, because once the
+# child is gone nothing says whose they were, and they leave a moment after it.
+offspring=""
+stop_child() {
+  offspring="$offspring $(ps -A -o pid= -o ppid= | awk -v parent="$child" '$2 == parent { print $1 }')"
+  kill "$child" 2>/dev/null || true
+}
+trap 'stopping=1; [ -z "$child" ] || stop_child' INT TERM
+
+# Waits for them to be gone, five seconds in all; then they are killed.
+reap_offspring() {
+  tries=0
+  for pid in $offspring; do
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ "$tries" -ge 100 ]; then
+        kill -9 "$pid" 2>/dev/null || true
+        break
+      fi
+      tries=$((tries + 1))
+      sleep 0.05
+    done
+  done
+}
 
 # supervise <pid>: that child's exit status — or, once a signal arrived, reap it and leave.
 supervise() {
   child="$1"
-  [ -z "$stopping" ] || kill "$child" 2>/dev/null || true
+  [ -z "$stopping" ] || stop_child
   code=0
   wait "$child" || code=$?
   if [ -n "$stopping" ]; then
     # The signal interrupted the wait above, not the child: wait again, so nothing of this run is
     # still on the database when the script exits.
     wait "$child" 2>/dev/null || true
+    reap_offspring
     exit 130
   fi
   child=""
