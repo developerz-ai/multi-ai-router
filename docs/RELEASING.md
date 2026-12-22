@@ -148,8 +148,8 @@ Pushing the tag triggers `.github/workflows/release.yml`, unattended:
    any other conclusion); the version is not already in the registry; and
    whether this is the highest stable version, which decides `latest`.
 2. **build** — native per-arch image build (`linux/amd64`, `linux/arm64`),
-   each pushed to `ghcr.io` by digest. Reads the amd64 layer cache `main`'s
-   `image` job writes; it writes none (a cache saved under a tag ref is
+   each pushed to `ghcr.io` by digest. Reads the amd64 `tools` stage `main`'s
+   `image` job caches; it writes none (a cache saved under a tag ref is
    invisible to every later tag).
 3. **merge** — the two digests are combined into one multi-arch manifest
    list, tagged `X.Y.Z` and `X.Y`, plus `latest` only when this is the highest

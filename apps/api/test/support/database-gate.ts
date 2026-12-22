@@ -43,7 +43,7 @@ const UNPROVEN = [
 
 const REMEDY = [
   "bin/setup                  starts the dev Postgres and writes DATABASE_URL to .env",
-  "DATABASE_URL=… bin/check   point at a Postgres you already run (CI tests 18)",
+  "DATABASE_URL=… bin/check   point at a Postgres you already run (CI tests 19)",
 ]
 
 /**

@@ -64,7 +64,7 @@ if [ -z "$(bin/lib/database-url)" ]; then
     would pass on less than CI runs. Give it a database:
 
       bin/setup                     starts the dev Postgres and writes DATABASE_URL to .env
-      DATABASE_URL=… bin/check      point at a Postgres you already run (CI tests 18)
+      DATABASE_URL=… bin/check      point at a Postgres you already run (CI tests 19)
 
     \`bun test\` reads .env / .env.test and ignores .env.local: a URL set only in
     .env.local, or blanked in .env.test, is not the one this run would use."
@@ -129,6 +129,7 @@ if [ -n "$fast" ]; then
 else
   set --
 fi
+# shellcheck disable=SC2065,SC2265  # `bin/test` is this repository's script, not the `test` builtin
 if [ -n "$verbose" ]; then
   printf '\n▸ test (typecheck runs beside it and prints when it finishes)\n'
   ROUTER_TEST_VERBOSE=1 bin/test "$@" &
@@ -139,7 +140,7 @@ test_pid=$!
 
 # Typecheck beside it, in a subshell that acts on its own verdict the moment it has one: a type
 # error known in ten seconds should not wait two minutes for the suite to finish before it is
-# reported. On failure it stops the suite — bin/test's own trap stops and reaps its shards — and
+# reported. On failure it stops the suite — bin/test's own trap stops and reaps its child — and
 # the wait below returns at once. Its status crosses back through a file; a subshell cannot set a
 # variable here.
 typecheck_started=$(date +%s)

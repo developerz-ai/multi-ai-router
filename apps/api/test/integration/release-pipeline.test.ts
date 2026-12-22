@@ -66,12 +66,19 @@ describe("release.yml", () => {
     expect(RELEASE.jobs.gate?.permissions?.checks).toBe("read")
   })
 
-  test("reads main's layer cache but never exports one from a tag ref", () => {
-    const build = steps(RELEASE.jobs.build).find((step) =>
-      step.uses?.startsWith("docker/build-push-action"),
-    )
-    expect(build?.with?.["cache-from"]).toBeDefined()
+  test("reads the layer cache main writes, and never exports one from a tag ref", () => {
+    const builds = (job: Job | undefined) =>
+      steps(job).filter((step) => step.uses?.startsWith("docker/build-push-action"))
+    const [build] = builds(RELEASE.jobs.build)
     expect(build?.with?.["cache-to"]).toBeUndefined()
+
+    // The scope is a name in two files: renamed in one, every release builds cold and says nothing.
+    const written = builds(CI.jobs.image).flatMap((step) => {
+      const scope = /scope=(\S+)/.exec(String(step.with?.["cache-to"] ?? ""))?.[1]
+      return scope === undefined ? [] : [scope]
+    })
+    expect(written).toEqual(["tools-linux-amd64"])
+    expect(build?.with?.["cache-from"]).toBe(`type=gha,scope=tools-${expr("env.PLATFORM_PAIR")}`)
   })
 
   test("signs build provenance for the published manifest list", () => {

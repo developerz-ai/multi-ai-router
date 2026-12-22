@@ -11,7 +11,10 @@
 #   packages/core shared types, errors, zod schemas
 # If the layout changes, this file changes with it.
 
-# ---- build ----
+# ---- tools ----
+# What the build needs from Debian, in a stage of its own: it is the one part worth caching between
+# CI runs (an apt mirror is slow and moody), and ci.yml caches exactly this stage and nothing after it.
+#
 # `oven/bun` (Debian-based, not the -slim/-alpine variants) for the build stage:
 # it carries the toolchain bits Vite and any native postinstall scripts expect.
 # Size does not matter here — nothing from this stage ships except the built
@@ -38,8 +41,7 @@
 # To move either pin: `docker buildx imagetools inspect oven/bun:<version>` and
 # copy the top-level `Digest:` line. Bump BUN_VERSION in ci.yml in the same
 # commit — the drift test fails until you do.
-FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS builder
-WORKDIR /src
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS tools
 
 # The digest above is what actually resolves; the tag beside it is a comment the
 # resolver ignores. So prove the two agree rather than trusting the pair to have
@@ -59,6 +61,10 @@ RUN [ "$(bun --version)" = "1.5.0" ] || { \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
+
+# ---- build ----
+FROM tools AS builder
+WORKDIR /src
 
 # Manifests first, source second: this layer only busts when a dependency
 # actually changes, so day-to-day source edits reuse the cached install. The

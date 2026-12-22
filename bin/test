@@ -1,32 +1,36 @@
 #!/bin/sh
 # Run the test suite.
 #
-#   bin/test                       the whole suite, as parallel shards (see below)
+#   bin/test                       the whole suite, on parallel workers (see below)
 #   bin/test <pattern> [flags…]    anything else goes straight to one `bun test`
 #   bin/test --changed             only the test files affected by what you changed (git); takes a
 #                                  base too: `bin/test --changed=origin/main`
 #   bin/test --watch               …and every other `bun test` flag, unchanged
 #
 # Environment:
-#   ROUTER_TEST_SHARDS=N    how many shards a bare `bin/test` runs (default 2; 1 = one process)
+#   ROUTER_TEST_WORKERS=N   how many workers a bare `bin/test` runs (default: one per core, at most
+#                           4; 1 = one process, and no second database is created)
 #   ROUTER_TEST_VERBOSE=1   print every passing test, even when no terminal is attached
+#   ROUTER_TEST_SLOWEST=1   end with the slowest files (always on in CI, where it also goes to the
+#                           job summary)
 #
 # OUTPUT. On a terminal, or in CI, every test is printed as before. Anywhere else — a pipe, a file,
 # an agent reading the result — only failures and the summary are (`bun test --only-failures`): a
 # green run of this suite is thirteen thousand lines, and the three that matter are at the bottom.
 #
-# SHARDS. A bare `bin/test` splits the files across N `bun test --shard=k/N` processes that run at
-# the same time, balanced by the per-file durations in bin/lib/test-timings.json. Each shard after
-# the first gets its own database on the same server (`router_shard2`, created on demand by
-# bin/lib/ensure-test-database.ts and stamped as bin/test's own; one it did not create is refused),
-# because the live-Postgres suites own the database they are pointed at. Each shard's output is
-# captured and printed whole when all have finished, in shard order, so two interleaved runs never
-# have to be untangled; on a terminal, or with ROUTER_TEST_VERBOSE=1, it is also streamed while they
-# run, so a stalled suite is visible as one. ANY shard failing fails the run.
+# WORKERS. A bare `bin/test` is one `bun test --parallel=N`: each worker takes the next file when it
+# is free, so no split has to be balanced in advance and one slow file delays nothing but itself.
+# The live-Postgres suites were written to own the database they are pointed at, so each worker
+# after the first gets a sibling on the same server (`router_shard2`, …), created before the run by
+# bin/lib/ensure-test-database.ts, which stamps it as bin/test's own and refuses one it did not
+# create. bin/lib/test-worker-preload.ts then points each worker at its own. `--no-isolate`: files
+# share a worker's modules, as they share the process in a single run; a fresh module registry for
+# each of a thousand files cost three times the CPU.
 #
-# Refresh the timings after adding or reshaping slow suites — a normal sharded run that also
-# rewrites bin/lib/test-timings.json from what it measured (commit the result):
-#   ROUTER_TEST_UPDATE_TIMINGS=1 bin/test
+# TIMINGS. Every such run records how long each file took in node_modules/.cache/router (never
+# committed; CI carries it between runs) and the next one starts the slowest files first, so the
+# order tunes itself. bun ignores a table that covers only part of the suite, which is why no
+# hand-kept list lives in the repository.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -35,7 +39,7 @@ cd "$(dirname "$0")/.."
 bin/lib/require-bun
 
 # Native ownership tests must exercise the current C source, including on a fresh clone. Built once,
-# here, before any shard starts: two shards compiling into the same path would race.
+# here, before any worker starts: two workers compiling into the same path would race.
 if [ "$(uname -s)" = Linux ]; then
   bin/build-cli-owner
 else
@@ -63,13 +67,39 @@ fi
 # used, not a different file's.
 database_url="$(bin/lib/database-url)"
 
-# One reachability check before any shard starts: shard 1 never connects before it runs, so a
-# database that refuses the password otherwise surfaces as dozens of unrelated timeouts. On stdin,
-# never as an argument: the URL carries a password (bin/lib/probe-test-database.ts).
+# Every child runs in the background and is waited for here: a shell runs no trap while a foreground
+# child is alive, and dies on a TERM it has no trap for — leaving `bun test` on the database with
+# nobody waiting for it. The child by pid, never `kill 0`: under CI, `timeout` or bin/check this
+# script shares its caller's process group, and signalling the group would signal the caller too.
+# A signal that lands before the pid is saved is noted, then honoured by `supervise`.
+child=""
+stopping=""
+trap 'stopping=1; [ -z "$child" ] || kill "$child" 2>/dev/null || true' INT TERM
+
+# supervise <pid>: that child's exit status — or, once a signal arrived, reap it and leave.
+supervise() {
+  child="$1"
+  [ -z "$stopping" ] || kill "$child" 2>/dev/null || true
+  code=0
+  wait "$child" || code=$?
+  if [ -n "$stopping" ]; then
+    # The signal interrupted the wait above, not the child: wait again, so nothing of this run is
+    # still on the database when the script exits.
+    wait "$child" 2>/dev/null || true
+    exit 130
+  fi
+  child=""
+  return "$code"
+}
+
+# One reachability check before anything starts: a worker does not connect before its first live
+# suite, so a database that refuses the password otherwise surfaces as dozens of unrelated timeouts.
+# On stdin, never as an argument: the URL carries a password (bin/lib/probe-test-database.ts).
 if [ -n "$database_url" ]; then
-  bun bin/lib/probe-test-database.ts <<EOF || exit 1
+  bun bin/lib/probe-test-database.ts <<EOF &
 $database_url
 EOF
+  supervise "$!" || exit 1
 fi
 
 skipped_suites() {
@@ -91,145 +121,40 @@ if [ ! -t 1 ] && [ -z "${CI:-}" ] && [ "${ROUTER_TEST_VERBOSE:-}" != "1" ]; then
   quiet="--only-failures"
 fi
 
-# Stream the shards while they run when a person is watching: a terminal, or an explicit ask.
-live=""
-if [ -t 1 ] || [ "${ROUTER_TEST_VERBOSE:-}" = "1" ]; then live=1; fi
-
-shards="${ROUTER_TEST_SHARDS:-2}"
-case "$shards" in
-  '' | *[!0-9]* | 0) echo "bin/test: ROUTER_TEST_SHARDS must be a positive integer, got '$shards'" >&2; exit 64 ;;
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+[ "$cores" -le 4 ] || cores=4
+workers="${ROUTER_TEST_WORKERS:-$cores}"
+case "$workers" in
+  '' | *[!0-9]* | 0*) echo "bin/test: ROUTER_TEST_WORKERS must be a positive integer, got '$workers'" >&2; exit 64 ;;
 esac
 
-timings="bin/lib/test-timings.json"
+timings=""
 
-run_sharded() {
-  logs="$(mktemp -d "${TMPDIR:-/tmp}/router-test.XXXXXX")"
-  # shellcheck disable=SC2064  # expand now: the directory is this run's, not whatever $logs is later
-  trap "rm -rf '$logs'" EXIT
-  # A Ctrl-C must take the shards with it, not leave N suites running against the dev database.
-  # The shards by pid, never `kill 0`: run from CI, `timeout`, or bin/check, this script shares its
-  # caller's process group, and signalling the group would take the caller down with it.
-  # Killed and then waited for: the caller (bin/check, CI) may start something on the same
-  # database the moment this script exits, and a shard still shutting down would be in it.
-  pids=""
-  follower=""
-  # shellcheck disable=SC2086  # one pid per word
-  trap 'kill $pids $follower 2>/dev/null; wait $pids 2>/dev/null || true; exit 130' INT TERM
-
-  shard=1
-  while [ "$shard" -le "$shards" ]; do
-    : >"$logs/$shard.log"
-    shard=$((shard + 1))
-  done
-  # Live progress where someone is watching. The per-shard report below is still printed — the
-  # follower is killed, not drained, so only that report is guaranteed to hold the last lines.
-  if [ -n "$live" ]; then
-    tail -n +1 -f "$logs"/*.log 2>/dev/null &
-    follower=$!
-  fi
-
-  shard=1
-  while [ "$shard" -le "$shards" ]; do
-    (
-      if [ -n "$database_url" ]; then
-        # `|| exit 1`, spelled out: this function is called as `run_sharded || …`, where errexit is
-        # off, and bash (macOS's /bin/sh) would carry on with an EMPTY DATABASE_URL — which outranks
-        # .env, skips every live-Postgres suite, and exits green. A shard with no database fails.
-        # On stdin, never as an argument: the URL carries a password, and argv is world-readable.
-        #
-        # In the background and waited for, not in a command substitution: a TERM to this subshell
-        # (a type error stopping the run, a Ctrl-C) would otherwise end the subshell and leave the
-        # helper running SQL after the script had reported and exited. Its answer comes back
-        # through a file in this run's private directory.
-        #
-        # A signal that lands between starting the helper and saving its pid must not be lost or
-        # acted on with no pid to kill: until the pid is saved the trap only notes the signal, and
-        # the note is honoured the moment there is something to stop. (Noted, not ignored — an
-        # ignored signal would be inherited by the helper, which would then ignore it too.)
-        stopping=""
-        trap 'stopping=1' INT TERM
-        bun bin/lib/ensure-test-database.ts "$shard" >"$logs/$shard.url" <<EOF &
+if [ "$#" -eq 0 ] && [ "$workers" -gt 1 ]; then
+  if [ -n "$database_url" ]; then
+    # Before any worker starts, so a run whose databases cannot be prepared runs nothing: a worker
+    # with no database of its own would empty another one's tables, or skip its suites and go green.
+    bun bin/lib/ensure-test-database.ts "$workers" <<EOF &
 $database_url
 EOF
-        helper=$!
-        trap 'kill "$helper" 2>/dev/null; wait "$helper" 2>/dev/null || true; exit 143' INT TERM
-        if [ -n "$stopping" ]; then
-          kill "$helper" 2>/dev/null
-          wait "$helper" 2>/dev/null || true
-          exit 143
-        fi
-        wait "$helper" || {
-          echo "bin/test: could not prepare shard $shard's database" >&2
-          exit 1
-        }
-        trap - INT TERM
-        DATABASE_URL="$(cat "$logs/$shard.url")"
-        rm -f "$logs/$shard.url"
-        [ -n "$DATABASE_URL" ] || { echo "bin/test: shard $shard got an empty DATABASE_URL" >&2; exit 1; }
-        export DATABASE_URL
-      fi
-      if [ "${ROUTER_TEST_UPDATE_TIMINGS:-}" = "1" ]; then
-        # `--update-timings` writes the FIRST file, and only this shard's files: a scratch file per
-        # shard, merged below, so two shards never write the committed one at the same time.
-        printf '{"version":1,"files":{}}' >"$logs/$shard.timings.json"
-        # shellcheck disable=SC2086  # $quiet is one flag or nothing
-        exec bun test --shard="$shard/$shards" --timings="$logs/$shard.timings.json" \
-          --timings="$timings" --update-timings $quiet
-      fi
-      # shellcheck disable=SC2086  # $quiet is one flag or nothing
-      exec bun test --shard="$shard/$shards" --timings="$timings" $quiet
-    ) >"$logs/$shard.log" 2>&1 &
-    pids="$pids $!"
-    shard=$((shard + 1))
-  done
-
-  failed=""
-  codes=""
-  for pid in $pids; do
-    code=0
-    wait "$pid" || code=$?
-    codes="$codes $code"
-  done
-  [ -z "$follower" ] || { kill "$follower" 2>/dev/null; wait "$follower" 2>/dev/null || true; }
-
-  shard=1
-  for code in $codes; do
-    printf '\n── shard %s/%s — exit %s ──\n' "$shard" "$shards" "$code"
-    # Streamed already: a passing shard repeats only its closing counts. A FAILED one is replayed
-    # whole — the follower is killed, not drained, and whatever it had not yet shown when it died
-    # would otherwise be the failure itself.
-    if [ -n "$live" ] && [ "$code" -eq 0 ]; then tail -n 15 "$logs/$shard.log"; else cat "$logs/$shard.log"; fi
-    [ "$code" -eq 0 ] || failed="$failed $shard"
-    shard=$((shard + 1))
-  done
-
-  # Even after a failure: a red test still took the time it took, and the table is only a balance
-  # hint. A shard that died before measuring anything leaves the committed table alone.
-  if [ "${ROUTER_TEST_UPDATE_TIMINGS:-}" = "1" ]; then
-    bun bin/lib/merge-test-timings.ts "$timings" "$logs"/*.timings.json ||
-      echo "bin/test: timings not refreshed" >&2
+    supervise "$!" || { echo "bin/test: could not prepare the workers' databases" >&2; exit 1; }
+    export DATABASE_URL="$database_url" ROUTER_TEST_DATABASES="$workers"
   fi
-
-  if [ -n "$failed" ]; then
-    printf '\n\033[0;31m✘\033[0m  bin/test: shard(s)%s of %s failed — the failures are listed under each shard above.\n' "$failed" "$shards" >&2
-    return 1
-  fi
-  printf '\n\033[0;32m✔\033[0m  bin/test: all %s shards passed.\n' "$shards"
-}
+  timings="node_modules/.cache/router/test-timings.json"
+  mkdir -p "$(dirname "$timings")"
+  # bun refuses to start on a table it cannot parse, and a run killed mid-write leaves one.
+  bun -e 'JSON.parse(await Bun.file(process.argv[1]).text())' "$timings" 2>/dev/null || rm -f "$timings"
+  set -- "--parallel=$workers" --no-isolate "--timings=$timings" --update-timings
+fi
 
 status=0
-if [ "$#" -eq 0 ] && [ "$shards" -gt 1 ]; then
-  run_sharded || status=$?
-else
-  # In the background and waited for, with its stdin kept: a shell runs no trap while a foreground
-  # child is alive, and dies on a TERM it has no trap for — leaving `bun test` running against the
-  # database with nobody waiting on it. This way a signal stops the run and reaps it.
-  # shellcheck disable=SC2086  # $quiet is one flag or nothing
-  bun test $quiet "$@" <&0 &
-  single=$!
-  trap 'kill "$single" 2>/dev/null; wait "$single" 2>/dev/null || true; exit 130' INT TERM
-  wait "$single" || status=$?
-  trap - INT TERM
+# shellcheck disable=SC2086  # $quiet is one flag or nothing
+bun test $quiet "$@" <&0 &
+supervise "$!" || status=$?
+
+# A red run still took the time it took. Never the verdict: a report that cannot be printed says so.
+if [ -n "$timings" ] && { [ -n "${CI:-}" ] || [ "${ROUTER_TEST_SLOWEST:-}" = "1" ]; }; then
+  bun bin/lib/slowest-tests.ts "$timings" || echo "bin/test: no slowest-files report" >&2
 fi
 
 # Only when nothing promised a database. If something did, the run refused before

@@ -18,7 +18,7 @@
     "db:migrate": "bin/db migrate",
     "dev": "bin/dev",
     "fmt": "bin/fmt",
-    "lint": "biome check .",
+    "lint": "biome check --error-on-warnings . && bin/lib/lint-shell",
     "setup": "bin/setup",
     "test": "bin/test",
     "typecheck": "tsc --build && tsc --project apps/api/tsconfig.tests.json && tsc --project packages/core/tsconfig.tests.json && tsc --project packages/db/tsconfig.tests.json && tsc --project apps/web/tsconfig.tests.json && tsc --project tsconfig.tools.json"

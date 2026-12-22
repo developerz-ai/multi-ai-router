@@ -74,7 +74,7 @@ lock_bump() {
   else
     mkdir "$lock_dir/lock.d" 2>/dev/null ||
       die "could not acquire the bump lock: another bump is running or a stale lock needs removal"
-    lock_owned=mkdir
+    lock_owned="mkdir"
   fi
 }
 

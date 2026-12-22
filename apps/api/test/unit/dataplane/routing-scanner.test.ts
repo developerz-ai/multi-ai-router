@@ -43,7 +43,7 @@ describe("routing scanner", () => {
     "accepts configured depth %p and refuses one over",
     (maximumJsonDepth) => {
       const body = (depth: number) =>
-        '{"model":"m","other":' + "[".repeat(depth - 1) + "0" + "]".repeat(depth - 1) + "}"
+        `{"model":"m","other":${"[".repeat(depth - 1)}0${"]".repeat(depth - 1)}}`
       const at = createRoutingScanner({ maximumJsonDepth })
       at.push(encoder.encode(body(maximumJsonDepth)))
       expect(at.finish().invalid).toBe(false)

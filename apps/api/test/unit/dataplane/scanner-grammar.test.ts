@@ -91,7 +91,7 @@ cases.push(
   { name: "unknown incomplete exponent", body: '{"model":"m","other":1e+}', invalid: true },
   {
     name: "unknown long number valid",
-    body: '{"model":"m","other":' + "1".repeat(1500) + "}",
+    body: `{"model":"m","other":${"1".repeat(1500)}}`,
     model: "m",
   },
   {
@@ -140,8 +140,8 @@ cases.push(
 )
 for (let control = 0; control < 32; control++)
   cases.push({
-    name: "unknown control " + control,
-    body: '{"model":"m","other":"a' + String.fromCharCode(control) + 'b"}',
+    name: `unknown control ${control}`,
+    body: `{"model":"m","other":"a${String.fromCharCode(control)}b"}`,
     invalid: true,
   })
 cases.push({ name: "unicode unknown string", body: '{"model":"m","other":"😀é漢字"}', model: "m" })
@@ -164,7 +164,7 @@ for (const malformed of [
 }
 for (const maximumJsonDepth of [2, 8, 256]) {
   const body = (depth: number) =>
-    '{"model":"m","other":' + "[".repeat(depth - 1) + "0" + "]".repeat(depth - 1) + "}"
+    `{"model":"m","other":${"[".repeat(depth - 1)}0${"]".repeat(depth - 1)}}`
   const at = createRoutingScanner({ maximumJsonDepth })
   at.push(enc.encode(body(maximumJsonDepth)))
   if (at.finish().invalid) throw Error("at max depth rejected")
@@ -214,10 +214,10 @@ for (const c of cases)
       observations = new Set<string>()
     for (let cut = 0; cut <= n; cut++) {
       const r = scan(c.body, cut)
-      if (c.model && r.model !== c.model) throw Error(c.name + " model " + r.model)
-      if (c.invalid && !r.invalid) throw Error(c.name + " accepted")
-      if (c.duplicate && !r.duplicateModel) throw Error(c.name + " duplicate missed")
-      if (c.empty && r.conversationPrefix.length) throw Error(c.name + " captured")
+      if (c.model && r.model !== c.model) throw Error(`${c.name} model ${r.model}`)
+      if (c.invalid && !r.invalid) throw Error(`${c.name} accepted`)
+      if (c.duplicate && !r.duplicateModel) throw Error(`${c.name} duplicate missed`)
+      if (c.empty && r.conversationPrefix.length) throw Error(`${c.name} captured`)
       observations.add(JSON.stringify(r))
     }
     expect(observations.size).toBe(1)
@@ -230,7 +230,7 @@ test("bounds, capture ownership, opening identity and byte-exact alias span", ()
     } catch (error) {
       threw = error instanceof RangeError
     }
-    if (!threw) throw Error("unsafe prefix option accepted:" + bad)
+    if (!threw) throw Error(`unsafe prefix option accepted:${bad}`)
   }
   for (const bad of [NaN, Infinity, -Infinity, 0, 1, -1, 2.5, 4097]) {
     let threw = false
@@ -239,7 +239,7 @@ test("bounds, capture ownership, opening identity and byte-exact alias span", ()
     } catch (error) {
       threw = error instanceof RangeError
     }
-    if (!threw) throw Error("unsafe depth option accepted:" + bad)
+    if (!threw) throw Error(`unsafe depth option accepted:${bad}`)
   }
   for (const opts of [
     {},

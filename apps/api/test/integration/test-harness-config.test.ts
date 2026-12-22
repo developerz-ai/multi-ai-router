@@ -25,7 +25,10 @@ describe("bunfig.toml", () => {
     expect(BUNFIG.test?.pathIgnorePatterns).toContain("**/tmp/**")
   })
 
-  test("preloads the database gate before anything else", () => {
-    expect(BUNFIG.test?.preload?.[0]).toBe("./apps/api/test/support/database-gate-preload.ts")
+  test("preloads the database gate, then each worker's own database, before anything else", () => {
+    expect(BUNFIG.test?.preload?.slice(0, 2)).toEqual([
+      "./apps/api/test/support/database-gate-preload.ts",
+      "./bin/lib/test-worker-preload.ts",
+    ])
   })
 })
