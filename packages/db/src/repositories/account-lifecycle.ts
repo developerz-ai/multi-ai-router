@@ -168,7 +168,7 @@ export function createAccountLifecycle(
         ? mutate(db)
         : db.transaction(mutate)
     },
-    updateOperatorAccount: async ({ id, patch, unpark = false, now }) => {
+    updateOperatorAccount: async ({ id, patch, unpark = false, signsIn = false, now }) => {
       const credential = patch.authMaterial !== undefined
       const intent = credential || patch.status !== undefined
       const mutate = async (executor: DatabaseExecutor) => {
@@ -180,6 +180,11 @@ export function createAccountLifecycle(
             ...(unpark
               ? {
                   status: sql`case when ${accounts.status} in ('needs_reauth', 'exhausted') then 'active'::account_status else ${accounts.status} end`,
+                }
+              : {}),
+            ...(signsIn && patch.status === "active" && !credential
+              ? {
+                  status: sql`case when ${accounts.authMaterial} is null then 'needs_reauth'::account_status else 'active'::account_status end`,
                 }
               : {}),
             ...(credential

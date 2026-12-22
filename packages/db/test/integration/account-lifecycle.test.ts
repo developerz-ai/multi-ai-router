@@ -88,6 +88,24 @@ describe.skipIf(!url)("account lifecycle atomic observations", () => {
       }),
     ).toBeUndefined()
   })
+  test("enabling a row that awaits its sign-in is judged on the credential it holds when written", async () => {
+    const enable = (id: string, signsIn: boolean) =>
+      repo.updateOperatorAccount({ id, patch: { status: "active" }, signsIn, now })
+    const empty = await seed("disabled", null)
+    expect((await enable(empty.id, true))?.status).toBe("needs_reauth")
+    // A credential that never comes from a sign-in: a local endpoint needs none.
+    expect((await enable(empty.id, false))?.status).toBe("active")
+
+    // The sign-in lands while the enable waits for its row.
+    const signingIn = await seed("disabled", null)
+    let enabled: ReturnType<typeof enable> | undefined
+    await database().db.transaction(async (tx) => {
+      await tx.update(accounts).set({ authMaterial: "fresh" }).where(eq(accounts.id, signingIn.id))
+      enabled = enable(signingIn.id, true)
+      expect(await Promise.race([enabled, Bun.sleep(200).then(() => "waiting")])).toBe("waiting")
+    })
+    expect((await enabled)?.status).toBe("active")
+  })
   test("NULL credential Claude recovery fences late results and preserves H", async () => {
     const row = await seed("needs_reauth", null)
     const recovered = await repo.recoverObservedAuthentication({

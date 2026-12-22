@@ -9,7 +9,7 @@ import { AUDIT_KINDS, AUDIT_SUBJECTS } from "../admin/audit"
 import { namedPools } from "../admin/audit-diff"
 import { type AdminResult, conflict, notFound, ok } from "../admin/result"
 import type { CredentialCipher } from "../crypto/cipher"
-import { awaitsSignIn, operatorPatch, resolve, unparksVend } from "./operator-patch"
+import { operatorPatch, resolve, unparksVend } from "./operator-patch"
 import { describeProvider } from "./providers"
 import {
   type AccountDeletionDeps,
@@ -132,7 +132,10 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
           label: body.label,
           provider: body.provider,
           authMaterial: body.credential === undefined ? null : deps.cipher.encrypt(body.credential),
-          ...(awaitsSignIn(body.provider, body.credential)
+          // A row that exists only so an authorization can bind to it is not routable yet, and
+          // `needs_reauth` is exactly that state: excluded from selection, visible in the console
+          // as "connect me", cleared by the connect flow and by nothing else.
+          ...(checked.value.connectFlow === "oauth" && body.credential === undefined
             ? { status: "needs_reauth" as const }
             : {}),
           configDir,
@@ -216,8 +219,9 @@ export function createAccountsService(deps: AccountsServiceDeps): AccountsServic
       if (listed?.ok && Object.keys(fields).length === 0) return ok(toAccountView(listed.value.row))
       const row = await deps.accounts.updateOperatorAccount({
         id,
-        patch: operatorPatch(current, body, deps.cipher),
+        patch: operatorPatch(body, deps.cipher),
         unpark: unparksVend(current, body),
+        signsIn: checked.value.connectFlow === "oauth",
         now: deps.now(),
       })
       if (row === undefined) return notFound(`no account with id "${id}"`)

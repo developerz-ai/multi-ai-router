@@ -61,6 +61,11 @@ export interface AccountLifecycleMethods {
      * written, so another tab's `disabled` stands. For a patch that names no status.
      */
     unpark?: boolean
+    /**
+     * The provider gets its credential from a sign-in. Enabling a row that holds none, judged when it
+     * is written, puts it back to `needs_reauth`: only the sign-in ends that.
+     */
+    signsIn?: boolean
     now: Date
   }): Promise<AccountRow | undefined>
   recoverObservedAuthentication(input: {

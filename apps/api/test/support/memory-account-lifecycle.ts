@@ -145,7 +145,7 @@ export function memoryAccountLifecycle(
       }
       return write(row, { status }, now)
     },
-    updateOperatorAccount: async ({ id, patch, unpark = false, now }) => {
+    updateOperatorAccount: async ({ id, patch, unpark = false, signsIn = false, now }) => {
       const row = find(id)
       if (row === undefined) return undefined
       const credential = patch.authMaterial !== undefined
@@ -156,6 +156,9 @@ export function memoryAccountLifecycle(
           ...patch,
           ...(unpark && (row.status === "needs_reauth" || row.status === "exhausted")
             ? { status: "active" as const }
+            : {}),
+          ...(signsIn && patch.status === "active" && !credential && row.authMaterial === null
+            ? { status: "needs_reauth" as const }
             : {}),
           ...(credential
             ? {
