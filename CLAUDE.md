@@ -148,7 +148,7 @@ One reason to change per layer. Don't blur.
 
 - **Idiomatic, boring, readable TypeScript.** A function reads top to bottom without chasing state. Equally-correct options → pick the one easier to delete.
 - **Thin routes, fat services.** A route does: parse → validate → call one service → render. Zero business logic in a handler.
-- **One module, one reason to change.** `services/<domain>/<verb>.ts` — `services/key/minter.ts`, `services/account/refresher.ts`.
+- **One module, one reason to change.** `services/<domain>/<verb>.ts` — `services/keys/scope.ts`, `services/accounts/remove.ts`.
 - **Custom error classes, never generic.** `RouterError` base → `NoHealthyAccountError`, `QuotaExhaustedError`, `UpstreamTimeoutError`, `KeyRevokedError`, `CredentialDecryptError`. Each maps to one stable HTTP code.
 - **Zod at every boundary:** client requests, env, provider responses. Validate into a type once at the edge; don't re-validate downstream.
 - **No `any`. No non-null `!` on unvalidated data.** Biome is the floor, not the ceiling.

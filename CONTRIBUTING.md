@@ -17,7 +17,7 @@ bin/dev     # each session: API + web, watch mode
 bin/check   # before every commit: lint + typecheck + test + build
 ```
 
-`bin/setup` generates the encryption key and development database URL, but it cannot invent an identity provider. Register an OIDC client and fill the required `ADMIN_OIDC_*` values described in [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md) before starting the app.
+`bin/setup` generates the encryption key and development database URL, but it cannot invent an identity provider: the `ADMIN_OIDC_*` values it writes are placeholders. The app starts with them, but to sign in, run `bin/admin set-password` or point them at a real OIDC client as described in [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md).
 
 Those three commands are the house contract. If a task is worth running
 twice, it belongs in `bin/`, not a one-off shell invocation copy-pasted into
@@ -51,7 +51,8 @@ Other commands you'll use often:
 - Files stay ≤300 LOC, split by responsibility. Thin routes, fat services;
   repositories own all SQL.
 - Run `bin/check` before every commit. It refuses to run without a
-  `DATABASE_URL`, so it can never pass locally on fewer tests than CI runs.
+  `DATABASE_URL` that answers, or a package registry it can reach (exit `75`: not graded, as opposed to `1`: red),
+  so it can never pass locally on fewer tests than CI runs.
   The refusal is enforced from inside the run — `bun test` reads `.env.test`
   and ignores `.env.local`, the reverse of every other `bun` invocation, so a
   shell-side check would police a value the suites never see. If the gate says
@@ -73,7 +74,8 @@ Other commands you'll use often:
   what changed.
 - A merge needs the required status checks on `main` green, with the branch
   up to date with `main` (protection is strict): `bench`, `build`, `image`,
-  `lint`, `test`, `typecheck` and `ui-geometry`. No review approval is required.
+  `lint`, `test`, `typecheck` and `ui-geometry`, plus the `developerz.ai review`
+  check a branch ruleset adds. No human review approval is required.
   Gates — a red one fails the workflow: `lint`, `typecheck`, `test`, `build`,
   `ui-geometry`, `image` and `advisory`. `advisory` is not a required check
   for a merge, but it turns `main` red and the release gate refuses a tag
@@ -87,8 +89,8 @@ Other commands you'll use often:
   layout gate needs a browser, so neither belongs in a local gate. The list
   is recorded in [`.github/SETTINGS.md`](.github/SETTINGS.md); read the
   required checks at merge time
-  (`gh api repos/developerz-ai/multi-ai-router/branches/main/protection`)
-  rather than trusting a remembered job list.
+  (`gh api repos/developerz-ai/multi-ai-router/branches/main/protection` and
+  `…/rules/branches/main`) rather than trusting a remembered job list.
 
 ## Version bumps
 
@@ -114,7 +116,7 @@ patch (#256) — so read the digit off the changelog groups before bumping.
 
 ## Non-negotiables
 
-The full list — Claude subscriptions through the Agent SDK only, tool
+The full list — how Claude subscriptions are served, tool
 execution never on the router host, credentials never leaving the router,
 `cooling_down` vs `exhausted`, pure routing/translation/quota functions, the
 <5ms overhead budget, and more — lives in `CLAUDE.md` at the repo root.

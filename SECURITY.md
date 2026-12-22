@@ -11,7 +11,7 @@ supported; upgrade to it before reporting an issue against an older tag.
 **Report privately, through GitHub Security Advisories — do not open a public issue.**
 
 Use [Report a vulnerability](https://github.com/developerz-ai/multi-ai-router/security/advisories/new)
-on this repository (requires the advisory feature to be enabled in the repo settings; see below). This
+on this repository (it needs the setting recorded in [`.github/SETTINGS.md`](.github/SETTINGS.md)). This
 opens a private advisory visible only to maintainers until a fix is ready, so a live exploit path
 isn't disclosed while it's still exploitable.
 

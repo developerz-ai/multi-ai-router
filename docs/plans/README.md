@@ -2,7 +2,7 @@
 
 Execution plans written by `/planx` for another AI (usually `/feature`) to implement. Plan only — no code.
 
-The tree currently holds no plan documents. The internal sweep/audit plans
+The internal sweep/audit plans
 (`2026/10/02/101-deep-bug-sweep`, `2026/10/02/102-full-router-audit`,
 `2026/11/10/101-end-to-end-deep-sweep`) were removed from the public tree under
 developerz-ai/multi-ai-router#390 because they carried internal material —

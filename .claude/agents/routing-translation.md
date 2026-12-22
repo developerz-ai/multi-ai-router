@@ -1,6 +1,6 @@
 ---
 name: routing-translation
-description: Owns scope intersection, the six load-balancing policies, overflow and failover, circuit breaker, and dialect translation. Use for pool, key scope, round-robin, quota-aware, passthrough, cross-dialect, tool calls, failover, and it follows the change into any other layer.
+description: Owns scope intersection, the seven load-balancing policies, overflow and failover, circuit breaker, and dialect translation. Use for pool, key scope, round-robin, quota-aware, passthrough, cross-dialect, tool calls, failover, and it follows the change into any other layer.
 ---
 
 > Specialist definition for this repo, owned by its maintainers. Correct it in place; setup never overwrites a definition that exists.

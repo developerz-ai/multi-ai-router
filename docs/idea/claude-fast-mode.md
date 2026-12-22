@@ -97,7 +97,11 @@ usage accounting and quota cooling retain the shared router pipeline.
 
 Tool definitions, names, calls/results, thinking signatures, per-turn system messages and unknown
 protocol fields are preserved, except for a forced tool choice
-([Forced tool choice](#forced-tool-choice)). Tools execute at the client; no host tools are added or run.
+([Forced tool choice](#forced-tool-choice)). A tool named by `type` alone (`computer_toolset_20260801`,
+`mcp_toolset`) is relayed as sent. Tools execute at the client; no host tools are added or run. The
+`x-claude-code-sandy-plover` header lists the names of tools already used; a character past Latin-1,
+which no header can carry, goes out as its JSON escape. An integer past 2^53 in a replayed call's
+`input` keeps its digits: only a history holding one is parsed a second time, exactly.
 Native attribution preserves subagent markers, task-notification origins, previous-request IDs
 and omitted helper origins. Generic requests receive the captured interactive CLI envelope.
 Session identity is derived from account, router key and client session, so replicas agree and
@@ -108,7 +112,8 @@ Explicit cache controls survive unchanged, including helper `5m` TTLs. If none a
 fast mode adds up to three native-style `1h` breakpoints to the identity/system prefix and last
 message. Existing thinking blocks are not assigned cache controls. Upstream cache usage counters
 remain available to normal accounting. Streaming calls relay upstream SSE without folding;
-nonstream calls fold it to a Messages response and refuse incomplete or malformed event
+nonstream calls fold it to a Messages response, with what Anthropic states beside the last event's
+`delta` (`context_management`), and refuse incomplete or malformed event
 lifecycles. Both paths require an SSE media type and a response body before accepting HTTP success;
 proxy HTML/JSON cannot masquerade as successful inference. Valid streaming bodies remain unchanged.
 A completed upstream refusal, including empty content and zero output tokens, remains a valid
@@ -120,7 +125,14 @@ it, and one request the subscription would not serve cooled the whole account). 
 request-attributable refusal reports no account verdict from its headers. An error frame inside a
 `200` is answered to a non-streaming client with the status it would have had before the stream. A
 `403` about one model is `claude-sdk:model-forbidden`; an HTML `403` is `claude-sdk:edge-forbidden`;
-any other `403` is the credential's.
+any other `403` is the credential's. A `404` for the model is `claude-sdk:model-unsupported`: the
+next account is asked and none is struck.
+
+The verdict is read from the HTTP status, Anthropic's error type and its sentence with every quoted
+value removed (`refusalWording`), never from the raw body. A `400` naming `messages.401` is the
+client's `400`, and a model or block type spelled like a dead balance exhausts no account
+([03-providers.md](03-providers.md), "A wording rule never reads the client's own words"). The
+attempt log keeps the whole redacted text.
 
 **Caching.** When the client marks its prefix but no message, the history has at least one assistant
 turn and fewer than four breakpoints are set, the router adds one five-minute breakpoint on the last
@@ -248,9 +260,12 @@ client's fields):
   `finish_reason: "stop"`, and the non-streaming forced-tool-unmet check applies.
 - Unchanged, so the upstream refuses them as before: a forced name the request does not declare,
   and `any` with no tools. `auto`, `none` and an absent choice are byte-unchanged.
-- A non-streaming answer to a relaxed force with no `tool_use` block fails as
+- A non-streaming answer to a relaxed force with no tool call in it (`tool_use`, or the
+  `server_tool_use` and `mcp_tool_use` of a tool Anthropic runs itself) fails as
   `claude-sdk:forced-tool-unmet`: `502`, retryable on another account, the same sentence and rule
-  as the Agent-SDK transport. Streaming answers are not checked, also matching the SDK. On a model
+  as the Agent-SDK transport. A turn that stopped before it could call (`refusal`, `max_tokens`,
+  `model_context_window_exceeded`, `pause_turn`) is not that failure: the answer is relayed with its
+  stop reason. Streaming answers are not checked, also matching the SDK. On a model
   that would have honored the force (sonnet-5), that means a streaming turn loses the hard
   guarantee.
 

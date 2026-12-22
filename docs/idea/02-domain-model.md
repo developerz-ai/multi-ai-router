@@ -292,7 +292,7 @@ Verification path: indexed lookup by display prefix → decrypt → constant-tim
 | `purpose` | string, optional | Free text, trimmed, at most 500 characters |
 | `rateLimit` | config | Per-key request/token ceiling |
 | `expiresAt` | timestamp, optional | |
-| `revoked` | bool | Excluded from verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS` |
+| `revoked` | bool | Excluded from verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS` (up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` longer while Postgres does not answer) |
 
 ### Key scope — full vs. limited
 
@@ -388,7 +388,7 @@ router key. **Never stores the credential.** Shared, not exclusive — many acti
 | `id` | uuid | The `leaseId` an app renews, releases and reports with |
 | `poolId` · `accountId` · `routerKeyId` | refs | Which pool it was leased from, which key, to whom |
 | `issuedAt` · `expiresAt` | timestamp | TTL from `VEND_LEASE_DEFAULT_TTL_SECONDS`, clamped to `VEND_LEASE_MAX_TTL_SECONDS` |
-| `releasedAt` | timestamp, optional | Release, report, or `lease_sweep` (`= expiresAt`) on expiry. Null and unexpired = active, and only an active lease can be renewed or reported |
+| `releasedAt` | timestamp, optional | Release, report, a new key on the account, or `lease_sweep` (`= expiresAt`) on expiry. Null and unexpired = active, and only an active lease can be renewed or reported |
 | `reportedState` · `reportedAt` · `detail` | optional | `exhausted` \| `rate_limited` \| `invalid`, as the app reported it |
 
 Indexed on active leases per account and on `(pool_id, issued_at desc)`; deleted after
@@ -480,14 +480,14 @@ a stale `startedAt` instead of failing silently. Contract and rationale:
 | Field | Type | Notes |
 |---|---|---|
 | `id` | id | |
-| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (20 today: janitor sweep, usage rollup, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read, pool reap, pool roster check, egress proxy check, balance read, lease sweep, vend refill) |
+| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (janitor sweep, usage rollup, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read, pool reap, pool roster check, egress proxy check, balance read, lease sweep, vend refill, OpenRouter price refresh) |
 | `startedAt` | timestamp | Set when the advisory lock is acquired. A replica that fails the lock writes nothing |
 | `finishedAt` | timestamp, optional | Null while running — and still null long after, on a run that was killed halfway |
 | `outcome` | enum | `success` \| `failed` \| `partial` (batch limit reached, more work remains for the next run) |
 | `itemsProcessed` | number | Rows deleted or aggregated, per the task's own unit. What the one-line summary log reports |
 | `error` | string, optional | Message only, redacted. Never credential material |
 
-Append-only, and swept by the janitor on `RETENTION_TASK_RUNS_DAYS` (30 days) — twenty tasks on
+Append-only, and swept by the janitor on `RETENTION_TASK_RUNS_DAYS` (30 days) — about twenty tasks on
 cadences from a few minutes to a week write a few thousand rows a day between them. "Is a run of
 this task still open?" (asked before every tick) rides a partial index on the open rows
 (`scheduled_task_runs_open_idx`, 0044), and the tasks screen reads every task's last run and last
@@ -505,9 +505,9 @@ wedged or a process died holding the lock, and it is also the one row with no me
 |---|---|---|
 | `active` → `cooling_down` | Upstream `429` for a spent rate-limit window, or circuit breaker trips on repeated failures | Filtered out of candidates until the cooldown expires. The window refills on a clock |
 | `cooling_down` → `active` | Reported reset time passes, else exponential backoff elapses; a half-open probe (or the operator's "Re-check now") confirms. Or the hourly `cooldown_recheck` finds the account open before its stated reset | Eligible again; no operator action needed |
-| `active` → `exhausted` | Driver classifies the upstream signal as a drained prepaid balance, an expired plan, or failed billing — **not** a refilling window | Removed from every candidate set immediately and surfaced loudly in the UI, because it silently shrinks the pool. No reset timestamp exists and the router never retries it on a timer |
-| `cooling_down` → `exhausted` | A retry after the cooldown, or the hourly `cooldown_recheck` during it, returns an out-of-credits signal instead of success | Same as above. The recheck stops: it never selects `exhausted` |
-| `exhausted` → `active` | **Human action only** — top up, fix billing, or replace the credential, then "Re-check now" confirms against the provider's live signal | Eligible again. No clock and no backoff can make this transition |
+| `active` → `exhausted` | Driver classifies the upstream signal as a drained prepaid balance, an expired plan, or failed billing — **not** a refilling window | Removed from every candidate set immediately and surfaced loudly in the UI, because it silently shrinks the pool. No reset timestamp exists and no request is routed to it |
+| `cooling_down` → `exhausted` | A retry after the cooldown, or the hourly `cooldown_recheck` during it, returns an out-of-credits signal instead of success | Same as above. From here the account is on the bounded re-test below, not the cooldown one |
+| `exhausted` → `active` | A human tops up, fixes billing or replaces the credential, then "Re-check now" confirms against the provider's live signal. Or `cooldown_recheck` presses it: first after `EXHAUSTED_RECHECK_FIRST_MINUTES` (1 h), then doubling, never more than `EXHAUSTED_RECHECK_MAX_MINUTES` (24 h) apart | Eligible again. A still-drained account goes straight back — see [05](05-routing-and-failover.md#the-bounded-exhausted-re-test) |
 | `active` / `cooling_down` → `needs_reauth` | Background OAuth refresh fails, or the upstream refuses the credential on a request, a recovery probe or the hourly `cooldown_recheck` | Excluded from routing rather than failing requests; surfaced in the admin UI. A refused refreshable credential gets its one refresh, off-path |
 | `needs_reauth` → `active` | Operator completes Reconnect (same OAuth flow, existing row), or a refreshable credential's one refresh succeeds, including the extra attempt Re-check now buys | Eligible again, keeping id, pool membership, and usage history |
 | `active` → `disabled` | Operator disables it | Filtered out indefinitely; no automatic return |
@@ -532,7 +532,7 @@ means a restarted conversation, not a relocated one. See the table under
 |---|---|
 | **created** | The operator names the key and binds it to Pools. The value is generated and stored encrypted |
 | **active** | Verifies on the data plane. The value is viewable and copyable from the admin UI at any time, as often as needed — viewing is audited and does not rotate the key |
-| **revoked** | Fails verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS`. Historical `UsageRecord` rows stay joinable |
+| **revoked** | Fails verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS` (up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` longer while Postgres does not answer). Historical `UsageRecord` rows stay joinable |
 | **purged** | 30 days after revocation the row is deleted by the janitor. The same statement writes an `api_key_tombstones` row (id, name, display prefix, owner, owner kind, tool, purge time; never the value), and an operator delete writes the same row in its transaction. Usage rows keep the key id, so reports still name the key |
 | **tombstone swept** | `RETENTION_USAGE_DAILY_DAYS` (730) plus one day after the purge, the horizon of the rollups it labels. Only the usage label loader reads a tombstone: verification, reveal and the admin key list never do. Keys purged before tombstones existed stay "deleted" |
 

@@ -7,7 +7,7 @@ Status: **implemented**. The admin console has two sign-in paths, either of whic
 
 `ADMIN_API_TOKEN` remains the separate break-glass credential for scripts and recovery.
 
-Boot requires **at least one** of the two. A fresh database with no `ADMIN_OIDC_*` variables and no password row refuses to start, naming both remedies. A *partial* OIDC block fails the same fast env validation it always did, pointing here: once any of them is set, `ADMIN_OIDC_ISSUER_URL`, `ADMIN_OIDC_CLIENT_ID` and `ADMIN_OIDC_REDIRECT_URI` are required, plus at least one principal gate — `ADMIN_OIDC_ADMIN_EMAIL`, `ADMIN_OIDC_REQUIRED_CLAIMS`, or both. Neither gate set is refused naming both.
+Boot requires **at least one** of the two. A fresh database with no `ADMIN_OIDC_*` variables and no password row refuses to start, naming both remedies. A *partial* OIDC block fails the same fast env validation it always did, pointing here: once any of them is set, an optional one included, `ADMIN_OIDC_ISSUER_URL`, `ADMIN_OIDC_CLIENT_ID` and `ADMIN_OIDC_REDIRECT_URI` are required, plus at least one principal gate — `ADMIN_OIDC_ADMIN_EMAIL`, `ADMIN_OIDC_REQUIRED_CLAIMS`, or both. Neither gate set is refused naming both.
 
 The router is an OIDC relying party, not an identity provider. Any standards-compliant provider that exposes discovery metadata and signs ID tokens with RS256 can be used without code changes. Zitadel is the production-tested provider; Keycloak, Authentik, and Auth0 use the same configuration contract.
 
@@ -77,7 +77,7 @@ The password door exists so a laptop evaluation or a two-person shop without an 
 | Disable | `bin/admin delete-password` — removes the hash row. The door's existence *is* the row; there is no enable flag anywhere. |
 | Enabled by default | **No.** A fresh database has no row, so the door is off until an operator opens it. |
 | Recovery | Re-run `bin/admin set-password` — it replaces the hash idempotently. `ADMIN_API_TOKEN` is unaffected by both verbs. |
-| Sign-out on change | `set-password` and `delete-password` delete every `local-admin` session in the same run, so a rotated password ends the session a leaked one opened. `bin/admin revoke-sessions [--user <email>]` deletes every admin session, or one operator's. Running routers drop a deleted session within `ADMIN_SESSION_REVALIDATE_SECONDS`; a restart is neither needed nor sufficient. |
+| Sign-out on change | `set-password` and `delete-password` delete every `local-admin` session in the same run, so a rotated password ends the session a leaked one opened. `bin/admin revoke-sessions [--user <email>]` deletes every admin session, or one operator's. Running routers drop a deleted session within `ADMIN_SESSION_REVALIDATE_SECONDS`; a restart is neither needed nor sufficient. Each command that changed something writes an [audit row](08-observability.md#audit-events). |
 | Password policy | 12–128 characters, enforced by the verb. |
 | Login surface | Password-only — no username field, because there is one principal. `POST /api/admin/auth/login`. |
 | Throttling | Per client IP on the login-throttle seam (IPv6 per /64): failed attempts lock the address after `ADMIN_LOGIN_MAX_ATTEMPTS` within `ADMIN_LOGIN_ATTEMPT_WINDOW_MINUTES`, for `ADMIN_LOGIN_LOCKOUT_MINUTES`. A locked address gets `429` + `Retry-After`; the lockout writes **one** `reason: "throttled"` audit row when it trips, not one per refused request. |
@@ -178,7 +178,7 @@ A router API key (`mar_live_…`) can never authenticate the admin plane.
 
 ## Troubleshooting
 
-The browser receives only “Sign-in failed. Try again.” — for both paths. A `503` “Sign-in is temporarily unavailable” (`admin_auth_unavailable`) is not a verdict: Postgres or the IdP did not answer. The log line `admin sign-in could not be judged` names the door and the reason, and `admin sign-in rejected at the OIDC callback` carries `idp_refused: <code>` for the IdP's own refusal, logged only after the callback throttle admitted it and its state proved to be ours. After an outage the callback page asks for a new sign-in: its code and state are spent. The kind is in the router log and in the audit feed, never in the response:
+The browser receives only “Sign-in failed. Try again.” — for both paths. A `503` “Sign-in is temporarily unavailable” (`admin_auth_unavailable`) is not a verdict: Postgres or the IdP did not answer. Every guarded admin route and `GET /api/admin/auth/methods` answer the same `503`, with `Retry-After`, when the session cannot be read; a `401` there always means the session itself was refused. The log line `admin sign-in could not be judged` names the door and the reason, and `admin sign-in rejected at the OIDC callback` carries `idp_refused: <code>` for the IdP's own refusal, logged only after the callback throttle admitted it and its state proved to be ours. After an outage the callback page asks for a new sign-in: its code and state are spent. The kind is in the router log and in the audit feed, never in the response:
 
 ```
 {"level":"warn","msg":"admin sign-in rejected at the OIDC callback","component":"admin-auth",
@@ -190,6 +190,7 @@ Match the `reason` prefix against this table:
 | Diagnostic | Check |
 |---|---|
 | `discovery:*` | Issuer spelling, discovery reachability, and advertised PKCE S256 support. |
+| `idtoken:malformed` | The provider returned something that does not decode as a signed ID token. |
 | `jwks` | JWKS reachability and the provider's signing keys. |
 | `idtoken:wrong_issuer` | Discovery `issuer` versus `ADMIN_OIDC_ISSUER_URL`. |
 | `idtoken:wrong_audience` | Client ID and the ID token's `aud`. |
@@ -210,8 +211,8 @@ Never paste an ID token, authorization code, client secret, password, or callbac
 All three login budgets (local, OIDC start, OIDC callback) are durable Postgres namespaces,
 shared across replicas and restarts. Each hashed IP (IPv6 /64) is charged atomically before
 password verification or provider work. Database time is read after acquiring the namespace
-lock. Storage errors refuse login with the generic failure sentence, without issuing a session
-or falling back to memory. Successful local authentication resets its bucket; successful OIDC
+lock. A storage error answers the `503` above, without issuing a session or falling back to
+memory. Successful local authentication resets its bucket; successful OIDC
 authentication resets both OIDC buckets before issuing a session. The first-denial flag is
 claimed once across replicas, preserving `429` and `Retry-After` without repeated audit writes.
 Tracking capacity is shared per namespace and never evicts live failures. The password work

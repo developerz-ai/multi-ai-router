@@ -40,7 +40,7 @@ $ARGUMENTS
 1-2 sentences: what + why.
 
 ## Context
-- Only the stack facts the executor needs (Bun + TS strict, Hono, Zod, Drizzle over postgres.js, Agent SDK for Claude subs, SolidJS + TanStack Solid Query).
+- Only the stack facts the executor needs (Bun + TS strict, Hono, Zod, Drizzle over postgres.js, fast mode with Agent SDK fallback for Claude subs, SolidJS + TanStack Solid Query).
 - Reference patterns: `apps/api/src/<area>/<thing>.ts:12` — follow this for Z.
 
 ## Plan files (execute in order)
@@ -113,7 +113,7 @@ last_updated: <YYYY-MM-DD>
 - No checkboxes in `.md` slices — `status.yml` is the only tracker.
 - Self-contained: executor reads `overview.md`, its slice, and the files those cite.
 - Slices are **path-disjoint** so `/feature` can hive them in one checkout. `packages/db` (schema + migrations) and `packages/core` are contested — one slice owns each; only one slice may add a migration.
-- Respect `CLAUDE.md`: Agent SDK for Claude subs, named tool allowlist + `settingSources: []`, credentials never leave the router, client picks model, scope is an intersection, `cooling_down` ≠ `exhausted` (429 / 402 / 403, never a generic 500), <5 ms p99 + zero added TTFT, pure routing/translation/quota, byte-passthrough same-dialect, config not constants, one provider = one file, in-process timers + advisory locks (no broker), no `any`, no `console.log`, files ≤300 LOC, no test hits a real provider.
+- Respect `CLAUDE.md`: fast mode with Agent SDK fallback for Claude subs, named tool allowlist + `settingSources: []`, credentials never leave the router, client picks model, scope is an intersection, `cooling_down` ≠ `exhausted` (429 / 402 / 403, never a generic 500), <5 ms p99 + zero added TTFT, pure routing/translation/quota, byte-passthrough same-dialect, config not constants, one provider = one file, in-process timers + advisory locks (no broker), no `any`, no `console.log`, files ≤300 LOC, no test hits a real provider.
 - Behavior change → the plan names the `docs/idea/` file to update in the same PR.
 - `bin/` is the interface — plans cite wrappers, never raw invocations.
 

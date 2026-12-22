@@ -93,7 +93,7 @@ Marked ⏳ where the design is settled but the code is not — see [Status](#-st
 - 🔀 **Two ingress dialects** — `POST /v1/messages` (Anthropic Messages), `POST /v1/chat/completions` and `POST /v1/responses` (OpenAI), `GET /v1/models` scoped to the presenting key, plus `POST /v1/messages/count_tokens` so Claude Code can size its context before a turn and `POST /v1/embeddings` so a RAG toolchain indexes through the same endpoint it chats through.
 - 🔁 **Passthrough first** — same-dialect requests swap headers and forward the body byte-for-byte, streaming included. Cross-dialect translation is implemented for every crossing between the three dialects (Anthropic, OpenAI Chat Completions, OpenAI Responses), including streaming and tool calls; its lossy edges are documented and a request that cannot be translated faithfully is refused with a `400` naming the reason, rather than approximated.
 - 🧩 **Subscriptions as first-class upstreams** — Claude subscriptions with fast mode and SDK fallback, ChatGPT/Codex via OAuth + PKCE, connected from the admin UI by redirect capture *or* manual code paste, with background refresh ahead of expiry for both.
-- ⚖️ **Six load-balancing policies per pool** — sticky, round-robin, weighted, least-used, priority-failover, quota-aware — plus an optional overflow member (one of the pool's own accounts, held back until every other one is spent), bounded failover, and a circuit breaker.
+- ⚖️ **Seven load-balancing policies per pool** — sticky, round-robin, weighted, least-used, priority-failover, quota-aware, cost-tier — plus an optional overflow member (one of the pool's own accounts, held back until every other one is spent), bounded failover, and a circuit breaker.
 - 🔑 **Named, retrievable keys with full or limited scope** — every key has a human-chosen name and a scope: `all` accounts, one or more pools, or an explicit account list. Stored encrypted, not hashed, so you can look a key up again without rotating it. A per-key rate limit is enforced on the request path.
 - 📊 **Usage** — one record per upstream **attempt** (key, account, pool, session, model, tokens, cost, latency, TTFB, router overhead, outcome), queued in memory and batch-written off the request path, and read back by the console over any window, broken down by key, account, pool or model — with daily rollups behind it, cost estimation from an operator-editable price table, and a Prometheus `/metrics` exposition in front.
 - ⏱️ **Reset visibility** — every unavailable account shows its reset as an absolute time *and* a countdown, per window for Claude subs (5-hour, 7-day, per-model), labeled as reported / estimated / unknown. Plus a manual **Re-check now**, per account or for all: providers sometimes reset early or lift a limit for everyone, and the router shouldn't sit on a stale timestamp.
@@ -143,7 +143,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-No identity provider to point it at? Skip the `ADMIN_OIDC_*` block entirely and set a local admin password instead — stored as an argon2id hash in Postgres, never in `.env` (from a checkout, the same verb is `bin/admin set-password`). Don't reach for `docker compose exec` here: with no sign-in method configured the router refuses to boot, so under `restart: unless-stopped` the container crash-loops and there is never a running container for `exec` to attach to. Instead, run the admin verb as a one-off container, then restart the router:
+No identity provider to point it at? Delete or comment out the sample `ADMIN_OIDC_*` lines in `.env` (left in, they turn OIDC on) and set a local admin password instead — stored as an argon2id hash in Postgres, never in `.env` (from a checkout, the same verb is `bin/admin set-password`). Don't reach for `docker compose exec` here: with no sign-in method configured the router refuses to boot, so under `restart: unless-stopped` the container crash-loops and there is never a running container for `exec` to attach to. Instead, run the admin verb as a one-off container, then restart the router:
 
 ```bash
 docker compose run --rm --no-deps --entrypoint bun router run dist/api/admin.js set-password
@@ -171,7 +171,7 @@ Then open **<http://localhost:8080>** and sign in — **Sign in with SSO**, or t
 | `ADMIN_API_TOKEN` | — | Break-glass bearer for scripts and recovery; separate from browser sign-in. |
 | `ENCRYPTION_KEY` | ✅ | 32 bytes, base64. Boot fails loudly if missing or short. Encrypts upstream credentials and router keys. |
 | `DATABASE_URL` | ✅ | PostgreSQL 19 connection string (the only major CI tests). Supplied by the bundled compose file, so you don't set it by hand. |
-| `PORT`, `LOG_LEVEL`, `TRUST_PROXY`, `PUBLIC_URL` | — | `PUBLIC_URL` is the router's own public address: the provider-account OAuth callback base, and the base URL the console fills into every client snippet. Set it when the console's own origin is not what an agent machine should call — a port-forward, a tunnel, a private hostname. Falls back to that origin. |
+| `PORT`, `LOG_LEVEL`, `TRUST_PROXY`, `PUBLIC_URL` | — | `PUBLIC_URL` is the router's own public address: the base URL the console fills into every client snippet, and what decides whether a local password would be exposed. Set it when the console's own origin is not what an agent machine should call — a port-forward, a tunnel, a private hostname. Falls back to that origin. |
 | `ADMIN_SESSION_*`, `ADMIN_LOGIN_*` | — | Session idle/absolute windows and callback-throttle limits. |
 | `CATALOG_REFRESH_SECONDS`, `KEY_CACHE_*`, `USAGE_*` | — | The request path's staleness and memory bounds. Nothing there queries Postgres, so these decide how fast it learns about a change. |
 | `RETENTION_*`, `JANITOR_INTERVAL_MINUTES`, `CLAUDE_CONFIG_ROOT`, `ACCOUNT_RECHECK_COOLDOWN_SECONDS` | — | Retention windows and background-work knobs. Every one is config, never a constant. |
@@ -404,6 +404,7 @@ Selection is filter → policy → failover. The filter keeps accounts in the ke
 | `least-used` | Fewest in-flight requests, or lowest recent token spend. | Bursty, long-running requests. |
 | `priority-failover` | Strict order; descends only when the higher account is unavailable. | Burn the subscription first, fall back to the paid API. |
 | `quota-aware` | Prefers the account with the most remaining headroom, using live quota signals where exposed. | Several subscriptions with hard reset windows. |
+| `cost-tier` | Subscriptions first, metered accounts only when no subscription can serve, sticky within a tier. Free accounts serve a named model only if the pool allows it, and then last. | Subscriptions, API keys and free endpoints in one pool. |
 
 On `429`, a drained balance, `5xx`, or a connection failure, the router retries the next candidate — bounded, and only while nothing has been streamed to the client yet. See [`docs/idea/05-routing-and-failover.md`](docs/idea/05-routing-and-failover.md).
 
@@ -412,7 +413,7 @@ On `429`, a drained balance, `5xx`, or a connection failure, the router retries 
 | Condition | Meaning | Status | Recovery |
 |---|---|---|---|
 | **Rate limited / quota window hit** | Temporary. A subscription's 5-hour or 7-day window is spent; it refills on a clock. | `cooling_down` | Automatic at the reported reset time (exponential backoff when none is reported); a half-open probe confirms. |
-| **Out of credits / balance exhausted** | Hard stop. A prepaid balance hit zero, a plan expired, or billing failed. No clock will fix it. | `exhausted` | **Human action only** — top up, fix billing, replace the key. Never retried on a timer. |
+| **Out of credits / balance exhausted** | Hard stop. A prepaid balance hit zero, a plan expired, or billing failed. No clock will fix it. | `exhausted` | **Human action** — top up, fix billing, replace the key. No request is sent to it; the router re-tests it on its own after 1 h, then less often, at most a day apart. |
 | **Provider overloaded** | The provider's shared backend is busy (OpenCode Go `[overloaded]`, Anthropic `overloaded_error`). Nothing about any account. | stays `active` | Retried on the next account, then on the last after a short doubling wait; still busy → **`503`** + `Retry-After`. Never a cooldown, never a `429`. |
 
 ### Pooling several subscription accounts
@@ -451,7 +452,7 @@ The recurring operator question is "who burned what", and the console answers it
 
 Cache-aware by design: total prompt size is the sum of `input_tokens`, `cache_creation_input_tokens`, and `cache_read_input_tokens` — reporting `input_tokens` alone badly under-reports cached traffic.
 
-Cost comes from a price table shipped with the image and overridable per provider + model in the console. Thirteen vendor tables cover fifteen providers — Anthropic, OpenAI, Google, z.ai, Kimi, MiniMax, Groq, DeepSeek, xAI, Mistral, Together, Cerebras, OpenCode Go — and the table carries the date its rows were last checked, so a number nobody can date is never mistaken for a current one. Five providers ship no price on purpose (OpenRouter prices per route, OpenCode Console prices change with its catalog, Ollama is your own hardware, and the two `*-compatible` escape hatches are your own contract), and an unpriced request reports **no cost rather than a zero** — a zero in a spend column is the claim that a request was free. Each account is marked `metered` or `subscription`; a subscription's usage is valued at the vendor's public API rate and reported as a **separate, notional** total, never summed with real spend. See [`docs/idea/08-observability.md`](docs/idea/08-observability.md).
+Cost comes from a price table shipped with the image and overridable per provider + model in the console. Thirteen vendor tables cover fifteen providers — Anthropic, OpenAI, Google, z.ai, Kimi, MiniMax, Groq, DeepSeek, xAI, Mistral, Together, Cerebras, OpenCode Go — and the table carries the date its rows were last checked, so a number nobody can date is never mistaken for a current one. Seven providers ship no price on purpose (OpenRouter reports what it billed and that figure is used, Kilo and NVIDIA publish no card for their free models, OpenCode Console prices change with its catalog, Ollama is your own hardware, and the two `*-compatible` escape hatches are your own contract), and an unpriced request reports **no cost rather than a zero** — a zero in a spend column is the claim that a request was free. Each account is marked `metered` or `subscription`; a subscription's usage is valued at the vendor's public API rate and reported as a **separate, notional** total, never summed with real spend. See [`docs/idea/08-observability.md`](docs/idea/08-observability.md).
 
 ---
 
@@ -470,8 +471,15 @@ Cost comes from a price table shipped with the image and overridable per provide
 | [`docs/idea/08-observability.md`](docs/idea/08-observability.md) | Usage records, cost estimation, metrics, logs, health |
 | [`docs/idea/09-deployment.md`](docs/idea/09-deployment.md) | Env reference, compose, image tags, retention knobs |
 | [`docs/idea/09-deployment.md#troubleshooting`](docs/idea/09-deployment.md#troubleshooting) | Symptom → cause → fix runbook: boot failures, stuck accounts, OAuth callbacks, `401`s, stale sweeps, and more |
-| [`docs/idea/10-roadmap.md`](docs/idea/10-roadmap.md) | Milestones M1–M8 and what's deferred |
+| [`docs/idea/10-roadmap.md`](docs/idea/10-roadmap.md) | Milestones M1–M9 and what's deferred |
 | [`docs/idea/11-anthropic-agent-sdk.md`](docs/idea/11-anthropic-agent-sdk.md) | Claude subscriptions via the Agent SDK: `query()`, per-account `CLAUDE_CONFIG_DIR`, quota events, costs |
+| [`docs/idea/claude-fast-mode.md`](docs/idea/claude-fast-mode.md) | The default path for Claude subscriptions, and when it falls back |
+| [`docs/idea/12-public-hygiene.md`](docs/idea/12-public-hygiene.md) | The decision about a credential left in git history |
+| [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md) | Console sign-in: OIDC and the local password |
+| [`docs/idea/14-key-vending.md`](docs/idea/14-key-vending.md) | Leasing non-LLM API keys to apps |
+| [`docs/KEYS.md`](docs/KEYS.md) | Router keys: mint, hand over, rotate, revoke |
+| [`docs/free.md`](docs/free.md) | What costs nothing, and the order `"model": "free"` tries |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | Cutting and rolling out a version |
 | [`docs/clients.md`](docs/clients.md) | Client cookbook: config-file snippets per tool, and the `curl` that proves the base URL took. It assumes a router is already running; the [quick start](#-quick-start) brings one up |
 | [`docs/reusable-code.md`](docs/reusable-code.md) | Shared helpers, services, and components that already exist — and where a new shared thing belongs |
 | [`SECURITY.md`](SECURITY.md) | Supported versions, private vulnerability reporting, response SLA, scope |
@@ -482,7 +490,7 @@ Cost comes from a price table shipped with the image and overridable per provide
 
 | Concern | Choice |
 |---|---|
-| Runtime | Bun 1.4+ |
+| Runtime | Bun, the exact version in [`.bun-version`](.bun-version) |
 | Language | TypeScript, strict, no `any` |
 | HTTP | Hono |
 | Validation | Zod at every external boundary |

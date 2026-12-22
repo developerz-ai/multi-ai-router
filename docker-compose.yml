@@ -63,13 +63,12 @@ services:
     stop_grace_period: 60s
 
     # Resource limits (09-deployment.md §Sizing). Budget 512 MB baseline + ~245 MB per
-    # concurrent claude subprocess. CLAUDE_SDK_MAX_CONCURRENCY default of 10 → ~2.45 GB;
-    # raise the limit if you tune concurrency higher, or add a replica. Memory pressure
-    # halts new subprocesses; never an unbounded spawn.
+    # concurrent claude subprocess: ~2.96 GB at the CLAUDE_SDK_MAX_CONCURRENCY default of 10.
+    # Raise both together; past the limit the kernel kills a process, it does not queue one.
     deploy:
       resources:
         limits:
-          memory: 2.5G
+          memory: 3G
 
     # File descriptor limit. The sizing table notes you run out of fds long before CPU.
     # 2048 is the default; raise if you observe "too many open files" errors at high
@@ -101,10 +100,9 @@ services:
     # anyway is harmless — tini runs with `-s` and keeps reaping under a second init.
 
     healthcheck:
-      # Liveness only — /healthz says the process is up. /readyz additionally checks the
-      # DB and that at least one account is healthy, which is deliberately NOT the
-      # container's health signal: zero healthy accounts is an operator problem, not a
-      # reason for Docker to restart a working process.
+      # Liveness only — /healthz says the process is up. /readyz additionally needs the DB
+      # and, during a handoff, the config directories; neither is a reason for Docker to
+      # call a working process unhealthy.
       #
       # `bun -e` rather than curl/wget: the runtime image is Debian slim and ships
       # neither, and adding one just for a healthcheck is a needless layer + CVE surface.

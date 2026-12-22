@@ -288,8 +288,8 @@ A bad tag is not un-published — `docker pull` will always find it again — bu
    already-pushed tag (`git tag -f`) to make `latest` point somewhere else.
    The release gate refuses to publish a version that already exists in the
    registry, so a re-pushed tag fails instead of moving `X.Y.Z` to a new
-   digest; GitHub itself does not yet stop a tag being deleted and re-pushed
-   (no tag ruleset — an owner setting). Instead, cut a new
+   digest, and a tag ruleset refuses to move or delete a pushed `v*` tag
+   ([`.github/SETTINGS.md`](../.github/SETTINGS.md)). Instead, cut a new
    tag (`vX.Y.(Z+1)`) from the last-known-good commit — or from a revert
    commit if the bad change already merged further work on top — and push it
    normally. `latest` moves forward onto that tag the same way it always

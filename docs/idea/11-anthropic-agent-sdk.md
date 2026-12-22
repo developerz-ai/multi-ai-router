@@ -63,16 +63,22 @@ See also [03-providers.md](03-providers.md), [05-routing-and-failover.md](05-rou
 
 ## 1. Why the SDK path
 
-Requests to a Claude subscription Account go through `@anthropic-ai/claude-agent-sdk`'s `query()` —
-the documented, first-party programmatic entry point. **No OAuth token is extracted, no request is
-forged against `api.anthropic.com` with a borrowed subscription token, no binary is patched.**
+This section is about the SDK path only. It is not the default for warm accounts:
+[fast mode](claude-fast-mode.md) sends those requests to `api.anthropic.com` over HTTPS with the
+account's own access token.
+
+On the SDK path, requests to a Claude subscription Account go through
+`@anthropic-ai/claude-agent-sdk`'s `query()` — the documented, first-party programmatic entry point.
+**On this path no access token is read for inference, no HTTP request is built by the router, and no
+binary is patched.**
 Anthropic keeps control of authentication, prompt caching, context management, compaction, and rate
 limiting because we depend on their mechanisms rather than routing around them.
 
-The reason is account survival: the product only works if a team's subscriptions keep working, and
-injecting subscription OAuth tokens into raw HTTP is the fast path to a banned account.
+The reason to keep it is account safety: the product only works if a team's subscriptions keep
+working, and this is the entry point Anthropic documents. An operator who weighs that above latency
+sets both fast-mode flags to `false` and gets this path for every request.
 
-**The decision is closed. The costs are listed so nobody re-opens it.**
+What it costs:
 
 | Cost | What it means | Evidence |
 |---|---|---|
@@ -145,7 +151,7 @@ walkthrough:
 | The prompt is one **user** message, sent as streaming input rather than a string | A string prompt cannot carry an image or a document, and degrading either to a text note is a fidelity loss nothing forces on us — the SDK's `SDKUserMessage.message` is a Messages API `MessageParam`, so `image` and `document` blocks cross as real content. The SDK closes the subprocess's stdin once the iterable is exhausted, which is what makes a single-turn endpoint out of a bidirectional protocol |
 | A conversation the SDK has never held is replayed **framed**, and a single user turn is not (`prompt.ts`) | The framing is the anti-imitation guard §4 and §10 both name; applying it to a turn that needs no replay would put a transcript preamble in front of every first message |
 | The executable ladder is walked **once** per process, and only a *successful* resolution is cached | A binary does not move under a live container, so re-walking it per request is a filesystem walk on every subscription turn. A failed resolution is not cached, so an operator who fixes a mount recovers without a restart |
-| The concurrency slot, the abort bridge, and the session report are all tied to the end of the **message stream**, not to `query()` returning | `query()` returns immediately; the answer arrives over the following seconds. Releasing on return would make the semaphore count calls rather than subprocesses, leak an abort listener per request, and write a session binding before the SDK had named one |
+| The concurrency slot, the abort bridge, and the session report are all tied to the end of the **message stream**, not to `query()` returning | `query()` returns immediately; the answer arrives over the following seconds. Releasing on return would make the semaphore count calls rather than subprocesses, leak an abort listener per request, and write a session binding before the SDK had named one. **One exception, the early stop (§7):** the client has its whole answer while the subprocess is still exiting, so the session report fires when the filtered stream ends. Waiting for the exit lost the binding, because the turn's claim goes back with the response, and every tool round then replayed the history cold |
 | The session is reported **once**, at the end, carrying the assistant uuid | The id arrives in `system`/`init` and the uuid only once the turn produced one, so reporting on arrival would write the row twice and the first write would have no rollback point (§4) |
 | The subprocess's stderr tail is attached to a throw that carries none, never replacing one that does | It is what `errors.ts` reads to tell a crash from an auth failure, and a crash misread as an auth failure marks a working Account `needs_reauth` until a human logs in (§9) |
 | A router with no usable `claude` binary fails the attempt as `unknown` → `502` + failover, before taking a slot | It is a router misconfiguration, not this Account's fault, and another transport in the same Pool may still serve the request |
@@ -263,7 +269,7 @@ not a copy of live credentials or a newly initialized transcript directory.
 | Operation | How |
 |---|---|
 | Provision | `<CLAUDE_CONFIG_ROOT>/<accountId>` at `0700`, created with the Account row — see above. Idempotent, so re-provisioning is never a way to lose a login |
-| Connect | Drive the `claude` CLI's own login against the Account's dir — see [§3.1](#31-connect-driving-the-clis-login). The CLI mints the PKCE verifier and `state`, exchanges the pasted code, and writes `.credentials.json` itself; the router scrapes the authorize URL out of its output and writes the pasted `code#state` back to its stdin |
+| Connect | Drive the `claude` CLI's own login against the Account's dir — see [§3.1](#31-connect--driving-the-clis-login). The CLI mints the PKCE verifier and `state`, exchanges the pasted code, and writes `.credentials.json` itself; the router scrapes the authorize URL out of its output and writes the pasted `code#state` back to its stdin |
 | Health probe | `claude auth status --json` with the dir set returns `{loggedIn, email, subscriptionType}` — cheap, first-party, no token handling. Implemented in `providers/claude-sdk/login/status.ts`; it rides on **Re-check now** rather than getting a button of its own — see [§3.2](#32-the-credential-probe) |
 | Completion probe | **Test now** (`services/accounts/test-now.ts`) is the other end of the spectrum from the health probe above: a real, opt-in `query()` turn that actually spends a turn and a subprocess. Never fires without `confirmed: true` on the request, and its own cooldown, longer than Re-check now's — see [05-routing-and-failover.md](05-routing-and-failover.md#test-now) |
 | Refresh | **Not ours.** The SDK / `claude` CLI refreshes inside the config directory. The router does **not** schedule, mint, or write subscription tokens — see the box below |
@@ -376,8 +382,9 @@ after the window resets refreshes it, and the login clock is unaffected); never 
 expiry; at most `IDLE_ACCOUNT_PROBE_BATCH_SIZE` turns per tick, run concurrently so one tick cannot
 stretch the gap past the lead. The env boundary refuses an explicit cadence whose jittered gap
 (`interval × (1 + SCHEDULER_JITTER_FRACTION)`) could step over the 300 s lead, and shrinks the
-default under a wide jitter. Single-flighted per account by "Test now" itself, which records the
-turn before spawning, so this task and the six-hourly sweep cannot both spawn for one account. This
+default under a wide jitter. A keepalive never refreshes beside another turn: the refresh window
+above admits one at a time. One that waited there behind a client's refresh still spends its small
+turn on the token that turn just refreshed, at most once per tick. This
 is **not** a refresh timer of ours: it reads instants and hands the CLI a turn inside its own
 window, exactly as a client request would; it never touches, reads, or writes a token. After each
 turn it re-reads the metadata and logs `claude credential refreshed by keepalive` with
@@ -393,7 +400,10 @@ which is still *due*, and refreshes it.
 **What the 2.11.0 gate became: claims.** The serialization it shipped stays. `ensureFresh` still
 admits one *real turn* at a time across the window (`CLAUDE_SDK_CREDENTIAL_REFRESH_SKEW_SECONDS`):
 the first caller is not delayed and refreshes inside its spawn as always, while the rest wait until
-the credential file shows the new token, capped by `CLAUDE_SDK_CREDENTIAL_REFRESH_WAIT_MS`. That
+the credential file shows the new token, capped by `CLAUDE_SDK_CREDENTIAL_REFRESH_WAIT_MS`. A waiter
+that reads a fresh token proceeds at once, as a newcomer would, even while the winner is still
+answering and holds the lease: nothing is left to refresh. A file read mid-write, or one without an
+expiry, proves nothing, and that waiter still needs the lease. That
 closes the real hazard of the CLI's own directory lock turning into a five-retry `lock_busy`,
 though it was never what killed these six. Turn-free spawns are still refused at the window's edge
 and do not enter it at all. Admission now carries an **exit**: it resolves to a claim
@@ -439,7 +449,9 @@ production evidence. The races are proven in code, not attributed to the inciden
 sits **beside** `concurrency.ts` rather than inside it, because that gate is a memory bound that
 only the `query()` paths hold; freshness is still taken first and the slot second. The re-ask
 carries the caller's first claim (`ensureFresh(accountId, signal, held)`, `turn-admission.ts`):
-while that claim still owns the window it is answered with a no-op claim at once. This re-admit rule
+while that claim still owns the window it is answered with a no-op claim at once, however long the
+slot took: the lease keeps everyone else out until `release()`, and the queue wait (60 s by default)
+outlasts the cap a takeover is measured on. This re-admit rule
 from 101 finding 05.1 survives the fail-closed lease. Before that finding the re-ask could not tell
 its own holder from a foreign one, so the **first** request into every refresh window waited the
 full `CLAUDE_SDK_CREDENTIAL_REFRESH_WAIT_MS` (20 s) on itself, then logged that the refresh had not landed and spawned anyway. Prod logged that
@@ -526,7 +538,7 @@ one status transition it may drive).
 | The re-check cooldown bounds it | One subprocess per Account per cooldown window, server-side. A held-down button cannot fork the container |
 | It runs on the admin plane only | Per-Account, it spawns a process; on `/readyz`, which is unauthenticated by design, that would be a way to fork the container to death. `services/health/accountProbe.ts` stays a warm-memory read |
 
-This is the answer to [§12.7](#12-open-questions) for the operator-driven case: because the router
+This is the answer to [§11, question 7](#11-open-questions-and-risks) for the operator-driven case: because the router
 never refreshes subscription tokens, a revoked credential is otherwise invisible until every request
 to the Account has already failed. It also runs *periodically*, daily, over every subscription
 (`scheduler/tasks/idle-account-probe.ts`) — one process per Account per day, which is cheap enough
@@ -737,7 +749,7 @@ is one aggregate prefix hash, slow path is per-message hashes with prefix/suffix
 | **modified continuation** | partial prefix overlap **and** growth, the last stored message still at its index | `resume`, restate hashes | Clients mutate earlier messages harmlessly (`cache_control`). Without it these read as divergence |
 | **rewrite** | ≥60 % prefix overlap, then the stored **tail is replaced** by new content | `forkSession` + `resumeSessionAt` at the last shared answer, delta from there; no uuid → fresh | Claude Code's hidden one-shots (prompt suggestion) run *after* the turn, so they resume and advance the session. The real next turn replaces that tail; the old modified-continuation math sent only what lay past the stored end — the bare `<total_tokens>` reminder — and dropped the user's message (prod, 2026-10-05) |
 | **compaction** | contiguous stored **suffix** found after position 0, minimum length | `resume` | The client summarized its own history. Without it a compaction abandons a warm session |
-| **undo** | prefix preserved, suffix gone, conversation **shrank** | `forkSession` + `resumeSessionAt: <uuid>` | User edited/retried a turn. Without it the model answers a question that no longer exists |
+| **undo** | prefix preserved, suffix gone, conversation **shrank** | `forkSession` + `resumeSessionAt: <uuid>`, delta from just after that answer | User edited/retried a turn. Without it the model answers a question that no longer exists. The fork drops everything after the uuid, so all of it is sent again, not only the last message |
 | **diverged** | no meaningful overlap | drop mapping, start fresh | Correctness backstop |
 | **replay / retry** | prefix matches but no growth | treat as diverged | An identical resend would otherwise resume and re-send the last user message, accumulating ghost context (`lineage.ts:232`) |
 
@@ -811,7 +823,7 @@ Decisions taken while building it, each narrower than the spec text above:
 | The binding lookup is **gated on the key's scope reaching a subscription Account** | Only this path ever writes one. Without the gate a router serving plain HTTP — or a key scoped to HTTP accounts or pools beside subscriptions elsewhere — would pay an indexed query per new session for a table that is empty for it (plan 101, 02.8). Edge, accepted: a session bound earlier to a subscription that is now out of the key's scope is not read, so its turn carries no `x-router-session-restart` header; selection could not have honored that binding anyway |
 | Misses are cached, with their own shorter TTL (`SESSION_CACHE_NEGATIVE_TTL_SECONDS`) | A subscription-serving router still carries HTTP traffic whose sessions will never have a row. The short clock is what still lets a binding minted on another replica appear |
 | A binding is written only once the SDK **names a session id** | An Account with no session id to resume is a pin with no payoff, and pinning one costs the next turn a failover that a cooling-down Account would otherwise still have |
-| `assistantUuids[i]` is written one **past** the end of the hashes it accompanies | That is the index the client will send this answer back at next turn — the position an undo has to be able to name. Absent, an undo starts fresh rather than forking at a guessed point |
+| `assistantUuids[i]` is written one **past** the end of the hashes it accompanies | That is the index the client will send this answer back at next turn — the position an undo has to be able to name. Absent, an undo starts fresh rather than forking at a guessed point. A compaction moves every message, so its turn drops the uuids it inherited: an undo to before that turn starts fresh |
 | A read or write failure degrades to "no binding" and is logged, never thrown | A slow session table costs a cold prompt cache. Turning it into a `500` would fail requests over a cache |
 | `resolve()` runs **per attempt**, not per request | A failover to a second subscription Account plans against *that* Account: a binding elsewhere becomes a carry (`carryFrom`), never a bare resume of an id the second Account has never seen |
 | A refused binding is **kept**, not cleared | Selection refusing the bound Account changes where this turn runs, not where the conversation lives. Clearing it was what turned every quota-driven rebind into a full-history text replay on a cold Account (prod, 2026-10-05: ~670k tokens re-sent per turn). Only `remember` — a turn that answered — re-points the row; a failed turn's report is withdrawn (below, "Failed turn") |
@@ -1115,6 +1127,7 @@ before response.completed" though every event was sent (`openaiResponses.ts:343-
 | `tool_result.is_error` | OpenAI's `tool` role has no error channel; failures read as successes |
 | Anthropic **server** tools, citations, code execution, computer use | The SDK cannot emit `server_tool_use`. A declared server tool (any `tools[i]` whose `type` is neither absent nor `custom`: Claude Code's `web_search_20250305` when WebSearch is on, the advisor, `web_fetch_*`, `computer_*`) is refused before a slot is taken, naming the field, as `claude-sdk:server-tool-unsupported` (`request.ts`, `rejectServerTools`): retryable and request-attributable, so the chain fails over to an account that relays it natively (fast mode, an API key) without striking this one, and a chain with none ends as the typed `400` request wall. It is never registered or executed here — the allowlist is untouched. Through 2.83.1 it was a plain `400` with no failover. Do **not** advertise these in `GET /v1/models` |
 | Beta opt-ins | The SDK owns the request; only a filtered subset passes as `betas` (§7). **Not built yet**: the `anthropic-beta` header stops at the data plane and never reaches the SDK seam, and the SDK's `betas` option types one value (`context-1m-2025-08-07`) |
+| A client tool named `constructor`, `toString`, `__proto__` or another `Object.prototype` member | The SDK keeps registered tools in a plain object and reads the name as already taken. Refused by name before launch (`tools/register.ts`); fast mode and API-key accounts carry it |
 | `output_config.format`, `output_format` (structured output) | No carrier: refused before a slot is taken, `claude-sdk:structured-output-unsupported` (`request.ts`), retryable and request-attributable, so the chain fails over without striking the account ([06](06-protocol-translation.md#agent-sdk-egress-claude-subscriptions)). The SDK's `outputFormat` is not used: it is an end-turn tool the CLI executes, outside the allowlist |
 | `thinking`, `output_config.effort` | Carried to `query()`'s `thinking` (`adaptive` / `enabled{budgetTokens}` / `disabled`, `display` `summarized` / `omitted`) and `effort` (`low`…`max`) only when the client sent them (`reasoning.ts`). A value outside the SDK's vocabulary — a display the CLI does not know, an unknown type or effort — is **dropped and reported** (debug log), never a `400`: the same body is accepted on an API-key Account, and an unknown `--thinking-display` makes the CLI exit before the turn starts. Thinking blocks stream back as `thinking_delta`s |
 | Mid-conversation `role: "system"` messages | Accepted. Rendered as `[system]`-marked text beside the turn they follow (a trailing one joins the live user turn), hidden once `clear_at: "next_user_message"` has been passed, hashed as their own role for lineage. `output_config` on them is ignored; `tool_addition` / `tool_removal` are named in text only — tools register from `tools` alone |
@@ -1192,7 +1205,7 @@ Decisions taken while building it, each narrower than the spec text above:
 |---|---|
 | The client's declared tools stream through as real `content_block_start`/`_delta`/`_stop` triples; the hook's captures are **not** re-emitted as synthetic blocks | The model already emitted the blocks. Synthesizing a second copy would either duplicate them or require suppressing the first, and "never fabricate model output" (§6) is easier to keep when nothing is fabricated |
 | A `tool_use` block's `input_json_delta`s are **buffered** and re-emitted as one repaired fragment | Argument JSON splits mid-key, so no per-chunk rewrite is possible: the input is not a document until `content_block_stop`. Text and thinking are untouched, so time-to-first-token is unaffected — and this path is already the labeled exception to "never buffer a stream" (non-negotiable 8) |
-| Unparseable or oversized argument JSON is forwarded **verbatim**, unrepaired | A client that can make sense of it still can. Swallowing it would turn a fidelity gap into a lost tool call |
+| Argument JSON is forwarded **verbatim** unless a key was renamed, and so is unparseable or oversized JSON | Re-serializing respells numbers, so an untouched call keeps the model's own bytes. A renamed one is parsed with `parseExactJson` ([06](06-protocol-translation.md)), as is the request, so an integer past 2^53 keeps its digits there and in a replayed history. A client that can make sense of broken JSON still can; swallowing it would turn a fidelity gap into a lost tool call |
 | Early stop terminates the subprocess and yields a synthesized `result` with `stop_reason: "tool_use"` and **no usage** | The stop reason is a fact — the calls were emitted and the turn is over. The counts are not ours to invent, so they fall back to the last `message_delta`'s: the tokens for the turn the client actually received |
 | Turn-2 suppression is conditioned on the turn having emitted a tool call | Without one, a second `message_start` is the SDK doing something we have no reason to truncate |
 | Deferred loading is implemented but **gated on `allowlist.ts` naming `ToolSearch`**, which it does not | Deferring the tail behind a search the model is not permitted to run hides it entirely, which is worse than a long prompt. The threshold is honoured the day that grant is reviewed in ([07-security.md](07-security.md)) |
@@ -1315,7 +1328,7 @@ musl platform package exists (`@anthropic-ai/claude-code-linux-<arch>-musl`). Ei
 belongs on `PATH` as `claude` — a *symlink* or the real executable, never a shell wrapper, which the
 SDK's launcher rejects on some paths — so `claude auth status` and the SDK resolve the same file.
 
-**How our image actually does it, and why it differs.** `@anthropic-ai/claude-agent-sdk` (0.3.220+; pinned to the exact version `0.3.319` — no caret, no range — whose bundled CLI is 2.1.319; the resolution ladder, the security gates, and the `auth login` / `auth status` shapes were re-verified against it)
+**How our image actually does it, and why it differs.** `@anthropic-ai/claude-agent-sdk` (0.3.220+; pinned to one exact version in `apps/api/package.json`, no caret and no range, because fast mode is calibrated against the CLI it bundles; the resolution ladder, the security gates, and the `auth login` / `auth status` shapes were last re-verified in full against `0.3.319`, CLI 2.1.319)
 ships the same binary as its *own* prebuilt optional dependency
 (`@anthropic-ai/claude-agent-sdk-<platform>-<arch>`, glibc and musl variants), and its internal
 resolution says so: it fails with "Reinstall `@anthropic-ai/claude-agent-sdk` without
@@ -1363,10 +1376,10 @@ error types:
 
 | Class | Signal | Response |
 |---|---|---|
-| Expired credential | `oauth token has expired`, `oauth session expired`, `could not be refreshed`, `refresh token is no longer valid`, `failed to authenticate`, `not logged in`, `please run /login`, `invalid api key`, `authentication_error`, `authentication failed` (message only), or `api_error_status` 401/403, or a bare `401` in the message | Account → `needs_reauth`, drop from routing, fail over to the next Account in the Pool. The status is **written through to the row** off the request path, because the router never refreshes this token: noticing the failure and parking the Account *is* the whole mechanism, so a verdict that died with the process would be nobody ever being told to log back in ([05-routing-and-failover.md](05-routing-and-failover.md#circuit-breaker)). **We do not refresh-and-retry** the way Meridian does — the SDK owns the token (§3) |
+| Expired credential | `oauth token has expired`, `oauth session expired`, `could not be refreshed`, `refresh token is no longer valid`, `failed to authenticate`, `not logged in`, `please run /login`, `invalid api key`, `authentication failed` (message only), `authentication_error` (not under a stated 400/404/413/422, whose sentence can list ids the client chose), or `api_error_status` 401/403, or, with no status stated, a bare `401` in the message | Account → `needs_reauth`, drop from routing, fail over to the next Account in the Pool. The status is **written through to the row** off the request path, because the router never refreshes this token: noticing the failure and parking the Account *is* the whole mechanism, so a verdict that died with the process would be nobody ever being told to log back in ([05-routing-and-failover.md](05-routing-and-failover.md#circuit-breaker)). **We do not refresh-and-retry** the way Meridian does — the SDK owns the token (§3) |
 | Uncarried request field | Our own throws in `request.ts`, before a slot is taken: `STRUCTURED_OUTPUT_UNCARRIED` (`output_config.format`, `output_format`) and `SERVER_TOOLS_UNCARRIED` (a declared server tool — web search, the advisor) | **400**, `server-error`, request-attributable and permanent for the request: `claude-sdk:structured-output-unsupported` / `claude-sdk:server-tool-unsupported`. Fail over with no cooldown and no breaker strike — fast mode and API-key accounts carry both natively; a chain where every account refused ends as the typed `400` request wall ([05](05-routing-and-failover.md)) |
 | Credential refresh contended | `another claude code process is refreshing`, `exited mid-refresh`, `holding the refresh lock` — the CLI lost its own credential-refresh lock ("Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh…", production v2.13.1; the SDK reports it as `server_error`). Matched on the contention half only, and ordered **before** Expired credential, because one spelling contains `could not be refreshed` | **503**, `server-error`, retryable: fail over to the next Account. **Never** `needs_reauth` and never `exhausted` — the credential is alive, the token is the CLI's to refresh, and the next process to take the lock does. Before this row it fell to `unknown` and the operator read "a reason this router does not recognize" |
-| Rate limited | `429`, `rate limit`, `usage limit reached`, `hit your … limit` (session, weekly, monthly spend, fast), `you've reached your <tier> limit` (one to three qualifier words — the credits-era per-tier banner), `you're out of usage credits` (a member's spent top-up; the included window still refills) | 429 + circuit breaker; fail over to the next Account |
+| Rate limited | `api_error_status` 429 (or a bare `429` with no status stated), `rate limit`, `usage limit reached`, `hit your … limit` (session, weekly, monthly spend, fast), `you've reached your <tier> limit` (one to three qualifier words — the credits-era per-tier banner), `you're out of usage credits` (a member's spent top-up; the included window still refills) | 429 + circuit breaker; fail over to the next Account |
 | Credits exhausted | `credit balance is too low` (the CLI's own error constant, 0.3.220 and 2.1.261), `organization is out of usage credits`, `usage limit is set to $N` (an admin-provisioned cap) or `api_error_status` 402 | `402`, Account → `exhausted` — permanent until a human tops up, **never** timer-retried (CLAUDE.md non-negotiable 7). Fail over: the next Account may be funded |
 | Stale SDK session | `No conversation found with session ID`, `No message found with message.uuid` (a fork whose rewind point is gone — same recovery, and before it was named here it fell to `unknown`, which does not retry, so the binding survived to fail the next turn too). Also the backstop for a carried transcript the CLI could not find (§4) | Evict the Session mapping, replay once |
 | Busy session | `is currently running as a background agent` (0.3.x), `is running as a background session` (2.1.x, on **stderr** behind an `exit 1` — listing only the older phrase sent this to `subprocess-exit` and cost a conversation its account mid-turn, 2026-09-06), `is running in the background` (2.1.289, same stderr path, as `"<title>" is running in the background (<job>).` — or `That session …` only when the session is untitled; matching the untitled subject alone left titled Claude Code sessions at 502 when a resume arrived while the previous turn's process was still exiting, prod 2026-10-07). Should now be rare rather than routine: the concurrent-turn case is detached before it reaches the CLI (§4) | **One in-place retry as a fork** (`invoker.ts`): same Account, `forkSession: true` at the tip — the fork inherits the full transcript warm, where a failover would replay it cold. Legal because the refusal is thrown before any stream output and the renderer never throws after the first byte. A fork that comes back busy is a real `503` for the chain |
@@ -1375,7 +1388,8 @@ error types:
 | Subprocess crash | `exited with code N` + stderr | 502. Meridian maps a generic exit-1 to 401 on a heuristic — **do not copy that**; classify honestly and log the stderr tail |
 | Oversized prompt | `prompt is too long`, `context_length_exceeded`, `exceed context limit`, or `terminal_reason: prompt_too_long` | **400**, `invalid-request`: waiting does not fix it, and an identical retry would burn a full turn on every account in the pool and strike every breaker to fail identically (Meridian #919). No failover, no breaker strike |
 | CLI too old for the model | `Claude Code <v> does not support this model` | **400**, `invalid-request`, naming the *router image* as the thing to upgrade. Every account shares the binary, so a failover would spend the whole pool on a fact about the image (Meridian 3ce6a57) |
-| Overloaded | `overloaded`, `529`, or `api_error_status` 503/529 | **`503` `upstream_overloaded`**, kind `overloaded` (the classification keeps Anthropic's `529`), retryable: an overload is about the upstream, not this credential. No breaker strike, the overload wait applies, and the client reads the `Retry-After` the router sets (the upstream's own `retry-after` when it stated one, which the fast transport reads as delay-seconds or an HTTP-date, a date becoming the seconds left on the attempt's clock and one already past stating no wait; else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`), as for an HTTP driver's overload. Through 2.80.0 it was `server-error` and answered an envelope-less `529`. Before this row it fell to `unknown`, which does not retry — one overloaded answer failed the request with healthy accounts unasked |
+| Overloaded | `overloaded`, `api_error_status` 503/529, or a bare `529` with no status stated | **`503` `upstream_overloaded`**, kind `overloaded` (the classification keeps Anthropic's `529`), retryable: an overload is about the upstream, not this credential. No breaker strike, the overload wait applies, and the client reads the `Retry-After` the router sets (the upstream's own `retry-after` when it stated one, which the fast transport reads as delay-seconds or an HTTP-date, a date becoming the seconds left on the attempt's clock and one already past stating no wait; else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`), as for an HTTP driver's overload. Through 2.80.0 it was `server-error` and answered an envelope-less `529`. Before this row it fell to `unknown`, which does not retry — one overloaded answer failed the request with healthy accounts unasked |
+| Model not served | `issue with the selected model`, `may not exist or you may not have access to it`, `404` `not_found_error` `model: …`, or a `403` `permission_error` about a model | **404**, `model-unsupported`: ask the next Account, no strike. Read before every balance and limit phrase, because the sentence echoes the name the client chose |
 | Structured status | `api_error_status` 400/413/422 → 400; any 5xx → 502 | The fallback for a sentence nobody has recorded yet; strictly better than `unknown`, never better than a phrase |
 | Upstream idle | Guard expiry | 504 |
 
@@ -1383,7 +1397,8 @@ The table is matched in order, most specific phrase first, and two rules keep it
 (`apps/api/src/providers/claude-sdk/errors.ts`). A **bare status number is read from the message
 only, never from the stderr tail** — that is the mechanical form of "do not copy that": a `401` in a
 megabyte of a crashed subprocess's output is not evidence about *this* failure, and acting on it
-marks a working Account `needs_reauth` until a human logs in again. And **the SDK's own words never
+marks a working Account `needs_reauth` until a human logs in again. It is read only when no
+`api_error_status` was stated: under a `400`, `messages.401` is a place in the client's history. And **the SDK's own words never
 become a client-facing error**; every class carries a router-authored sentence, with the raw text
 kept only for the log line. Nothing matched is `unknown` — a `502` and a failover, never a guess.
 
@@ -1456,9 +1471,11 @@ mechanism, not the model.
    field (`request.ts`). `"any"` and `"tool"` both mark the turn `required`; for a
    **non-streaming** turn, the invoker refuses (rather than silently returning free-form text) if
    the drained turn produced no captured call — and only if the turn actually completed: one that
-   ended in an upstream `error` frame is that error, never a mislabelled refusal. A non-streaming
+   ended in an upstream `error` frame is that error, never a mislabelled refusal. A turn that stopped
+   before it could call (`refusal`, `max_tokens`, `model_context_window_exceeded`, `pause_turn`) is
+   returned with its stop reason: another account would stop the same way. A non-streaming
    turn is fully drained before a byte is on the wire, so a throw there is still a real status
-   (`request.ts`, `tools/register.ts`, `invoker.ts`).
+   (`request.ts`, `tools/register.ts`, `forced-tool.ts`).
    Still open, and named rather than silently dropped: the refusal is **not attempted on a streaming
    turn** — a chosen v1 scope decision, not a technical impossibility (a terminal SSE error frame
    after `message_stop` would be implementable; this issue does not build it) — so a forced call a
