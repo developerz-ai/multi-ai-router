@@ -5,6 +5,7 @@
 // pane, is marked selected, and gets focus back when Escape closes it.
 import type { Page } from "playwright"
 import { type Box, type Checker, EPS } from "./geometry"
+import { FONT_PIN_PATH } from "./server"
 
 const ROW = '[data-geometry="account-row"]'
 const LOADED = `${ROW} [data-geometry="account-cost"][data-loaded="true"]`
@@ -70,7 +71,6 @@ export async function assertListView(
   checker: Checker,
   origin: string,
   width: number,
-  fontPin: string,
 ): Promise<void> {
   const where = `accounts list @${width}`
   const switched = await page
@@ -82,7 +82,7 @@ export async function assertListView(
     .catch(() => false)
   checker.check(switched, `${where}: View → List did not render rows that survive a reload`)
   if (!switched) return
-  await page.addStyleTag({ content: fontPin })
+  await page.addStyleTag({ url: FONT_PIN_PATH })
   await page.evaluate(async () => {
     await document.fonts.ready
   })

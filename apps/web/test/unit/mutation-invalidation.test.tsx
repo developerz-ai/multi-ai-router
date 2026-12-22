@@ -3,8 +3,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
 import { clearSession } from "../../src/lib/api/session"
 import type { ApiKeyView, PoolView } from "../../src/lib/api/types"
-import { useCreateAccount } from "../../src/lib/queries/accounts"
-import { useCreatePool, useDeletePool, usePools, useUpdatePool } from "../../src/lib/queries/pools"
+import {
+  useAllAccounts,
+  useCreateAccount,
+  useDeleteAccount,
+  useDisableAccount,
+  useUpdateAccount,
+} from "../../src/lib/queries/accounts"
+import {
+  useCreatePool,
+  useDeletePool,
+  usePools,
+  useRemovePoolMember,
+  useUpdatePool,
+} from "../../src/lib/queries/pools"
 import { queryKeys } from "../../src/lib/queries/query-keys"
 import {
   useCreateKey,
@@ -19,7 +31,7 @@ import { useAuditLog, useSavePriceOverrides } from "../../src/lib/queries/settin
 
 /**
  * Mutations here never touch the DOM — what they own is the query cache. A
- * mutation whose `onSuccess` forgets to invalidate is invisible in a component
+ * mutation whose `onSettled` forgets to invalidate is invisible in a component
  * test that only checks *this* render's props; the list query underneath goes
  * stale and nothing in the render tree points at why. This is the class of bug
  * that shipped once already (pool `weight`/`priority` silently discarded on
@@ -372,6 +384,58 @@ describe("router key mutations invalidate the keys cache", () => {
         await settle()
 
         expect(calls.filter((c) => c.startsWith("GET")).length).toBeGreaterThan(before)
+      } finally {
+        dispose()
+      }
+    })
+  }
+})
+
+/**
+ * A refusal says the list on screen is wrong (the key was already deleted, the pool changed), and a
+ * lost response may still have been written. Keys are never polled, so nothing else corrects them.
+ */
+describe("a refused write refetches its list too", () => {
+  const refused: Readonly<Record<string, () => { readonly mutate: (input: never) => unknown }>> = {
+    "keys: create": useCreateKey,
+    "keys: update": useUpdateKey,
+    "keys: revoke": useRevokeKey,
+    "keys: delete": useDeleteKey,
+    "pools: create": useCreatePool,
+    "pools: update": useUpdatePool,
+    "pools: remove member": useRemovePoolMember,
+    "pools: delete": useDeletePool,
+    "accounts: create": useCreateAccount,
+    "accounts: update": useUpdateAccount,
+    "accounts: disable": useDisableAccount,
+    "accounts: delete": useDeleteAccount,
+  }
+  const input = { id: "x", poolId: "x", accountId: "x", patch: {}, name: "x" } as never
+  for (const [name, useMutationUnderTest] of Object.entries(refused)) {
+    test(name, async () => {
+      const list = `GET /api/admin/${name.split(":")[0]}`
+      const calls: string[] = []
+      globalThis.fetch = (async (target: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET"
+        calls.push(`${method} ${String(target)}`)
+        if (method === "GET") return Response.json([])
+        return Response.json({ error: { message: "no such row" } }, { status: 404 })
+      }) as typeof fetch
+      let mutation: { readonly mutate: (input: never) => unknown } | undefined
+      const { dispose } = mountHarness(newClient(), () => {
+        usePools()
+        useKeys()
+        useAllAccounts()
+        mutation = useMutationUnderTest()
+        return null
+      })
+      try {
+        await settle()
+        const reads = () => calls.filter((call) => call.startsWith(list)).length
+        const before = reads()
+        await expect(Promise.resolve(mutation?.mutate(input))).rejects.toThrow("no such row")
+        await settle()
+        expect(reads()).toBeGreaterThan(before)
       } finally {
         dispose()
       }

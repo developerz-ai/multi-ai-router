@@ -15,13 +15,6 @@ export async function listProviders(): Promise<readonly ProviderDescriptor[]> {
   return body.providers
 }
 
-/** Only providers with an implementation may back a new account. */
-export function creatableProviders(
-  providers: readonly ProviderDescriptor[],
-): readonly ProviderDescriptor[] {
-  return providers.filter((provider) => provider.creatable)
-}
-
 export function findProvider(
   providers: readonly ProviderDescriptor[],
   id: string,

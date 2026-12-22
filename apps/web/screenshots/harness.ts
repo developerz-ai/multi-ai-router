@@ -6,17 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium, type Page } from "playwright"
-import { startStaticServer } from "../ui-geometry/server"
+import { FONT_PIN_PATH, startStaticServer } from "../ui-geometry/server"
 import { installDemoMock } from "./demo-mock"
 import { NOW } from "./demo-time"
-
-/** The same font pin as ui-geometry: both stacks ship in `fonts-dejavu-core`. */
-const FONT_PIN = `
-  :root {
-    --font-sans: "DejaVu Sans", sans-serif !important;
-    --font-mono: "DejaVu Sans Mono", monospace !important;
-  }
-`
 
 /** One raster thread, whole tiles: without it an unchanged page differs by a hairline under load. */
 const RASTER_PIN = ["--num-raster-threads=1", "--disable-partial-raster"] as const
@@ -65,10 +57,14 @@ export async function withDemoPage(
     const page = await context.newPage()
     const errors: string[] = []
     page.on("pageerror", (error) => errors.push(error.message))
+    // A style or script the router's content policy refuses is only ever a console error.
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text())
+    })
     await page.goto(`${origin}${demo.path}`)
     await page.waitForSelector(demo.ready, { timeout: 15_000 })
     await page.waitForLoadState("networkidle")
-    await page.addStyleTag({ content: FONT_PIN })
+    await page.addStyleTag({ url: FONT_PIN_PATH })
     await page.evaluate(async () => {
       await document.fonts.ready
     })

@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal } from "solid-js"
+import { isFocusTrapped } from "../../lib/focus-trap"
 import type { AccountView } from "../../lib/queries/accounts"
 import type { Accessor } from "../../lib/solid-compat"
 import { detailIdFromSearch, withDetail, withoutDetail } from "./account-detail-url"
@@ -60,7 +61,8 @@ export function useAccountDetail(
     },
   )
   const onListKeyDown = (event: KeyboardEvent) => {
-    if (detailId() !== null || event.defaultPrevented) return
+    if (detailId() !== null || isFocusTrapped() || event.defaultPrevented) return
+    if (event.ctrlKey || event.metaKey || event.altKey) return
     if (!["Enter", "j", "J", "k", "K"].includes(event.key)) return
     const target = event.target
     if (

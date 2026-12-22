@@ -1,5 +1,6 @@
 import { createMemo, For } from "solid-js"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
+import { usageUnknown } from "../../lib/queries/table-usage"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import { usageFor } from "../../lib/usage-index"
 import type { AccountCardHandlers } from "./AccountCard"
@@ -19,6 +20,7 @@ export interface AccountRowsProps extends Omit<AccountCardHandlers, "onOpenDetai
   readonly usage: ReadonlyMap<string, UsageRowSummary>
   readonly usageBucket: "hour" | "day"
   readonly usageLoading: boolean
+  readonly usageTruncated: boolean
   readonly recheckingIds: ReadonlySet<string>
   readonly testingIds: ReadonlySet<string>
   readonly discoveringIds: ReadonlySet<string>
@@ -45,6 +47,7 @@ export function AccountRows(props: AccountRowsProps) {
                 selected={props.selectedId === id}
                 testing={props.testingIds.has(id)}
                 usage={usageFor(props.usage, id)}
+                usageLoading={usageUnknown(props, id)}
               />
             </li>
           )

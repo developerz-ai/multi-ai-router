@@ -128,7 +128,6 @@ export function AccountRow(props: AccountRowProps) {
       >
         <Show when={!isVendAccount(props.account)}>
           <TrafficCell
-            bucket={props.usageBucket}
             compact
             label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
             loading={props.usageLoading}

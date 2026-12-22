@@ -72,7 +72,9 @@ function stubFetch(calls: string[]): void {
     const url = typeof input === "string" ? input : input.toString()
     const method = init?.method ?? "GET"
     calls.push(`${method} ${url}`)
-    const body = url.endsWith("/keys") && method === "POST" ? { ...key(), value: PLAINTEXT } : []
+    let body: unknown = []
+    if (url.endsWith("/keys") && method === "POST") body = { ...key(), value: PLAINTEXT }
+    else if (url.endsWith("/providers")) body = { providers: [] }
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "content-type": "application/json" },

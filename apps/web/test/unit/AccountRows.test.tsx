@@ -100,6 +100,7 @@ const DEFAULTS: Omit<AccountRowsProps, "accounts"> = {
   usage: new Map(),
   usageBucket: "day",
   usageLoading: false,
+  usageTruncated: false,
 }
 
 function withMount(
@@ -222,13 +223,20 @@ describe("one row per status", () => {
         const row = rowOf(container)
         const bars = [...row.querySelectorAll("[data-row-window]")].map((bar) => bar.textContent)
         expect(bars).toEqual(["5h34%", "7d58%"])
-        expect(row.textContent).toContain("1.2k req / day")
+        expect(row.textContent).toContain("1.2k req / 7d")
         expect(row.textContent).toContain("$3.50")
         expect(row.textContent).not.toContain("notional")
         expect(row.querySelector("[data-row-checked]")?.textContent).toBe("2m ago")
         expect(primaryOf(row)?.textContent?.trim()).toBe("Test now")
       },
     )
+  })
+
+  test("missing from a truncated breakdown is a dash, not 'no traffic'", () => {
+    withMount([account({})], { usageTruncated: true }, (container) => {
+      const cost = rowOf(container).querySelector('[data-geometry="account-cost"]')
+      expect(cost?.textContent).toBe("—")
+    })
   })
 
   test("a metered account with no windows says metered", () => {

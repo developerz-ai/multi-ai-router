@@ -82,10 +82,10 @@ export function PriceTable(props: PriceTableProps) {
           aria-label={`${RATE_HEADERS[field]} rate for ${row.provider} ${row.model}, ${priceScopeLabel(row, props.accounts)}`}
           class={cx(styles.rate, props.invalid(row, field) && styles.invalid)}
           inputmode="decimal"
-          min="0"
           onInput={(event) => props.onEdit(row, field, event.currentTarget.value)}
-          step="any"
-          type="number"
+          // Not a number box: it reports `1.` as `1`, and writing that back eats the point and
+          // sends the caret to the start, so 1.25 is stored as 251.
+          type="text"
           value={props.value(row, field)}
         />
       ),

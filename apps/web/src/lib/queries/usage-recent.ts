@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/solid-query"
+import { useQuery } from "@tanstack/solid-query"
 import type { Accessor } from "../../lib/solid-compat"
 import { fetchRecentAttempts, type RecentQuery } from "../api/usage-recent"
 import { queryKeys } from "./query-keys"
@@ -24,8 +24,5 @@ export function useRecentAttempts(query: Accessor<RecentQuery>) {
     queryKey: queryKeys.usage.recent(query()),
     queryFn: () => fetchRecentAttempts(query()),
     refetchInterval: RECENT_POLL_MS,
-    // The feed is one moving window under several filters. Holding the previous page while the
-    // next one lands stops a filter switch blanking the table to a skeleton every time.
-    placeholderData: keepPreviousData,
   }))
 }

@@ -4,7 +4,7 @@ import type { AccountRecoveryView, RecheckResult } from "../../lib/api/accounts"
 import { formatRelative, formatTimestamp } from "../../lib/format"
 import { useLastRecheck } from "../../lib/queries/accounts"
 import styles from "./AccountRecheck.module.scss"
-import { recoveryPresentation } from "./recovery-presentation"
+import { recoveryMessage, recoveryPresentation } from "./recovery-presentation"
 
 export interface AccountRecheckProps {
   readonly accountId: string
@@ -88,21 +88,4 @@ export function AccountRecheck(props: AccountRecheckProps) {
       </span>
     </div>
   )
-}
-
-function recoveryMessage(state: AccountRecoveryView["state"]): string {
-  switch (state) {
-    case "pending":
-      return "Recovery pending"
-    case "issued":
-      return "Recovery attempt reserved — awaiting outcome"
-    case "succeeded":
-      return "Recovery attempt succeeded"
-    case "failed":
-      return "Recovery attempt failed"
-    case "uncertain":
-      return "Recovery outcome uncertain"
-    case "cancelled":
-      return "Recovery cancelled"
-  }
 }

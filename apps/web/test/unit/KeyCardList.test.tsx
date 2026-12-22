@@ -45,6 +45,7 @@ function withMount(
         usage={new Map()}
         usageBucket="day"
         usageLoading={false}
+        usageTruncated={false}
         {...overrides}
       />
     ),
@@ -111,13 +112,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 describe("KeyCardList", () => {
   test("reuses scope counts across key polls and invalidates them for a new fleet", () => {
     let reads = 0
-    const account = (hasCredential: boolean) =>
+    const account = (present: boolean) =>
       ({
         id: "a",
         status: "active",
-        get hasCredential() {
+        get credential() {
           reads += 1
-          return hasCredential
+          return { present }
         },
       }) as AccountView
     const [accounts, setAccounts] = createSignal<readonly AccountView[]>([account(true)])
@@ -145,6 +146,7 @@ describe("KeyCardList", () => {
           usage={new Map()}
           usageBucket="day"
           usageLoading={false}
+          usageTruncated={false}
         />
       ),
       container,
@@ -227,6 +229,24 @@ describe("KeyCardList", () => {
       },
     )
   })
+
+  test("the request count names the week it covers; a key cut from the breakdown has none", () =>
+    withMount(
+      [key({ id: "listed", name: "listed" }), key({ id: "cut", name: "cut" })],
+      {
+        usage: new Map([
+          ["listed", { requests: 700, costMetered: 1, costNotional: 0, errors: 0, series: [100] }],
+        ]),
+        usageTruncated: true,
+      },
+      (container) => {
+        expect(card(container, "listed").textContent).toMatch(/700\s*req \/ 7d/)
+        expect(card(container, "cut").textContent).not.toContain("req /")
+        expect(
+          card(container, "cut").querySelector('[data-geometry="key-cost"]')?.textContent,
+        ).not.toContain("$0.00")
+      },
+    ))
 
   test("a revoked key keeps edit and delete but loses revoke, and keeps its usage", () =>
     withMount(
@@ -434,6 +454,7 @@ describe("KeyCardList", () => {
           usage={new Map()}
           usageBucket="day"
           usageLoading={false}
+          usageTruncated={false}
         />
       ),
       container,

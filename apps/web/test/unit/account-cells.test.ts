@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import type { AccountView, PoolView, ProviderDescriptor } from "../../src/lib/api/types"
 import {
+  credentialHint,
   credentialLabel,
   credentialTone,
   deleteConsequences,
   disableConsequences,
-  statusNextAction,
 } from "../../src/routes/accounts/account-cells"
 
 function account(overrides: Partial<AccountView> = {}): AccountView {
@@ -34,22 +34,7 @@ function account(overrides: Partial<AccountView> = {}): AccountView {
 
 const KEY = { connectFlow: null, authKind: "api-key" } as ProviderDescriptor
 const OAUTH = { connectFlow: "oauth", authKind: "oauth" } as ProviderDescriptor
-
-function rejected(): AccountView {
-  return account({
-    status: "cooling_down",
-    availability: {
-      configuredStatus: "active",
-      resetsAt: null,
-      resetSource: "estimated",
-      cooldownReason: "credential-rejected",
-      lastCheckedAt: null,
-      consecutiveFailures: 1,
-      inFlight: 0,
-      quotaWindows: [],
-    },
-  })
-}
+const CLAUDE = { connectFlow: "claude-cli", authKind: null } as ProviderDescriptor
 
 function pool(name: string, members: readonly [string, AccountView["status"]][]): PoolView {
   return {
@@ -58,38 +43,28 @@ function pool(name: string, members: readonly [string, AccountView["status"]][])
   } as unknown as PoolView
 }
 
-describe("statusNextAction", () => {
-  test("exhausted names the top-up and the press that clears it", () => {
-    expect(statusNextAction(account({ status: "exhausted" }), KEY)).toBe(
-      "top up at the provider, then press Top up",
-    )
-  })
-
-  test("needs_reauth on a login provider points at Reconnect", () => {
-    expect(statusNextAction(account({ status: "needs_reauth" }), OAUTH)).toBe("press Reconnect")
-  })
-
-  test("needs_reauth with no login flow never points at a button that is not there", () => {
-    expect(statusNextAction(account({ status: "needs_reauth" }), KEY)).toBe(
-      "rotate the key in Edit",
-    )
-  })
-
-  test("a refused key says where to rotate it", () => {
-    expect(statusNextAction(rejected(), KEY)).toBe("key rejected — rotate it in Edit")
-  })
-
-  test("a state a clock fixes asks nothing of the operator", () => {
-    expect(statusNextAction(account({ status: "cooling_down" }), KEY)).toBeNull()
-    expect(statusNextAction(account(), KEY)).toBeNull()
-  })
-})
-
 describe("credential pill on a dead login", () => {
   test("a stored token that no longer renews is not a green 'stored'", () => {
     const dead = account({ status: "needs_reauth", provider: "openai-oauth" })
     expect(credentialLabel(dead, OAUTH)).toBe("login lost")
     expect(credentialTone(dead, OAUTH)).toBe("warn")
+  })
+
+  test("a subscription answers from its login, not from the secret the router never holds", () => {
+    const login = { expiresAt: null, subscriptionType: "max", rateLimitTier: null }
+    const sub = (present: boolean, status: AccountView["status"] = "active") =>
+      account({
+        provider: "anthropic-oauth",
+        status,
+        hasCredential: false,
+        credential: { ...login, present },
+      })
+    expect(credentialLabel(sub(true), CLAUDE)).toBe("logged in")
+    expect(credentialHint(sub(true), CLAUDE)).toContain("config directory")
+    expect(credentialTone(sub(true), CLAUDE)).toBe("ok")
+    expect(credentialLabel(sub(true, "needs_reauth"), CLAUDE)).toBe("login lost")
+    expect(credentialLabel(sub(false), CLAUDE)).toBe("not connected")
+    expect(credentialTone(sub(false), CLAUDE)).toBe("warn")
   })
 
   test("a healthy stored credential still reads stored", () => {

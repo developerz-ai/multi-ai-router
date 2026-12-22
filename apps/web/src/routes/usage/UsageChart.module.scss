@@ -1,4 +1,8 @@
+@use "../../styles/mixins" as *;
+
 .root {
+  // Contains `.values`: positioned against the page, it would widen or lengthen it.
+  position: relative;
   display: grid;
   gap: var(--space-2);
 }
@@ -33,6 +37,10 @@
 
 .errors {
   stroke: var(--danger);
+}
+
+.values {
+  @include visually-hidden;
 }
 
 .axis {

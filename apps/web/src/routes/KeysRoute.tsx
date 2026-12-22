@@ -9,6 +9,7 @@ import { errorMessage } from "../lib/api/errors"
 import type { ApiKeyView, KeyScopeView } from "../lib/api/types"
 import type { ClaudeReach } from "../lib/client-snippets"
 import { createNow } from "../lib/clock"
+import { heldRow } from "../lib/held-row"
 import { keyUsageHref } from "../lib/key-describe"
 import { scopeReaches } from "../lib/key-scope"
 import { loadedData } from "../lib/loaded"
@@ -91,12 +92,11 @@ export default function KeysRoute() {
   const [formOpen, setFormOpen] = createSignal(false)
   const [editing, setEditing] = createSignal<ApiKeyView | null>(null)
   const [successorOf, setSuccessorOf] = createSignal<ApiKeyView | null>(null)
-  // Ids, resolved against the latest list: an open confirm names who breaks, and a poll that
-  // reports a first use must change what it says.
+  // Ids, read off the latest list: an open confirm must say what a poll changed (a first use).
   const [pendingRevokeId, setPendingRevokeId] = createSignal<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = createSignal<string | null>(null)
-  const latest = (id: string | null) =>
-    id === null ? null : (keys.data?.find((key) => key.id === id) ?? null)
+  const pendingRevoke = heldRow(() => keys.data, pendingRevokeId)
+  const pendingDelete = heldRow(() => keys.data, pendingDeleteId)
   const [ownerFilter, setOwnerFilter] = createSignal<string | null>(null)
   const [toolFilter, setToolFilter] = createSignal<string | null>(null)
   // Drop a selection no key carries any more. Here, not in FilteredKeys: that is unmounted
@@ -290,8 +290,8 @@ export default function KeysRoute() {
             .then(() => setPendingRevokeId(null))
             .catch(() => {}) // Rendered from the mutation's own `error`.
         }}
-        pendingDelete={latest(pendingDeleteId())}
-        pendingRevoke={latest(pendingRevokeId())}
+        pendingDelete={pendingDelete()}
+        pendingRevoke={pendingRevoke()}
         revokeBusy={revoke.isPending}
         revokeError={revoke.error}
       />

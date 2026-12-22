@@ -16,11 +16,6 @@ export const BILLING_OPTIONS: readonly { value: AccountBilling; label: string }[
   { value: "free", label: "Free — costs nothing per token" },
 ]
 
-/** One word for a dense table cell. */
-export function billingLabel(billing: AccountBilling): string {
-  return billing
-}
-
 /**
  * What pricing an account this way does to its usage figures — the consequence, not the setting.
  * Shown beside the control, because "metered vs subscription" only means something to an operator

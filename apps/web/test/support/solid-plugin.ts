@@ -31,10 +31,7 @@
  *    onto `solid-js` itself; `@tanstack/solid-query` returns its query and
  *    mutation results as that store, so the `solid-js` server build must be
  *    swapped too: served the server build, a mounted route stays on its
- *    loading skeleton forever no matter what the fetch returned. The
- *    `solid-js/store` specifier that `@tanstack/solid-query` still imports was
- *    removed in Solid 2; its store primitives now live in the core module, so
- *    the same compile step aliases it onto `solid-js`.
+ *    loading skeleton forever no matter what the fetch returned.
  * 3. The client build needs a DOM. `@happy-dom/global-registrator` installs
  *    `document`/`window`/etc. as globals once per test file, registered
  *    before any component module is imported.
@@ -282,10 +279,9 @@ export function compileSolidJsx(source: string, filename: string): string {
 }
 
 /**
- * Solid 2 removed the `solid-js/web` and `solid-js/store` entry points. Bun's
- * test runtime resolves those specifiers before plugin `onResolve` runs, so
- * they are rewritten in the source as it loads; `solid-js/store`'s primitives
- * now live in the core module.
+ * Solid 2 removed the `solid-js/web` entry point. Bun's test runtime resolves
+ * that specifier before plugin `onResolve` runs, so it is rewritten in the
+ * source as it loads.
  */
 function aliasSolidSpecifiers(source: string, filename = ""): string {
   const compat = join(WEB_ROOT, "src/lib/solid-compat")
@@ -300,8 +296,6 @@ function aliasSolidSpecifiers(source: string, filename = ""): string {
     source
       .replaceAll('"solid-js/web"', '"@solidjs/web"')
       .replaceAll("'solid-js/web'", "'@solidjs/web'")
-      .replaceAll('"solid-js/store"', '"solid-js"')
-      .replaceAll("'solid-js/store'", "'solid-js'")
       // Solid 1 exports our own files and suites still import, removed in Solid
       // 2 and supplied by the compatibility module. Splitting them out keeps
       // the helper's own imports untouched (it imports none of these) and
@@ -322,7 +316,7 @@ function aliasSolidSpecifiers(source: string, filename = ""): string {
           )
         const remaining = kept.filter((name) => useNativeSignal || name.trim() !== "createSignal")
         const helper = needsSyncSignal
-          ? `import { createSignalInTest as createSignal } from "${compat}";`
+          ? `import { createSignalInTest as createSignal } from "${join(import.meta.dir, "sync-signal")}";`
           : ""
         return `${remaining.length > 0 ? `import { ${remaining.join(", ")} } from "solid-js";` : ""}${
           routed.length > 0 ? `import { ${routed.join(", ")} } from "${compat}";` : ""
@@ -334,68 +328,10 @@ function aliasSolidSpecifiers(source: string, filename = ""): string {
 /**
  * Solid 1 core exports removed in Solid 2 that `src/lib/solid-compat.ts`
  * provides for our own code. `createSignal` is rewritten separately to a named
- * import of `createSignalInTest` (the helper wraps the setter in `flush(fn)`),
- * so it is deliberately not part of this set. `createRenderEffect` and `createComponent` are
- * deliberately absent: the compat module imports the former, and the latter is
- * routed only for dependencies (`TANSTACK_SHIMMED_EXPORTS`), where the Solid 1
- * call shape differs from the module's own.
+ * import of `createSignalInTest` (`sync-signal.ts`, which wraps the setter in
+ * `flush(fn)`), so it is deliberately not part of this set.
  */
-const COMPAT_CORE_EXPORTS = new Set([
-  "Index",
-  "batch",
-  "createComputed",
-  "createResource",
-  "mergeProps",
-  "onMount",
-  "splitProps",
-  "unwrap",
-])
-
-/**
- * Solid 2 removed several Solid 1 exports that @tanstack/solid-query still
- * imports (`batch`, `unwrap`, `isServer`, `createComponent`). The app's
- * compatibility module already supplies the equivalents for our own code;
- * rewrite the dependency's built ESM to use them so the same tests run against
- * Solid 2 without swapping out the query library.
- */
-const TANSTACK_SHIMMED_EXPORTS = new Set([
-  "batch",
-  "createComponent",
-  "createComputed",
-  "createRenderEffect",
-  "createResource",
-  "mergeProps",
-  "on",
-  "onMount",
-  "unwrap",
-])
-
-function aliasTanStackSpecifiers(source: string): string {
-  const compat = join(WEB_ROOT, "src/lib/solid-compat")
-  return (
-    source
-      .replaceAll('from"solid-js/web"', 'from"@solidjs/web"')
-      .replaceAll('from"solid-js/store"', `from"${compat}"`)
-      // Solid 2 no longer exports `isServer` from core; the renderer exports
-      // the correct runtime value. Keep that import on the renderer instead of
-      // routing it to the shim, where it would be an undefined component.
-      .replace(/import\{([^}]*\bisServer\b[^}]*)\}from"solid-js"/, (_match, names: string) => {
-        const kept = names.split(",").filter((name) => name.trim() !== "isServer")
-        return `${kept.length > 0 ? `import{${kept.join(",")}}from"solid-js";` : ""}import{isServer}from"@solidjs/web";`
-      })
-      .replace(/import\{([^}]*)\}from"solid-js"/g, (_match, names: string) => {
-        const kept: string[] = []
-        const shimmed: string[] = []
-        for (const name of names.split(",")) {
-          const bare = (name.split(" as ")[0] ?? "").trim()
-          ;(TANSTACK_SHIMMED_EXPORTS.has(bare) ? shimmed : kept).push(name)
-        }
-        return `${kept.length > 0 ? `import{${kept.join(",")}}from"solid-js";` : ""}${
-          shimmed.length > 0 ? `import{${shimmed.join(",")}}from"${compat}";` : ""
-        }`
-      })
-  )
-}
+const COMPAT_CORE_EXPORTS = new Set(["Index", "mergeProps", "onMount", "splitProps"])
 
 /**
  * Router 2 dropped the 1.x declarative components (`Router`, `Route`, `A`,
@@ -437,10 +373,6 @@ function aliasLegacyRouterApi(source: string, fromDir: string): string {
 plugin({
   name: "solid-tsx-dom",
   setup(build) {
-    // Dependencies built against Solid 1 still request the removed
-    // `solid-js/store` entry point. Source rewriting only reaches files this
-    // plugin compiles, so resolve those bare specifiers to the Solid 2 core
-    // module, where its store primitives now live.
     // Substitutes the client build's source in place of the server build
     // that Bun's runtime resolver hands back for a bare `solid-js` or
     // `@solidjs/web` import — see point 2 above.
@@ -463,25 +395,6 @@ plugin({
       }
     })
 
-    // The released Solid 2 package has no `solid-js/store` subpath even
-    // though Solid-1-era dependencies (notably @tanstack/solid-query) import
-    // it. Bun resolves that built import inside node_modules without ever
-    // running the `.ts` source rewrite below, so alias the dependency's built
-    // ESM at load time instead.
-    build.onLoad(
-      {
-        filter:
-          /@tanstack\+solid-query[^/]*\/node_modules\/@tanstack\/solid-query\/build\/(?:index|dev)\.js$/,
-      },
-      (args) => ({
-        contents: aliasTanStackSpecifiers(aliasSolidSpecifiers(readFileSync(args.path, "utf8"))),
-        loader: "js",
-      }),
-    )
-
-    // Dependencies (notably @tanstack/solid-query) still ship Solid-1 bare
-    // specifiers. Bun resolves node_modules without consulting plugin hooks,
-    // so rewrite those modules' source as they load.
     // Solid 2 removed the `solid-js/web` entry point; the component tests
     // still import it. `Bun.plugin.onResolve` does not get a say in a specifier
     // the runtime loader already knows how to resolve, so rewrite the import
@@ -498,7 +411,7 @@ plugin({
 
     build.onLoad({ filter: /\.tsx$/ }, (args) => {
       if (args.path.includes("/node_modules/")) {
-        return { contents: aliasTanStackSpecifiers(readFileSync(args.path, "utf8")), loader: "js" }
+        return { contents: readFileSync(args.path, "utf8"), loader: "tsx" }
       }
       if (args.path.endsWith("/router-v1-compat.tsx")) {
         // The adapter is ordinary TSX: it renders a real anchor, so it needs the

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { request } from "../../src/lib/api/client"
 import {
   ApiError,
   errorMessage,
@@ -84,8 +85,26 @@ describe("toApiError", () => {
 })
 
 describe("errorMessage", () => {
-  test("a network failure is named as one rather than shown as a stack", () => {
-    expect(errorMessage(new TypeError("Failed to fetch"))).toBe(OFFLINE_MESSAGE)
+  test("a network failure is named as one rather than shown as a stack", async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => {
+      throw new TypeError("Failed to fetch")
+    }) as unknown as typeof fetch
+    try {
+      const thrown = await request({ method: "GET", path: "/accounts" }).catch((error) => error)
+      expect(errorMessage(thrown)).toBe(OFFLINE_MESSAGE)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  test("a fault in the console itself is not reported as the router being down", () => {
+    for (const fault of [
+      new TypeError("Cannot read properties of undefined (reading 'totals')"),
+      new TypeError("Failed to fetch dynamically imported module"),
+    ]) {
+      expect(errorMessage(fault)).toBe(fault.message)
+    }
   })
 
   test("an unknown throw never leaks its shape into the UI", () => {

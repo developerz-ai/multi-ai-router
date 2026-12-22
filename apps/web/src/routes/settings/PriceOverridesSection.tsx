@@ -51,10 +51,11 @@ export function PriceOverridesSection() {
     // v6 dropped `mutate(vars, { onSuccess })`: the follow-up rides the returned promise. A
     // failure is already rendered from the mutation's own `error`; the catch only keeps this
     // ignored chain off the unhandled-rejection log.
+    const sent = state.edits()
     void save
       .mutate(state.payload())
       .then(() => {
-        discard()
+        state.settle(sent)
         setConfirming(false)
       })
       .catch(() => {})
@@ -138,7 +139,8 @@ export function PriceOverridesSection() {
                     </span>
                   )}
                 </For>
-                A price must be zero or more. Fix them, or discard the changes.
+                A price is zero or more, written with a decimal point: 1.25. Fix them, or discard
+                the changes.
               </p>
             </Show>
 

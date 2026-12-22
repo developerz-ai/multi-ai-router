@@ -1,11 +1,13 @@
-import { createEffect, createMemo, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Badge } from "../../components/Badge"
 import { Button } from "../../components/Button"
 import { describeBalance } from "../../lib/account-balance"
 import { bindingReset, describeHero } from "../../lib/account-card"
 import { formatModelAliases } from "../../lib/account-models"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
+import { createFocusTrap } from "../../lib/focus-trap"
 import { formatAbsolute, formatCost, formatCount, formatTimestamp } from "../../lib/format"
+import { TABLE_USAGE_WINDOW } from "../../lib/queries/table-usage"
 import {
   describeLoginExpiry,
   isSubscriptionLogin,
@@ -26,7 +28,6 @@ export interface AccountDetailProps {
   readonly provider: ProviderDescriptor | undefined
   readonly nowMs: number
   readonly usage: UsageRowSummary
-  readonly usageBucket: "hour" | "day"
   readonly usageLoading: boolean
   readonly discoveringIds: ReadonlySet<string>
   readonly recheckingIds: ReadonlySet<string>
@@ -51,7 +52,8 @@ export interface AccountDetailProps {
  */
 export function AccountDetail(props: AccountDetailProps) {
   let closeButton: HTMLButtonElement | undefined
-  let panel: HTMLDivElement | undefined
+  // A signal, as in `Modal`: the trap's effect has to re-run once the ref is assigned.
+  const [panel, setPanel] = createSignal<HTMLDivElement>()
 
   const accountId = createMemo(() => props.account.id)
   createEffect(
@@ -61,34 +63,7 @@ export function AccountDetail(props: AccountDetailProps) {
     },
   )
 
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      event.preventDefault()
-      props.onClose()
-      return
-    }
-    if (event.key !== "Tab" || panel === undefined) return
-    const focusable = [
-      ...panel.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-      ),
-    ]
-    if (focusable.length === 0) return
-    const first = focusable[0]
-    const last = focusable[focusable.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault()
-      last?.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault()
-      first?.focus()
-    }
-  }
-
-  // Document-level while the sheet is open: Escape works wherever the operator is, and a click in
-  // the list must not leave focus behind the scrim.
-  document.addEventListener("keydown", onKeyDown)
-  onCleanup(() => document.removeEventListener("keydown", onKeyDown))
+  createFocusTrap({ container: panel, active: () => true, onEscape: () => props.onClose() })
 
   const account = () => props.account
   const balance = () => describeBalance(account().balance, props.nowMs)
@@ -113,7 +88,7 @@ export function AccountDetail(props: AccountDetailProps) {
         aria-label={`Account details: ${account().label}`}
         aria-modal="true"
         class={styles.sheet}
-        ref={panel}
+        ref={setPanel}
         role="dialog"
       >
         <header class={styles.header}>
@@ -198,7 +173,7 @@ export function AccountDetail(props: AccountDetailProps) {
                 <dl class={styles.facts}>
                   <dt>Requests</dt>
                   <dd>
-                    {formatCount(props.usage.requests)} / {props.usageBucket}
+                    {formatCount(props.usage.requests)} / {TABLE_USAGE_WINDOW}
                   </dd>
                   <dt>Metered spend</dt>
                   <dd data-geometry="detail-metered" title="Real money, from a priced model.">
@@ -290,6 +265,10 @@ export function AccountDetail(props: AccountDetailProps) {
                 <dd class={styles.mono}>{account().baseUrl ?? "router default"}</dd>
                 <dt>Dialect</dt>
                 <dd>{account().dialect ?? "provider default"}</dd>
+                <dt>Egress</dt>
+                <dd class={styles.mono}>
+                  {account().egressProxy ? `via ${account().egressProxy}` : "direct"}
+                </dd>
               </dl>
             </section>
           </Show>

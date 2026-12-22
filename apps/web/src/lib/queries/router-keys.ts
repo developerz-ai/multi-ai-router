@@ -38,7 +38,8 @@ import { queryKeys } from "./query-keys"
 //
 // Every one of these — reveal included — is an audited action, so each also
 // invalidates the audit root: the log must show a write (or a view) without a
-// reload of the settings screen.
+// reload of the settings screen. On settle, not success: a refusal means the list on
+// screen is wrong, and nothing else refetches it, because keys are never polled.
 
 export function useKeys() {
   return useQuery(() => ({
@@ -52,7 +53,7 @@ export function useCreateKey() {
   const client = useQueryClient()
   return useCredentialMutation(client, ["credential", "create-key"], {
     mutationFn: (input: CreateKeyInput) => createKey(input),
-    onSuccess: () => invalidateKeyReaders(client),
+    onSettled: () => invalidateKeyReaders(client),
   })
 }
 
@@ -60,7 +61,7 @@ export function useUpdateKey() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (args: { readonly id: string; readonly patch: UpdateKeyInput }) => updateKey(args),
-    onSuccess: () => invalidateKeyReaders(client),
+    onSettled: () => invalidateKeyReaders(client),
   }))
 }
 
@@ -73,7 +74,7 @@ export function useRevealKey() {
   const client = useQueryClient()
   return useCredentialMutation(client, ["credential", "reveal-key"], {
     mutationFn: (id: string) => revealKey(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.audit.root() }),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.audit.root() }),
   })
 }
 
@@ -100,7 +101,7 @@ function useCredentialMutation<TData, TVariables>(
   key: readonly string[],
   options: {
     mutationFn: (variables: TVariables) => Promise<TData>
-    onSuccess: () => Promise<void>
+    onSettled: () => Promise<void>
   },
 ) {
   let ticket = 0
@@ -113,7 +114,7 @@ function useCredentialMutation<TData, TVariables>(
     },
     mutationKey: key,
     gcTime: 0,
-    onSuccess: options.onSuccess,
+    onSettled: options.onSettled,
   })
   const [result, setResult] = createSignal(mutation.getCurrentResult())
   const unsubscribe = mutation.subscribe((next) => setResult(() => next))
@@ -193,7 +194,7 @@ export function useRevokeKey() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (id: string) => revokeKey(id),
-    onSuccess: () => invalidateKeyReaders(client),
+    onSettled: () => invalidateKeyReaders(client),
   }))
 }
 
@@ -201,7 +202,7 @@ export function useDeleteKey() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (id: string) => deleteKey(id),
-    onSuccess: () => invalidateKeyReaders(client),
+    onSettled: () => invalidateKeyReaders(client),
   }))
 }
 

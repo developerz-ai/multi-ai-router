@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js"
 import type { SessionView } from "./types"
 
-// The two pieces of session state the *transport* needs, held outside the
+// The three pieces of session state the *transport* needs, held outside the
 // component tree because `request()` is not a component and must not have to be
 // handed a token by every caller.
 //
@@ -12,9 +12,12 @@ import type { SessionView } from "./types"
 // `GET /api/admin/auth/session`, which is a cookie-authenticated call. Nothing
 // here is a credential the SPA could leak by outliving the tab.
 //
-// `sessionLost` is the other half: a 401 from *any* endpoint means the cookie
-// is gone or expired, and every surface must route to login rather than render
-// a page full of error cards. One signal, one effect in `AppLayout`.
+// `username` is whose session it is, so a refused change is never sent again as
+// somebody else.
+//
+// `sessionLost` is the last: a 401 from *any* endpoint means the cookie is gone
+// or expired, and every surface must route to login rather than render a page
+// full of error cards. One signal, one effect in `AppLayout`.
 
 const [csrfToken, setCsrfToken] = createSignal<string | null>(null)
 const [username, setUsername] = createSignal<string | null>(null)

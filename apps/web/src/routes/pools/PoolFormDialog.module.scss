@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/mixins" as *;
 
 .form {
@@ -31,11 +32,16 @@
   background: var(--surface-sunken);
 }
 
+/* A phone has no room for the name and both numbers on one line: the numbers go under it. */
 .member {
-  display: flex;
-  gap: var(--space-2);
+  display: grid;
   align-items: center;
   min-width: 0;
+
+  @include bp.respond-to("sidebar") {
+    display: flex;
+    gap: var(--space-2);
+  }
 }
 
 .memberLabel {
@@ -81,6 +87,11 @@
   flex: none;
   gap: var(--space-2);
   align-items: center;
+  padding: 0 var(--space-2) var(--space-2) calc(var(--space-2) + 1rem + var(--space-2));
+
+  @include bp.respond-to("sidebar") {
+    padding: 0;
+  }
 }
 
 .tune {

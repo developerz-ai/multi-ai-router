@@ -1,5 +1,6 @@
 import { Show } from "solid-js"
 import type { AccountView } from "../../lib/api/types"
+import { usageUnknown } from "../../lib/queries/table-usage"
 import { type UsageRowSummary, usageFor } from "../../lib/usage-index"
 import { AccountDetail, type AccountDetailProps } from "./AccountDetail"
 import { isLoginLost } from "./account-cells"
@@ -8,6 +9,7 @@ interface SelectedAccountDetailProps
   extends Omit<AccountDetailProps, "account" | "usage" | "loginLost"> {
   readonly account: AccountView | undefined
   readonly usage: ReadonlyMap<string, UsageRowSummary>
+  readonly usageTruncated: boolean
 }
 
 export function SelectedAccountDetail(props: SelectedAccountDetailProps) {
@@ -28,8 +30,7 @@ export function SelectedAccountDetail(props: SelectedAccountDetailProps) {
           recheckingIds={props.recheckingIds}
           testingIds={props.testingIds}
           usage={usageFor(props.usage, account().id)}
-          usageBucket={props.usageBucket}
-          usageLoading={props.usageLoading}
+          usageLoading={usageUnknown(props, account().id)}
         />
       )}
     </Show>

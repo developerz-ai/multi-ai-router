@@ -13,6 +13,7 @@ import type { AccountView } from "../../lib/api/types"
 import type { Lane } from "../../lib/capacity-timeline"
 import { fleetRunway } from "../../lib/overview-runway"
 import { CapacityTimeline } from "../overview/CapacityTimeline"
+import { inferenceFleet } from "../overview/inference-fleet"
 import { RunwayHeadline } from "../overview/RunwayHeadline"
 import styles from "./AccountsMobileList.module.scss"
 import { ReconnectQueueButtons } from "./ReconnectQueueButtons"
@@ -52,7 +53,7 @@ export interface AccountsMobileListProps {
  */
 export function AccountsMobileList(props: AccountsMobileListProps) {
   const [showMetered, setShowMetered] = createSignal(false)
-  const runway = createMemo(() => fleetRunway(props.fleet, props.nowMs))
+  const runway = createMemo(() => fleetRunway(inferenceFleet(props.fleet), props.nowMs))
   const ordered = createMemo(() => orderMobileAccounts(props.groups, props.sort, props.orderNowMs))
   const list = createMemo(() => mobileLanes(ordered(), props.sort, props.nowMs))
   const queues = createMemo(() => reconnectQueues(props.groups))

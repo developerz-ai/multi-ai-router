@@ -76,8 +76,8 @@ export function AccountsNotices(props: AccountsNoticesProps) {
   )
 }
 
-/** One banner per account, each with its own way off the screen. */
-function RowFailures(props: {
+/** One banner per account, each with its own way off the screen. Pools shows its chips' the same way. */
+export function RowFailures(props: {
   readonly title: string
   readonly of: Failures
   readonly labelFor: (accountId: string) => string

@@ -35,3 +35,15 @@ export function fromDateTimeInput(value: string): string | null {
   const at = new Date(value)
   return Number.isNaN(at.getTime()) ? null : at.toISOString()
 }
+
+/**
+ * Hands on a whole date, or an emptied box. Halfway through retyping one the box reports no value,
+ * and writing that back would empty the parts the operator had not touched.
+ */
+export function onDateTimeInput(
+  accept: (value: string) => void,
+): (event: { readonly currentTarget: HTMLInputElement }) => void {
+  return ({ currentTarget }) => {
+    if (!currentTarget.validity.badInput) accept(currentTarget.value)
+  }
+}

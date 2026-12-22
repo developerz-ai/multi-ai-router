@@ -1,4 +1,4 @@
-import { createSignal, For } from "solid-js"
+import { For } from "solid-js"
 import {
   breakdownFor,
   USAGE_DIMENSIONS,
@@ -18,9 +18,12 @@ const TOP_N = 5
  * leaderboard and the full table with an inline sparkline per row. Metered and notional stay two
  * columns and two rankings in both — never one.
  */
-export function UsageByDimension(props: { readonly data: UsageSummary }) {
-  const [dimension, setDimension] = createSignal<UsageDimension>("key")
-  const rows = () => breakdownFor(props.data, dimension())
+export function UsageByDimension(props: {
+  readonly data: UsageSummary
+  readonly dimension: UsageDimension
+  readonly onDimension: (dimension: UsageDimension) => void
+}) {
+  const rows = () => breakdownFor(props.data, props.dimension)
 
   return (
     <>
@@ -31,9 +34,9 @@ export function UsageByDimension(props: { readonly data: UsageSummary }) {
         <For each={USAGE_DIMENSIONS}>
           {(value) => (
             <button
-              aria-pressed={dimension() === value ? "true" : "false"}
+              aria-pressed={props.dimension === value ? "true" : "false"}
               class={styles.window}
-              onClick={() => setDimension(value)}
+              onClick={() => props.onDimension(value)}
               type="button"
             >
               {usageDimensionLabel(value)}
@@ -42,8 +45,8 @@ export function UsageByDimension(props: { readonly data: UsageSummary }) {
         </For>
       </fieldset>
 
-      <UsageTopN dimension={dimension()} limit={TOP_N} rows={rows()} />
-      <UsageBreakdown bucket={props.data.bucket} dimension={dimension()} rows={rows()} />
+      <UsageTopN dimension={props.dimension} limit={TOP_N} rows={rows()} />
+      <UsageBreakdown bucket={props.data.bucket} dimension={props.dimension} rows={rows()} />
     </>
   )
 }

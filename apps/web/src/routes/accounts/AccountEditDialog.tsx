@@ -179,9 +179,10 @@ export function AccountEditDialog(props: AccountEditDialogProps) {
     <Modal
       size="lg"
       description="Everything here is the account, not the pool: a pool membership carries its own weight and priority, and those win where they are set."
+      dismissible={!props.busy}
       footer={
         <>
-          <Button onClick={() => props.onClose()} tone="ghost">
+          <Button disabled={props.busy} onClick={() => props.onClose()} tone="ghost">
             Cancel
           </Button>
           <Button busy={props.busy} form="account-edit-form" tone="primary" type="submit">

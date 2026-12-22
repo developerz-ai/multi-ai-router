@@ -47,6 +47,7 @@ test("the status filter keeps a live cooling_down row and never sends ?status=",
     urls.push(url)
     let body: unknown = []
     if (url.includes("/usage")) body = { byAccount: [], byKey: [], byModel: [], bucket: "day" }
+    else if (url.endsWith("/providers")) body = { providers: [] }
     else if (url.includes("/accounts"))
       body = [account("hot", "cooling_down"), account("fine", "active")]
     return Response.json(body)

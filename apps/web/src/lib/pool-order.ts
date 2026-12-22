@@ -1,4 +1,4 @@
-import { BILLING_SPEND_ORDER, DEFAULT_ACCOUNT_BILLING } from "@multi-ai-router/core"
+import { BILLING_SPEND_ORDER, DEFAULT_ACCOUNT_BILLING } from "@multi-ai-router/core/browser"
 import { isRoutableNow } from "./account-status"
 import type { AccountView, PoolMemberView, PoolView, QuotaWindowView } from "./api/types"
 import { parseInstant } from "./quota-windows"

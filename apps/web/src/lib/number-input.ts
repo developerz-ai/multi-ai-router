@@ -1,5 +1,5 @@
 /**
- * A `<input type="number">` box's text as the number the browser accepted.
+ * The number in a box, whether the browser vouched for the text (`type="number"`) or not.
  *
  * `Number`, never `Number.parseInt`: a number box accepts `1e3`, and `parseInt` reads that as `1`
  * — a ceiling of a thousand saved as one. Empty or unreadable is `null`; the caller decides what

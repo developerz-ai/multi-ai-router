@@ -2,7 +2,8 @@ import { expect, test } from "bun:test"
 import { createSignal, flush } from "solid-js"
 import { render } from "solid-js/web"
 import { Modal } from "../../src/components/Modal"
-import { createFocusTrap } from "../../src/lib/focus-trap"
+import { createFocusTrap, isFocusTrapped } from "../../src/lib/focus-trap"
+import { DomEvent } from "../support/solid-plugin"
 
 /**
  * A confirmed delete removes the row whose button opened the dialog before the dialog closes.
@@ -92,4 +93,75 @@ test("a dialog holding a form opens on its first field, not on Close", () => {
   } finally {
     dispose()
   }
+})
+
+/** Two traps in one tree, the second opened over the first, with a record of what each was told. */
+function stacked(run: (press: (key: string) => Event, closed: string[], inner: Element) => void) {
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  const closed: string[] = []
+  const [confirming, setConfirming] = createSignal(false)
+  const dispose = render(
+    () => (
+      <>
+        <Modal onClose={() => closed.push("outer")} open title="Outer">
+          <button type="button">outer action</button>
+        </Modal>
+        <Modal
+          onClose={() => {
+            closed.push("inner")
+            setConfirming(false)
+          }}
+          open={confirming()}
+          title="Inner"
+        >
+          <button type="button">middle</button>
+          <button type="button">last</button>
+        </Modal>
+      </>
+    ),
+    host,
+  )
+  try {
+    flush()
+    setConfirming(true)
+    flush()
+    const press = (key: string) => {
+      const event = new DomEvent("keydown", { bubbles: true, cancelable: true })
+      Object.defineProperty(event, "key", { value: key })
+      document.activeElement?.dispatchEvent(event)
+      flush()
+      return event
+    }
+    const inner = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+    if (inner === undefined) throw new Error("the inner dialog never opened")
+    run(press, closed, inner)
+  } finally {
+    dispose()
+    host.remove()
+  }
+}
+
+test("Escape closes only the dialog on top, and the one beneath answers the next press", () => {
+  stacked((press, closed) => {
+    press("Escape")
+    expect(closed).toEqual(["inner"])
+    press("Escape")
+    expect(closed).toEqual(["inner", "outer"])
+  })
+})
+
+test("Tab stays with the dialog on top: the one beneath does not pull focus back", () => {
+  stacked((press, _closed, inner) => {
+    const middle = [...inner.querySelectorAll("button")].find((b) => b.textContent === "middle")
+    middle?.focus()
+    expect(press("Tab").defaultPrevented).toBe(false)
+    expect(document.activeElement === middle).toBe(true)
+  })
+})
+
+test("the page can ask whether a dialog holds the keyboard", () => {
+  expect(isFocusTrapped()).toBe(false)
+  stacked(() => expect(isFocusTrapped()).toBe(true))
+  expect(isFocusTrapped()).toBe(false)
 })

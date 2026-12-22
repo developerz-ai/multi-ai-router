@@ -6,35 +6,39 @@ import {
   dayLabel,
   describeCount,
   describeSpend,
-  heatLevel,
-  heatLevels,
   heatScale,
   spendDays,
 } from "../../src/lib/usage-calendar"
 
 const day = (date: string, value: number) => ({ at: `${date}T00:00:00.000Z`, value })
 
-describe("heatLevels", () => {
+describe("heatScale", () => {
+  const steps = (values: readonly number[]) => values.map(heatScale(values))
+
   test("splits the non-zero days into quartiles, the busiest always the darkest step", () => {
-    expect(heatLevels([1, 2, 3, 4, 5, 6, 7, 8])).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
+    expect(steps([1, 2, 3, 4, 5, 6, 7, 8])).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
   })
 
   test("a quiet day in the window is step 0, never an empty cell", () => {
-    expect(heatLevels([0, 5])).toEqual([0, 4])
+    expect(steps([0, 5])).toEqual([0, 4])
   })
 
   test("equal days share one step, and that step is the top one", () => {
-    expect(heatLevels([3, 3, 3])).toEqual([4, 4, 4])
+    expect(steps([3, 3, 3])).toEqual([4, 4, 4])
   })
 
   test("one outlier does not wash every other day into step 1", () => {
     // A max-relative scale would put 1, 2 and 3 all at step 1 under a 1000.
-    expect(heatLevels([1, 2, 3, 1000])).toEqual([1, 2, 3, 4])
+    expect(steps([1, 2, 3, 1000])).toEqual([1, 2, 3, 4])
   })
 
-  test("heatLevel of a value outside the set still lands on the scale", () => {
-    expect(heatLevel(0, [1, 2])).toBe(0)
-    expect(heatLevel(2, [1, 2])).toBe(4)
+  test("a value outside the set still lands on the scale", () => {
+    expect(heatScale([1, 2])(0)).toBe(0)
+    expect(heatScale([1, 2])(2)).toBe(4)
+  })
+
+  test("ranks unsorted input by the same quartile rule", () => {
+    expect(steps([8, 0, 3, 1, 5, 2, 7, 6, 4])).toEqual([4, 0, 2, 1, 3, 1, 4, 3, 2])
   })
 })
 
@@ -116,13 +120,6 @@ describe("calendarView", () => {
 
   test("a daily window with no buckets is its own case, not a grain problem", () => {
     expect(calendarView("day", 1, 0)).toBe("empty")
-  })
-})
-
-describe("heatScale", () => {
-  test("ranks by one sorted pass and agrees with the quartile rule on unsorted input", () => {
-    const values = [8, 0, 3, 1, 5, 2, 7, 6, 4]
-    expect(values.map(heatScale(values))).toEqual([4, 0, 2, 1, 3, 1, 4, 3, 2])
   })
 })
 

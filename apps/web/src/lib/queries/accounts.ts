@@ -53,7 +53,7 @@ export function useCreateAccount() {
     // The variables carry the upstream credential in the clear; see `router-keys.ts` for why a
     // mutation that holds a secret is dropped from the mutation cache once nothing observes it.
     gcTime: 0,
-    onSuccess: () => invalidateAccountReaders(client),
+    onSettled: () => invalidateAccountReaders(client),
   }))
 }
 
@@ -65,7 +65,7 @@ export function useUpdateAccount() {
     // The variables carry the upstream credential in the clear; see `router-keys.ts` for why a
     // mutation that holds a secret is dropped from the mutation cache once nothing observes it.
     gcTime: 0,
-    onSuccess: () => invalidateAccountReaders(client),
+    onSettled: () => invalidateAccountReaders(client),
   }))
 }
 
@@ -73,7 +73,7 @@ export function useDisableAccount() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (id: string) => disableAccount(id),
-    onSuccess: () => invalidateAccountReaders(client),
+    onSettled: () => invalidateAccountReaders(client),
   }))
 }
 
@@ -81,7 +81,7 @@ export function useDeleteAccount() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (id: string) => deleteAccount(id),
-    onSuccess: async () => {
+    onSettled: async () => {
       await invalidateAccountReaders(client)
       await client.invalidateQueries({ queryKey: queryKeys.keys.root() })
     },

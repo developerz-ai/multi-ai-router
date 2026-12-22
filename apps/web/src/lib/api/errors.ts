@@ -106,16 +106,42 @@ export function toApiError(
   return new ApiError(status, parsed, waits ? Date.now() + Number(retryAfter) * 1_000 : null)
 }
 
-/** The last resort: a network failure has no body and no status to render. */
 export const OFFLINE_MESSAGE = "Could not reach the router. Check that it is running."
+
+/**
+ * A network failure: no body and no status to render. Named where `fetch` rejects, because what it
+ * rejects with is a `TypeError`, the same class a fault in the console's own code throws.
+ */
+export class RouterUnreachableError extends Error {
+  constructor(cause: unknown) {
+    super(OFFLINE_MESSAGE, { cause })
+    this.name = "RouterUnreachableError"
+  }
+}
+
+/**
+ * Another operator signed in behind this tab's shared cookie. A change pressed under one name is
+ * not sent under another, where the audit log would record it.
+ */
+export class OperatorChangedError extends Error {
+  constructor(username: string) {
+    super(
+      `This browser is now signed in as ${username}, so nothing was changed. Press again to do it as ${username}.`,
+    )
+    this.name = "OperatorChangedError"
+  }
+}
+
+/** True when the CSRF guard refused a mutation. It answers before the handler: nothing was written. */
+export function isStaleCsrfToken(value: unknown): boolean {
+  return isApiError(value) && value.status === 403 && value.code === "csrf_token_invalid"
+}
 
 /**
  * One sentence for any thrown value. Every error surface in the console renders
  * through this, so an unexpected throw can never leak a stack trace into the UI.
  */
 export function errorMessage(value: unknown): string {
-  if (isApiError(value)) return value.message
-  if (value instanceof TypeError) return OFFLINE_MESSAGE
   if (value instanceof Error && value.message.length > 0) return value.message
   return "Something went wrong."
 }

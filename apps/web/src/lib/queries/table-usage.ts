@@ -12,11 +12,25 @@ import { useUsageSummary } from "./usage"
 /** The two dimensions that have a table of their own. Narrowed, so no caller can pass a third. */
 export type TableUsageDimension = Extract<UsageDimension, "key" | "account">
 
-/** What a table needs to render a usage column, in the three props the tables take. */
+/** What a table needs to render a usage column, in the props the tables take. */
 export interface TableUsage {
   readonly usage: ReadonlyMap<string, UsageRowSummary>
   readonly usageBucket: "hour" | "day"
+  /** No figures to show: the read is in flight, or it failed and nothing was ever loaded. */
   readonly usageLoading: boolean
+  /** The server listed only the busiest members, so an id missing from `usage` is not a zero. */
+  readonly usageTruncated: boolean
+}
+
+/**
+ * Whether one member's figures are unknown, so its cell prints a dash. A zero is a measurement:
+ * only a complete breakdown may say it about a member it does not list.
+ */
+export function usageUnknown(
+  table: Pick<TableUsage, "usage" | "usageLoading" | "usageTruncated">,
+  id: string,
+): boolean {
+  return table.usageLoading || (table.usageTruncated && !table.usage.has(id))
 }
 
 /**
@@ -35,6 +49,12 @@ export const TABLE_USAGE_WINDOW: UsageWindow = "7d"
  */
 export const TABLE_USAGE_WINDOW_LABEL = usageWindowLabel(TABLE_USAGE_WINDOW)
 
+/** What `coverage.breakdown.truncated` calls each table's dimension. */
+const TRUNCATION_NAMES = {
+  key: "apiKeyId",
+  account: "accountId",
+} as const satisfies Record<TableUsageDimension, string>
+
 /**
  * Usage for one dimension, ready to spread onto a table.
  *
@@ -52,7 +72,9 @@ export function useTableUsage(dimension: TableUsageDimension): () => TableUsage 
   return () => ({
     usage: index(),
     usageBucket: data()?.bucket ?? "day",
-    usageLoading: summary.isPending,
+    usageLoading: data() === undefined,
+    usageTruncated:
+      data()?.coverage.breakdown.truncated.includes(TRUNCATION_NAMES[dimension]) ?? false,
   })
 }
 

@@ -159,13 +159,26 @@ describe("key scope reach", () => {
       ),
     ).toEqual({ total: 3, routable: 1 })
   })
-  test("credentialless accounts remain reachable but cannot route", () => {
+  // As the API sends one: its login lives in the CLI's directory, so `hasCredential` is false.
+  const subscription = (present: boolean): AccountView => ({
+    ...account("sub", "anthropic-oauth"),
+    hasCredential: false,
+    credential: { present, expiresAt: null, subscriptionType: "max", rateLimitTier: null },
+  })
+
+  test("a logged-in subscription and a keyless local endpoint are routable", () => {
     expect(
       scopeReachCounts(
         { kind: "all", poolIds: [], accountIds: [] },
         [],
-        [{ ...account("missing", "zai"), hasCredential: false }],
+        [subscription(true), { ...account("local", "ollama"), hasCredential: false }],
       ),
+    ).toEqual({ total: 2, routable: 2 })
+  })
+
+  test("a subscription nobody has logged in remains reachable but cannot route", () => {
+    expect(
+      scopeReachCounts({ kind: "all", poolIds: [], accountIds: [] }, [], [subscription(false)]),
     ).toEqual({ total: 1, routable: 0 })
   })
 })

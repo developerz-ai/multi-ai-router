@@ -2,28 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseSync } from "@babel/core"
-import { createRoot, flush } from "solid-js"
-import { createResource } from "../../src/lib/solid-compat"
 import { compileSolidJsx } from "../support/solid-plugin"
-
-test("resource invokes its function fetcher for a valid source", async () => {
-  let calls = 0
-  const dispose = createRoot((stop) => {
-    const [, actions] = createResource(
-      () => "ready",
-      (source) => {
-        calls++
-        return source
-      },
-    )
-    actions.refetch()
-    return stop
-  })
-  await Promise.resolve()
-  flush()
-  expect(calls).toBeGreaterThan(0)
-  dispose()
-})
 
 test("textContent clears children for empty strings and renders numeric zero", () => {
   const element = document.createElement("div")

@@ -159,7 +159,6 @@ export function AccountCard(props: AccountCardProps) {
             Usage · {TABLE_USAGE_WINDOW_LABEL}
           </h4>
           <TrafficCell
-            bucket={props.usageBucket}
             label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
             loading={props.usageLoading}
             showNotional={showsNotional(props.account, props.usage)}

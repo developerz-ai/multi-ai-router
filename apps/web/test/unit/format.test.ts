@@ -44,6 +44,8 @@ describe("formatCost", () => {
   test("never rounds a real spend down to zero", () => {
     expect(formatCost(0.0003)).toBe("$0.0003")
     expect(formatCost(0)).toBe("$0.00")
+    expect(formatCost(0.00005)).toBe("$0.0001")
+    expect(formatCost(0.000049)).toBe("<$0.0001")
   })
 
   test("two decimals in the normal range", () => {
@@ -59,6 +61,11 @@ describe("formatPercent", () => {
   test("small shares keep two decimals so they are not shown as 0%", () => {
     expect(formatPercent(1, 1000)).toBe("0.10%")
     expect(formatPercent(6, 100)).toBe("6.0%")
+  })
+
+  test("a share too small for two decimals is not shown as none", () => {
+    expect(formatPercent(1, 100_000)).toBe("<0.01%")
+    expect(formatPercent(0, 100_000)).toBe("0.0%")
   })
 })
 

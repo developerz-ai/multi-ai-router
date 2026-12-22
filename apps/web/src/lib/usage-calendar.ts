@@ -104,15 +104,6 @@ export function heatScale(values: readonly number[]): (value: number) => Level {
   }
 }
 
-export function heatLevel(value: number, values: readonly number[]): Level {
-  return heatScale(values)(value)
-}
-
-export function heatLevels(values: readonly number[]): readonly Level[] {
-  const scale = heatScale(values)
-  return values.map(scale)
-}
-
 /** How many entries of an ascending list are ≤ value. */
 function upperBound(sorted: readonly number[], value: number): number {
   let low = 0

@@ -153,13 +153,12 @@ export function Menu(props: MenuProps) {
   document.addEventListener("pointerdown", onOutside)
   onCleanup(() => document.removeEventListener("pointerdown", onOutside))
 
-  // Focus leaving the trigger and the menu altogether (Tab off the trigger of an all-disabled
-  // menu, a programmatic focus elsewhere) dismisses it. Checked after the move settles, because
-  // `relatedTarget` is not reliable across browsers.
-  const onFocusOut = () => {
-    queueMicrotask(() => {
-      if (open() && root !== undefined && !root.contains(document.activeElement)) close(false)
-    })
+  // Focus landing outside the trigger and the menu (Tab off the trigger of an all-disabled menu, a
+  // programmatic focus elsewhere) dismisses it. Focus landing nowhere does not: a press on an item
+  // blurs the focused one first, and closing then would unmount the item before its click.
+  const onFocusOut = (event: FocusEvent) => {
+    const next = event.relatedTarget
+    if (open() && next instanceof Node && root?.contains(next) === false) close(false)
   }
 
   return (

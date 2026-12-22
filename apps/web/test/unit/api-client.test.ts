@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { buildInit, buildPath, CSRF_HEADER, isMutating, request } from "../../src/lib/api/client"
-import { clearSession } from "../../src/lib/api/session"
+import { adoptSession, clearSession } from "../../src/lib/api/session"
+import type { SessionView } from "../../src/lib/api/types"
 
 // Transport rules, asserted without a network. The load-bearing one is the CSRF
 // header: the admin guard rejects a mutation that arrives without it, so a
@@ -129,5 +130,83 @@ describe("request before the session read has landed", () => {
       globalThis.fetch = originalFetch
       clearSession()
     }
+  })
+})
+
+describe("a mutation refused for a stale CSRF token", () => {
+  /** A router whose session was re-minted elsewhere: only `current` passes the guard. */
+  async function refusedOnce(
+    current: string,
+    code: string,
+    run: (calls: string[]) => Promise<void>,
+    signedInNow = "admin",
+  ): Promise<void> {
+    const originalFetch = globalThis.fetch
+    const calls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const token = new Headers(init?.headers).get(CSRF_HEADER)
+      calls.push(`${init?.method} ${String(input).replace("/api/admin", "")} ${token}`)
+      if (String(input).endsWith("/auth/session")) {
+        return Response.json({ username: signedInNow, csrfToken: current })
+      }
+      return token === "fresh"
+        ? Response.json({ ok: true })
+        : Response.json({ error: { message: "refused", type: "t", code } }, { status: 403 })
+    }) as typeof fetch
+    adoptSession({ username: "admin", csrfToken: "stale" } as SessionView)
+    try {
+      await run(calls)
+    } finally {
+      globalThis.fetch = originalFetch
+      clearSession()
+    }
+  }
+  const recheck = () => request({ method: "POST", path: "/accounts/recheck" })
+
+  test("re-reads the session and is sent again under the fresh token", async () => {
+    await refusedOnce("fresh", "csrf_token_invalid", async (calls) => {
+      expect(await recheck()).toEqual({ ok: true })
+      expect(calls).toEqual([
+        "POST /accounts/recheck stale",
+        "GET /auth/session null",
+        "POST /accounts/recheck fresh",
+      ])
+    })
+  })
+
+  test("two at once share one session read", async () => {
+    await refusedOnce("fresh", "csrf_token_invalid", async (calls) => {
+      await Promise.all([recheck(), recheck()])
+      expect(calls.filter((call) => call.startsWith("GET"))).toHaveLength(1)
+      expect(calls.filter((call) => call.endsWith("fresh"))).toHaveLength(2)
+    })
+  })
+
+  test("is sent at most twice, however the second one is answered", async () => {
+    await refusedOnce("also-refused", "csrf_token_invalid", async (calls) => {
+      await expect(recheck()).rejects.toThrow("refused")
+      expect(calls.filter((call) => call.startsWith("POST"))).toHaveLength(2)
+    })
+  })
+
+  test("is not resent as somebody else: another operator signed in behind this tab", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls).toEqual(["POST /accounts/recheck stale", "GET /auth/session null"])
+        // Pressed again after reading that, it is that operator's own act.
+        expect(await recheck()).toEqual({ ok: true })
+      },
+      "second.operator",
+    )
+  })
+
+  test("any other 403 is final: only this code proves the write did not run", async () => {
+    await refusedOnce("fresh", "scope_violation", async (calls) => {
+      await expect(recheck()).rejects.toThrow("refused")
+      expect(calls).toEqual(["POST /accounts/recheck stale"])
+    })
   })
 })

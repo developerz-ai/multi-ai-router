@@ -31,6 +31,13 @@
   color: var(--ok);
 }
 
+.error {
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--line-snug);
+  overflow-wrap: anywhere;
+}
+
 // The detail pane's layout: a line of its own, the model field and the button side by side.
 .root[data-layout="inline"] {
   flex-basis: 100%;
@@ -43,6 +50,6 @@
   width: min(14rem, 100%);
 }
 
-.root[data-layout="inline"] .note {
+.root[data-layout="inline"] :is(.note, .error) {
   grid-column: 1 / -1;
 }

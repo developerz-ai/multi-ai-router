@@ -1,5 +1,11 @@
-import { toApiError, UNAUTHORIZED } from "./errors"
-import { adoptSession, csrfToken, markSessionLost, sessionLost } from "./session"
+import {
+  isStaleCsrfToken,
+  OperatorChangedError,
+  RouterUnreachableError,
+  toApiError,
+  UNAUTHORIZED,
+} from "./errors"
+import { adoptSession, csrfToken, markSessionLost, sessionLost, username } from "./session"
 import type { SessionView } from "./types"
 
 // The one place in the SPA that knows about `fetch`.
@@ -85,9 +91,33 @@ export interface RequestSpec {
  * throw a `SyntaxError` that says nothing about what actually happened.
  */
 export async function request<T>(spec: RequestSpec): Promise<T> {
-  if (isMutating(spec.method)) await ensureCsrfToken(spec.path)
-  const response = await fetch(buildPath(spec.path, spec.query), {
-    ...buildInit(spec.method, spec.body, csrfToken()),
+  if (!isMutating(spec.method)) return send<T>(spec, null)
+  await ensureCsrfToken(spec.path)
+  const token = csrfToken()
+  const operator = username()
+  try {
+    return await send<T>(spec, token)
+  } catch (error) {
+    // Signing in again in another window replaced the session behind the shared cookie, and this
+    // tab still holds the old token. Read the new one and send once more, unless it is another
+    // operator's session.
+    if (!isStaleCsrfToken(error)) throw error
+    await ensureCsrfToken(spec.path, token)
+    const fresh = csrfToken()
+    if (fresh === null || fresh === token) throw error
+    const current = username()
+    if (operator !== null && current !== null && current !== operator)
+      throw new OperatorChangedError(current)
+    return send<T>(spec, fresh)
+  }
+}
+
+async function send<T>(spec: RequestSpec, token: string | null): Promise<T> {
+  const response = await fetch(
+    buildPath(spec.path, spec.query),
+    buildInit(spec.method, spec.body, token),
+  ).catch((cause: unknown) => {
+    throw new RouterUnreachableError(cause)
   })
 
   if (response.status === UNAUTHORIZED) {
@@ -113,9 +143,11 @@ let pendingSession: Promise<void> | null = null
  * guard refused a perfectly good session. Such a mutation waits for the same session read first —
  * one in flight at a time. A failed read is not raised here: the mutation goes out and the
  * server's own refusal (a `401` routes to login) is what the caller sees.
+ *
+ * `refused` is a token the guard turned down. Holding it counts as holding none.
  */
-async function ensureCsrfToken(path: string): Promise<void> {
-  if (csrfToken() !== null || sessionLost() || SESSIONLESS_PATHS.has(path)) return
+async function ensureCsrfToken(path: string, refused: string | null = null): Promise<void> {
+  if (csrfToken() !== refused || sessionLost() || SESSIONLESS_PATHS.has(path)) return
   pendingSession ??= request<SessionView>({ method: "GET", path: "/auth/session" })
     .then(
       (session) => {

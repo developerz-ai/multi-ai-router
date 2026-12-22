@@ -20,6 +20,8 @@ import { queryKeys } from "./query-keys"
 //
 // Every pool write is an audited action, so each mutation also invalidates the
 // audit root — the log on the settings screen must show a write without a reload.
+// On settle, not success: a refusal means the list on screen is wrong, and a lost
+// response may still have been written.
 
 export function usePools() {
   return useQuery(() => ({
@@ -35,7 +37,7 @@ export function useCreatePool() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (input: CreatePoolInput) => createPool(input),
-    onSuccess: () => invalidatePoolReaders(client),
+    onSettled: () => invalidatePoolReaders(client),
   }))
 }
 
@@ -44,7 +46,7 @@ export function useUpdatePool() {
   return useMutation(() => ({
     mutationFn: (args: { readonly id: string; readonly patch: UpdatePoolInput }) =>
       updatePool(args),
-    onSuccess: () => invalidatePoolReaders(client),
+    onSettled: () => invalidatePoolReaders(client),
   }))
 }
 
@@ -53,7 +55,7 @@ export function useRemovePoolMember() {
   return useMutation(() => ({
     mutationFn: (args: { readonly poolId: string; readonly accountId: string }) =>
       removePoolMember(args),
-    onSuccess: () => invalidatePoolReaders(client),
+    onSettled: () => invalidatePoolReaders(client),
   }))
 }
 
@@ -61,7 +63,7 @@ export function useDeletePool() {
   const client = useQueryClient()
   return useMutation(() => ({
     mutationFn: (id: string) => deletePool(id),
-    onSuccess: async () => {
+    onSettled: async () => {
       await invalidatePoolReaders(client)
       await client.invalidateQueries({ queryKey: queryKeys.keys.root() })
     },

@@ -13,7 +13,11 @@ import styles from "./UsageTiles.module.scss"
  *
  * **Metered and notional spend are shown apart and never summed** (`UsageSpendTile`).
  */
-export function UsageTiles(props: { readonly data: UsageSummary }) {
+export function UsageTiles(props: {
+  readonly data: UsageSummary
+  /** See `UsageFold`. */
+  readonly kept: Set<string>
+}) {
   const totals = () => props.data.totals
   const unpriced = () => totals().unpriced.attempts
   const promptTokens = () =>
@@ -50,7 +54,7 @@ export function UsageTiles(props: { readonly data: UsageSummary }) {
 
       {/* Folded (E shows four tiles): the unpriced count, the one of these that can make a spend
           figure short, is also said on the Spend tile whenever it is above 0. */}
-      <UsageFold hint="tokens, unpriced attempts" summary="More figures">
+      <UsageFold hint="tokens, unpriced attempts" kept={props.kept} summary="More figures">
         <section aria-label="Tokens and pricing" class={styles.measures}>
           {/* Tokens are the one measure a subscription spends without a bill moving. Input counts
             every prompt token the upstream read — uncached plus cache reads and writes, which the

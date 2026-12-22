@@ -96,7 +96,7 @@
   width: 0.9rem;
   height: 0.9rem;
   border: 1px solid var(--text-muted);
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-full);
 }
 
 .tile[aria-pressed="true"] .indicator {

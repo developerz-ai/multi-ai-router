@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import { ResetIndicator } from "../../src/components/ResetIndicator"
 import type { QuotaWindowView } from "../../src/lib/api/types"
+import { UsageQuota } from "../../src/routes/usage/UsageQuota"
+import { withWindows } from "../support/overview-fleet"
 
 /**
- * `/accounts` ticks once a second. Only each window's reset half — the countdown and the instant
+ * The quota section ticks with the clock. Only each window's reset half — the countdown and the instant
  * beside it — depends on the clock; the gauge, notes and sparkline series depend on the window's
  * data. A tick must reach the countdown and leave the rest alone: before the split, every window
  * on the screen was redescribed and every sparkline path rebuilt each second.
@@ -32,19 +33,11 @@ test("a clock tick updates the countdown without redescribing the window or its 
     tokenSeries: series,
   }
   const [nowMs, setNowMs] = createSignal(start)
+  const accounts = [withWindows({ label: "acc" }, [window])]
   const container = document.createElement("div")
   document.body.appendChild(container)
   const dispose = render(
-    () => (
-      <ResetIndicator
-        label="acc"
-        nowMs={nowMs()}
-        quotaWindows={[window]}
-        resetSource="provider-reported"
-        resetsAt={null}
-        status="active"
-      />
-    ),
+    () => <UsageQuota accounts={accounts} failed={false} nowMs={nowMs()} />,
     container,
   )
   try {

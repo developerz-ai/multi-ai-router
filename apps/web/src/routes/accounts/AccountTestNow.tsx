@@ -2,6 +2,7 @@ import { createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { ConfirmDialog } from "../../components/ConfirmDialog"
 import { TextField } from "../../components/Field"
+import { errorMessage } from "../../lib/api/errors"
 import type { ProviderTransport } from "../../lib/api/types"
 import { formatRelative, formatTimestamp } from "../../lib/format"
 import { useLastTest } from "../../lib/queries/accounts"
@@ -17,6 +18,8 @@ export interface AccountTestNowProps {
   readonly transport: ProviderTransport | undefined
   /** "inline": its own line, field and button side by side (the detail pane). Default stacks. */
   readonly layout?: "stack" | "inline"
+  /** Why the last press was refused, for a dialog that covers the page's own notice. */
+  readonly error?: unknown
   readonly onTest: (input: {
     readonly id: string
     readonly model: string
@@ -102,6 +105,12 @@ export function AccountTestNow(props: AccountTestNowProps) {
           )}
         </Show>
       </span>
+
+      <Show when={props.error !== undefined && props.error !== null}>
+        <p class={styles.error} role="alert">
+          {errorMessage(props.error)}
+        </p>
+      </Show>
 
       <ConfirmDialog
         busy={props.busy}

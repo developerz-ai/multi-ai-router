@@ -4,6 +4,7 @@ import { render } from "solid-js/web"
 import { ACCOUNT_VIEW_STORAGE_KEY } from "../../src/lib/account-view"
 import type { AccountView } from "../../src/lib/api/types"
 import AccountsRoute from "../../src/routes/AccountsRoute"
+import { DomEvent } from "../support/solid-plugin"
 
 // The Accounts page's View switch (#665), through the route's own state: Cards by default, List
 // remembered across a reload, a blocked store falls back to Cards, a row opens the detail pane and
@@ -157,4 +158,41 @@ test("phone width: no View switch, and the phone list renders whatever is stored
     expect(container.querySelector('[data-geometry="accounts-phone"]')).not.toBeNull()
     expect(rows(container)).toBe(0)
   }, false)
+})
+
+/** A key press from wherever focus is, as a browser delivers it. Returns the event. */
+function press(key: string, modifiers: Partial<KeyboardEventInit> = {}): Event {
+  const event = new DomEvent("keydown", { bubbles: true, cancelable: true })
+  for (const [name, value] of Object.entries({ key, ...modifiers }))
+    Object.defineProperty(event, name, { value })
+  ;(document.activeElement ?? document.body).dispatchEvent(event)
+  return event
+}
+
+test("J and K move between cards; Ctrl+K and Cmd+K stay the browser's", async () => {
+  await mount(async (container) => {
+    const [first, second] = container.querySelectorAll<HTMLElement>("[data-card-id]")
+    first?.focus()
+    expect(press("j").defaultPrevented).toBe(true)
+    expect(document.activeElement === second).toBe(true)
+    for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+      expect(press("k", { [modifier]: true }).defaultPrevented).toBe(false)
+      expect(document.activeElement === second).toBe(true)
+    }
+  })
+})
+
+test("J inside an open dialog leaves focus there", async () => {
+  await mount(async () => {
+    ;[...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === "Add account")
+      ?.click()
+    await settle()
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )
+    cancel?.focus()
+    press("j")
+    expect(document.activeElement === cancel).toBe(true)
+  })
 })

@@ -23,16 +23,20 @@ const KEY_ID = "44444444-4444-4444-8444-444444444444"
  */
 
 const originalFetch = globalThis.fetch
+const GONE = "no key with that id"
 
 /** When set, the keys list answers with these rows instead of the two defaults. */
 let listOverride: unknown[] | null = null
 /** When set, each reveal waits on this before answering — to force out-of-order responses. */
 let revealGate: ((url: string) => Promise<void>) | null = null
+/** When set, another tab removed the first key: a delete or revoke is a 404 and the row is gone. */
+let removedElsewhere = false
 
 afterEach(() => {
   globalThis.fetch = originalFetch
   listOverride = null
   revealGate = null
+  removedElsewhere = false
 })
 
 interface Mounted {
@@ -61,6 +65,10 @@ function stubFetch(calls: string[]): void {
     const url = typeof input === "string" ? input : input.toString()
     const method = init?.method ?? "GET"
     calls.push(`${method} ${url}`)
+    if (removedElsewhere && (method === "DELETE" || url.endsWith("/revoke"))) {
+      listOverride = [attributedRow()]
+      return Response.json({ error: { message: GONE } }, { status: 404 })
+    }
     if (url.endsWith("/reveal") && revealGate !== null) await revealGate(url)
     return new Response(JSON.stringify(responseFor(method, url)), {
       status: 200,
@@ -650,6 +658,37 @@ describe("KeysRoute", () => {
       container.remove()
     }
   })
+
+  for (const [item, confirm] of [
+    ["Delete…", "Delete key"],
+    ["Revoke…", "Revoke key"],
+  ] as const) {
+    test(`${confirm}: a key already gone says so, and not on the next key's confirm`, async () => {
+      stubFetch([])
+      removedElsewhere = true
+      const { dispose, container } = mount()
+      const dialog = () => document.body.querySelector('[role="dialog"]')
+      try {
+        await settle()
+        menuItem(cardOf(keyRow().name), item)
+        await settle()
+        buttonLabelled(confirm).click()
+        await settle()
+        expect(container.textContent).not.toContain(keyRow().name)
+        expect(dialog()?.textContent).toContain(GONE)
+        buttonLabelled("Cancel").click()
+        await settle()
+
+        menuItem(cardOf(attributedRow().name), item)
+        await settle()
+        expect(dialog()?.textContent).toContain(attributedRow().name)
+        expect(dialog()?.textContent).not.toContain(GONE)
+      } finally {
+        dispose()
+        container.remove()
+      }
+    })
+  }
 
   test("Open usage lands on the usage page filtered to the key's owner and tool", async () => {
     const calls: string[] = []

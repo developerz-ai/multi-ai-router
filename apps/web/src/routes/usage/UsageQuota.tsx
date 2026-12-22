@@ -41,10 +41,9 @@ export function UsageQuota(props: UsageQuotaProps) {
   // The `<For>` below is reference-keyed, so what it iterates must NOT change identity on a
   // clock tick — this memo therefore depends on `props.accounts` alone and hands `<For>` the
   // account objects themselves, which are stable between refetches. The time-dependent window
-  // descriptions are derived *inside* each row (same pattern as `ResetIndicator`): before this
-  // split, reading `props.nowMs` here rebuilt every entry object each 30s tick, and `<For>`
-  // disposed and recreated every account block — tooltips vanished mid-read and screen-reader
-  // position was lost.
+  // descriptions are derived *inside* each row: before this split, reading `props.nowMs` here
+  // rebuilt every entry object each 30s tick, and `<For>` disposed and recreated every account
+  // block — tooltips vanished mid-read and screen-reader position was lost.
   const metered = createMemo(() =>
     props.accounts.filter((account) => (account.availability?.quotaWindows ?? []).length > 0),
   )

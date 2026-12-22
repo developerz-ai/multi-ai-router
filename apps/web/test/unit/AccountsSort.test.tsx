@@ -42,6 +42,7 @@ test("Soonest back is the default and puts the out-of-credit card first; Name re
     const url = String(input)
     let body: unknown = []
     if (url.includes("/usage")) body = { byAccount: [], byKey: [], byModel: [], bucket: "day" }
+    else if (url.endsWith("/providers")) body = { providers: [] }
     else if (url.includes("/accounts"))
       body = [account("alpha", "active"), account("zulu", "exhausted")]
     return Response.json(body)

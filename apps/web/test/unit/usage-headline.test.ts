@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { EMPTY_TOTALS } from "../../src/lib/api/usage"
 import { latencyNote, requestsNote } from "../../src/lib/usage-headline"
+import { EMPTY_TOTALS } from "../support/usage-totals"
 
 describe("requestsNote", () => {
   test("names the attempts and their gap over requests, not a failover share it cannot measure", () => {

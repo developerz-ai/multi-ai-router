@@ -62,11 +62,6 @@ export function attentionRows(
   return rows.sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
 }
 
-/** The red count: reauth plus exhausted, the same two statuses the sidebar counts. */
-export function urgentCount(rows: readonly AttentionRow[]): number {
-  return rows.filter((entry) => entry.urgent).length
-}
-
 function attentionKind(account: AccountView, nowMs: number): AttentionKind | null {
   if (account.status === "needs_reauth") return "reauth"
   if (account.status === "exhausted") return "exhausted"

@@ -12,7 +12,6 @@ function withMount(
   const dispose = render(
     () => (
       <TrafficCell
-        bucket="day"
         label="Requests per day for account a"
         loading={props.loading}
         usage={props.usage}
