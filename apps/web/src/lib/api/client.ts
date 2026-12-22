@@ -101,16 +101,16 @@ export interface RequestSpec {
 export async function request<T>(spec: RequestSpec): Promise<T> {
   if (!isMutating(spec.method)) return send<T>(spec, null)
   const signIn = currentSignIn()
-  await ensureCsrfToken(spec.path, signIn)
-  const token = csrfToken()
+  await ensureCsrfToken(spec.path)
+  const token = takeCsrfToken(spec.path, signIn)
   try {
     return await send<T>(spec, token)
   } catch (error) {
     // Signing in again in another window replaced the session behind the shared cookie, and this
     // tab still holds the old token. Read the new one and send once more.
     if (!isStaleCsrfToken(error)) throw error
-    await ensureCsrfToken(spec.path, signIn, token)
-    const fresh = csrfToken()
+    await ensureCsrfToken(spec.path, token)
+    const fresh = takeCsrfToken(spec.path, signIn)
     if (fresh === null || fresh === token) throw error
     return send<T>(spec, fresh)
   }
@@ -150,21 +150,24 @@ let pendingSession: Promise<void> | null = null
  * server's own refusal (a `401` routes to login) is what the caller sees.
  *
  * `refused` is a token the guard turned down. Holding it counts as holding none.
- *
- * Throws when the session is no longer the one the change was pressed under, `signIn`: another
- * operator's behind the cookie, or a later sign-in on this tab. Every change takes its token after
- * this, so none is sent as somebody else.
  */
-async function ensureCsrfToken(
-  path: string,
-  signIn: number,
-  refused: string | null = null,
-): Promise<void> {
+async function ensureCsrfToken(path: string, refused: string | null = null): Promise<void> {
   if (SESSIONLESS_PATHS.has(path)) return
   if (csrfToken() === refused && !sessionLost()) await readSession()
-  if (signIn !== currentSignIn()) throw new SignInChangedError()
-  const other = takenOverBy()
-  if (other !== null) throw new OperatorChangedError(other)
+}
+
+/**
+ * The token a change is sent with. Throws when the session is no longer the one it was pressed
+ * under, `signIn`: another operator's behind the cookie, or a later sign-in on this tab. Not async,
+ * and called right before the send: an `await` in between is room for somebody else to sign in.
+ */
+function takeCsrfToken(path: string, signIn: number): string | null {
+  if (!SESSIONLESS_PATHS.has(path)) {
+    if (signIn !== currentSignIn()) throw new SignInChangedError()
+    const other = takenOverBy()
+    if (other !== null) throw new OperatorChangedError(other)
+  }
+  return csrfToken()
 }
 
 function readSession(): Promise<void> {

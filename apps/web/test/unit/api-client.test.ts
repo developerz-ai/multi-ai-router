@@ -315,6 +315,25 @@ describe("an answer asked for before somebody signed out and in on this tab", ()
       expect(calls.at(-1)).toBe("POST /accounts/recheck bobs")
     }))
 
+  test("a change pressed just before the sign-in is not sent with the new token", async () => {
+    const originalFetch = globalThis.fetch
+    let sent = 0
+    globalThis.fetch = (async () => {
+      sent += 1
+      return Response.json({ ok: true })
+    }) as unknown as typeof fetch
+    startSession(ALICE)
+    try {
+      const asked = write()
+      startSession(BOB)
+      await expect(asked).rejects.toThrow("so it was not made")
+      expect(sent).toBe(0)
+    } finally {
+      globalThis.fetch = originalFetch
+      clearSession()
+    }
+  })
+
   test("a session read neither closes the new console nor takes its token", () =>
     answeredLate(
       fetchSession,
