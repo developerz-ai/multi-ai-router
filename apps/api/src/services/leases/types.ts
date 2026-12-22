@@ -22,7 +22,7 @@ export interface LeaseServiceDeps {
   readonly cipher: Pick<CredentialCipher, "decrypt">
   /** Read when issuing, which waits on no transition. */
   readonly cooling: Pick<VendCooling, "until">
-  readonly transitions: Pick<VendTransitions, "applyReport">
+  readonly transitions: Pick<VendTransitions, "endLease">
   /** Per-pool round-robin counters, this service's own (never the inference ones). */
   readonly rotation: RotationCounters
   readonly audit: AuditSink

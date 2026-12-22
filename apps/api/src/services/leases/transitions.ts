@@ -17,7 +17,8 @@ import { type ReportVerdict, vendStateOf } from "./state"
  * operator re-key, the clock.
  *
  * **One at a time per account**, from the first read to the event, so apps hear verdicts in the
- * order they took effect. In process is enough: one replica vends by design. A turn awaits database
+ * order they took effect. What ends a lease takes a turn too, so a report on a lease released
+ * meanwhile moves nothing. In process is enough: one replica vends by design. A turn awaits database
  * statements and nothing else, each under the pool's deadline; a balance is read before its turn,
  * and issuing a lease takes none.
  */
@@ -30,12 +31,18 @@ export interface VendTransitionDeps {
   readonly now: () => Date
 }
 
+/**
+ * Applies an app's report to the account that held the leased key, and says what it now reads as.
+ * `undefined`: the key was replaced meanwhile, so the verdict is about a key nobody holds.
+ */
+export type ApplyReport = (
+  account: AccountRow,
+  verdict: ReportVerdict,
+) => Promise<VendStateNow | undefined>
+
 export interface VendTransitions {
-  /**
-   * Applies an app's report to the account that held the leased key, and says what it now reads as.
-   * `undefined`: the key was replaced meanwhile, so the verdict is about a key nobody holds.
-   */
-  applyReport(account: AccountRow, verdict: ReportVerdict): Promise<VendStateNow | undefined>
+  /** Runs what ends a lease: a release, or a report with the `applyReport` it is handed. */
+  endLease<T>(accountId: string, work: (applyReport: ApplyReport) => Promise<T>): Promise<T>
   /**
    * `exhausted` → `active`: a refill read or the bounded re-test. The verdict was reached before its
    * turn, on `judged`'s key, and moves nothing once another took that key's place.
@@ -46,7 +53,7 @@ export interface VendTransitions {
    * the in-process cooldown. Whether it cleared `exhausted`.
    */
   operatorRecheck(accountId: string): Promise<boolean>
-  /** Runs an operator's `update` of any account; a new key or an enable is told to the apps. */
+  /** Runs an operator's edit of any account; a new key or an enable is told to the apps. */
   operatorEdit<T>(accountId: string, update: () => Promise<T>): Promise<T>
   /** A cooldown ran out. */
   cooldownExpired(accountId: string): Promise<void>
@@ -83,10 +90,7 @@ export function createVendTransitions(deps: VendTransitionDeps): VendTransitions
     await notifier.announce(row, { state: "ready" }, cause)
   }
 
-  const applyReport = async (
-    account: AccountRow,
-    verdict: ReportVerdict,
-  ): Promise<VendStateNow | undefined> => {
+  const applyReport: ApplyReport = async (account, verdict) => {
     const { id, authMaterial } = account
     if (verdict.kind !== "cooling_down") {
       const from: AccountRow["status"][] = ["active", "cooling_down"]
@@ -148,7 +152,7 @@ export function createVendTransitions(deps: VendTransitionDeps): VendTransitions
   }
 
   return {
-    applyReport: (account, verdict) => turns.take(account.id, () => applyReport(account, verdict)),
+    endLease: (id, work) => turns.take(id, () => work(applyReport)),
     markReady: (judged, cause) =>
       turns.take(judged.id, () => markReady(judged.id, cause, judged.authMaterial)),
     operatorRecheck: (id) =>

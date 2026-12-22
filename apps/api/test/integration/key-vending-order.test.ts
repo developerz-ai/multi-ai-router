@@ -3,6 +3,8 @@ import {
   ownDatabaseFixture,
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
+import type { AccountsService } from "../../src/services/accounts"
+import { withVendEdits } from "../../src/services/leases"
 import { cipher } from "../unit/dataplane/fixtures"
 import { plainKey, vendHarness } from "./key-vending-harness"
 
@@ -38,6 +40,7 @@ async function scene(name: string, now?: () => Date) {
         state,
         ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
       }),
+    release: ({ leaseId } = first) => h.call("POST", `/v1/leases/${leaseId}/release`, key),
     lease: () => h.call("POST", "/v1/leases", key, { pool: pool.id }),
     leased: () => h.issue(key, { pool: pool.id }),
     /** The operator's edit as the accounts service runs it: the commit, then what follows it. */
@@ -171,9 +174,9 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: one account, one operation 
       const { h, account, heard, report, lease, edit } = await scene(`order-late-${state}`)
       const committed = Promise.withResolvers<void>()
       const followUp = Promise.withResolvers<void>()
-      const read = h.leaseRepository.findLeasedAccount
+      const read = h.leaseRepository.findForKey
       let edited: Promise<void> | undefined
-      h.leaseRepository.findLeasedAccount = async (...input) => {
+      h.leaseRepository.findForKey = async (...input) => {
         const before = await read(...input)
         edited = edit(newKey(), () => {
           committed.resolve()
@@ -184,6 +187,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: one account, one operation 
       }
 
       const late = Promise.resolve(report(state, state === "rate_limited" ? 604_800 : undefined))
+      await committed.promise
       await overlap(late)
       expect(heard).toEqual([])
       followUp.resolve()
@@ -195,6 +199,88 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: one account, one operation 
       expect((await lease()).status).toBe(201)
     })
   }
+
+  for (const state of ["exhausted", "rate_limited"] as const) {
+    test(`a "${state}" on a lease that is released before its turn moves nothing`, async () => {
+      const { h, account, heard, report, release, lease } = await scene(`order-release-${state}`)
+      const read = h.leaseRepository.findForKey
+      let released: Response | undefined
+      h.leaseRepository.findForKey = async (...input) => {
+        h.leaseRepository.findForKey = read
+        const before = await read(...input)
+        released = await release()
+        return before
+      }
+
+      expect((await report(state)).status).toBe(410)
+
+      expect(released?.status).toBe(204)
+      expect(heard).toEqual([])
+      expect((await h.accounts.findById(account.id))?.status).toBe("active")
+      expect((await lease()).status).toBe(201)
+    })
+  }
+
+  test("a release during a report waits for it, and the report stays on the lease", async () => {
+    const { h, pool, second, heard, report, release } = await scene("order-release-after")
+    const { park } = h.vendAccounts
+    let released: Promise<Response> | undefined
+    h.vendAccounts.park = async (input) => {
+      const parked = await park(input)
+      released = Promise.resolve(release(second))
+      await overlap(released)
+      return parked
+    }
+
+    expect((await report("exhausted", undefined, second)).status).toBe(200)
+    expect((await released)?.status).toBe(204)
+
+    expect(heard).toEqual(["account.exhausted"])
+    const rows = await h.leaseRepository.listForPool(pool.id, 10)
+    expect(rows.find((row) => row.id === second.leaseId)?.reportedState).toBe("exhausted")
+  })
+
+  test("a disable during a Re-check now waits until ready was said", async () => {
+    const { h, account, heard, report } = await scene("order-disable")
+    await report("exhausted")
+    const accounts = withVendEdits(
+      {
+        disable: async (id: string) => {
+          await h.accounts.disable(id, new Date())
+          return { ok: true }
+        },
+      } as unknown as AccountsService,
+      h.vend.transitions,
+    )
+    const { findByIds } = h.pools
+    let disabled: Promise<unknown> | undefined
+    let statusWhenSaid: string | undefined
+    h.pools.findByIds = async (ids) => {
+      disabled = accounts.disable(account.id)
+      await overlap(disabled)
+      statusWhenSaid = (await h.accounts.findById(account.id))?.status
+      return findByIds(ids)
+    }
+
+    expect(await h.vend.transitions.operatorRecheck(account.id)).toBe(true)
+    await disabled
+
+    expect(statusWhenSaid).toBe("active")
+    expect(heard).toEqual(["account.exhausted", "account.ready"])
+    expect((await h.accounts.findById(account.id))?.status).toBe("disabled")
+  })
+
+  test("a report is finished even when nobody can be told", async () => {
+    const { h, pool, account, second, heard, report } = await scene("order-untold")
+    h.pools.listMembershipsForAccount = () => Promise.reject(new Error("connection lost"))
+
+    expect((await report("exhausted", undefined, second)).status).toBe(200)
+
+    expect(heard).toEqual([])
+    expect((await h.accounts.findById(account.id))?.status).toBe("exhausted")
+    const rows = await h.leaseRepository.listForPool(pool.id, 10)
+    expect(rows.find((row) => row.id === second.leaseId)?.releasedAt).not.toBeNull()
+  })
 
   test("a new key is leased from its commit on, whatever cooldown the old one had", async () => {
     const { heard, report, lease, leased, edit } = await scene("order-new-key")

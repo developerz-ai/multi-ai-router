@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import type { AccountRow } from "@multi-ai-router/db"
 import type { AccountsService } from "../../../src/services/accounts"
 import { withVendEdits } from "../../../src/services/leases"
@@ -11,6 +11,15 @@ const OLD: VendKey = { id: "acc-1", authMaterial: "sealed-old" }
 const NEW: VendKey = { id: "acc-1", authMaterial: "sealed-new" }
 const inSeconds = (seconds: number) => new Date(NOW.getTime() + seconds * 1_000)
 const soon = () => new Date(Date.now() + 20)
+
+// The clock and the timers move only when a test says so: a paused CI runner changes nothing.
+beforeEach(() => void jest.useFakeTimers({ now: NOW }))
+afterEach(() => void jest.useRealTimers())
+/** Lets the clock run, and then everything that came of it. */
+async function pass(ms: number): Promise<void> {
+  jest.advanceTimersByTime(ms)
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
+}
 
 describe("a vend key's cooldown", () => {
   test("is not the next key's, and an account has one at a time", () => {
@@ -30,13 +39,13 @@ describe("a vend key's cooldown", () => {
     const cooling = createVendCooling({ now: () => new Date(), onExpired: () => expired++ })
     cooling.set(OLD, soon())
     cooling.set(NEW, soon())
-    await Bun.sleep(60)
+    await pass(60)
     expect(expired).toBe(1)
     cooling.set(NEW, soon())
     cooling.clear(NEW.id)
     cooling.set(NEW, soon())
     cooling.stop()
-    await Bun.sleep(60)
+    await pass(60)
     expect(expired).toBe(1)
   })
 })
@@ -81,11 +90,11 @@ describe("the end of a cooldown", () => {
       const release = hold()
       cooling.set(row, soon())
       const early = first === "operator" ? transitions.operatorRecheck(row.id) : undefined
-      await Bun.sleep(60)
+      await pass(60)
       const recheck = early ?? transitions.operatorRecheck(row.id)
       release()
       await recheck
-      await Bun.sleep(5)
+      await pass(0)
       expect(heard).toEqual([first === "timer" ? "ready cooldown_expired" : "ready operator"])
     }
   })
@@ -95,13 +104,15 @@ describe("the end of a cooldown", () => {
     cooling.set(row, soon())
     const release = hold()
     const until = new Date(Date.now() + 120)
-    const reported = transitions.applyReport(row, { kind: "cooling_down", until })
-    await Bun.sleep(60)
+    const reported = transitions.endLease(row.id, (applyReport) =>
+      applyReport(row, { kind: "cooling_down", until }),
+    )
+    await pass(60)
     release()
     expect(await reported).toEqual({ state: "cooling_down", resetAt: until })
-    await Bun.sleep(5)
+    await pass(0)
     expect(heard).toEqual(["cooling_down report"])
-    await Bun.sleep(100)
+    await pass(60)
     expect(heard).toEqual(["cooling_down report", "ready cooldown_expired"])
   })
 })

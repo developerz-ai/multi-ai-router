@@ -93,11 +93,14 @@ Each is a `RouterError` subclass with one stable code, as everywhere else.
 A report moves the **account**, not just the lease — the next app to lease sees it at once. Every
 transition emits a pool event and writes the operator alert line
 `msg: "vend account state changed"` with `accountId, label, vendState, cause, pools, resetAt?`. The
-event goes to the pools the account is in when it is sent.
+event goes to the pools the account is in when they are looked up, right after the change. If that
+lookup fails, the change stands, the alert line names no pool, and an error line says nobody was told.
 
 One account's transitions run one at a time, each from its first read to its event
 (`services/leases/transitions.ts`), so apps hear them in the order they took effect. An operator's
-`PATCH` is one of them, from before its commit until its event. The queue is in process, which is
+edit or disable is one of them, from before its commit until its event, and so is whatever ends a
+lease: a report that waited behind a release or a re-key finds its lease ended, answers `410` and
+moves nothing. The queue is in process, which is
 enough because one replica vends. Issuing a lease never waits on it, and a refill reads the balance
 before it takes its turn.
 
