@@ -10,7 +10,7 @@ import { opaqueAccountRef } from "../../errors/account-ref"
  * |---|---|---|
  * | `x-router-request-id` | the request id (`middleware/requestId.ts`) | always |
  * | `x-router-attempts` | upstream attempts this request made, `0` for none | every `/v1` inference answer, and every error the transport renders (`0` for one refused before the dispatcher) |
- * | `x-router-served-model` | the model name the upstream was asked for, after the account's alias map, anything outside printable ASCII percent-encoded | an account answered |
+ * | `x-router-served-model` | the model name the upstream was asked for, after the account's alias map; `%` and anything outside printable ASCII percent-encoded, so `decodeURIComponent` gives the name back | an account answered |
  * | `x-router-provider` | that account's provider id | an account answered |
  * | `x-router-account` | that account, opaque (`errors/account-ref.ts`) | an account answered |
  * | `x-router-reconnect-needed` | the labels of in-scope accounts selection dropped as `needs-reauth`, each URI-component-encoded, `, `-joined | at least one was dropped, success or failure |
@@ -43,10 +43,11 @@ export function servedByHeaders(served: ServedBy): Record<string, string> {
 
 /**
  * A model name is the client's text and a header value is a byte string: `Headers.set` throws on
- * `通义`, after the answer it would label was already served and billed. A plain name is unchanged.
+ * `通义`, after the answer it would label was already served and billed. A plain name is unchanged;
+ * a literal `%` is escaped too, or two names would read the same.
  */
 function headerText(value: string): string {
-  return value.toWellFormed().replace(/[^\x20-\x7e]+/g, encodeURIComponent)
+  return value.toWellFormed().replace(/[^\x20-\x7e]+|%/g, encodeURIComponent)
 }
 
 /**

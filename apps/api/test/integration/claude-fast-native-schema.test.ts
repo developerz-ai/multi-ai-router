@@ -136,6 +136,18 @@ function chat(schema: Record<string, unknown>): string {
   })
 }
 
+const streamed = (schema: Record<string, unknown>): string =>
+  JSON.stringify({ ...JSON.parse(chat(schema)), stream: true })
+
+/** The assistant text in the whole chat chunks of a stream read so far. */
+const textIn = (sse: string): string =>
+  sse
+    .split("\n\n")
+    .slice(0, -1)
+    .filter((frame) => frame.startsWith("data: {"))
+    .map((frame) => JSON.parse(frame.slice(6)).choices?.[0]?.delta?.content ?? "")
+    .join("")
+
 async function contentOf(response: Response): Promise<unknown> {
   const body = (await response.json()) as { choices: { message: { content: string } }[] }
   return JSON.parse(body.choices[0]?.message.content ?? "null")
@@ -224,6 +236,76 @@ describe("native structured output on a fast-mode Claude subscription (10.4)", (
     expect(second.status).toBe(200)
     expect(h.sent).toHaveLength(3)
     expect(h.sent[2]).not.toHaveProperty("output_config")
+  })
+
+  test("a native JSON answer streams as it arrives: its text is the answer", async () => {
+    const [head = "", tail = ""] = textWire.split(/(?=data: {"type":"content_block_stop")/)
+    const upstream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = upstream.writable.getWriter()
+    const h = fastRouter(
+      async () =>
+        new Response(upstream.readable, { headers: { "content-type": "text/event-stream" } }),
+    )
+    void writer.write(new TextEncoder().encode(head))
+    const response = await h.app.request("/v1/chat/completions", post(streamed(closed), bearer()))
+    const reader = (response.body ?? new Response("").body)?.getReader()
+    const decoder = new TextDecoder()
+    let seen = ""
+    // The upstream has not finished; a held answer would leave this read waiting for the test's end.
+    while (textIn(seen) !== answer) {
+      const next = await reader?.read()
+      if (next === undefined || next.done) throw new Error(`the stream ended early: ${seen}`)
+      seen += decoder.decode(next.value, { stream: true })
+    }
+    void writer.write(new TextEncoder().encode(tail)).then(() => writer.close())
+    while ((await reader?.read())?.done === false) {}
+    await settle()
+    expect(h.sent[0]).toHaveProperty("output_config")
+    expect(h.usage.rows).toHaveLength(1)
+  })
+
+  describe("after a refusal the answer is the tool's", () => {
+    const onTool = (wire: string) =>
+      fastRouter(async (_, call) => (call === 1 ? rejection("Schema is too complex.") : sse(wire)))
+
+    test("JSON written before the call is not joined to it, streamed or not", async () => {
+      const preamble = [
+        event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+        event({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: '{"preview":1}' },
+        }),
+        event({ type: "content_block_stop", index: 0 }),
+      ].join("")
+      const [start = "", ...rest] = toolWire.split(/(?=data: )/)
+      const wire = start + preamble + rest.join("").replaceAll('"index":0', '"index":1')
+
+      const h = onTool(wire)
+      const live = await h.app.request("/v1/chat/completions", post(streamed(closed), bearer()))
+      expect(textIn(await live.text())).toBe(answer)
+      await settle()
+      expect(h.sent).toHaveLength(2)
+      expect(h.usage.rows).toHaveLength(1)
+
+      const whole = await onTool(wire).app.request(
+        "/v1/chat/completions",
+        post(chat(closed), bearer()),
+      )
+      expect(whole.status).toBe(200)
+      expect(await contentOf(whole)).toEqual(JSON.parse(answer))
+    })
+
+    test("an answer written as text, with no call, still reaches a streaming client", async () => {
+      const h = onTool(textWire)
+      const response = await h.app.request("/v1/chat/completions", post(streamed(closed), bearer()))
+      const sent = await response.text()
+      expect(textIn(sent)).toBe(answer)
+      expect(sent).toContain('"finish_reason":"stop"')
+      await settle()
+      expect(h.sent).toHaveLength(2)
+      expect(h.usage.rows[0]?.outcome).toBe("success")
+    })
   })
 
   test("a 400 that is not about the schema is relayed, not retried", async () => {

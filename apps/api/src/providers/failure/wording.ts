@@ -13,8 +13,15 @@ const WORDING_MAX_CHARS = 2048
 
 /** Where a quoted value may begin: an apostrophe follows a letter (`You've`), an opening `'` never. */
 const OPENING_QUOTE = /["`“‘]|(?<!\w)'/
-/** Up to the last quote that may end a value: no letter follows a closing one. */
-const TO_LAST_CLOSING_QUOTE = /^.+["`”’'](?!\w)/s
+/** Every quote mark, which an apostrophe inside a word (`it's`) is not. */
+const QUOTE_MARK = /["`“”‘]|(?<!\w)['’]|['’](?!\w)/g
+const CLOSING_QUOTE: Readonly<Record<string, string>> = {
+  '"': '"',
+  "`": "`",
+  "“": "”",
+  "‘": "’",
+  "'": "'",
+}
 
 /**
  * The text a wording rule may take as the provider's own: capped, without what it quotes. Quoted text
@@ -22,11 +29,11 @@ const TO_LAST_CLOSING_QUOTE = /^.+["`”’'](?!\w)/s
  * client that writes `insufficient balance` must never read as a dead balance
  * (docs/idea/05-routing-and-failover.md).
  *
- * The value may hold quotes, apostrophes and newlines of its own, so where it ends is a guess, and
- * the guess is the one that costs least: everything from the first opening quote to the last closing
- * one is the client's, and after a quote that never closes, everything is. Read span by span,
- * `'it's credit balance is too low'` parked every account one request was tried on. The
- * classification still carries the upstream's whole message; only the verdict is shielded.
+ * The value may hold quotes, apostrophes and newlines of its own, so where it ends is a guess unless
+ * the message holds one opening quote, the one that closes it, and no other. Then the text after it is
+ * the provider's too. In every other case everything after the first quote is the client's, which costs
+ * least: read span by span, `'it's credit balance is too low'` parked every account one request was
+ * tried on. The classification still carries the upstream's whole message; only the verdict is shielded.
  */
 export function wordingOf(message: string | undefined): string | undefined {
   if (message === undefined) return undefined
@@ -34,10 +41,13 @@ export function wordingOf(message: string | undefined): string | undefined {
   const start = read.search(OPENING_QUOTE)
   if (start === -1) return read.trim()
   const before = read.slice(0, start)
-  const quoted = TO_LAST_CLOSING_QUOTE.exec(read.slice(start))?.[0]
-  const after = quoted === undefined ? "" : read.slice(start + quoted.length)
-  const closed = message.length <= WORDING_MAX_CHARS && !OPENING_QUOTE.test(after)
-  return (closed ? `${before} ${after}` : before).trim()
+  const [open, close, ...more] = [...read.slice(start).matchAll(QUOTE_MARK)]
+  const closed =
+    close !== undefined &&
+    more.length === 0 &&
+    close[0] === CLOSING_QUOTE[open?.[0] ?? ""] &&
+    message.length <= WORDING_MAX_CHARS
+  return (closed ? `${before} ${read.slice(start + close.index + 1)}` : before).trim()
 }
 
 /**

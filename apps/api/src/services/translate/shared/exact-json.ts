@@ -20,9 +20,10 @@ declare global {
 const LONG_DIGITS = /\d{16}/
 /**
  * After a key, or in an array. A quote inside a string is escaped, so a log line quoted in a
- * transcript (`\"ts\": 1734898765123456789`) is not a key and does not cost the reviver.
+ * transcript (`\"ts\": 1734898765123456789`) is not a key and does not cost the reviver. A key that
+ * ends in an escaped backslash (`"a\\"`) looks the same but for the second one.
  */
-const LONG_NUMBER = /(?:[^\\]"\s*:|[,[])\s*-?\d{16}/
+const LONG_NUMBER = /(?:[^\\]"\s*:|\\\\"\s*:|[,[])\s*-?\d{16}/
 const INTEGER = /^-?\d+$/
 
 export function parseExactJson(text: string): unknown {

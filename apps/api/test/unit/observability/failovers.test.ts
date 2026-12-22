@@ -51,6 +51,15 @@ describe("router_failovers_total", () => {
     expect(hops([...moved, refusal(3)])).toEqual([HOP])
   })
 
+  test("asking the same account again is no hop, and leaving it afterwards is one", () => {
+    const again = row(1, { outcome: "upstream_error" })
+    expect(hops([row(1, {}), again])).toEqual([])
+    expect(hops([row(1, {}), row(1, { outcome: "success" })])).toEqual([])
+    expect(hops([row(1, {}), again, row(2, { accountId: "b" })])).toEqual([
+      { ...HOP, reason: "upstream_error" },
+    ])
+  })
+
   test("a row between two accounts that reached neither does not hide the hop", () => {
     expect(hops([row(1, {}), refusal(2), row(3, { accountId: "b", outcome: "success" })])).toEqual([
       HOP,

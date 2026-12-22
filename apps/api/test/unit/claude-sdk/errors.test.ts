@@ -190,6 +190,21 @@ describe("classifying an Agent-SDK failure", () => {
     )
   })
 
+  test.each<[UpstreamFailureKind, string]>([
+    ["invalid-request", "API Error: 400 messages.401.content.0: bad"],
+    ["invalid-request", "API Error: 400 messages.429.content.0: bad"],
+    ["overloaded", "API Error: 503 upstream connect error"],
+    ["server-error", "API Error: 500 Internal server error"],
+    ["server-error", "API Error: 403 <!DOCTYPE html><title>Attention Required!</title>"],
+    // With no status at the head, a number inside a field path is still not one.
+    ["unknown", "messages.401.content.0: bad"],
+    ["unknown", "tools[429].name: bad"],
+    ["auth", "Request failed with status code 401."],
+  ])("the status the CLI writes is the one it means: %s for %s", (kind, message) => {
+    expect(classifySdkFailure(new Error(message)).classification.kind).toBe(kind)
+    expect(classifySdkFailure(message).classification.kind).toBe(kind)
+  })
+
   // The router-authored rules. An unclassed version of any of these throws was a `502` that blamed
   // the SDK and — through the breaker's default arm — punished a healthy account for the client's
   // own request shape, which is the exact confusion these rows exist to prevent.
@@ -385,6 +400,10 @@ describe("text Anthropic quotes back", () => {
     "tools.0.name: `overloaded` should match pattern",
     `tools.0.name: "please run /login" should match pattern`,
     `tools.0.type: 'you've reached your weekly limit`,
+    // An unknown field is named by its path, unquoted, and fast mode forwards the client's fields.
+    "credit balance is too low: Extra inputs are not permitted",
+    "tools.0.custom.please run /login: Extra inputs are not permitted",
+    `credit balance is too low "x: Extra inputs are not permitted`,
   ])("never decides an account: %s", (message) => {
     expect(kindOf(`API Error: 400 ${message}`)).toBe("invalid-request")
     expect(kindOf(`API Error: 400 ${envelope(message)}`)).toBe("invalid-request")
@@ -420,6 +439,33 @@ describe("text Anthropic quotes back", () => {
     expect(kindOf(`API Error: ${status} ${envelope(message)} · Please run /login`, null)).toBe(kind)
     // Even beside a quoted field name.
     expect(kindOf(`API Error: ${status} ${message} (field 'messages')`, status)).toBe(kind)
+  })
+
+  test.each([
+    "prompt is too long",
+    "overloaded",
+    "my title is running in the background",
+    "credit balance is too low",
+    `"claude-opus-5-5"`,
+    "`claude-opus-5-5`",
+  ])("a refused model's name never decides more than the model: %s", (name) => {
+    const cli = `There's an issue with the selected model (${name}). It may not exist or you may not have access to it.`
+    const forbidden = `Your organization does not have access to model: ${name}`
+    expect(kindOf(envelope(`model: ${name}`, "not_found_error"), 404)).toBe("model-unsupported")
+    expect(kindOf(envelope(forbidden, "permission_error"), 403)).toBe("model-unsupported")
+    for (const status of [404, null]) expect(kindOf(cli, status)).toBe("model-unsupported")
+  })
+
+  test.each([429, 529])("stderr does not turn a %d into the client's own error", (status) => {
+    const failure = Object.assign(
+      new SdkResultError({
+        text: `API Error: ${status} refused`,
+        apiErrorStatus: status,
+        terminalReason: null,
+      }),
+      { stderr: "echo: prompt is too long" },
+    )
+    expect(classifySdkFailure(failure).classification.kind).not.toBe("invalid-request")
   })
 
   test("the log keeps the whole sentence", () => {

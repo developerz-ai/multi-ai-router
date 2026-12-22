@@ -38,8 +38,8 @@ import { SDK_RESULT_ERROR_PREFIX } from "./result-error"
  *   And only when no status was stated: `400 messages.401.content.0: …` names a place in the
  *   client's history, not the credential.
  * - **What Anthropic quotes back is the client's, not Anthropic's.** Every rule but the client's own
- *   `invalid-request` reads the sentence without its quoted values, and, once the API has answered,
- *   without the subprocess's stderr beside it.
+ *   `invalid-request` reads the sentence without what it repeats, and none reads the subprocess's
+ *   stderr once the API has answered.
  * - **The SDK's own words never reach a client.** Every class carries a router-authored sentence;
  *   the raw text rides `FailureClassification.message`, whose contract already says it is for logs.
  *
@@ -65,7 +65,7 @@ export interface SdkFailureText {
   readonly message: string
   /** The last {@link STDERR_TAIL_LIMIT} characters of the subprocess's stderr, when it had any. */
   readonly stderrTail: string
-  /** The upstream HTTP status a failed `result` reported, when the SDK stated one. */
+  /** The upstream HTTP status: the SDK's own field, or the one the CLI wrote before its sentence. */
   readonly apiErrorStatus: number | null
   /** The SDK's own reason a `result` stopped, when it named one. */
   readonly terminalReason: string | null
@@ -143,19 +143,31 @@ const BEFORE_BODY = new RegExp(
   "i",
 )
 
-/** The sentence as Anthropic or the CLI wrote it, without the values it quotes (`wordingOf`). */
+/** The same head where the CLI states the status in prose alone: `API Error: 400 messages.0: …`. */
+const WRITTEN_STATUS = new RegExp(
+  `^(?:${SDK_RESULT_ERROR_PREFIX})?[\\w .]*API Error: ([1-5]\\d{2})\\b`,
+  "i",
+)
+
+/** Anthropic names an unknown field by its path, unquoted, and the client chose that name. */
+const UNKNOWN_FIELD = /^.*(?=: extra inputs are not permitted)/is
+
+const unechoed = (sentence: string | undefined): string =>
+  wordingOf(sentence?.replace(UNKNOWN_FIELD, "")) ?? ""
+
+/** The sentence as Anthropic or the CLI wrote it, without the values it repeats from the request. */
 function ownWords(message: string): string {
   const before = BEFORE_BODY.exec(message)?.[0]
-  if (before === undefined) return wordingOf(message) ?? ""
+  if (before === undefined) return unechoed(message)
   const end = message.lastIndexOf("}") + 1
   try {
     const { type, message: sentence } = readFlatErrorFacts(
       JSON.parse(message.slice(before.length, end)),
     )
-    const said = [type, wordingOf(sentence)].filter(Boolean).join(": ")
-    return `${before}${said}${wordingOf(message.slice(end)) ?? ""}`
+    const said = [type, unechoed(sentence)].filter(Boolean).join(": ")
+    return `${before}${said}${unechoed(message.slice(end))}`
   } catch {
-    return wordingOf(message) ?? ""
+    return unechoed(message)
   }
 }
 
@@ -174,14 +186,15 @@ export function classifySdkFailure(error: unknown): SdkFailure {
       text,
     }
   }
-  const read = (message: string, stderr: string): Haystack => ({
+  const stderr = text.apiErrorStatus === null ? text.stderrTail : ""
+  const read = (message: string): Haystack => ({
     message: message.toLowerCase(),
     all: `${message}\n${stderr}`.toLowerCase(),
     apiErrorStatus: text.apiErrorStatus,
     terminalReason: text.terminalReason,
   })
-  const whole = read(text.message, text.stderrTail)
-  const own = read(ownWords(text.message), text.apiErrorStatus === null ? text.stderrTail : "")
+  const whole = read(text.message)
+  const own = read(ownWords(text.message))
   const rule =
     RULES.find((candidate) =>
       candidate.match(candidate.kind === "invalid-request" ? whole : own),
@@ -231,18 +244,24 @@ export function isSdkAbortEcho(error: unknown): boolean {
 /** Everything a throw out of `query()` can be matched against, in one bounded shape. */
 export function readSdkFailure(error: unknown): SdkFailureText {
   if (typeof error === "string") {
-    return { message: error, stderrTail: "", apiErrorStatus: null, terminalReason: null }
+    return {
+      message: error,
+      stderrTail: "",
+      apiErrorStatus: writtenStatus(error),
+      terminalReason: null,
+    }
   }
   if (typeof error !== "object" || error === null) {
     return { message: "", stderrTail: "", apiErrorStatus: null, terminalReason: null }
   }
 
+  const message = stringProperty(error, "message")
   return {
-    message: stringProperty(error, "message"),
+    message,
     stderrTail: tail(stringProperty(error, "stderr")),
     // Only ever set by `SdkResultError` — the names are this router's, so a foreign error object
     // carrying a `status` of its own (a fetch failure, say) is never mistaken for the SDK's word.
-    apiErrorStatus: statusProperty(error, "apiErrorStatus"),
+    apiErrorStatus: statusProperty(error, "apiErrorStatus") ?? writtenStatus(message),
     terminalReason: nonEmpty(stringProperty(error, "terminalReason")),
   }
 }
@@ -257,6 +276,11 @@ function statusProperty(source: object, key: string): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599
     ? value
     : null
+}
+
+function writtenStatus(message: string): number | null {
+  const status = WRITTEN_STATUS.exec(message)?.[1]
+  return status === undefined ? null : Number(status)
 }
 
 function nonEmpty(value: string): string | null {

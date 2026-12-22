@@ -1,6 +1,7 @@
 import type { AccountRepository, AccountRow } from "@multi-ai-router/db"
 import { providerIsVend } from "../../providers"
 import type { CredentialCipher } from "../crypto/cipher"
+import { describeProvider } from "./providers"
 import type { UpdateAccountBody } from "./schemas"
 
 /** `undefined` leaves the stored value; `null` clears it. Both are meaningful. */
@@ -11,9 +12,10 @@ export function resolve<T>(patched: T | null | undefined, current: T | null): T 
 /**
  * The field-wise patch an operator's `PATCH /:id` writes — every field the body names and nothing
  * else, with the credential sealed on the way in. `supportedModels` is not here: it moves only
- * through the list writer.
+ * through the list writer. Enabling an account that awaits its first sign-in puts it back to waiting.
  */
 export function operatorPatch(
+  account: Pick<AccountRow, "provider" | "authMaterial">,
   body: UpdateAccountBody,
   cipher: Pick<CredentialCipher, "encrypt">,
 ): Parameters<AccountRepository["update"]>[1] {
@@ -32,8 +34,28 @@ export function operatorPatch(
     ...(body.weight === undefined ? {} : { weight: body.weight }),
     ...(body.priority === undefined ? {} : { priority: body.priority }),
     ...(body.billing === undefined ? {} : { billing: body.billing }),
-    ...(body.status === undefined ? {} : { status: body.status }),
+    ...(body.status === undefined
+      ? {}
+      : {
+          status:
+            body.status === "active" &&
+            awaitsSignIn(account.provider, account.authMaterial ?? body.credential)
+              ? "needs_reauth"
+              : body.status,
+        }),
   }
+}
+
+/**
+ * A row that exists only so an authorization can bind to it is not routable yet, and `needs_reauth`
+ * is exactly that state: excluded from selection, visible in the console as "connect me", cleared by
+ * the connect flow and by nothing else.
+ */
+export function awaitsSignIn(
+  provider: AccountRow["provider"],
+  credential: string | null | undefined,
+): boolean {
+  return describeProvider(provider).connectFlow === "oauth" && (credential ?? null) === null
 }
 
 /**

@@ -293,6 +293,20 @@ describe("x-router-* headers on every answer", () => {
       expect(res.headers.get("x-router-served-model")).toBe("claude%E2%80%91opus-5")
     })
 
+    test("a name that already holds an escape is told apart from the name it spells", async () => {
+      const names = ["通义", "%E9%80%9A%E4%B9%89", "100%"]
+      const { app } = harness({ responses: names.map(() => () => jsonResponse(200, { ok: true })) })
+
+      const served: string[] = []
+      for (const name of names) {
+        const res = await app.request("/v1/messages", post(named(name), bearer()))
+        served.push(res.headers.get("x-router-served-model") ?? "")
+      }
+
+      expect(new Set(served).size).toBe(names.length)
+      expect(served.map(decodeURIComponent)).toEqual(names)
+    })
+
     test("half a surrogate pair is replaced, not thrown on", async () => {
       const { app } = harness({ responses: [() => jsonResponse(200, { ok: true })] })
 

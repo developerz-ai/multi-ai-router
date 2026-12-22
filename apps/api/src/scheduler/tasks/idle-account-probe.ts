@@ -1,5 +1,5 @@
 import { describeError, ProviderId } from "@multi-ai-router/core"
-import type { AccountRepository, AccountRow } from "@multi-ai-router/db"
+import type { AccountRepository, AccountRow, IdleAccountQuery } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import {
   providerIdleProbeModel,
@@ -89,18 +89,21 @@ const ABORTED = "stopped between accounts by shutdown"
 export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): ScheduledTask {
   const providers = ProviderId.options.filter((provider) => deps.models[provider] !== undefined)
   /**
-   * Accounts already taken in this pass over the idle ones. A probe does not stamp `last_used_at`,
-   * so without it the oldest batch would be billed on every tick and the rest never. The pass ends
-   * when a batch comes back short, and every account is eligible again; a restart starts it over.
+   * One pass: the cutoff it began with, and the last account it took. A probe does not stamp
+   * `last_used_at`, so without a place to resume the oldest batch would be billed on every tick and
+   * the rest never. The pass ends when a batch comes back short; a restart starts it over.
    */
-  const pass = new Set<string>()
+  let cutoff: Date | undefined
+  let after: IdleAccountQuery["after"]
   const nextBatch = async (before: Date): Promise<AccountRow[]> => {
-    const query = { before, limit: deps.batchSize, providers }
-    const batch = await deps.accounts.findIdle({ ...query, exclude: [...pass] })
-    if (batch.length > 0 || pass.size === 0) return batch
-    // The last batch was exactly full: this tick opens the next pass rather than probing nobody.
-    pass.clear()
-    return deps.accounts.findIdle({ ...query, exclude: [] })
+    const query = { limit: deps.batchSize, providers }
+    const batch =
+      cutoff === undefined ? [] : await deps.accounts.findIdle({ ...query, before: cutoff, after })
+    if (batch.length > 0) return batch
+    // No pass under way, or its last batch was exactly full: this tick opens the next one.
+    cutoff = before
+    after = undefined
+    return deps.accounts.findIdle({ ...query, before })
   }
 
   return {
@@ -162,14 +165,13 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
           return { outcome: "success", itemsProcessed: processed() }
         }
 
-        const before = new Date(now.getTime() - deps.idleAfterMs)
-        const idle = await nextBatch(before)
+        const idle = await nextBatch(new Date(now.getTime() - deps.idleAfterMs))
 
         for (const observed of idle) {
           const account = Object.freeze({ ...observed })
           // Between accounts, never mid-turn: a shutdown must not orphan a `claude` subprocess.
           if (signal.aborted) return partial(logger, tally, processed())
-          pass.add(account.id)
+          after = { id: account.id, lastUsedAt: account.lastUsedAt }
 
           const model = deps.models[account.provider]
           if (model === undefined) {
@@ -192,7 +194,7 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
         // A full batch means there may be more idle accounts than one tick bills: resumable, so
         // the next tick continues, and `partial` is what tells an operator it will.
         const outcome = idle.length >= deps.batchSize && idle.length > 0 ? "partial" : "success"
-        if (outcome === "success") pass.clear()
+        if (outcome === "success") cutoff = undefined
         logger.info("idle account probe", { outcome, ...tally, idle: idle.length })
         return { outcome, itemsProcessed: processed() }
       } catch (error) {

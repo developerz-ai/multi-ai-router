@@ -181,6 +181,11 @@ export function toResponsesCompletion(
   return { status: "completed", incompleteReason: null }
 }
 
+/** The answer stopped before its end, so what it said last may be half of what it meant to. */
+export function isCut(reason: OpenAiFinishReason | null | undefined): boolean {
+  return toResponsesCompletion(reason).status === "incomplete"
+}
+
 /**
  * A Responses `status` + `incomplete_details.reason` → an openai-chat `finish_reason`.
  *

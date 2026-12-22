@@ -192,12 +192,16 @@ export function createUsageRecorderFromEnv(deps: UsageRecorderFromEnvDeps): Usag
  * as "possibly this batch", the second refusal bisected it and discarded each row in turn.
  */
 const TRANSIENT_SQLSTATE = /^(08|57P|53)|^40001$|^40P01$|^55P03$|^57014$/
-/** postgres.js / Node connection-level codes, and the DNS failure a restarting pod produced. */
+/**
+ * postgres.js / Node connection-level codes, and the DNS failure a restarting pod produced.
+ * `QUERY_TIMEOUT` is the pool giving up on a statement no connection, or a dead one, ever answered.
+ */
 const TRANSIENT_CODES = new Set([
   "CONNECTION_CLOSED",
   "CONNECTION_ENDED",
   "CONNECTION_DESTROYED",
   "CONNECT_TIMEOUT",
+  "QUERY_TIMEOUT",
   "ECONNREFUSED",
   "ECONNRESET",
   "ETIMEDOUT",

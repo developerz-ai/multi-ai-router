@@ -3,7 +3,13 @@ import type { Dialect } from "@multi-ai-router/core"
 import { type SseFrame, translationPair } from "../../../src/services/translate"
 import { parseExactJson } from "../../../src/services/translate/shared/exact-json"
 import { jsonObjectFromText } from "../../../src/services/translate/shared/forced-tool-coercion"
-import { openAiChatChunk, openAiChatFrame, responsesBodyWire, responsesFrame } from "./fixtures"
+import {
+  anthropicFrame,
+  openAiChatChunk,
+  openAiChatFrame,
+  responsesBodyWire,
+  responsesFrame,
+} from "./fixtures"
 
 /** The arguments an upstream wrote are the ones its client can parse and act on. */
 
@@ -89,6 +95,80 @@ describe("a no-argument call is `{}`, which is JSON, and never an empty string",
     expect([argumentsOf(0), argumentsOf(1)]).toEqual(["{}", '{"x":1}'])
   })
 
+  // The token limit fell between the call's start and its first argument: `{}` would be a call the
+  // model never finished asking for, and a client that acts on it runs the tool with no arguments.
+  test("a call the token limit cut is given no arguments, streamed or not", () => {
+    const cut = { type: "function_call", id: "a", call_id: "a", name: "rm", arguments: "" }
+    const incomplete = {
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [cut],
+    }
+    for (const type of ["response.incomplete", "response.completed"]) {
+      const sent = streamed("openai-chat", "openai-responses", [
+        responsesFrame("response.output_item.added", { output_index: 0, item: cut }),
+        responsesFrame(type, { response: incomplete }),
+      ])
+      expect(sent.join()).toContain('"finish_reason":"length"')
+      expect(sent.join()).not.toContain('"arguments":"{}"')
+    }
+    const whole = pairOf("openai-chat", "openai-responses").response(
+      responsesBodyWire(incomplete),
+      CONTEXT,
+    )
+    expect(JSON.stringify(whole.body)).toContain('"arguments":""')
+
+    const length = { choices: [{ index: 0, delta: {}, finish_reason: "length" }] }
+    const events = streamed("openai-responses", "openai-chat", [
+      openAiChatChunk({ tool_calls: [chatCall({ name: "rm", arguments: "" })] }),
+      openAiChatFrame(length),
+    ])
+    expect(events.at(-1)).toContain('"type":"response.incomplete"')
+    expect(events.join()).not.toContain('"arguments":"{}"')
+    const chat = chatBody({ name: "rm", arguments: "" })
+    const { body } = pairOf("openai-responses", "openai-chat").response(
+      { ...chat, choices: [{ ...chat.choices[0], finish_reason: "length" }] },
+      CONTEXT,
+    )
+    expect(JSON.stringify(body)).toContain('"arguments":""')
+  })
+
+  // A block the limit cut stops exactly as a no-argument one does, so the stop alone settles nothing.
+  test.each(["openai-chat", "openai-responses"] as const)(
+    "%s client, anthropic upstream: a cut call is given no arguments, a whole one `{}`",
+    (ingress) => {
+      const block = { type: "tool_use", id: "a", name: "rm", input: {} }
+      const answered = (stop_reason: string, after: readonly object[] = []) => {
+        const content = [block, ...after]
+        const { body } = pairOf(ingress, "anthropic").response(
+          { id: "m", model: "up", content, stop_reason },
+          CONTEXT,
+        )
+        const events = streamed(ingress, "anthropic", [
+          anthropicFrame("message_start", { message: { id: "m", model: "up" } }),
+          ...content.flatMap((content_block, index) => [
+            anthropicFrame("content_block_start", { index, content_block }),
+            anthropicFrame("content_block_stop", { index }),
+          ]),
+          anthropicFrame("message_delta", { delta: { stop_reason } }),
+          anthropicFrame("message_stop"),
+        ]).filter((data) => data !== "[DONE]")
+        return { body: JSON.stringify(body), events }
+      }
+      const cut = answered("max_tokens")
+      expect(cut.body).toContain('"arguments":""')
+      expect(cut.events.join()).not.toContain('"{}"')
+
+      const whole = answered("tool_use")
+      expect(whole.body).toContain('"arguments":"{}"')
+      expect(whole.events.join()).toContain('"{}"')
+
+      const spoken = answered("end_turn", [{ type: "text", text: "Done." }])
+      expect(spoken.events.join()).toContain('"{}"')
+      expect(spoken.events.join()).toContain("Done.")
+    },
+  )
+
   test("a call the upstream failed on is given no arguments", () => {
     const sent = streamed("openai-responses", "openai-chat", [
       openAiChatChunk({ tool_calls: [chatCall({ name: "now" })] }),
@@ -157,6 +237,17 @@ describe("integers past 2^53 keep every digit", () => {
     '{"id":9007199254740993}',
   ])("parseExactJson: %s", (text) => {
     expect(JSON.stringify(parseExactJson(text))).toBe(text.replaceAll(" ", ""))
+  })
+
+  test("after any key, however it is spelled, and never inside a string", () => {
+    const keys = ["", "id", "a\\", "a\\\\", '"', 'a"', '\\"', "a\n", "é", "1234567890123456"]
+    for (const key of keys.map((value) => JSON.stringify(value)))
+      for (const space of ["", " ", "\n\t"]) {
+        const text = `{${key}${space}:${space}${ID}}`
+        expect(JSON.stringify(parseExactJson(text))).toBe(`{${key}:${ID}}`)
+        const quoted = JSON.stringify({ text })
+        expect(JSON.stringify(parseExactJson(quoted))).toBe(quoted)
+      }
   })
 
   test("every other value parses as JSON.parse reads it", () => {

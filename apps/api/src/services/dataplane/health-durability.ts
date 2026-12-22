@@ -22,7 +22,9 @@ export function createHealthDurability(
   const factsById = new Map<string, HealthAccountFacts>()
   /**
    * The unlapsed holds taken here, newest last. A row stating one says nothing this store does not
-   * know: that probe is in flight here, or the row predates its release.
+   * know: that probe is in flight here, or the row predates its release. Another replica's hold taken
+   * in the same millisecond reads as ours too. That starts no second probe: a probe is sent only on
+   * the account's one recovery permit, issued by Postgres, and a hold just turns requests away sooner.
    */
   const taken = new Map<string, readonly Date[]>()
   const isOurs = (id: string, hold: Date | null) =>

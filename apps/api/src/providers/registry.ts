@@ -106,7 +106,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<ProviderId, ProviderSupport>> = 
     transport: "agent-sdk",
     driver: claudeSdkDriver,
     reason:
-      "Claude Max/Pro subscriptions go through @anthropic-ai/claude-agent-sdk, one isolated CLAUDE_CONFIG_DIR per account. Default inference uses calibrated direct HTTP with SDK fallback; CLAUDE_FAST_MODE=false forces SDK inference — docs/idea/claude-fast-mode.md.",
+      "Claude Max/Pro subscriptions go through @anthropic-ai/claude-agent-sdk, one isolated CLAUDE_CONFIG_DIR per account. Default inference uses calibrated direct HTTP with SDK fallback; CLAUDE_FAST_MODE=false forces SDK inference unless CLAUDE_FAST_ONLY=true — docs/idea/claude-fast-mode.md.",
     // The cheapest current model the subscription serves: the keepalive's one minimal turn.
     idleProbeModel: "claude-haiku-4-5-20251001",
   },

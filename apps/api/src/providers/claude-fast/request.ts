@@ -69,8 +69,8 @@ export function readFastRequest(bytes: Uint8Array | null): FastRequest {
 
 /** Checked first because `parseExactJson` costs milliseconds on any history quoting a long number. */
 function callsWithLongInteger({ content }: FastRequest["messages"][number]): boolean {
-  if (typeof content === "string") return false
-  return content.some((entry) => entry.type === "tool_use" && holdsLongInteger(entry.input))
+  // Every kind of call carries `input`: `tool_use`, `server_tool_use`, `mcp_tool_use`.
+  return typeof content !== "string" && content.some((entry) => holdsLongInteger(entry.input))
 }
 function holdsLongInteger(value: unknown): boolean {
   if (typeof value === "number") return Number.isInteger(value) && !Number.isSafeInteger(value)

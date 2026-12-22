@@ -28,26 +28,29 @@ for (const [status, body] of [
   })
 }
 
-const EDGE_PAGE = () =>
+const EDGE_PAGE = (contentType = "text/html; charset=UTF-8") =>
   new Response("<!DOCTYPE html><title>Just a moment...</title>", {
     status: 403,
-    headers: { "content-type": "text/html; charset=UTF-8" },
+    headers: { "content-type": contentType },
   })
 
-test("an edge's HTML 403 is retried, and the refresh after it keeps the account in service", async () => {
-  const h = harness([accountRow()], { maxAttempts: 3 })
-  h.upstream.respondWith(async () => EDGE_PAGE())
-  expect(await h.refresher.refreshNow("acct-1")).toMatchObject({ reason: "unreachable" })
-  expect(h.rows[0]?.status).toBe("active")
-  expect(h.schedule.count()).toBe(1)
+test.each(["text/html; charset=UTF-8", "Text/HTML;charset=UTF-8", "text/html ; charset=UTF-8"])(
+  "an edge's HTML 403 (%s) is retried, and the refresh after it keeps the account in service",
+  async (contentType) => {
+    const h = harness([accountRow()], { maxAttempts: 3 })
+    h.upstream.respondWith(async () => EDGE_PAGE(contentType))
+    expect(await h.refresher.refreshNow("acct-1")).toMatchObject({ reason: "unreachable" })
+    expect(h.rows[0]?.status).toBe("active")
+    expect(h.schedule.count()).toBe(1)
 
-  h.upstream.respondWith(async () =>
-    tokenResponse({ access_token: "new-access", refresh_token: "rt-2", expires_in: 3_600 }),
-  )
-  expect(await h.refresher.refreshNow("acct-1")).toMatchObject({ kind: "success" })
-  expect(h.rows[0]?.status).toBe("active")
-  await h.refresher.stop()
-})
+    h.upstream.respondWith(async () =>
+      tokenResponse({ access_token: "new-access", refresh_token: "rt-2", expires_in: 3_600 }),
+    )
+    expect(await h.refresher.refreshNow("acct-1")).toMatchObject({ kind: "success" })
+    expect(h.rows[0]?.status).toBe("active")
+    await h.refresher.stop()
+  },
+)
 
 test("an edge that never clears parks the account once the budget is spent", async () => {
   const h = harness([accountRow()], { maxAttempts: 2 })

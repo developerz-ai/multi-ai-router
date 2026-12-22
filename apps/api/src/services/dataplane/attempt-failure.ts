@@ -67,9 +67,10 @@ export function toAttemptFailure(
 const GATEWAY_STATUSES: ReadonlySet<number | undefined> = new Set([502, 503, 504])
 
 /**
- * Stamps how long a gateway's own `502`/`503`/`504` took, which is what tells a lost connection from
- * a deadline that was waited out (`routing/failover-progress.ts`, `connectionDropped`). `upstream` is
- * the status on the wire: a wall read out of a `2xx` is the provider's verdict, never a gateway's.
+ * Stamps how long a gateway's own `502`/`503`/`504` took to its headers, which is what tells a lost
+ * connection from a deadline that was waited out (`routing/failover-progress.ts`,
+ * `connectionDropped`). `upstream` is the status on the wire: a wall read out of a `2xx` is the
+ * provider's verdict, never a gateway's.
  */
 export function withGatewayTime(
   failure: AttemptFailure,

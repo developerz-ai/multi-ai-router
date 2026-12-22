@@ -35,6 +35,8 @@ export interface AttemptInput {
   readonly errorMaxBytes?: number
   readonly beforeUpstreamStart?: UpstreamStartGuard
   readonly onUpstreamStarted?: () => void
+  /** The status line and headers are in; the body may still be on its way. */
+  readonly onUpstreamHeaders?: () => void
   /** The client's own abort signal, so a client that goes away releases the upstream call. */
   readonly signal?: AbortSignal
   /**

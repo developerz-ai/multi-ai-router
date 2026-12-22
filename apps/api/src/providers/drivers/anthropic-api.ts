@@ -1,6 +1,7 @@
 import { createHttpDriver } from "../driver"
 import { messageRule, typeRule } from "../failure/classify"
 import { readErrorFacts } from "../failure/error-body"
+import { wordingOf } from "../failure/wording"
 import { parseInstant } from "../rate-limit/duration"
 import { parseRateLimitHeaders } from "../rate-limit/parse"
 import type { ProviderDriver, RateLimitSignal, UpstreamResponse } from "../types"
@@ -57,7 +58,7 @@ const REGAIN_AT = /regain access on (\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2}) UTC/i
 /** The headers, then a spent limit's own reset, which only its message states. */
 function parseAnthropicRateLimit(response: UpstreamResponse): RateLimitSignal | null {
   const fromHeaders = parseRateLimitHeaders(response)
-  const message = readErrorFacts(response.body).message ?? ""
+  const message = wordingOf(readErrorFacts(response.body).message) ?? ""
   if (!SPEND_LIMIT_GUARD.statuses.includes(response.status) || !SPEND_LIMIT.test(message))
     return fromHeaders
   const stated = REGAIN_AT.exec(message)

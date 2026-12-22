@@ -5,6 +5,7 @@ import {
   HEALTHY,
   inPlaceReason,
   NO_ATTEMPTS,
+  noteOverload,
   planNextAttempt,
   recordAttempt,
   recordFailure,
@@ -104,6 +105,75 @@ describe("planning after a gateway's own 5xx", () => {
   for (const [name, failure, given] of stops) {
     test(`${name} is not asked again`, () => {
       expect(planNextAttempt(solo, asked, failure, given)).toMatchObject({ action: "stop" })
+    })
+  }
+})
+
+/**
+ * An in-place retry goes to the account that answered last, which is the last one *walked to* only
+ * until an overload wait has gone back to an earlier one.
+ */
+describe("the account asked again is the one that just answered", () => {
+  const pair = candidates(account("a"), account("b"))
+  const within = { ...options, gatewayRetryWithinMs: 3_000, overloadRetries: 2 }
+  const spent: AttemptFailure = { kind: "credits-exhausted", message: "402" }
+  const busy: AttemptFailure = { kind: "overloaded", status: 529, message: "busy" }
+  const dropped: AttemptFailure = {
+    kind: "server-error",
+    status: 503,
+    gatewayMs: 89,
+    message: "upstream returned 503",
+  }
+  /** A overloads, B answers `402`, and the overload wait goes back to A. */
+  const backOnA = () => {
+    let progress = noteOverload(recordAttempt(NO_ATTEMPTS, "a"), "a", "overloaded")
+    progress = noteOverload(recordAttempt(progress, "b"), "b", "credits-exhausted")
+    const wait = planNextAttempt(pair, progress, spent, within)
+    expect(wait).toMatchObject({ action: "retry-in-place", candidate: { account: { id: "a" } } })
+    return recordAttempt(progress, "a", inPlaceReason(wait))
+  }
+
+  test("a connection dropped on the overload retry", () => {
+    const progress = noteOverload(backOnA(), "a", "server-error")
+    expect(planNextAttempt(pair, progress, dropped, within)).toMatchObject({
+      action: "retry-in-place",
+      reset: true,
+      candidate: { account: { id: "a" } },
+    })
+  })
+
+  test("a backend still busy on the overload retry", () => {
+    const progress = noteOverload(backOnA(), "a", "overloaded")
+    expect(planNextAttempt(pair, progress, busy, within)).toMatchObject({
+      action: "retry-in-place",
+      candidate: { account: { id: "a" } },
+    })
+  })
+
+  test("a stale session on the overload retry", () => {
+    const stale: AttemptFailure = { kind: "stale-session", message: "gone" }
+    expect(planNextAttempt(pair, backOnA(), stale, within)).toMatchObject({
+      action: "retry-in-place",
+      candidate: { account: { id: "a" } },
+    })
+  })
+
+  for (const [name, overloadRetries] of [
+    ["no overload retry is configured", 0],
+    ["the overload retries are spent", 1],
+  ] as const) {
+    test(`a connection dropped behind a busy account is still asked again when ${name}`, () => {
+      let progress = noteOverload(recordAttempt(NO_ATTEMPTS, "a"), "a", "overloaded")
+      for (let spentRetries = 0; spentRetries < overloadRetries; spentRetries += 1)
+        progress = recordAttempt(progress, "a", "overload")
+      progress = noteOverload(recordAttempt(progress, "b"), "b", "server-error")
+      expect(
+        planNextAttempt(pair, progress, dropped, { ...within, overloadRetries }),
+      ).toMatchObject({
+        action: "retry-in-place",
+        reset: true,
+        candidate: { account: { id: "b" } },
+      })
     })
   }
 })

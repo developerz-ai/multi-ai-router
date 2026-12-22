@@ -14,7 +14,7 @@ import {
   validResponsesTextIdentity,
 } from "../shared/responses-text-boundary"
 import type { OpenAiFinishReason } from "../shared/stop-reason"
-import { chatFinishFromResponses } from "../shared/stop-reason"
+import { chatFinishFromResponses, isCut } from "../shared/stop-reason"
 import { TranslationStreamError } from "../shared/stream-error"
 import { createTruncationWatch } from "../shared/stream-truncated"
 import { parseOpenAiResponsesUsage, responsesUsageToOpenAiChat } from "../shared/usage"
@@ -76,7 +76,7 @@ export function openAiResponsesToOpenAiChatStream(
   const watch = createTruncationWatch("openai-chat", options.requestId)
   /** Responses item key — its `item.id`, or the `output_index` — → the openai call ordinal. */
   const toolCalls = new Map<string | number, number>()
-  /** Calls no argument has reached yet: still so at the end, each is a no-argument call. */
+  /** Calls no argument has reached yet: still so at a whole answer's end, each takes none. */
   const silentCalls = new Set<number>()
 
   function chunk(delta: ChunkDelta, finishReason: OpenAiFinishReason | null): SseEvent {
@@ -178,8 +178,10 @@ export function openAiResponsesToOpenAiChatStream(
     unrecognized = mapped.unrecognized ?? unrecognized
 
     const events: SseEvent[] = []
-    // `""` is not JSON its client can parse; the non-streaming half states the same `{}`.
-    const silent = [...silentCalls].map((index) => ({ index, function: { arguments: "{}" } }))
+    // As the non-streaming half states it (`upstreamArguments`): a cut call is not a no-argument one.
+    const silent = isCut(mapped.value)
+      ? []
+      : [...silentCalls].map((index) => ({ index, function: { arguments: "{}" } }))
     if (silent.length > 0) events.push(chunk({ tool_calls: silent }, null))
     events.push(chunk({}, mapped.value))
     const usage = parseOpenAiResponsesUsage(response?.usage)

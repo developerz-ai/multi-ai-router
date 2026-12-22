@@ -13,12 +13,12 @@ import type { PoolRoster } from "../../config/pool-roster"
  * an operator's ad-hoc pool is configuration, not a discrepancy to alert on. Reporting it would
  * make the roster mandatory for every pool that ever exists.
  *
- * **Overflow is checked in three parts**, because the schema's rule (docs/idea/05-routing-and-
- * failover.md#overflow-optional-opt-in) is that the overflow must be one of the pool's own
- * members: nothing configured is `no_overflow`, a configured overflow that the membership does not
- * hold is `overflow_mismatch` (a state `services/pools` refuses to write but a cascaded account
- * deletion can still produce), and an overflow that is a member but not the one the roster names is
- * `overflow_mismatch` too.
+ * **Overflow is checked in three parts**, because the schema's rule
+ * (docs/idea/05-routing-and-failover.md#overflow-optional-opt-in) is that the overflow must be one of
+ * the pool's own members: nothing configured is `no_overflow`, a configured overflow that the
+ * membership does not hold is `overflow_mismatch` (a state `services/pools` refuses to write but a
+ * cascaded account deletion can still produce), and an overflow that is a member but not the one the
+ * roster names is `overflow_mismatch` too.
  */
 
 export type RosterDriftKind =

@@ -41,6 +41,8 @@ export function createUsageRollupTask(deps: UsageRollupDeps): ScheduledTask {
       const count = (batch: number): void => {
         processed += batch
       }
+      // First, and it cannot hold the full scan off for good: every live write banks itself, so this
+      // backlog only shrinks, by thousands of rows a second.
       let remaining = await drain(signal, count)
       const fullScan =
         deps.fullScanEveryMs !== undefined &&

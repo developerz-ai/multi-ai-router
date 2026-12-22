@@ -57,32 +57,35 @@ describe("Claude fast request", () => {
     expect(prepare(basic, "other-key")?.sessionId).not.toBe(result.sessionId)
     expect(JSON.parse(body.metadata.user_id).device_id).toBe(identity.deviceId)
   })
-  test("a replayed tool call keeps an integer past 2^53", () => {
-    const text = JSON.stringify({
-      ...basic,
-      messages: [
-        ...basic.messages,
-        {
-          role: "assistant",
-          content: [{ type: "tool_use", id: "toolu_1", name: "ban", input: { ids: ["ID"] } }],
-        },
-        {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "banned" }],
-        },
-      ],
-    }).replace('"ID"', "1234567890123456789")
-    const result = prepareFastRequest({
-      request: readFastRequest(Buffer.from(text)),
-      model: "claude-opus-5",
-      identity,
-      accountId: "account",
-      apiKeyId: "key",
-      sessionKey: "session",
-    })
-    expect(result?.text).toContain('"input":{"ids":[1234567890123456789]}')
-    expect(inspectIntegrity(result?.text ?? "").matches).toBe(true)
-  })
+  test.each(["tool_use", "server_tool_use", "mcp_tool_use"])(
+    "a replayed %s keeps an integer past 2^53",
+    (type) => {
+      const text = JSON.stringify({
+        ...basic,
+        messages: [
+          ...basic.messages,
+          {
+            role: "assistant",
+            content: [{ type, id: "toolu_1", name: "ban", input: { ids: ["ID"] } }],
+          },
+          {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "banned" }],
+          },
+        ],
+      }).replace('"ID"', "1234567890123456789")
+      const result = prepareFastRequest({
+        request: readFastRequest(Buffer.from(text)),
+        model: "claude-opus-5",
+        identity,
+        accountId: "account",
+        apiKeyId: "key",
+        sessionKey: "session",
+      })
+      expect(result?.text).toContain('"input":{"ids":[1234567890123456789]}')
+      expect(inspectIntegrity(result?.text ?? "").matches).toBe(true)
+    },
+  )
   test("preserves thinking signatures, tools, results and unknown per-turn fields", () => {
     const body = {
       ...basic,

@@ -29,9 +29,9 @@ import { frameJson } from "../sse/parse"
  *               → message_delta (stop_reason + usage.output_tokens) → message_stop
  * ```
  *
- * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`.** A
- * translator that waits for them on `message_stop` emits a terminal object with no status and no
- * token counts, which is the single most likely way to get this direction wrong.
+ * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`**, and
+ * several may arrive. So they are read there and stated once, at `message_stop`: a terminal object
+ * sent with the first of them would miss a count that follows it.
  *
  * This is the seam where the two dialects agree most: **both stream in blocks**, so
  * `content_block_stop` is forwarded as the item boundary rather than reconstructed — Anthropic
@@ -60,7 +60,10 @@ export function anthropicToOpenAiResponsesStream(
   const emitter = createResponsesStreamEmitter(options)
   /** Tool blocks with no argument delta yet → the arguments their start stated (`startedArguments`). */
   const emptyTools = new Map<number, string>()
+  /** The last call stated no arguments: open until the next block, or the end, says it was whole. */
+  let silent = false
   let usage: AnthropicUsage | null = null
+  let stopReason: string | null | undefined
   /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
   let ending = false
   let unrecognized: string | null = null
@@ -80,6 +83,8 @@ export function anthropicToOpenAiResponsesStream(
     const parsed = blockStartSchema.safeParse(payload)
     if (!parsed.success) return
     const { index, content_block: block } = parsed.data
+    if (silent) emitter.closeItem(out)
+    silent = false
 
     if (block.type === "tool_use") {
       // Keyed by Anthropic's own block index, which every delta for this call repeats.
@@ -111,37 +116,44 @@ export function anthropicToOpenAiResponsesStream(
     }
   }
 
-  /** A tool block that streamed no arguments closes with the ones its start stated, or `{}`. */
+  /**
+   * Forwarded, not reconstructed: Anthropic states the boundary, and a Responses item needs exactly
+   * that to close with its `done` events. A block that streamed no arguments closes with the ones its
+   * start stated; one that stated none either stays open, because a block the token limit cut stops
+   * the same way, and `done` is what a client runs a call on.
+   */
   function onBlockStop(out: SseEvent[], payload: unknown): void {
     const index = readBlockIndex(payload)
-    if (index === undefined) return
-    const stated = emptyTools.get(index)
-    if (stated === undefined) return
-    emptyTools.delete(index)
-    emitter.toolArgs(out, index, stated)
+    const stated = index === undefined ? undefined : emptyTools.get(index)
+    if (index !== undefined && stated !== undefined) {
+      emptyTools.delete(index)
+      emitter.toolArgs(out, index, stated)
+    }
+    if (stated === "") silent = true
+    else emitter.closeItem(out)
   }
 
-  /**
-   * Anthropic sends "one or more" of these. The response completes with the one that states the stop
-   * reason; one that states none waits for the next, or for the message to end ({@link end}).
-   */
-  function onMessageDelta(out: SseEvent[], payload: unknown): void {
+  /** Anthropic sends "one or more" of these, cumulative: the message's end states what they add up to. */
+  function onMessageDelta(payload: unknown): void {
     const parsed = messageDeltaSchema.safeParse(payload)
     if (!parsed.success) return
     ending = true
+    stopReason ??= parsed.data.delta?.stop_reason
     usage = mergeUsage(usage, parseAnthropicUsage(parsed.data.usage))
-    const stopReason = parsed.data.delta?.stop_reason
-    if (stopReason != null) complete(out, stopReason)
   }
 
   /**
-   * The terminal object: the status, the incompleteness reason, and the token counts.
+   * The message is over: the terminal object, or for one with no `message_delta` the news that it was
+   * cut (`shared/stream-truncated.ts`), never a completion.
    *
+   * The object states the status, the incompleteness reason, and the token counts.
    * A count the upstream never sent stays null rather than becoming a zero
    * (`06-protocol-translation.md#usage-and-token-fields`), and the counts go through the openai-chat
    * shape so the Anthropic prompt arithmetic is stated in exactly one place.
    */
-  function complete(out: SseEvent[], stopReason: string | null): void {
+  function end(): readonly SseEvent[] {
+    if (!ending) return watch.end()
+    const out: SseEvent[] = []
     const mapped = toOpenAiFinishReason(stopReason)
     unrecognized = mapped.unrecognized
     const completion = toResponsesCompletion(mapped.value)
@@ -150,13 +162,6 @@ export function anthropicToOpenAiResponsesStream(
       incompleteReason: completion.incompleteReason,
       usage: usage === null ? null : openAiChatUsageToResponses(usageToOpenAiChat(usage)),
     })
-  }
-
-  /** The message is over. With no `message_delta` it was cut, and is never given a completion. */
-  function end(): readonly SseEvent[] {
-    if (!ending) return watch.end()
-    const out: SseEvent[] = []
-    complete(out, null)
     return out
   }
 
@@ -177,13 +182,10 @@ export function anthropicToOpenAiResponsesStream(
           onBlockDelta(out, payload)
           break
         case "content_block_stop":
-          // Forwarded, not reconstructed: Anthropic states the boundary, and a Responses item needs
-          // exactly that to close with its `done` events before the next one opens.
           onBlockStop(out, payload)
-          emitter.closeItem(out)
           break
         case "message_delta":
-          onMessageDelta(out, payload)
+          onMessageDelta(payload)
           break
         case "message_stop":
           // The upstream may keep the connection, or drop it: the client hears now, not at its end.
@@ -198,9 +200,7 @@ export function anthropicToOpenAiResponsesStream(
       return watch.saw(out)
     },
 
-    // Never a terminator: the Responses one *is* `response.completed`, already emitted the moment
-    // the finish reason landed. A stream that ended before its `message_delta` was truncated, and is
-    // told so (`shared/stream-truncated.ts`) rather than handed a completion that never happened.
+    // `message_delta` arrived and `message_stop` did not: the response is whole, and owed its end.
     flush: () => (emitter.isTerminated() ? NO_EVENTS : end()),
 
     truncated: watch.truncated,

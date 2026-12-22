@@ -1089,6 +1089,23 @@ describe("the OAuth callback route", () => {
     expect(result.text).toContain("Connected")
   })
 
+  test("enabling an account that never signed in does not make it routable", async () => {
+    const { app } = harness(stubSession(), { oauthFetch: fakeOAuthFetch() })
+    const { id } = await newOAuthAccount(app)
+    const statusAfter = async (status: "disabled" | "active") => {
+      const edited = await call(app, "PATCH", `${ADMIN_ACCOUNTS_BASE_PATH}/${id}`, { status })
+      expect(edited.status).toBe(200)
+      return (edited.body as { status: string }).status
+    }
+
+    expect(await statusAfter("disabled")).toBe("disabled")
+    expect(await statusAfter("active")).toBe("needs_reauth")
+
+    expect((await callback(app, { code: "code-1", state: await begin(app, id) })).status).toBe(200)
+    expect(await statusAfter("disabled")).toBe("disabled")
+    expect(await statusAfter("active")).toBe("active")
+  })
+
   test("state is one-shot: a second redeem of the same state is rejected", async () => {
     const { app } = harness(stubSession(), { oauthFetch: fakeOAuthFetch() })
     const account = await newOAuthAccount(app)

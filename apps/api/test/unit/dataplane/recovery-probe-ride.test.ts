@@ -61,7 +61,13 @@ function scenario(options: { probeBudgetMs?: number; probing: boolean }) {
 
 describe("the router's own probe gives way to a waiting request", () => {
   /** The account answers `yield` asks; the permit is back `backAfterMs` after the first one. */
-  function givingWay(options: { budgetMs: number; probeBudgetMs?: number; backAfterMs: number }) {
+  function givingWay(options: {
+    budgetMs: number
+    probeBudgetMs?: number
+    backAfterMs: number
+    /** When the router's own probe goes on the wire; until then a client's is there to ride. */
+    probeFrom?: number
+  }) {
     const testClock = clock()
     const asked: string[] = []
     let backAt: number | undefined
@@ -77,12 +83,14 @@ describe("the router's own probe gives way to a waiting request", () => {
         ? { ok: true, candidates: [], decision: { ...decision, rejected: [] } }
         : { ok: false, error: new QuotaExhaustedError("held"), decision }
     }
+    const ridden = () => testClock.elapsed() < (options.probeFrom ?? 0)
     const yieldProbe = (accountId: string) => {
+      if (ridden()) return false
       asked.push(accountId)
       backAt ??= testClock.elapsed() + options.backAfterMs
       return true
     }
-    const run = () => selectThroughRecovery(select, waiter, testClock.now, () => false, yieldProbe)
+    const run = () => selectThroughRecovery(select, waiter, testClock.now, ridden, yieldProbe)
     return { run, asked, clock: testClock }
   }
 
@@ -97,6 +105,12 @@ describe("the router's own probe gives way to a waiting request", () => {
     const it = givingWay({ budgetMs: 0, probeBudgetMs: 30_000, backAfterMs: 2_000 })
     expect((await it.run()).ok).toBe(true)
     expect(it.clock.elapsed()).toBe(2_000)
+  })
+
+  test("a request on its last look cuts no probe short: the permit would come back too late", async () => {
+    const it = givingWay({ budgetMs: 1_000, backAfterMs: 500, probeFrom: 1_000 })
+    expect((await it.run()).ok).toBe(false)
+    expect(it.asked).toEqual([])
   })
 
   test("a request that never waits cuts no probe short", async () => {

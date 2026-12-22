@@ -34,9 +34,6 @@ export function finishSuccessfulAttempt(
     servable.upstreamModel,
     ctx.runtime.clock.now(),
   )
-  // What the router's own probe asks next time: a chat model known to answer here.
-  if (ctx.runtime.operation === "messages")
-    ctx.runtime.health.completionAnswered(servable.account.id, servable.upstreamModel)
   // This model's own limiter read spent on a served reply: hold it to the refill the vendor named,
   // before the next request draws the `429` (`health-model-holds.ts`, `depletedHeld`).
   const reading = outcome.rateLimit
@@ -62,7 +59,10 @@ export function finishSuccessfulAttempt(
       ctx.runtime.clock.now(),
       at.observation,
     )
-  const answer = relaySuccess(ctx, servable, attempt, outcome.response, at)
+  const answer = relaySuccess(ctx, servable, attempt, outcome.response, {
+    ...at,
+    nativeOutput: outcome.evidence?.nativeOutput,
+  })
   // A held translation decides its status before anything is committed (`relay-translate-held.ts`).
   const held = decidedTranslation(answer)
   if (held !== undefined)

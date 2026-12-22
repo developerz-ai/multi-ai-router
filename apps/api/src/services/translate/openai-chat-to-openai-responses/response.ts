@@ -3,7 +3,7 @@ import { openAiChatAnswerText, openAiChatCompletionSchema } from "../shared/open
 import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
 import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
-import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
+import { isCut, readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
 import { upstreamArguments } from "../shared/tools"
 import { openAiChatUsageToResponses, parseOpenAiChatUsage } from "../shared/usage"
 
@@ -51,6 +51,7 @@ export function openAiChatToOpenAiResponsesResponse(
   // first; an upstream that answered with more anyway has its extras dropped, never interleaved.
   const choice = (completion?.choices ?? []).find((entry) => (entry.index ?? 0) === 0)
 
+  const finish = readOpenAiFinishReason(choice?.finish_reason)
   const items: ResponsesOutputItem[] = []
   // First, as the streaming half emits it and as a native Responses body orders it: a model that
   // thought out loud had finished doing so before it began answering. Carried as a *summary* item —
@@ -71,11 +72,10 @@ export function openAiChatToOpenAiResponsesResponse(
       id: responsesItemId("function_call", id, items.length),
       call_id: call.id ?? "",
       name: call.function?.name ?? "",
-      arguments: upstreamArguments(call.function?.arguments),
+      arguments: upstreamArguments(call.function?.arguments, isCut(finish.value)),
     })
   }
 
-  const finish = readOpenAiFinishReason(choice?.finish_reason)
   const completed = toResponsesCompletion(finish.value)
   const usage = parseOpenAiChatUsage(completion?.usage)
 

@@ -342,6 +342,7 @@ describe("a database outage is told apart from an unwritable batch (07.4)", () =
       "ENOTFOUND",
       "ECONNREFUSED",
       "CONNECTION_CLOSED",
+      "QUERY_TIMEOUT",
       "08006",
       "57P01",
       "53300",

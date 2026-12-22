@@ -37,7 +37,7 @@ const MODELS_BEFORE_STRIKE = 3
  *
  * A model whose probe failed is not asked again while another is untried: one hanging model, asked 93
  * times in a row, kept a working account out for 16.5 hours (prod 2026-12-22). Once every one has
- * failed they take turns, those that refused the ping itself last.
+ * failed they take turns ({@link nextTurn}).
  *
  * The third model in a row to fail speaks for the account, so a dead one with a long list backs off
  * instead of being asked about every name on it first. A refused ping is no evidence either way.
@@ -47,15 +47,10 @@ export function probeModel(
   models: Readonly<Record<string, string>>,
   history: ProbeHistory = NO_PROBES,
 ): ProbeModel | undefined {
-  const declared = account.supportedModels ?? []
-  const fallback = declared.length > 0 ? undefined : models[account.provider]
-  const names = [
-    ...new Set([history.answered, ...declared, fallback].filter((name) => name !== undefined)),
-  ].filter((name) => resolveModel(account, name).supported)
-
+  const names = namesToAsk(account, models, history)
   const failed = history.failed.filter(({ model }) => names.includes(model))
   const untried = names.filter((name) => !failed.some(({ model }) => model === name))
-  const model = untried[0] ?? (failed.find(({ refused }) => !refused) ?? failed[0])?.model
+  const model = untried[0] ?? nextTurn(failed)?.model
   if (model === undefined) return undefined
 
   const others = failed.filter((probe) => probe.model !== model)
@@ -65,7 +60,7 @@ export function probeModel(
     source:
       model === history.answered
         ? "last-answered"
-        : declared.includes(model)
+        : account.supportedModels?.includes(model) === true
           ? "declared"
           : "provider-default",
     others:
@@ -75,6 +70,40 @@ export function probeModel(
           ? "refused"
           : "failed",
   }
+}
+
+function namesToAsk(
+  account: AccountSnapshot,
+  models: Readonly<Record<string, string>>,
+  history: ProbeHistory,
+): readonly string[] {
+  const declared = account.supportedModels ?? []
+  const fallback = declared.length > 0 ? undefined : models[account.provider]
+  return [
+    ...new Set([history.answered, ...declared, fallback].filter((name) => name !== undefined)),
+  ].filter((name) => resolveModel(account, name).supported)
+}
+
+/**
+ * The oldest failure among the models that hang or break, and after each round of those the model
+ * whose refusal is oldest: a refusal can pass too, and asking only the ones that hang would never
+ * find out.
+ */
+function nextTurn(failed: readonly FailedProbe[]): FailedProbe | undefined {
+  const roundDone =
+    failed.findLastIndex(({ refused }) => refused) < failed.findIndex(({ refused }) => !refused)
+  return failed.find(({ refused }) => refused === roundDone) ?? failed[0]
+}
+
+/** Each model there is to ask refused its ping, and nothing has answered here since. */
+export function everyModelRefused(
+  account: AccountSnapshot,
+  models: Readonly<Record<string, string>>,
+  history: ProbeHistory,
+): boolean {
+  return namesToAsk(account, models, history).every((name) =>
+    history.failed.some(({ model, refused }) => refused && model === name),
+  )
 }
 
 /** A model that answers clears every failure before it: the account serves. */

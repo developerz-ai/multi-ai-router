@@ -24,8 +24,8 @@ describe("createDatabaseProbe", () => {
     }
   })
 
-  // The driver pipelines the probe behind a running statement when every connection is busy, and
-  // closes the connection they share 5 s after a cancel the server has not answered.
+  // Sharing a connection, the cancel would reach the statement ahead: the driver closes a connection
+  // that stays silent for 5 s after one.
   test.skipIf(databaseUrl === undefined)(
     "a timed-out probe never ends the statement it queued behind",
     async () => {
@@ -44,6 +44,27 @@ describe("createDatabaseProbe", () => {
       }
     },
     15_000,
+  )
+
+  test.skipIf(databaseUrl === undefined)(
+    "timed-out probes leave nothing behind, even with no statement timeout",
+    async () => {
+      const database = createDatabase({
+        url: databaseUrl ?? "",
+        maxConnections: 1,
+        statementTimeoutMs: 0,
+      })
+      try {
+        const running = database.sql`select pg_sleep(1)`
+        const probe = createDatabaseProbe({ handle: database, log: silent, timeoutMs: 20 })
+        for (let poll = 0; poll < 5; poll++) expect(await probe()).toBe(false)
+        expect(database.poolStats()).toEqual({ inUse: 1, idle: 0, waiting: 0, max: 1 })
+        await running
+        expect(await probe()).toBe(true)
+      } finally {
+        await database.close()
+      }
+    },
   )
 
   test("reports false — never throws — when the database is unreachable", async () => {

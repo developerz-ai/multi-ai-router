@@ -7,14 +7,14 @@ import { translationPendingLimit } from "../shared/responses-snapshot-recovery"
  * what `response.ts` answers for the same message.
  *
  * Text after the call is dropped. Text before it is the hard half: on a transport that sends the
- * tool under `tool_choice: auto` (`claude-fast/tool-choice.ts`) the model may say a sentence first,
- * and a stream cannot take it back. So when the request asked for structured output, leading text
- * that cannot be the JSON waits: dropped when the call opens, sent when the message ends without
- * one, because an upstream that ignored the tool still has its prose heard.
+ * tool under `tool_choice: auto` (`claude-fast/tool-choice.ts`) the model may say something first,
+ * and a stream cannot take it back. So when the answer is due from the tool, leading text waits:
+ * dropped when the call opens, sent when the message ends without one, because an upstream that
+ * ignored the tool still has its answer heard.
  *
- * **Nothing else is ever held.** Text opening with `{` is the answer itself (native structured
- * output) and streams as it arrives, and so does all the text of a request that asked for none.
- * Held text past the pending limit is sent: it is prose by then, not a preamble.
+ * **Nothing else is ever held.** An answer Anthropic constrains itself (`output_config.format`)
+ * arrives as text, so its caller says no tool call is due and it streams as it arrives. Held text
+ * past the pending limit is sent: it is an answer by then, not a preamble.
  */
 export interface StructuredContent {
   /** A text fragment → the content to send now, `""` for none. */
@@ -24,15 +24,18 @@ export interface StructuredContent {
   owns(index: number): boolean
   /** One of its `input_json_delta` fragments → the content to send now. */
   json(index: number, fragment: string): string
-  /** Its stop → the whole JSON when no fragment carried it (`startedArguments`). */
+  /** Its stop → the whole JSON its start stated, when no fragment carried it. */
   close(index: number): string
-  /** The held text, once, for a message that ended with no structured-output call. */
-  release(): string
+  /**
+   * What is owed when the message ends: the held text if no call came, or the `{}` of a call that
+   * stated nothing. A `cut` message is owed no `{}`: the call was never finished.
+   */
+  end(cut: boolean): string
   seen(): boolean
 }
 
 export interface StructuredContentOptions {
-  /** The request carried a `response_format` that constrains the answer. */
+  /** The answer is due from the router's tool, so text before its call waits. */
   readonly expected?: boolean | undefined
   readonly maximumPendingBytes?: number | undefined
 }
@@ -43,27 +46,25 @@ export function createStructuredContent(options: StructuredContentOptions): Stru
   /** The block whose JSON is the answer: the first, for a tool the model is told to call once. */
   let answer: number | undefined
   let stated = ""
-  let streamed = false
-  /** `undecided` until the text's first visible character says whether it can be the JSON. */
-  let mode: "undecided" | "held" | "live" = options.expected === true ? "undecided" : "live"
+  let said = false
+  let waiting = options.expected === true
   let held = ""
+  let heldBytes = 0
 
   function release(): string {
     const text = held
     held = ""
-    mode = "live"
+    waiting = false
     return text
   }
 
   return {
     text(delta) {
       if (answer !== undefined) return ""
-      if (mode === "live") return delta
+      if (!waiting) return delta
       held += delta
-      const first = mode === "undecided" ? held.trimStart().at(0) : undefined
-      if (first === "{" || held.length > limit) return release()
-      if (first !== undefined) mode = "held"
-      return ""
+      heldBytes += Buffer.byteLength(delta, "utf8")
+      return heldBytes > limit ? release() : ""
     },
     open(index, input) {
       blocks.add(index)
@@ -75,11 +76,18 @@ export function createStructuredContent(options: StructuredContentOptions): Stru
     owns: (index) => blocks.has(index),
     json(index, fragment) {
       if (index !== answer) return ""
-      streamed ||= fragment.length > 0
+      said ||= fragment.length > 0
       return fragment
     },
-    close: (index) => (index === answer && !streamed ? stated : ""),
-    release,
+    close(index) {
+      if (index !== answer || said) return ""
+      said = stated.length > 0
+      return stated
+    },
+    end(cut) {
+      if (answer === undefined) return release()
+      return said || cut ? "" : "{}"
+    },
     seen: () => answer !== undefined,
   }
 }

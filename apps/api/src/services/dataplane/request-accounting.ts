@@ -10,6 +10,12 @@ import { attemptRecord, errorClassOf, outcomeOf } from "./records"
 import { ClientCancelledError } from "./relay-cancellation"
 import type { DataPlaneClock } from "./types"
 
+/** The class of an end the request met from outside its attempts, or null. */
+function endingOf(error: unknown): "router_shutdown" | "client_cancelled" | null {
+  if (error instanceof RouterShutdownError) return "router_shutdown"
+  return error instanceof ClientCancelledError ? "client_cancelled" : null
+}
+
 /** One pending event permits final response attribution without mutating queued facts. */
 export function createRequestAccounting(
   input: DispatchInput & { readonly identity: UsageRequestIdentity },
@@ -154,6 +160,9 @@ export function createRequestAccounting(
     },
     fail(error: unknown) {
       const status = toErrorResponse(error, ingress).status
+      // Between attempts, a shutdown or a client leaving is no attempt's answer: none of them won.
+      const ending = endingOf(error)
+      if (ending !== null && latest?.errorClass !== ending) this.selectTerminal(undefined)
       if (!recorded || ownRefusal(error)) {
         const finished = clock.elapsed()
         const elapsed = Math.max(0, finished - progress.requestStarted)
@@ -190,13 +199,10 @@ export function createRequestAccounting(
             httpStatus: null,
             responseStatus: status,
             errorClass:
-              error instanceof RouterShutdownError
-                ? "router_shutdown"
-                : error instanceof RequestAdmissionUnavailableError
-                  ? "request_admission_unavailable"
-                  : error instanceof ClientCancelledError
-                    ? "client_cancelled"
-                    : errorClassOf(error),
+              ending ??
+              (error instanceof RequestAdmissionUnavailableError
+                ? "request_admission_unavailable"
+                : errorClassOf(error)),
           }),
         )
       }
@@ -207,12 +213,7 @@ export function createRequestAccounting(
         finalize({
           ...event,
           outcome: error instanceof ClientCancelledError ? "client_error" : outcomeOf(error),
-          errorClass:
-            error instanceof RouterShutdownError
-              ? "router_shutdown"
-              : error instanceof ClientCancelledError
-                ? "client_cancelled"
-                : errorClassOf(error),
+          errorClass: ending ?? errorClassOf(error),
           responseStatus: status,
         })
     },

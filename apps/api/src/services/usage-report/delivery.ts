@@ -96,6 +96,8 @@ const OUTCOME_LOST = "the outcome of the last attempt was never recorded"
 export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDeliveryService {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
   const capture = deps.capture ?? captureException
+  /** The claim last found `pending` at the cap, and when: see `deliverDue`. */
+  let unanswered: { readonly claim: string; readonly since: number } | undefined
 
   type PostAttempt =
     | { readonly kind: "posted" }
@@ -167,9 +169,15 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
         return { action: "skipped", reason: `the row is ${row.deliveryStatus}` }
       }
       if (row.deliveryAttempts >= deps.maxDeliveryAttempts) {
-        // A last attempt whose outcome write was lost. Record the give-up now, or the row reads
-        // `pending` for good and nobody is told. Never another post past the cap. A re-send posting
-        // at this very moment looks the same; its own outcome is written over this one.
+        // Either a re-send posting at this very moment, or a last attempt whose outcome write was
+        // lost. A post is over within `timeoutMs`, so a claim a later tick still finds is a lost
+        // one: record the give-up then, or the row reads `pending` for good and nobody is told.
+        // Never another post past the cap.
+        const claim = `${periodStart} ${row.deliveryAttempts}`
+        const at = deps.now().getTime()
+        if (unanswered?.claim !== claim) unanswered = { claim, since: at }
+        if (at - unanswered.since <= deps.timeoutMs)
+          return { action: "skipped", reason: "the last attempt may still be posting" }
         return giveUp(periodStart, row.deliveryAttempts, OUTCOME_LOST)
       }
       const claimed = await deps.store.claimForDelivery(

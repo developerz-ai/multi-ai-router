@@ -137,8 +137,15 @@ describe("deliverDue — the task's path", () => {
     }
   })
 
-  test("a pending row already at the cap is given up, not posted: its last outcome was lost", async () => {
-    const h = setup({ maxDeliveryAttempts: 6 }, [REPORT_PERIOD, { deliveryAttempts: 6 }])
+  test("a pending row still at the cap a tick later is given up, not posted: its last outcome was lost", async () => {
+    let now = NOW
+    const h = setup({ maxDeliveryAttempts: 6, now: () => now }, [
+      REPORT_PERIOD,
+      { deliveryAttempts: 6 },
+    ])
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    expect(h.row()?.deliveryStatus).toBe("pending")
+    now = new Date(now.getTime() + 60_000)
     expect(await h.service.deliverDue(REPORT_PERIOD)).toMatchObject({
       action: "failed",
       attempts: 6,
@@ -149,6 +156,28 @@ describe("deliverDue — the task's path", () => {
     expect(h.captured).toHaveLength(1)
     expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
     expect(h.captured).toHaveLength(1)
+  })
+
+  test("a re-send posting at the cap is not reported as a give-up", async () => {
+    let answer: (response: Response) => void = () => {}
+    const h = setup(
+      {
+        maxDeliveryAttempts: 6,
+        fetchImpl: (async () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve
+          })) as unknown as typeof fetch,
+      },
+      [REPORT_PERIOD, { deliveryAttempts: 5 }],
+    )
+    const resend = h.service.redeliver(REPORT_PERIOD)
+    await Bun.sleep(1)
+    expect(h.row()).toMatchObject({ deliveryStatus: "pending", deliveryAttempts: 6 })
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    answer(new Response(null, { status: 204 }))
+    await resend
+    expect(h.row()?.deliveryStatus).toBe("sent")
+    expect(h.captured).toHaveLength(0)
   })
 
   test("an absent period is skipped, silently", async () => {

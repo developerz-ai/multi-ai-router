@@ -61,8 +61,9 @@ export interface ScheduledTask {
   readonly startupDelayMs?: number
   /**
    * Set when each run is felt outside the process, like an alert line: the lock only keeps two runs
-   * from overlapping, so a second replica's timer would repeat it. A tick that finds a run already
-   * covers the interval skips. Leave it out for a task that also feeds this replica's own memory.
+   * from overlapping, so a second replica's timer would repeat it. A tick that finds a successful
+   * run covering the interval waits out the rest. Leave it out for a task that also feeds this
+   * replica's own memory.
    */
   readonly oncePerInterval?: boolean
   run(ctx: TaskContext): Promise<TaskOutcome>

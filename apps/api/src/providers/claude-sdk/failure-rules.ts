@@ -1,5 +1,5 @@
 import { SDK_ACCOUNT_FAILURE_RULES } from "./failure-rules-account"
-import { SDK_QUOTA_FAILURE_RULES } from "./failure-rules-quota"
+import { SDK_MODEL_FAILURE_RULES, SDK_QUOTA_FAILURE_RULES } from "./failure-rules-quota"
 import { SDK_REQUEST_FAILURE_RULES } from "./failure-rules-request"
 import type { SdkRule } from "./failure-rules-vocabulary"
 
@@ -15,8 +15,8 @@ import type { SdkRule } from "./failure-rules-vocabulary"
  *   against (`Haystack`), how a rule is shaped (`SdkRule`), and the router-authored client sentences.
  * - `failure-rules-request.ts` — the rows about the request: an unsatisfiable `tool_choice`, an
  *   oversized prompt, a session the CLI no longer holds, a CLI too old for the model asked for.
- * - `failure-rules-quota.ts` — the rows about quota: a model this plan cannot reach, a dead credit
- *   balance, Extra Usage spent, a spent plan window, a bare rate limit.
+ * - `failure-rules-quota.ts` — the rows about a model this plan cannot reach, then the rows about
+ *   quota: a dead credit balance, Extra Usage spent, a spent plan window, a bare rate limit.
  * - `failure-rules-account.ts` — the rows about the account: a contended credential refresh, a dead
  *   credential, a crashed subprocess, an overloaded upstream — plus the honest fallback.
  *
@@ -34,11 +34,12 @@ import type { SdkRule } from "./failure-rules-vocabulary"
  */
 
 /**
- * The whole table, in the order the classifier reads it: request rows, then quota rows, then
- * account rows. The order is load-bearing — a named phrase beats a bare status token every time,
- * and several rows are ordered ahead of a sibling whose wording they contain.
+ * The whole table, in the order the classifier reads it: model rows, then request rows, then quota
+ * rows, then account rows. The order is load-bearing — a named phrase beats a bare status token
+ * every time, and several rows are ordered ahead of a sibling whose wording they contain.
  */
 export const SDK_FAILURE_RULES: readonly SdkRule[] = [
+  ...SDK_MODEL_FAILURE_RULES,
   ...SDK_REQUEST_FAILURE_RULES,
   ...SDK_QUOTA_FAILURE_RULES,
   ...SDK_ACCOUNT_FAILURE_RULES,

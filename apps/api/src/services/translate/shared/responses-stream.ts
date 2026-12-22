@@ -178,12 +178,12 @@ export function createResponsesStreamEmitter(
    * item, or the first call's, is not evidence that a *later* call's arguments have all arrived, and
    * flushing one there would `done` a call the upstream was still streaming.
    */
-  function closeOpen(out: SseEvent[]): void {
+  function closeOpen(out: SseEvent[], cut = false): void {
     const draft = open
     if (draft === null) return
     open = null
-    // A finished call with no arguments states `{}`: `""` is not JSON its client can parse.
-    if (draft.kind === "function_call" && draft.text.trim() === "") callArgs(out, draft, "{}")
+    // `{}` for a call that took no arguments, never for one cut before them (`upstreamArguments`).
+    if (!cut && draft.kind === "function_call" && !draft.text.trim()) callArgs(out, draft, "{}")
     const item = responsesDraftItem(draft)
     for (const done of responsesDoneEvents(item, draft.index))
       out.push(event(done.type, done.payload))
@@ -197,8 +197,8 @@ export function createResponsesStreamEmitter(
     )
   }
 
-  function closeItem(out: SseEvent[]): void {
-    closeOpen(out)
+  function closeItem(out: SseEvent[], cut = false): void {
+    closeOpen(out, cut)
     // Whatever waited for an item gets one now, in the order the upstream introduced the calls.
     // Their arguments are already whole, so each item opens, states them once, and closes.
     for (const call of pending.drain()) {
@@ -209,7 +209,7 @@ export function createResponsesStreamEmitter(
       }
       const draft = openCall(out, call.key, call)
       if (call.args.length > 0) callArgs(out, draft, call.args)
-      closeOpen(out)
+      closeOpen(out, cut)
     }
   }
 
@@ -270,7 +270,7 @@ export function createResponsesStreamEmitter(
       if (!pending.append(key, partialJson)) overflow(out)
     },
 
-    closeItem,
+    closeItem: (out) => closeItem(out),
 
     /**
      * `response.incomplete` rather than `response.completed` when the model stopped early — the
@@ -281,7 +281,7 @@ export function createResponsesStreamEmitter(
       if (terminated) return
       terminated = true
       start(out)
-      closeItem(out)
+      closeItem(out, end.status === "incomplete")
       const type = end.status === "incomplete" ? "response.incomplete" : "response.completed"
       out.push(event(type, { response: body(end.status, end) }))
     },

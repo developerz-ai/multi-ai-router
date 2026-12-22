@@ -265,6 +265,25 @@ describe("a dead key is a 401; a 403 never is", () => {
     expect(result?.accountScoped).toBe(true)
   })
 
+  // The reason is the guardrail's own text, or the part of the prompt it matched.
+  test("a guardrail stays the request's whatever its reason names, and a stated wall still wins", () => {
+    for (const reason of [
+      "Key limit exceeded",
+      "key limit exceeded (daily limit)",
+      "add credits",
+    ]) {
+      const result = classify(403, `Request blocked: prompt mentions ${reason}`)
+      expect(result?.kind).toBe("invalid-request")
+      expect(result?.signal).toBe("openrouter:forbidden")
+      expect(result?.accountScoped).toBe(true)
+    }
+    const spent = stated(403, "Request blocked: workspace budget limit exceeded", {
+      limit_source: "openrouter_workspace_budget",
+      resets_at: null,
+    })
+    expect(spent?.kind).toBe("credits-exhausted")
+  })
+
   test.each([403, 200])("a declined prompt is the request's, on a %d", (status) => {
     for (const error_type of ["refusal", "content_policy_violation"]) {
       const body = {

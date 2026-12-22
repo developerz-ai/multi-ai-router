@@ -76,11 +76,12 @@ export function any(...matchers: readonly Matcher[]): Matcher {
  * `errors.ts`. `(?!:\d)` refuses a `file.js:401:15` stack frame, whose column would otherwise read
  * as a status (Meridian hit exactly that).
  *
- * Read only when no status was stated: beside a stated `400`, the `401` in `messages.401.content`
- * is a place in the client's history, and reading it as a verdict parks a working Account.
+ * Read only when no status was stated, and never inside a field path: the `401` in
+ * `messages.401.content` is a place in the client's history, and reading it as a verdict parks a
+ * working Account.
  */
 export function statusToken(status: number): Matcher {
-  const regex = new RegExp(`\\b${status}\\b(?!:\\d)`)
+  const regex = new RegExp(`(?<![.[])\\b${status}\\b(?!:\\d|\\.\\w)`)
   return (text) => text.apiErrorStatus === null && regex.test(text.message)
 }
 

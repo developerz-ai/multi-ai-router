@@ -24,33 +24,68 @@ function translator(ingress: "openai-chat" | "openai-responses") {
 const decoded = (events: readonly SseEvent[]) =>
   events.map((event) => (event.data === "[DONE]" ? "[DONE]" : JSON.parse(event.data)))
 
-describe("several message_delta events are one ending", () => {
-  test("openai-chat: one finish, with the stated reason and the last count", () => {
-    const stream = translator("openai-chat")
-    expect(stream.push(delta(undefined, 1))).toEqual([])
-    const [finish, usage, ...rest] = decoded(stream.push(delta("max_tokens", 9)))
-    expect(finish.choices[0].finish_reason).toBe("length")
-    expect(usage.usage).toMatchObject({ prompt_tokens: 3, completion_tokens: 9 })
-    expect(rest).toEqual([])
-    expect(stream.push(delta("max_tokens", 9))).toEqual([])
-    expect(decoded(stream.push(stop))).toEqual(["[DONE]"])
-    expect(stream.flush()).toEqual([])
-  })
+/** The stop reason and the last count, in either order and either together or apart. */
+const ENDINGS = [
+  ["the count after the reason", [delta("max_tokens", 1), delta(undefined, 9)]],
+  ["the count before the reason", [delta(undefined, 1), delta("max_tokens", 9)]],
+  ["both stated twice", [delta("max_tokens", 9), delta("max_tokens", 9)]],
+] as const
 
-  test("openai-responses: one terminal response, with the stated reason and the last count", () => {
-    const stream = translator("openai-responses")
-    expect(stream.push(delta(undefined, 1))).toEqual([])
-    const events = decoded(stream.push(delta("max_tokens", 9)))
-    expect(events.at(-1)).toMatchObject({
-      type: "response.incomplete",
-      response: {
-        incomplete_details: { reason: "max_output_tokens" },
-        usage: { input_tokens: 3, output_tokens: 9 },
-      },
+describe.each(ENDINGS)("several message_delta events are one ending: %s", (_, deltas) => {
+  for (const end of ["message_stop", "flush"] as const) {
+    test(`openai-chat, at ${end}: one finish, with the stated reason and the last count`, () => {
+      const stream = translator("openai-chat")
+      expect(deltas.flatMap((frame) => [...stream.push(frame)])).toEqual([])
+      const [finish, usage, ...rest] = decoded(end === "flush" ? stream.flush() : stream.push(stop))
+      expect(finish.choices[0].finish_reason).toBe("length")
+      expect(usage.usage).toMatchObject({ prompt_tokens: 3, completion_tokens: 9 })
+      expect(rest).toEqual(["[DONE]"])
+      expect(stream.flush()).toEqual([])
     })
-    expect(stream.push(stop)).toEqual([])
-    expect(stream.flush()).toEqual([])
-  })
+
+    test(`openai-responses, at ${end}: one terminal response, with the same`, () => {
+      const stream = translator("openai-responses")
+      expect(deltas.flatMap((frame) => [...stream.push(frame)])).toEqual([])
+      const events = decoded(end === "flush" ? stream.flush() : stream.push(stop))
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        type: "response.incomplete",
+        response: {
+          incomplete_details: { reason: "max_output_tokens" },
+          usage: { input_tokens: 3, output_tokens: 9 },
+        },
+      })
+      expect(stream.flush()).toEqual([])
+    })
+  }
+})
+
+test("text after a call with no arguments is not held back to the end", () => {
+  const stream = translator("openai-responses")
+  const block = { type: "tool_use", id: "a", name: "now", input: {} }
+  stream.push(anthropicFrame("content_block_start", { index: 0, content_block: block }))
+  stream.push(anthropicFrame("content_block_stop", { index: 0 }))
+  const next = { index: 1, content_block: { type: "text", text: "Done." } }
+  const types = decoded(stream.push(anthropicFrame("content_block_start", next))).map(
+    (event) => event.type,
+  )
+  expect(types).toContain("response.function_call_arguments.done")
+  expect(types).toContain("response.output_text.delta")
+})
+
+test("an error after the stop reason is the ending, never a finish that reads as an answer", () => {
+  const error = anthropicFrame("error", { error: { type: "overloaded_error", message: "busy" } })
+  const chat = translator("openai-chat")
+  chat.push(delta("max_tokens", 9))
+  const said = decoded(chat.push(error))
+  expect(said[0].error.message).toBe("busy")
+  expect(said.at(-1)).toBe("[DONE]")
+  expect(chat.push(stop)).toEqual([])
+
+  const responses = translator("openai-responses")
+  responses.push(delta("end_turn", 9))
+  expect(decoded(responses.push(error)).map((event) => event.type)).toEqual(["response.failed"])
+  expect(responses.push(stop)).toEqual([])
 })
 
 describe("an ending that never states a reason still ends, and a cut stream never does", () => {

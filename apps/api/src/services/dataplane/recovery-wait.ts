@@ -67,8 +67,11 @@ export const sleepUnlessAborted: Sleep = (milliseconds, signal) =>
   })
 
 export interface RecoveryWaiter {
-  /** Whether a held request may wait at all; one that answers at once cuts no probe short. */
-  readonly waits: boolean
+  /**
+   * Whether a permit given back now can still reach this request: it returns on the coordinator's
+   * next ticks, so a request on its last look, or one that never waits, cuts no probe short.
+   */
+  canAwaitPermit(): boolean
   /** Wall-clock instant the remaining budget reaches, read from `now`. */
   deadline(now: Date): Date
   /** Sleeps one interval within the budget; false, without sleeping, once it is spent. */
@@ -121,7 +124,7 @@ export function createRecoveryWaiter(deps: {
     return true
   }
   return {
-    waits: probeBudgetMs > 0,
+    canAwaitPermit: () => left(probeBudgetMs) > intervalMs,
     deadline: (now) => new Date(now.getTime() + left(budgetMs)),
     pause: () => sleepWithin(budgetMs, "waiting for a recovery permit"),
     pauseForProbe: () => sleepWithin(probeBudgetMs, "riding a recovery probe in flight"),
@@ -179,7 +182,7 @@ export async function selectThroughRecovery(
       return selection
     }
     const held = heldByProbe(selection.decision)
-    if (waiter.waits) gaveWay ??= held.find((id) => yieldProbe?.(id) === true)
+    if (waiter.canAwaitPermit()) gaveWay ??= held.find((id) => yieldProbe?.(id) === true)
     if (awaitsRouterRecovery(selection.decision, waiter.deadline(now()))) {
       if (await waiter.pause()) continue
     }

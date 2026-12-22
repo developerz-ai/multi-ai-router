@@ -6,7 +6,7 @@ import type { HealthStore } from "./health"
 import { accountHealthFacts } from "./health-observation"
 import type { RecoveryAccess } from "./recovery-access"
 import type { RecoveryCapability } from "./recovery-capability"
-import { type ProbeModel, probeModel } from "./recovery-probe-model"
+import { everyModelRefused, type ProbeModel, probeModel } from "./recovery-probe-model"
 import { settleProbe } from "./recovery-probe-verdict"
 
 export { type ProbeModel, probeModel }
@@ -29,7 +29,9 @@ import type { RoutableAccount } from "./types"
  * breaker (`recovery-probe-verdict.ts`), whose running clock `recoveryAwaitsProbe` respects before any
  * reopen. Two cases stop further offers to an account until its lifecycle changes (a re-check, a
  * credential or status edit) or the process restarts: its transport refuses before admission, or the
- * upstream refuses the probe's own request (`client-error`, `model-unsupported`) on every model.
+ * upstream refuses the probe's own request (`client-error`, `model-unsupported`) on every model. The
+ * second also ends once there is a model to ask that did not: one a client was served, or a new one
+ * declared.
  */
 
 /** What one router-sent probe came back with. */
@@ -101,15 +103,21 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
   // Per account, so bounded by the account count, never by uptime.
   const offered = new Map<string, string>()
   const timers = new Map<string, () => void>()
-  const unprobeable = new Map<string, number>()
+  const unprobeable = new Map<string, { lifecycleVersion: number; why: "transport" | "models" }>()
   /** Probes of the router's own past their start guard: each holds its account's permit. */
   const inFlight = new Map<string, AbortController>()
   /** Accounts whose next permit is a waiting client's: their probe settled `gave-way`. */
   const gaveWay = new Set<string>()
   // An operator-disabled account is never probed: the switch is the operator's (10.7).
-  const probeable = (account: RoutableAccount) =>
-    account.snapshot.status !== "disabled" &&
-    unprobeable.get(account.id) !== account.lifecycleVersion
+  const probeable = (account: RoutableAccount) => {
+    if (account.snapshot.status === "disabled") return false
+    const stopped = unprobeable.get(account.id)
+    if (stopped?.lifecycleVersion !== account.lifecycleVersion) return true
+    const history = deps.health.probeHistory(account.id)
+    return stopped.why === "models" && !everyModelRefused(account.snapshot, deps.models, history)
+  }
+  const stopOffers = ({ id, lifecycleVersion }: RoutableAccount, why: "transport" | "models") =>
+    unprobeable.set(id, { lifecycleVersion, why })
 
   const run = async (capability: RecoveryCapability, sender: RecoveryProbeSend) => {
     const id = capability.accountId
@@ -175,7 +183,7 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     choice: ProbeModel,
     result: RecoveryProbeResult | undefined,
   ) => {
-    unprobeable.set(account.id, account.lifecycleVersion)
+    stopOffers(account, "models")
     deps.log.warn("router recovery probe was refused as a request; settled uncertain", {
       accountId: account.id,
       model: choice.model,
@@ -192,7 +200,7 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
       return
     }
     // The guard never ran, so no permit was spent: re-offering would only refuse again.
-    unprobeable.set(account.id, account.lifecycleVersion)
+    stopOffers(account, "transport")
     deps.log.warn("router recovery probe cannot reach this account; client traffic only", {
       accountId: account.id,
       reason: result.kind === "refused" ? result.reason : result.message,

@@ -85,11 +85,11 @@ export function retestWait(retests: number, schedule: ExhaustedRetestSchedule): 
 }
 
 /**
- * One look at one account. A re-tested account that reads healthy keeps its count until it has
- * served a full `maxMs`: between the re-test and the probe's verdict it reads `active`, and a balance
- * that drains again inside a day resumes the doubling instead of starting over at `firstMs`. Each
- * healthy look moves the due instant on, so the resumed wait runs from there and a fresh verdict is
- * never re-tested at once.
+ * One look at one account whose last re-test has its verdict; until then it reads `active` and is not
+ * looked at, or the next re-test would drift past `maxMs`. A re-tested account that reads healthy
+ * keeps its count until it has served a full `maxMs`: a balance that drains again inside a day resumes
+ * the doubling instead of starting over at `firstMs`. Each healthy look moves the due instant on, so
+ * the resumed wait runs from there and a fresh verdict is never re-tested at once.
  */
 export function stepExhaustedWatch(
   watch: ExhaustedWatch | undefined,

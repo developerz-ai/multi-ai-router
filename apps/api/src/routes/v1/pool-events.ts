@@ -2,6 +2,7 @@ import { describeError, isRouterError } from "@multi-ai-router/core"
 import type { PoolRow } from "@multi-ai-router/db"
 import type { SSEStreamingApi } from "hono/streaming"
 import type { Logger } from "../../logging/logger"
+import { createStreamOutbox, holdsPool } from "../../services/leases"
 import type { LeaseRoutesDeps } from "./leases"
 
 /**
@@ -19,7 +20,7 @@ export interface PoolWatcher {
   readonly log: Pick<Logger, "warn">
 }
 
-type Deps = Pick<LeaseRoutesDeps, "verifier" | "leases" | "events" | "keepaliveSeconds">
+type Deps = Pick<LeaseRoutesDeps, "verifier" | "events" | "keepaliveSeconds">
 
 const PING = ": ping\n\n"
 
@@ -29,20 +30,18 @@ export async function followPool(
   watcher: PoolWatcher,
 ): Promise<void> {
   const { promise: ended, resolve: end } = Promise.withResolvers<void>()
-  // One after another: a key check that takes longer must not reorder the frames.
-  let sending = Promise.resolve()
-  const send = (write: () => Promise<unknown>): void => {
-    sending = sending.then(async () => {
-      if (!(await mayFollow(deps, watcher))) return end()
-      // A write after the client left rejects; the stream is ending anyway.
-      void write().catch(() => undefined)
-    })
-  }
+  const outbox = createStreamOutbox({
+    mayFollow: () => mayFollow(deps, watcher),
+    // Neither write rejects: Hono swallows one made after the client left.
+    write: (frame) =>
+      frame === null
+        ? stream.write(PING)
+        : stream.writeSSE({ event: frame.event, data: JSON.stringify(frame.data) }),
+    onRefused: end,
+  })
 
-  const unsubscribe = deps.events.subscribe(watcher.pool.id, (event) =>
-    send(() => stream.writeSSE({ event: event.event, data: JSON.stringify(event.data) })),
-  )
-  const ping = setInterval(() => send(() => stream.write(PING)), deps.keepaliveSeconds * 1_000)
+  const unsubscribe = deps.events.subscribe(watcher.pool.id, outbox.push)
+  const ping = setInterval(() => outbox.push(null), deps.keepaliveSeconds * 1_000)
   const endings = [watcher.signal, deps.events.closed]
   const onEnd = (): void => end()
   for (const ending of endings) ending.addEventListener("abort", onEnd, { once: true })
@@ -53,28 +52,29 @@ export async function followPool(
   } finally {
     clearInterval(ping)
     unsubscribe()
+    outbox.close()
     for (const ending of endings) ending.removeEventListener("abort", onEnd)
   }
 }
 
 /**
- * Never rejects. Any refusal is `false`, the verifier's `503` too: it serves a verified copy through
- * an outage, so having none means the key was revoked or edited here, or went too long unchecked.
- * Past that, a pool that could not be read says nothing about the key.
+ * Never rejects. The key alone is asked for, and last: a read of the pool after it could hang while
+ * the key is revoked, and a pool that is gone is gone from the key's scope too. Any refusal is
+ * `false`, the verifier's `503` too: it serves a verified copy through an outage, so having none
+ * means the key was revoked or edited here, or went too long unchecked.
  */
 async function mayFollow(
-  deps: Pick<Deps, "verifier" | "leases">,
+  { verifier }: Pick<Deps, "verifier">,
   { pool, presented, log }: PoolWatcher,
 ): Promise<boolean> {
   try {
-    await deps.leases.subscribable(await deps.verifier.verify(presented), pool.id)
-    return true
+    return holdsPool(await verifier.verify(presented), pool.id)
   } catch (error) {
-    if (isRouterError(error)) return false
-    log.warn("pool event stream could not re-check its pool", {
-      pool: pool.name,
-      error: describeError(error, Number.POSITIVE_INFINITY),
-    })
-    return true
+    if (!isRouterError(error))
+      log.warn("pool event stream could not check its key; ending it", {
+        pool: pool.name,
+        error: describeError(error, Number.POSITIVE_INFINITY),
+      })
+    return false
   }
 }

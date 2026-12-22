@@ -145,6 +145,38 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the accou
     expect(h.alerts().at(-1)).toContain('"cause":"operator"')
   })
 
+  test("a rate limit reported on a key replaced meanwhile does not cool the new one", async () => {
+    const h = vendHarness(fixture.get)
+    const pool = await h.pools.create({ name: "rekey-cool-race" })
+    const account = await h.vendAccount([pool.id], "rekey-cool-race-1", plainKey())
+    const key = await h.routerKey("rekey-cool-race", "pools", [pool.id])
+    const lease = await h.issue(key, { pool: pool.id })
+    const heard: string[] = []
+    h.vend.events.subscribe(pool.id, (event) => heard.push(event.event))
+    const read = h.leaseRepository.findLeasedAccount
+    // The row as it was read; the operator's edit is over before the app's report acts on it.
+    h.leaseRepository.findLeasedAccount = async (id, routerKeyId) => {
+      const before = await read(id, routerKeyId)
+      await h.accounts.updateOperatorAccount({
+        id: account.id,
+        patch: { authMaterial: cipher().encrypt(plainKey()) },
+        unpark: true,
+        now: new Date(),
+      })
+      await h.vend.operatorEdited(account.id, { rekeyed: true })
+      return before
+    }
+
+    const late = await h.call("POST", `/v1/leases/${lease.leaseId}/report`, key, {
+      state: "rate_limited",
+      retryAfterSeconds: 604_800,
+    })
+
+    expect(late.status).toBe(410)
+    expect(heard).toEqual(["account.ready"])
+    expect((await h.call("POST", "/v1/leases", key, { pool: pool.id })).status).toBe(201)
+  })
+
   test("a re-key landing between a report's read and its write wins", async () => {
     const h = vendHarness(fixture.get)
     const pool = await h.pools.create({ name: "rekey-race" })

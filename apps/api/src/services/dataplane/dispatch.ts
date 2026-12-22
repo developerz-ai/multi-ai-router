@@ -68,12 +68,16 @@ export async function dispatch(
   const namesConversation = servable.driver.sessionHeader?.(servable.account.driver) !== undefined
   const streamDeadlines = deadlinesFor(ctx, servable)
   let startedAt: number | undefined
+  let headersMs: number | undefined
   const outcome = await runAttempt({
     plan: servable,
     beforeUpstreamStart,
     onUpstreamStarted: () => {
       onUpstreamStarted?.()
       startedAt = runtime.clock.elapsed()
+    },
+    onUpstreamHeaders: () => {
+      if (startedAt !== undefined) headersMs = runtime.clock.elapsed() - startedAt
     },
     method: ctx.request.method,
     clientHeaders: ctx.request.headers,
@@ -106,9 +110,9 @@ export async function dispatch(
   return {
     ...outcome,
     failure:
-      startedAt === undefined
+      headersMs === undefined
         ? outcome.failure
-        : withGatewayTime(outcome.failure, answered, runtime.clock.elapsed() - startedAt),
+        : withGatewayTime(outcome.failure, answered, headersMs),
     evidence: {
       model: servable.upstreamModel,
       ...(inFlight === undefined ? {} : { inFlight }),

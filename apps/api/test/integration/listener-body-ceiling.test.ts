@@ -39,6 +39,16 @@ function announce(path: string, length: number): Promise<string> {
   })
 }
 
+/** Every refusal since the last look is on the record as what it was, and no upstream was called. */
+async function expectRecorded(refusals: number): Promise<void> {
+  await settle()
+  const rows = usage.rows.splice(0)
+  expect(rows.map((row) => [row.outcome, row.responseStatus])).toEqual(
+    Array.from({ length: refusals }, () => ["request_too_large", 413]),
+  )
+  expect(upstream.calls).toHaveLength(0)
+}
+
 describe("a body over the ceiling, on the real listener", () => {
   test("a declared length is refused before the body arrives, typed in each dialect", async () => {
     // Past Bun's own default ceiling (128 MiB) as well, so dropping the option cannot pass.
@@ -50,6 +60,7 @@ describe("a body over the ceiling, on the real listener", () => {
     const openai = await announce("/v1/chat/completions", 4 * 1024 ** 3)
     expect(openai).toStartWith("HTTP/1.1 413")
     expect(openai).toContain('"code":"request_too_large"')
+    await expectRecorded(2)
   })
 
   test("a chunked body is refused as it passes the ceiling, typed", async () => {
@@ -72,16 +83,6 @@ describe("a body over the ceiling, on the real listener", () => {
 
     expect(res.status).toBe(413)
     expect(await res.json()).toMatchObject({ type: "error", error: { type: "request_too_large" } })
-  })
-
-  test("each refusal is on the record as what it was, and no upstream was called", async () => {
-    await settle()
-
-    expect(usage.rows.map((row) => [row.outcome, row.responseStatus])).toEqual([
-      ["request_too_large", 413],
-      ["request_too_large", 413],
-      ["request_too_large", 413],
-    ])
-    expect(upstream.calls).toHaveLength(0)
+    await expectRecorded(1)
   })
 })

@@ -173,6 +173,37 @@ describe("a gateway that lost its upstream, with one account in scope", () => {
     })
   }
 
+  test("is timed by its headers: an error body that trails in later is still a lost socket", async () => {
+    let calls = 0
+    const { app, upstream, clock } = harness({
+      accounts: [seat()],
+      responses: [
+        () => {
+          if (++calls > 1) return served()
+          clock.advance(100)
+          const body = new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                clock.advance(failover.gatewayRetryWithinMs)
+                controller.enqueue(new TextEncoder().encode(ENVOY))
+                controller.close()
+              },
+            },
+            { highWaterMark: 0 },
+          )
+          return new Response(body, { status: 503 })
+        },
+      ],
+      failover,
+    })
+
+    const res = await app.request("/v1/chat/completions", post(CHAT, bearer()))
+    await res.text()
+
+    expect(res.status).toBe(200)
+    expect(upstream.calls).toHaveLength(2)
+  })
+
   test("a 504 that waited out its own deadline is the answer, never asked again", async () => {
     const { app, upstream, usage, clock } = harness({
       accounts: [seat()],
@@ -213,6 +244,8 @@ describe("a gateway that lost its upstream, with one account in scope", () => {
       [1, 503, "upstream_error"],
     ])
     expect(health.stateOf("solo").breaker.consecutiveFailures).toBe(1)
+    // The request never left its account.
+    expect(await (await app.request("/metrics")).text()).not.toContain("router_failovers_total{")
   })
 
   test("a 503 its driver reads as overload keeps the overload rule, not this one", async () => {
@@ -259,6 +292,9 @@ describe("a gateway that lost its upstream, with one account in scope", () => {
       [2, "success"],
     ])
     expect(new Set(usage.rows.map((row) => row.accountId)).size).toBe(2)
+    expect(await (await app.request("/metrics")).text()).toMatch(
+      /router_failovers_total\{[^}]*\} 1\n/,
+    )
   })
 
   test("a client that leaves during the wait is never asked for again", async () => {

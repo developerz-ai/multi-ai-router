@@ -1,7 +1,7 @@
 import type { OpenAiChatToolCall } from "../shared/openai-chat"
 import type { TranslatedResponse } from "../shared/response"
 import { readResponsesBody } from "../shared/responses-read"
-import { chatFinishFromResponses } from "../shared/stop-reason"
+import { chatFinishFromResponses, isCut } from "../shared/stop-reason"
 import { upstreamArguments } from "../shared/tools"
 import { responsesUsageToOpenAiChat } from "../shared/usage"
 
@@ -52,6 +52,11 @@ export function openAiResponsesToOpenAiChatResponse(
   options: OpenAiResponsesToOpenAiChatResponseOptions,
 ): TranslatedResponse {
   const read = readResponsesBody(body)
+  const stop = chatFinishFromResponses(
+    read.status,
+    read.incompleteReason,
+    read.items.some((item) => item.kind === "function_call"),
+  )
 
   const texts: string[] = []
   const refusals: string[] = []
@@ -67,11 +72,12 @@ export function openAiResponsesToOpenAiChatResponse(
     toolCalls.push({
       id: item.callId,
       type: "function",
-      function: { name: item.name, arguments: upstreamArguments(item.arguments) },
+      function: {
+        name: item.name,
+        arguments: upstreamArguments(item.arguments, isCut(stop.value)),
+      },
     })
   }
-
-  const stop = chatFinishFromResponses(read.status, read.incompleteReason, toolCalls.length > 0)
 
   return {
     body: {

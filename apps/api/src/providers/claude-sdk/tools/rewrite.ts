@@ -188,6 +188,7 @@ export function createToolRewriter(schemas: ReadonlyMap<string, ToolSchema>): To
     // A buffer that parses is whole: no proper prefix of a JSON object is one.
     const parsed = parseObject(tool.buffer)
     if (parsed !== null) return argumentsOf(tool, parsed)
+    // The SDK's own parse of the input, so an integer past 2^53 is already rounded in it.
     const captured = asRecord(complete?.get(tool.id))
     if (captured !== null) return JSON.stringify(repair(tool.name, captured))
     // Unparseable is still the model's answer, forwarded verbatim — the same rule `stop` follows.

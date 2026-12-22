@@ -131,6 +131,9 @@ function sharedLease() {
         return {
           acquired: true as const,
           lease: {
+            get held() {
+              return held
+            },
             release: async () => {
               if (!held) return
               held = false

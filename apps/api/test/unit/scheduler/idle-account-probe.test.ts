@@ -82,8 +82,16 @@ function harness(options: HarnessOptions) {
   const task = createIdleAccountProbeTask({
     accounts: {
       list: async () => [...(options.all ?? options.idle)],
-      findIdle: async ({ limit, exclude }) =>
-        options.idle.filter((row) => !exclude.includes(row.id)).slice(0, limit),
+      // The real query's order: never used first, then the longest idle, then by id.
+      findIdle: async ({ before, limit, after }) => {
+        const place = (row: Pick<AccountRow, "id" | "lastUsedAt">) =>
+          `${String(row.lastUsedAt?.getTime() ?? 0).padStart(16, "0")} ${row.id}`
+        return options.idle
+          .filter((row) => row.lastUsedAt === null || row.lastUsedAt < before)
+          .filter((row) => after === undefined || place(row) > place(after))
+          .sort((a, b) => (place(a) < place(b) ? -1 : 1))
+          .slice(0, limit)
+      },
       readEligibleBackgroundAccount: async (id, expected) => {
         const row = (options.all ?? options.idle).find((current) => current.id === id)
         return row !== undefined &&
@@ -136,9 +144,9 @@ function harness(options: HarnessOptions) {
   })
 
   const logs: { msg: string; level: string; fields: Record<string, unknown> }[] = []
-  const run = () =>
+  const run = (now = NOW) =>
     task.run({
-      now: NOW,
+      now,
       signal: controller.signal,
       logger: createLogger({
         level: "debug",
@@ -461,13 +469,15 @@ describe("what the run row says about the sweep itself", () => {
   // Nothing stamps a probed account, so it stays the oldest: the pass is what moves past it.
   describe("a backlog larger than one batch", () => {
     const idle = (...ids: string[]) => ids.map((id) => account({ id, provider: "minimax" }))
+    /** Far enough apart that an account used at one tick is idle again by the next. */
+    const tickAt = (tick: number) => new Date(NOW.getTime() + tick * (SEVEN_DAYS_MS + 1))
     const sweeps = async (rows: AccountRow[], ticks: number, between?: (tick: number) => void) => {
       const h = harness({ idle: rows, outcome: "ok", batchSize: 2 })
       const batches: string[][] = []
       for (let tick = 0; tick < ticks; tick++) {
         between?.(tick)
         h.tested.length = 0
-        await h.run()
+        await h.run(tickAt(tick))
         batches.push(h.tested.map((entry) => entry.accountId))
       }
       return batches
@@ -496,7 +506,7 @@ describe("what the run row says about the sweep itself", () => {
       const batches = await sweeps(rows, 6, (tick) => {
         if (tick === 1) rows.shift()
         // Idle again, now the most recently used of them, while the pass is still running.
-        if (tick === 2) rows.push(a)
+        if (tick === 2) rows.push({ ...a, lastUsedAt: tickAt(1) })
       })
       expect(batches).toEqual([["a", "b"], ["c", "d"], ["e"], ["b", "c"], ["d", "e"], ["a"]])
     })

@@ -13,7 +13,7 @@ import { TOOL_NAME_UNCARRIED } from "./tools/register"
  * The request rows of the Agent-SDK failure classification table
  * (docs/idea/11-anthropic-agent-sdk.md §9), most specific first: the failures that are about the
  * *request* — the client's own shape, a session the CLI no longer holds, or a router image too old
- * for the model asked for. They are the head of the table because they are the most specific
+ * for the model asked for. They come right after the model rows because they are the most specific
  * sentences the CLI has, and because a `400` for them is a fact about the request rather than
  * about the account.
  *

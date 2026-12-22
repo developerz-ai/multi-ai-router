@@ -126,6 +126,37 @@ test("caller cancellation observed first wins over later read failure without ac
   expect(f.health.stateOf("a").breaker.consecutiveFailures).toBe(0)
 })
 
+/** The model the router's own probe would ask first (`recovery-probe-model.ts`). */
+describe("the model remembered as the last to answer", () => {
+  test("a stream that opened and broke is not one", async () => {
+    const f = await fixture()
+    f.source.error(new Error("socket hang up"))
+    await f.reader.read().catch(() => {})
+    expect(f.finished).toEqual(["failed"])
+    expect(f.health.probeHistory("a").answered).toBeUndefined()
+  })
+
+  test("one the upstream ended with an error is not", async () => {
+    const f = await fixture()
+    f.source.enqueue(encoder.encode(usage + failure))
+    f.source.close()
+    await f.reader.read()
+    await f.reader.read()
+    expect(f.health.probeHistory("a").answered).toBeUndefined()
+  })
+
+  test("a whole answer is", async () => {
+    const f = await fixture()
+    f.source.enqueue(
+      encoder.encode(`${usage}event: message_stop\ndata: {"type":"message_stop"}\n\n`),
+    )
+    f.source.close()
+    await f.reader.read()
+    await f.reader.read()
+    expect(f.health.probeHistory("a").answered).toBe("claude")
+  })
+})
+
 test("clean completion settles once and later abort cannot relabel success", async () => {
   const f = await fixture()
   const bytes = `${usage}event: message_stop\ndata: {"type":"message_stop"}\n\n`

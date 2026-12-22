@@ -13,6 +13,7 @@ const identity = {
 const weather = { name: "weather", input_schema: { type: "object" } }
 const search = { name: "search", input_schema: { type: "object" } }
 const lookup = { name: "lookup", input_schema: { type: "object" } }
+const toolset = { type: "mcp_toolset", mcp_server_name: "docs" }
 const schema = {
   type: "object",
   properties: { ok: { type: "boolean" } },
@@ -105,6 +106,8 @@ describe("fast-mode tool choice adaptation (pure)", () => {
       { ...base, tools: [weather], tool_choice: { type: "tool", name: "missing" } },
       { ...base, tools: [], tool_choice: { type: "any" } },
       { ...base, tool_choice: { type: "any" } },
+      // A toolset has no name of its own, so a force that names nothing matches nothing.
+      { ...base, tools: [toolset], tool_choice: { type: "tool" } },
     ]) {
       const { body, adapted } = adaptFastToolChoice(input)
       expect(adapted).toBeNull()

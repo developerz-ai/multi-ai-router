@@ -5,13 +5,14 @@ import { createActiveRequestRegistry } from "../../../src/services/dataplane/act
 import type { UsageRecord, UsageRequestTerminal } from "../../../src/services/usage"
 import { account, catalog, cipher, jsonResponse } from "./fixtures"
 
-/** The request is asleep between two asks: no attempt is in flight for the shutdown to abandon. */
-test("a shutdown during an overload pause settles the request without a second attempt row", async () => {
+/** One request asleep between two asks of its only account: no attempt is in flight. */
+async function paused(ask: () => Response) {
   const rows: UsageRecord[] = []
   const terminals: UsageRequestTerminal[] = []
   const registry = createActiveRequestRegistry({ maximumEntries: 1 })
   const health = createHealthStore()
-  const answered = Promise.withResolvers<void>()
+  const client = new AbortController()
+  const asked = Promise.withResolvers<void>()
   let calls = 0
   const dispatcher = createDispatcher({
     catalog: catalog([account("a")]),
@@ -22,14 +23,21 @@ test("a shutdown during an overload pause settles the request without a second a
       record: (row) => void rows.push(row),
       recordTerminal: (terminal) => void terminals.push(terminal),
     },
-    options: { failover: { overloadRetries: 1, overloadRetryBaseMs: 60_000 } },
+    options: {
+      failover: {
+        overloadRetries: 1,
+        overloadRetryBaseMs: 60_000,
+        connectionRetries: 1,
+        connectionRetryMs: 60_000,
+      },
+    },
     fetch: async () => {
       calls += 1
-      answered.resolve()
-      return jsonResponse(529, { type: "error", error: { type: "overloaded_error", message: "x" } })
+      asked.resolve()
+      return ask()
     },
   })
-  const pending = dispatcher
+  const status = dispatcher
     .dispatch({
       ingress: "anthropic",
       requestId: "caller",
@@ -44,30 +52,61 @@ test("a shutdown during an overload pause settles the request without a second a
       },
       request: new Request("http://router.test/v1/messages", {
         method: "POST",
+        signal: client.signal,
         body: JSON.stringify({ model: "claude", max_tokens: 1, messages: [] }),
       }),
     })
     .then(
       () => {
-        throw new Error("expected the shutdown to end the request")
+        throw new Error("expected the request to end without an answer")
       },
       (error: unknown) => toErrorResponse(error, "anthropic").status,
     )
-  await answered.promise
+  await asked.promise
   // The attempt has ended once its account is no longer in flight; the pause follows at once.
   while (health.stateOf("a").inFlight > 0) await Bun.sleep(1)
-  await registry.stop()
+  return { rows, terminals, registry, client, status, calls: () => calls }
+}
 
-  expect(await pending).toBe(503)
-  expect(calls).toBe(1)
-  expect(rows).toHaveLength(1)
-  expect(rows[0]).toMatchObject({ accountId: "a", httpStatus: 529, responseStatus: 503 })
-  expect(terminals).toHaveLength(1)
-  expect(terminals[0]).toMatchObject({
+/** What ended the request was no attempt's answer: none carries the client's status, none won. */
+test("a shutdown during an overload pause settles the request without a second attempt row", async () => {
+  const request = await paused(() =>
+    jsonResponse(529, { type: "error", error: { type: "overloaded_error", message: "x" } }),
+  )
+  await request.registry.stop()
+
+  expect(await request.status).toBe(503)
+  expect(request.calls()).toBe(1)
+  expect(request.rows).toHaveLength(1)
+  expect(request.rows[0]).toMatchObject({ accountId: "a", httpStatus: 529, responseStatus: null })
+  expect(request.terminals).toHaveLength(1)
+  expect(request.terminals[0]).toMatchObject({
     outcome: "router_error",
     errorClass: "router_shutdown",
     responseStatus: 503,
-    attributionKind: "abandoned",
+    accountId: null,
+    winnerEventId: null,
+    attributionKind: "unstarted",
+  })
+})
+
+test("a client that leaves while a reset is waited out does not make the reset its answer", async () => {
+  const request = await paused(() => {
+    throw new TypeError("socket hang up")
+  })
+  request.client.abort()
+
+  expect(await request.status).toBe(499)
+  expect(request.calls()).toBe(1)
+  expect(request.rows).toHaveLength(1)
+  expect(request.rows[0]).toMatchObject({ accountId: "a", responseStatus: null })
+  expect(request.terminals).toHaveLength(1)
+  expect(request.terminals[0]).toMatchObject({
+    outcome: "client_error",
+    errorClass: "client_cancelled",
+    responseStatus: 499,
+    accountId: null,
+    winnerEventId: null,
   })
 })
 

@@ -7,6 +7,8 @@ export {
 } from "./events"
 export { createVendNotifier, type VendNotifier } from "./notify"
 export { withVendEdits } from "./operator-edits"
+export { createStreamOutbox } from "./outbox"
+export { holdsPool } from "./pool-access"
 export { inferenceAccounts, type VendRecheckDeps, withVendRecheck } from "./recheck"
 export { type BalanceProbe, probeVendBalance } from "./refill"
 export {

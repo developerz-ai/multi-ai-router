@@ -120,21 +120,19 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: the event stream's lifetime
     }
   })
 
-  test("a verified key keeps its stream while the pool cannot be read", async () => {
+  test("a frame waits on nothing after its key check: a pool Postgres will not read delays none", async () => {
     const { harness, pool, account, key } = await watched("stream-outage")
     const response = await harness.call("GET", "/v1/pools/stream-outage/events", key)
     const reader = readerOf(response)
     await reader.read()
 
-    const { sql } = fixture.get()
-    await sql.unsafe("alter table pools rename to pools_away")
-    try {
+    await fixture.get().sql.begin(async (tx) => {
+      await tx`lock table pools in access exclusive mode`
       harness.vend.events.publish(pool.id, exhausted(pool, account))
-      expect(new TextDecoder().decode((await reader.read()).value)).toContain("account.exhausted")
-    } finally {
-      await sql.unsafe("alter table pools_away rename to pools")
-      await reader.cancel()
-    }
+      const next = await Promise.race([reader.read(), Bun.sleep(3_000).then(() => undefined)])
+      expect(new TextDecoder().decode(next?.value)).toContain("account.exhausted")
+    })
+    await reader.cancel()
   })
 
   test("a key re-scoped off the pool loses a quiet stream at the next ping", async () => {

@@ -59,6 +59,13 @@ export async function applyReport(
     const current = stateOf(deps, account)
     if (current.state !== "ready" && current.state !== "cooling_down") return current
     deps.cooling.set(account.id, verdict.until)
+    // Read after the set: a re-key that `account` missed may have cleared the old key's cooldown
+    // already, and one still to come will clear this.
+    const held = await deps.accounts.findById(account.id)
+    if (held?.authMaterial !== account.authMaterial) {
+      deps.cooling.clear(account.id)
+      return undefined
+    }
     await deps.notifier.announce({
       accountId: account.id,
       label: account.label,

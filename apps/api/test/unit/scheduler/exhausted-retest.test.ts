@@ -18,6 +18,7 @@ import {
   memoryExhaustedWatchStore,
 } from "../../../src/scheduler/tasks/exhausted-retest"
 import type { RoutableAccount } from "../../../src/services/dataplane/types"
+import type { RecoverySnapshot } from "../../../src/services/routing"
 import {
   type ExhaustedWatch,
   retestWait,
@@ -145,12 +146,23 @@ function routable(id: string, status: AccountStatus = "exhausted"): RoutableAcco
   } as unknown as RoutableAccount
 }
 
+const PENDING: RecoverySnapshot = {
+  generation: "retest",
+  revision: 1,
+  lifecycleVersion: 0,
+  state: "pending",
+  nextAllowedAt: new Date(T0),
+  quotaRevisions: {},
+}
+
 function lane(
   accounts: readonly RoutableAccount[],
   store: ExhaustedWatchStore = memoryExhaustedWatchStore(),
 ) {
   const rechecked: string[] = []
   const refuse = new Set<string>()
+  /** Accounts whose recovery has no verdict yet: they read `active`, and routing holds them out. */
+  const awaiting = new Set<string>()
   const lines: Record<string, unknown>[] = []
   const logger = createLogger({ level: "info", write: (line) => void lines.push(JSON.parse(line)) })
   const statuses = new Map(accounts.map((held) => [held.id, held.snapshot.status]))
@@ -168,13 +180,14 @@ function lane(
       snapshot: (id) => {
         const held = accounts.find((candidate) => candidate.id === id)
         const status = statuses.get(id)
-        return held === undefined || status === undefined ? undefined : { ...held.snapshot, status }
+        if (held === undefined || status === undefined) return undefined
+        return { ...held.snapshot, status, ...(awaiting.has(id) ? { recovery: PENDING } : {}) }
       },
       now: new Date(atMs),
       logger,
       signal: new AbortController().signal,
     })
-  return { rechecked, lines, statuses, tick, refuse }
+  return { rechecked, lines, statuses, tick, refuse, awaiting }
 }
 
 describe("the exhausted re-test lane", () => {
@@ -212,6 +225,24 @@ describe("the exhausted re-test lane", () => {
     for (let hour = 2; hour <= 30; hour += 1) await l.tick(T0 + hour * HOUR)
 
     expect(l.rechecked).toEqual(["topped-up"])
+  })
+
+  test("a re-test whose verdict is still out does not move the next one", async () => {
+    const store = memoryExhaustedWatchStore()
+    const dueAt = new Date(T0 + 21 * HOUR)
+    await store.save("drained", { retests: 5, dueAt, lastRetestAt: new Date(T0) })
+    const l = lane([routable("drained", "active")], store)
+    l.awaiting.add("drained")
+    for (let hour = 1; hour <= 4; hour += 1) await l.tick(T0 + hour * HOUR)
+    expect(await store.list()).toEqual([expect.objectContaining({ dueAt })])
+
+    // The probe finally ran and the balance is still drained: the day's cap counts from the re-test.
+    l.awaiting.delete("drained")
+    l.statuses.set("drained", "exhausted")
+    for (let hour = 5; hour < 21; hour += 1) await l.tick(T0 + hour * HOUR)
+    expect(l.rechecked).toEqual([])
+    await l.tick(T0 + 21 * HOUR)
+    expect(l.rechecked).toEqual(["drained"])
   })
 
   test("a refused claim (an operator's check holds the lease) is no re-test: no count, no alert, retried next tick", async () => {

@@ -51,8 +51,8 @@ export function adaptFastToolChoice(
     return { body, adapted: null }
   }
   const declared = Array.isArray(body.tools) ? body.tools.filter(isRecord) : []
-  const kept =
-    choice.type === "any" ? declared : declared.filter((tool) => tool.name === choice.name)
+  const named = typeof choice.name === "string" ? choice.name : null
+  const kept = choice.type === "any" ? declared : declared.filter((tool) => tool.name === named)
   if (kept.length === 0) return { body, adapted: null }
 
   // CLI 2.1.331 live replay, 2026-11-24: Haiku 5.5 accepts native any/named force,

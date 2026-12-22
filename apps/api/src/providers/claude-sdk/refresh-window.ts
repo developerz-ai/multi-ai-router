@@ -28,9 +28,10 @@ export interface RefreshWindow {
   /** An owning claim, or `null` when the caller must wait (see `tryOwn` below). */
   tryOwn(accountId: string, signal: AbortSignal): Promise<CredentialRefreshClaim | null>
   /**
-   * Whether `held` is an owning claim of this gate, unreleased, on `accountId`'s record, and backed
-   * by a lease. Its age does not matter: the lease keeps everyone else out until `release()`, and a
-   * caller that queued past the cap would otherwise wait on itself.
+   * Whether `held` is an owning claim of this gate, unreleased, on `accountId`'s record, and still
+   * backed by its lease: Postgres can drop that session while the caller queues, and another replica
+   * then owns the window. Its age does not matter, because a caller that queued past the cap would
+   * otherwise wait on itself.
    */
   stillOwns(accountId: string, held: CredentialRefreshClaim): boolean
   /** Resolves when any holder recorded for the Account now releases. */
@@ -183,13 +184,13 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
     tryOwn,
     stillOwns: (accountId, held) => {
       const own = owners.get(held)
-      // A holder entry is necessary but never sufficient: the lease is the authority for the
+      // A holder entry is necessary but never sufficient: the live lease is the authority for the
       // window, and a claim that never bound one is not an admission (#101 identity rule kept).
       return (
         own !== undefined &&
         !own.released &&
         holders.get(accountId)?.has(own) === true &&
-        own.lease !== undefined
+        own.lease?.held === true
       )
     },
     anyRelease: (accountId) => recordedHolders(accountId).map((held) => held.done),

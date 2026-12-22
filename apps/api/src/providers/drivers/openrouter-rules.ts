@@ -15,7 +15,7 @@ import { readErrorFacts } from "../failure/error-body"
 import { parseInstant } from "../rate-limit/duration"
 import { parseRateLimitHeaders } from "../rate-limit/parse"
 import type { RateLimitSignal, UpstreamErrorFacts, UpstreamResponse } from "../types"
-import { DECLINED, FORBIDDEN, REQUEST_RULES } from "./openrouter-request-rules"
+import { DECLINED, FORBIDDEN, GUARDRAIL, REQUEST_RULES } from "./openrouter-request-rules"
 
 /**
  * What an OpenRouter refusal means: its body, the spend walls and the throttles. Sibling of
@@ -217,6 +217,7 @@ const STATED_RULES: readonly ClassificationRule[] = [
 export const OPENROUTER_RULES: readonly ClassificationRule[] = [
   ...STATED_RULES,
   DECLINED,
+  GUARDRAIL,
   modelScoped(
     messageRule("rate-limited", "openrouter:upstream-throttle", UPSTREAM_THROTTLE, {
       statuses: [429],

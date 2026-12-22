@@ -5,57 +5,40 @@ import { createDatabaseProbe } from "../../../src/services/health/databaseProbe"
 
 const silent = createLogger({ level: "error", write: () => {} })
 
-/** A `sql` tag whose every query hangs until cancelled or answered, counting both. */
-function wedged(statementTimeoutMs = 40) {
+/** A `sql` tag whose every query hangs until cancelled, counting both. */
+function wedged(refusesCancel = false) {
   const counts = { queries: 0, cancels: 0 }
-  let answer: () => void = () => {}
-  const tag = () => {
+  const sql = (() => {
     counts.queries++
     let reject: (error: Error) => void = () => {}
-    const pending = new Promise<unknown[]>((resolve, fail) => {
-      answer = () => resolve([])
+    const pending = new Promise<never>((_resolve, fail) => {
       reject = fail
     })
     return Object.assign(pending, {
       cancel: async () => {
         counts.cancels++
+        if (refusesCancel) throw new Error("ECONNREFUSED")
         reject(new Error("cancelled"))
       },
     })
-  }
-  const sql = Object.assign(tag, {
-    options: { connection: { statement_timeout: statementTimeoutMs } },
   }) as unknown as DatabaseHandle["sql"]
-  return { handle: { sql }, counts, answer: () => answer() }
+  return { handle: { sql }, counts }
 }
 
 // Plan 101, 03.10: a timed-out `select 1` stayed queued on the pool requests share.
 describe("createDatabaseProbe against a wedged database", () => {
-  // The driver pipelines it between other statements, and a cancel hits whichever one is running.
-  test("a timed-out probe is cancelled only once no statement ahead of it can be running", async () => {
+  test("a timed-out probe cancels its query once and reports false", async () => {
     const { handle, counts } = wedged()
     const probe = createDatabaseProbe({ handle, log: silent, timeoutMs: 10 })
     expect(await probe()).toBe(false)
-    expect(counts).toEqual({ queries: 1, cancels: 0 })
-    await Bun.sleep(80)
     expect(counts).toEqual({ queries: 1, cancels: 1 })
   })
 
-  test("one answered late, behind a slow statement, is never cancelled", async () => {
-    const { handle, counts, answer } = wedged()
+  test("a cancel the database refuses is still just a failed probe", async () => {
+    const { handle, counts } = wedged(true)
     const probe = createDatabaseProbe({ handle, log: silent, timeoutMs: 10 })
     expect(await probe()).toBe(false)
-    answer()
-    await Bun.sleep(80)
-    expect(counts.cancels).toBe(0)
-  })
-
-  test("without a statement timeout there is no such moment, so it is never cancelled", async () => {
-    const { handle, counts } = wedged(0)
-    const probe = createDatabaseProbe({ handle, log: silent, timeoutMs: 10 })
-    expect(await probe()).toBe(false)
-    await Bun.sleep(40)
-    expect(counts.cancels).toBe(0)
+    expect(counts.cancels).toBe(1)
   })
 
   test("concurrent polls share one query", async () => {

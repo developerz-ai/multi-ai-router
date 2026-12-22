@@ -35,6 +35,7 @@ const json = (index: number, partial_json: string) =>
     delta: { type: "input_json_delta", partial_json },
   })
 const stop = (index: number) => anthropicFrame("content_block_stop", { index })
+const end = anthropicFrame("message_stop")
 const finish = (stop_reason: string) =>
   anthropicFrame("message_delta", { delta: { stop_reason }, usage: { output_tokens: 4 } })
 
@@ -52,9 +53,9 @@ const said = (events: readonly SseEvent[]) =>
     .map((event) => JSON.parse(event.data).choices?.[0]?.delta?.content ?? "")
     .join("")
 
-function whole(content: readonly object[]): unknown {
+function whole(content: readonly object[], stop_reason = "tool_use"): unknown {
   const body = translationPair("openai-chat", "anthropic")?.response(
-    { id: "m", model: "up", content, stop_reason: "tool_use" },
+    { id: "m", model: "up", content, stop_reason },
     CONTEXT,
   ).body as { choices: { message: { content: unknown } }[] }
   return body.choices[0]?.message.content
@@ -70,24 +71,32 @@ describe("a structured-output call streams as its JSON and nothing beside it", (
     expect(said([...stream.push(stop(1)), ...stream.push(finish("tool_use"))])).toBe("")
   })
 
-  test("text after the call is dropped", () => {
-    const stream = translator()
+  test("text after the call is dropped, however long", () => {
+    const stream = translator({ maximumPendingBytes: 1024 })
     stream.push(tool(0))
     expect(said(stream.push(json(0, JSON_ANSWER)))).toBe(JSON_ANSWER)
     stream.push(stop(0))
-    expect(stream.push(text("Anything else?", 1))).toEqual([])
+    expect(stream.push(text("Anything else? ".repeat(100), 1))).toEqual([])
   })
 
   test.each([
     ["a stated input", { answer: true }, JSON_ANSWER],
     ["an empty object", {}, "{}"],
-  ])("a call with no fragments answers %s at its stop", (_, input, expected) => {
+  ])("a call with no fragments answers %s", (_, input, expected) => {
     const stream = translator()
-    expect(said(stream.push(tool(0, input)))).toBe("")
-    expect(said(stream.push(stop(0)))).toBe(expected)
+    const events = [tool(0, input), stop(0), finish("tool_use"), end]
+    expect(said(events.flatMap((frame) => [...stream.push(frame)]))).toBe(expected)
     expect(whole([{ type: "tool_use", id: "t", name: STRUCTURED_OUTPUT_TOOL, input }])).toBe(
       expected,
     )
+  })
+
+  test("a call cut before its first fragment is no answer, never `{}`", () => {
+    const stream = translator()
+    const events = [tool(0), stop(0), finish("max_tokens"), end]
+    expect(said(events.flatMap((frame) => [...stream.push(frame)]))).toBe("")
+    const block = { type: "tool_use", id: "t", name: STRUCTURED_OUTPUT_TOOL, input: {} }
+    expect(whole([block], "max_tokens")).toBe("")
   })
 
   test("of two calls the first is the answer, streamed and not", () => {
@@ -118,21 +127,46 @@ describe("what waits, and what never does", () => {
       expect(said(stream.push(text(fragment)))).toBe(fragment)
   })
 
-  test("a native JSON answer streams from its first brace", () => {
+  // Two objects end to end parse as neither, so what the text looks like decides nothing.
+  test("JSON written before the call is a preamble like any other", () => {
     const stream = translator()
-    expect(stream.push(text("\n"))).toEqual([])
-    expect(said(stream.push(text('{"answer"')))).toBe('\n{"answer"')
-    expect(said(stream.push(text(":true}")))).toBe(":true}")
+    const events = [
+      text('{"preview":1}'),
+      tool(1),
+      json(1, JSON_ANSWER),
+      stop(1),
+      finish("tool_use"),
+      end,
+    ].flatMap((frame) => [...stream.push(frame)])
+    expect(said(events)).toBe(JSON_ANSWER)
+  })
+
+  test("an answer given as text, with no call at all, arrives whole at the end", () => {
+    const stream = translator()
+    expect(stream.push(text('{"answer"'))).toEqual([])
+    expect(stream.push(text(":true}"))).toEqual([])
+    stream.push(finish("end_turn"))
+    expect(said(stream.push(end))).toBe(JSON_ANSWER)
+  })
+
+  test("a long run of tiny fragments is read once each", () => {
+    const stream = translator({ maximumPendingBytes: 1_048_576 })
+    const blank = text(" ")
+    const started = performance.now()
+    for (let index = 0; index < 100_000; index += 1) stream.push(blank)
+    expect(performance.now() - started).toBeLessThan(2_000)
+    stream.push(finish("end_turn"))
+    expect(said(stream.push(end))).toHaveLength(100_000)
   })
 
   test("prose from an upstream that never called the tool arrives before the finish", () => {
     const stream = translator()
     expect(stream.push(text("I cannot"))).toEqual([])
     expect(stream.push(text(" do that."))).toEqual([])
-    const events = stream.push(finish("end_turn"))
+    const events = [...stream.push(finish("end_turn")), ...stream.push(end)]
     expect(said(events)).toBe("I cannot do that.")
     expect(events[0]?.data).toContain("I cannot do that.")
-    expect(events.at(-1)?.data).toContain('"finish_reason":"stop"')
+    expect(events.at(-2)?.data).toContain('"finish_reason":"stop"')
   })
 
   test("text past the pending limit is sent, and the rest streams", () => {
@@ -140,6 +174,9 @@ describe("what waits, and what never does", () => {
     expect(stream.push(text("a".repeat(1024)))).toEqual([])
     expect(said(stream.push(text("b")))).toBe(`${"a".repeat(1024)}b`)
     expect(said(stream.push(text("c")))).toBe("c")
+
+    const bytes = translator({ maximumPendingBytes: 1024 })
+    expect(said(bytes.push(text("é".repeat(513))))).toBe("é".repeat(513))
   })
 })
 

@@ -56,10 +56,11 @@ test("larger configured cap preserves the same held text until normal completion
   })
   expect(held).toEqual([])
   expect(translator.translationFailure?.()).toBe(null)
-  const complete = translator.push({
+  translator.push({
     event: "message_delta",
     data: JSON.stringify({ delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }),
   })
+  const complete = translator.push({ event: "message_stop", data: "{}" })
   expect(complete.some((frame) => frame.event === "response.completed")).toBe(true)
   expect(
     complete.some(

@@ -92,7 +92,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           const taskSignal =
             lockSignal === undefined ? signal : AbortSignal.any([signal, lockSignal])
           taskSignal.throwIfAborted()
-          if (timed) retryInMs = await coveredForMs(task, deps.repo, startedAt, deps.jitterFraction)
+          if (timed) retryInMs = await coveredForMs(task, deps.repo, startedAt)
           if (retryInMs > 0) return undefined
           const interruptedIds = await deps.repo.listInterruptedRunIds(
             task.name,

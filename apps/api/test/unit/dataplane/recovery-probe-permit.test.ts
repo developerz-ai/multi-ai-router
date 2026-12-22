@@ -146,6 +146,30 @@ describe("a permit given back to a waiting client", () => {
   }
 })
 
+test("a ping every model refused stops the probes only until the account answers a request", async () => {
+  const w = world({
+    send: async ({ startGuard }) => {
+      await startGuard()
+      return { kind: "answered", ok: false, failureKind: "model-unsupported", message: "404" }
+    },
+  })
+  w.offer()
+  await w.run()
+  expect(w.finished).toEqual(["uncertain"])
+  w.state.snapshot = () => w.live("failed")
+  w.offer()
+  await w.probe.reopen()
+  expect(w.delays).toEqual([GRACE_MS])
+  expect(w.hinted).toEqual([])
+
+  // A client's own model served here, so there is one to ask when the account cools again.
+  w.health.completionAnswered("a", "served")
+  await w.probe.reopen()
+  expect(w.hinted).toEqual(["a"])
+  w.offer()
+  expect(w.delays).toEqual([GRACE_MS, GRACE_MS])
+})
+
 test("an account known only by the model that last answered is reopened without a client", async () => {
   const w = world({ provider: "openrouter", send: async () => ({ kind: "declined" }) })
   w.state.snapshot = () => w.live("failed")

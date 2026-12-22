@@ -124,6 +124,9 @@ function fakeLock() {
   // Leases are per Account: one subscription's window never throttles another's in the pool.
   const state = { attempts: 0, acquires: 0, releases: 0, holds: false }
   const held = new Set<string>()
+  // What Postgres does to a lease whose session dies: gone, and no `release` ran.
+  const sessions = new Map<string, () => void>()
+  const lose = (accountId: string) => sessions.get(accountId)?.()
   const lock: Pick<CredentialRefreshLock, "tryAcquire"> = {
     tryAcquire: async (accountId) => {
       state.attempts += 1
@@ -132,19 +135,26 @@ function fakeLock() {
       state.holds = held.size > 0
       state.acquires += 1
       let released = false
+      const end = () => {
+        released = true
+        held.delete(accountId)
+        state.holds = held.size > 0
+      }
+      sessions.set(accountId, end)
       const lease: CredentialRefreshLease = {
+        get held() {
+          return !released
+        },
         release: async () => {
           if (released) return
-          released = true
-          held.delete(accountId)
-          state.holds = held.size > 0
+          end()
           state.releases += 1
         },
       }
       return { acquired: true as const, lease }
     },
   }
-  return { lock, state }
+  return { lock, state, lose }
 }
 
 /** Drains pending microtasks without sleeping in real time. */
@@ -475,6 +485,44 @@ describe("claims — every admission carries an exit", () => {
     expect(state.holds).toBe(false)
   })
 
+  test("an owner whose lease was lost while it queued waits behind whoever took it", async () => {
+    const h = harness(credential(60_000))
+    const { lock, state, lose } = fakeLock()
+    const gate = createCredentialFreshness({ ...h.deps, refreshLock: lock })
+    const other = createCredentialFreshness({ ...h.deps, refreshLock: lock })
+    const owner = await gate.ensureFresh(ACCOUNT, never)
+
+    // Postgres drops the session, and another replica takes the window it left open.
+    lose(ACCOUNT)
+    const taken = await other.ensureFresh(ACCOUNT, never)
+
+    // Spawning now would be a second refresh of one rotating token.
+    await expect(gate.ensureFresh(ACCOUNT, never, owner)).rejects.toBeInstanceOf(
+      CredentialRefreshLeaseUnavailable,
+    )
+    owner.release()
+    expect(state.holds).toBe(true)
+    taken.release()
+    expect(state.holds).toBe(false)
+  })
+
+  test("an owner whose lost lease nobody took wins it again without waiting on itself", async () => {
+    const h = harness(credential(60_000))
+    const { lock, state, lose } = fakeLock()
+    const gate = createCredentialFreshness({ ...h.deps, refreshLock: lock })
+    const owner = await gate.ensureFresh(ACCOUNT, never)
+
+    lose(ACCOUNT)
+    const again = await gate.ensureFresh(ACCOUNT, never, owner)
+
+    expect(state.acquires).toBe(2)
+    expect(h.warnings()).toEqual([])
+    owner.release()
+    expect(state.holds).toBe(true)
+    again.release()
+    expect(state.holds).toBe(false)
+  })
+
   test("of N concurrent admissions exactly one owns the open window, and the winner's release frees the next", async () => {
     const h = harness(credential(60_000))
     const { lock, state } = fakeLock()
@@ -660,7 +708,7 @@ describe("claims — every admission carries an exit", () => {
       tryAcquire: async () => {
         attempts += 1
         if (attempts === 1) {
-          return { acquired: true as const, lease: { release: async () => {} } }
+          return { acquired: true as const, lease: { held: true, release: async () => {} } }
         }
         return { acquired: false as const, reason: "capacity" as const }
       },

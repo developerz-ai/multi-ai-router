@@ -322,6 +322,9 @@ describe("a quoted client value never decides an account verdict", () => {
     ["a quote that never closes", `'${BALANCE}`],
     ["a double quote that never closes, after a closed one", `'role': "${BALANCE}`],
     ["a plural possessive", `'the users' ${BALANCE}'`],
+    ["an apostrophe after a curly quote that never closes", `“users' ${BALANCE}`],
+    ["a double quote after a backtick that never closes", `\`5" screen ${BALANCE}`],
+    ["a quote of another kind after a closed one", `"role" of 'x" ${BALANCE}`],
     ["the value quoted twice", `'it's ${BALANCE}' is not 'it's ${BALANCE}'`],
     ["a Python repr with both kinds of quote", `'He said "it\\'s broken" and ${BALANCE}'`],
     ["a JSON string escaped twice", `{\\"model\\":\\"it's ${BALANCE}\\"}`],
@@ -355,6 +358,17 @@ describe("a quoted client value never decides an account verdict", () => {
 test("a quoted value never sets a reset either", () => {
   const zai = classify("zai", 500, openAiError("failed on 'it's resets at 2099-01-01 00:00:00'"))
   expect(zai?.rateLimit).toBeNull()
+
+  const spent = classify(
+    "anthropic-api",
+    429,
+    anthropicError(
+      "rate_limit_error",
+      'You have reached your API usage limits: "You will regain access on 2126-09-01 at 00:00 UTC"',
+    ),
+  )
+  expect(spent?.signal).toBe("anthropic:spend-limit")
+  expect(spent?.rateLimit?.resetsAt).toBeUndefined()
 
   const quoted = "no model 'it's quota exhausted. The quota will reset at 11-20 00:00:00 UTC.'"
   const compatible = httpDriver("openai-compatible")?.classifyFailure(
@@ -402,9 +416,15 @@ describe("the provider's own wording around a quoted value still decides", () =>
 describe("wordingOf", () => {
   test("strips quoted and backticked spans, keeps apostrophes", () => {
     expect(wordingOf("You've reached the 'x' limit")).toBe("You've reached the   limit")
-    for (const quoted of ['"a b"', "`c`", "“d”", "‘e’", '"a b" `c` “d” ‘e’'])
+    for (const quoted of ['"a b"', "`c`", "“d”", "‘e’"])
       expect(wordingOf(`model ${quoted} end`)).toBe("model   end")
     expect(wordingOf("it’s the users' quota")).toBe("it’s the users' quota")
+    expect(wordingOf(`the users' key "a" isn't funded`)).toBe("the users' key   isn't funded")
+  })
+
+  test("with a second quote anywhere, everything after the first is the client's", () => {
+    for (const quoted of ['"a" or "b"', "“a” or 'b'", `"a", the users'`, "“a'", "'a”"])
+      expect(wordingOf(`model ${quoted} end`)).toBe("model")
   })
 
   test("caps the text a rule reads", () => {

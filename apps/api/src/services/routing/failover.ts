@@ -72,6 +72,11 @@ export const REQUEST_WALL_AFTER = 2
 export interface FailoverProgress {
   /** In attempt order. Its length is the attempt count that lands in the `UsageRecord`. */
   readonly attemptedAccountIds: readonly string[]
+  /**
+   * The account of the last attempt, an in-place retry included, so whose the last failure is. The
+   * last of `attemptedAccountIds` is only the last one walked to: an overload wait goes back.
+   */
+  readonly lastAskedId?: string
   /** Stale-session replays on the same account ({@link replayInPlace}). */
   readonly inPlaceRetries: number
   /**

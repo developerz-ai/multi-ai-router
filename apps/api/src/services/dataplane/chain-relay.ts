@@ -119,6 +119,10 @@ export function relaySuccess(
     ctx.runtime.health.endAttempt(servable.account.id, counts.tokensOut)
     try {
       accountHealth.settle(verdict)
+      // What the router's own probe asks next time: a chat model that answered here, on the evidence
+      // that settles a recovery, never one whose stream only opened.
+      if (priced && verdict.recovery === "succeeded" && verdict.failure === null)
+        ctx.runtime.health.completionAnswered(servable.account.id, servable.upstreamModel)
       const upstreamMs = at.upstreamMs + (ctx.runtime.clock.elapsed() - at.upstreamStarted)
       ;(ctx.runtime.recordTerminal ?? ctx.runtime.record)(
         attemptRecord({
@@ -246,7 +250,7 @@ export function relaySuccess(
       {
         ...ctx.translation,
         includeUsage: ctx.translated?.includeUsage() === true,
-        structuredOutput: ctx.translated?.structuredOutput() === true,
+        structuredOutput: ctx.translated?.structuredOutput() === true && at.nativeOutput !== true,
       },
       reasoningSealFor(ctx, servable),
     ),

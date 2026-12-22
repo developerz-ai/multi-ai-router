@@ -97,12 +97,36 @@ describe("the model a router-sent probe asks", () => {
     expect(asked).toEqual(["one", "two", "one", "two"])
   })
 
-  test("a model that refused the ping itself is the last one asked again", () => {
-    const history = probeFailed(refused(NO_PROBES, "retired"), { model: "slow", refused: false })
+  test("a model that refused the ping itself waits for the ones that hang to be asked again", () => {
+    const history = refused(failed("slow"), "retired")
     expect(probeModel(declares("retired", "slow"), DEFAULTS, history)).toMatchObject({
       model: "slow",
       others: "refused",
     })
+  })
+
+  test("a model that refused its ping is still asked once per round of the ones that hang", () => {
+    // `flaky` refused one ping and serves again; `hangs` never answers. Asking only `hangs` kept the
+    // account out for good.
+    let history = refused(failed("hangs", "slow"), "flaky")
+    const asked: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const model = probeModel(declares("hangs", "slow", "flaky"), DEFAULTS, history)?.model ?? ""
+      asked.push(model)
+      history = probeFailed(history, { model, refused: model === "flaky" })
+    }
+    expect(asked).toEqual(["hangs", "slow", "flaky", "hangs", "slow", "flaky"])
+  })
+
+  test("models that refused their ping take their turns too", () => {
+    let history = refused(refused(failed("hangs"), "one"), "two")
+    const asked: string[] = []
+    for (let i = 0; i < 4; i++) {
+      const model = probeModel(declares("hangs", "one", "two"), DEFAULTS, history)?.model ?? ""
+      asked.push(model)
+      history = probeFailed(history, { model, refused: model !== "hangs" })
+    }
+    expect(asked).toEqual(["hangs", "one", "hangs", "two"])
   })
 
   test("every other model refused its ping: asking again would only be refused again", () => {

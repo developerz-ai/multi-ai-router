@@ -127,6 +127,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutcome> {
       ? input.fetch(request)
       : throughProxy(input.fetch, request, proxy))
     deadline?.headersArrived()
+    input.onUpstreamHeaders?.()
   } catch (error) {
     deadline?.release()
     if (error instanceof UpstreamAdmissionRefused) return { kind: "admission-refused" }

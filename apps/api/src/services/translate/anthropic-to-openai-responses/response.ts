@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { startedArguments } from "../shared/anthropic-stream-events"
 import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
 import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
-import { toOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
+import { isCut, toOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
+import { upstreamArguments } from "../shared/tools"
 import { openAiChatUsageToResponses, parseAnthropicUsage, usageToOpenAiChat } from "../shared/usage"
 
 /**
@@ -62,6 +64,7 @@ export function anthropicToOpenAiResponsesResponse(
   // are derived from this one, which keeps them traceable too.
   const id = message?.id ?? options.id ?? ""
 
+  const stop = toOpenAiFinishReason(message?.stop_reason)
   const items: ResponsesOutputItem[] = []
 
   for (const block of message?.content ?? []) {
@@ -80,7 +83,7 @@ export function anthropicToOpenAiResponsesResponse(
         id: responsesItemId("function_call", id, items.length),
         call_id: block.id ?? "",
         name: block.name ?? "",
-        arguments: JSON.stringify(block.input ?? {}),
+        arguments: upstreamArguments(startedArguments(block.input), isCut(stop.value)),
       })
       continue
     }
@@ -92,7 +95,6 @@ export function anthropicToOpenAiResponsesResponse(
     items.push({ type: "reasoning", id: responsesItemId("reasoning", id, items.length), summary })
   }
 
-  const stop = toOpenAiFinishReason(message?.stop_reason)
   const completion = toResponsesCompletion(stop.value)
   const usage = parseAnthropicUsage(message?.usage)
 

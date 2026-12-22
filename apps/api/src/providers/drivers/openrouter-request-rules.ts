@@ -25,8 +25,20 @@ export const DECLINED: ClassificationRule = typeRule("invalid-request", "openrou
 ])
 
 /**
- * Any other `403`: OpenRouter's own answer to a request this account may not make (a guardrail's
- * `Request blocked: …`, a missing permission). Never a dead key, which is a `401` whether deleted,
+ * A guardrail refused this prompt: `403 "Request blocked: prompt injection patterns detected"`. Ahead
+ * of every wording rule, because the reason after the prefix is the guardrail's own text or a piece of
+ * the prompt: one naming a `key limit exceeded` parked the key. Provenance: "Guardrail errors" in the
+ * same page, read 2026-12-22. Blast radius: as {@link FORBIDDEN}, whose answer it is.
+ */
+export const GUARDRAIL: ClassificationRule = accountScoped(
+  messageRule("invalid-request", "openrouter:forbidden", /^request blocked:/i, {
+    statuses: [403],
+  }),
+)
+
+/**
+ * Any other `403`: OpenRouter's own answer to a request this account may not make (a missing
+ * permission). Never a dead key, which is a `401` whether deleted,
  * disabled or expired. Provenance: "Error codes" and "Guardrail errors" in the same page, and
  * `api_reference/authentication.mdx`, "Troubleshooting 401 errors", read 2026-12-22. Blast radius:
  * read as `auth`, one blocked prompt parked every OpenRouter key the chain walked. A sibling with no

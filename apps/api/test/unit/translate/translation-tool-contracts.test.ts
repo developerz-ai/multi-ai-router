@@ -293,13 +293,14 @@ test("Chat usage-only frames require explicit caller opt in for both upstream di
   for (const includeUsage of [undefined, false, true]) {
     const anthropic = anthropicToOpenAiChatStream({ created: 1, includeUsage })
     const responses = openAiResponsesToOpenAiChatStream({ created: 1, includeUsage })
-    const a = anthropic.push(
+    anthropic.push(
       frame({
         type: "message_delta",
         delta: { stop_reason: "end_turn" },
         usage: { input_tokens: 2, output_tokens: 3 },
       }),
     )
+    const a = anthropic.push(frame({ type: "message_stop" }))
     const r = responses.push(
       frame({
         type: "response.completed",

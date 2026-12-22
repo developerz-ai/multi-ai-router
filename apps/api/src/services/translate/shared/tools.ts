@@ -237,10 +237,13 @@ export function inputFromArguments(
 
 /**
  * An upstream call's `arguments` for a client that parses them: a no-argument call its upstream
- * left absent or blank is `{}`, because `""` is not JSON.
+ * left absent or blank is `{}`, because `""` is not JSON. In an answer that was `cut` the same
+ * blank may be a call whose arguments never came, and `{}` would have the client run it without
+ * them: it stays blank there.
  */
-export function upstreamArguments(raw: string | null | undefined): string {
-  return raw === null || raw === undefined || raw.trim().length === 0 ? "{}" : raw
+export function upstreamArguments(raw: string | null | undefined, cut: boolean): string {
+  if (raw !== null && raw !== undefined && raw.trim().length > 0) return raw
+  return cut ? "" : "{}"
 }
 
 /**

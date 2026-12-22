@@ -231,6 +231,8 @@ export function createCredentialFreshness(deps: CredentialFreshnessDeps): Creden
       throwIfAborted(signal, ABANDONED)
       // Still this caller's window: its own holder is not somebody else's refresh to wait on.
       if (held !== undefined && window.stillOwns(accountId, held)) return NO_OP
+      // A claim that lost its lease owns nothing: off the record, or its caller would wait on itself.
+      held?.release()
 
       let state: Freshness
       try {

@@ -484,7 +484,10 @@ describe("a task that runs once per interval", () => {
   const intervalMs = 200
 
   /** Two replicas on one run table, their timers half an interval apart, for a few intervals. */
-  const twoReplicas = async (overrides: Partial<ScheduledTask> & Pick<ScheduledTask, "run">) => {
+  const twoReplicas = async (
+    overrides: Partial<ScheduledTask> & Pick<ScheduledTask, "run">,
+    jitterFraction = 0,
+  ) => {
     const repo = memoryTaskRepository()
     const replica = () =>
       createScheduler({
@@ -492,7 +495,9 @@ describe("a task that runs once per interval", () => {
         repo,
         logger: silentLogger(),
         lock: alwaysFree(),
-        jitterFraction: 0,
+        jitterFraction,
+        // Every timer at the short end of its band, where a repeat would come soonest.
+        random: () => 0,
       })
     const [first, second] = [replica(), replica()]
     first.start()
@@ -513,13 +518,29 @@ describe("a task that runs once per interval", () => {
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs)
   })
 
-  test("is taken over by the other replica when the run failed", async () => {
-    const gaps = await twoReplicas({
-      oncePerInterval: true,
-      run: async () => ({ outcome: "failed", itemsProcessed: 0 }),
-    })
-    expect(Math.min(...gaps)).toBeLessThan(intervalMs)
+  test("is not repeated early by a timer the jitter shortened", async () => {
+    const gaps = await twoReplicas(
+      {
+        oncePerInterval: true,
+        run: async () => ({ outcome: "success", itemsProcessed: 1 }),
+      },
+      0.4,
+    )
+    expect(gaps.length).toBeGreaterThan(0)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs)
   })
+
+  // `partial` is what a shutdown between two accounts records: the rest were never looked at.
+  test.each(["failed", "partial"] as const)(
+    "is taken over by the other replica when the run ended %s",
+    async (outcome) => {
+      const gaps = await twoReplicas({
+        oncePerInterval: true,
+        run: async () => ({ outcome, itemsProcessed: 0 }),
+      })
+      expect(Math.min(...gaps)).toBeLessThan(intervalMs)
+    },
+  )
 
   // Several tasks feed this replica's own memory: skipping one would leave it stale.
   test("is something a task asks for: every other one runs on each replica", async () => {

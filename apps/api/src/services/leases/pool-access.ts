@@ -25,6 +25,11 @@ export async function findPool(
   return pool
 }
 
+/** Whether the key's scope names this pool. */
+export function holdsPool({ scope }: Pick<VerifiedKey, "scope">, poolId: string): boolean {
+  return scope.kind === "pools" && scope.poolIds.includes(poolId)
+}
+
 /** The pool, once the key is known to hold it in its scope. */
 export async function scopedPool(
   deps: Pick<LeaseServiceDeps, "pools">,
@@ -37,7 +42,7 @@ export async function scopedPool(
       `router key "${key.name}" is scoped to ${key.scope.kind}; only a key scoped to pools may lease vended keys`,
     )
   const pool = await findPool(deps, reference)
-  if (!key.scope.poolIds.includes(pool.id))
+  if (!holdsPool(key, pool.id))
     throw new ScopeViolationError(`router key "${key.name}" is not scoped to pool "${pool.name}"`)
   return pool
 }

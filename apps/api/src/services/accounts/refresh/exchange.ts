@@ -1,6 +1,7 @@
 import type { AccountRepository, AccountRow } from "@multi-ai-router/db"
 import type { ProviderOAuthFlow } from "../../../providers"
 import type { CredentialCipher } from "../../crypto/cipher"
+import { mediaType } from "../../dataplane/success-wall-classify"
 import { awaitOAuthResponse, readOAuthResponse } from "../oauth-response"
 import { readStoredOAuth, type StoredOAuthCredential, writeStoredOAuth } from "./credential"
 
@@ -125,6 +126,6 @@ function readHeld(deps: RefreshExchangeDeps, row: AccountRow): StoredOAuthCreden
  * the caller; the issuer's own refusals are JSON, whatever their status, and stay final.
  */
 function transient({ status, headers }: Response): boolean {
-  if (status === 403) return headers.get("content-type")?.startsWith("text/html") === true
+  if (status === 403) return mediaType(headers) === "text/html"
   return status === 408 || status === 429 || status >= 500
 }

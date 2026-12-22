@@ -362,15 +362,16 @@ describe("anthropic -> openai-responses stream", () => {
     expect(events.map((event) => event.event)).toContain("response.reasoning_summary_text.delta")
   })
 
-  test("stop_reason and usage arrive on message_delta, emitted as response.completed", () => {
+  test("stop_reason and usage of message_delta are stated as response.completed at the stop", () => {
     const stream = translator()
     stream.push(responsesFrame("message_start", { message: { id: "msg_01" } }))
-    const events = stream.push(
+    stream.push(
       responsesFrame("message_delta", {
         delta: { stop_reason: "end_turn" },
         usage: { output_tokens: 5 },
       }),
     )
+    const events = stream.push(responsesFrame("message_stop"))
     const payload = payloads(events).find(
       (event) => (event as { type: string }).type === "response.completed",
     ) as { response: { status: string } } | undefined
@@ -399,6 +400,7 @@ describe("anthropic -> openai-responses stream", () => {
     const stream = translator()
     stream.push(responsesFrame("message_start", { message: { id: "msg_01" } }))
     stream.push(responsesFrame("message_delta", { delta: { stop_reason: "something_new" } }))
+    stream.push(responsesFrame("message_stop"))
     expect(stream.unrecognizedStopReason()).toBe("something_new")
   })
 })
