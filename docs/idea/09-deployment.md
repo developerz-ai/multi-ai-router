@@ -999,13 +999,17 @@ script. Bun runtime execution, including `bun test`, does **not** typecheck sour
 outside every project is never checked; `apps/api/test/integration/typecheck-coverage.test.ts`
 fails when any TypeScript file in the workspace falls outside the projects that script runs.
 
-A bare `bin/test` runs the suite as two shards at once, balanced by the per-file durations in
-`bin/lib/test-timings.json`. The live-Postgres suites own the database they are pointed at, so each shard after the first gets a
-sibling database on the same server (`router_shard2`). `bin/test` creates it and stamps it with a
-database comment; one that already exists is used only if it carries that stamp, because the suites
-truncate and a name is not proof of ownership. The database URL reaches that step on stdin, never
-as an argument. A shard whose database cannot be prepared fails rather than running without one. Any shard
-failing fails the run. `bin/test <pattern>` and `bin/test --changed[=<ref>]` run one process.
+A bare `bin/test` is one `bun test --parallel` run with one worker per core, at most four
+(`ROUTER_TEST_WORKERS=N`): a worker takes the next file when it is free. The live-Postgres suites own
+the database they are pointed at, so each worker after the first gets a sibling on the same server
+(`router_shard2`, …). `bin/test` creates them before the run and stamps each with a database comment;
+one that already exists is used only if it carries that stamp, because the suites truncate and a name
+is not proof of ownership. The database URL reaches that step on stdin, never as an argument. A run
+whose databases cannot be prepared fails before its first test, and a raw `bun test --parallel` is
+refused by the preload that hands each worker its own (`bin/lib/test-worker-preload.ts`). How long
+each file took is kept in `node_modules/.cache/router`, so the next run starts the slowest first; CI
+carries that table between runs and puts the ten slowest files in the job summary.
+`bin/test <pattern>` and `bin/test --changed[=<ref>]` run one process.
 Off a terminal the output is failures and the summary only. `bin/check` prints one line per stage
 and a failing stage's own output; `bin/check --fast` (lint, typecheck, the tests a change reaches)
 is the inner loop and says itself that it is not the gate.
@@ -1075,9 +1079,11 @@ and it is the first place to look if a Claude subscription turn fails after an S
 `/healthz` and the boot log are clean.
 
 The duplicate `claude` binaries the SDK's platform packages install (one per libc) are deleted in
-the same layer that installs them, after the right one is staged, so no cached layer ever holds
-them. Deleting them in a later layer left ~460 MB in the cache per lockfile change and ~160 MB per
-source change, which is what took the Actions cache past its quota.
+the same layer that installs them, after the right one is staged, so no layer ever holds them.
+
+CI caches one stage of the image, `tools` (the apt packages the build needs), and nothing after it.
+The install layer used to be cached too: fetching and unpacking ~1 GB took 55 s where `bun install`
+takes a few, and its copies are what took the Actions cache past its quota.
 
 ### Base image pinning
 

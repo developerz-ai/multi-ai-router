@@ -1,12 +1,17 @@
-import { describe, expect, test } from "bun:test"
+import { beforeAll, describe, expect, test } from "bun:test"
 import { advisoryLockKey } from "../../src/advisory-lock"
 import { createDatabase } from "../../src/client"
 import { createCredentialRefreshLockPool } from "../../src/credential-refresh-lock"
+import { defaultMigrationsFolder, runMigrations } from "../../src/migrate"
 import { createScheduledTaskRepository } from "../../src/repositories/scheduled-task-repository"
 import { createSchedulerLockPool } from "../../src/scheduler-lock"
 
 const url = process.env.DATABASE_URL ?? ""
 describe.skipIf(!url)("dedicated scheduler advisory session", () => {
+  beforeAll(async () => {
+    await runMigrations({ url, migrationsFolder: defaultMigrationsFolder() })
+  })
+
   test("main pool max1 remains available for the complete scheduled task run", async () => {
     const main = createDatabase({ url, maxConnections: 1 })
     const lock = createSchedulerLockPool({

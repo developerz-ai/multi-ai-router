@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { defaultMigrationsFolder, runMigrations } from "@multi-ai-router/db"
 import { Hono } from "hono"
 import { adminAuth } from "../../src/middleware/adminAuth"
 import { errorHandler } from "../../src/middleware/errorHandler"
@@ -18,6 +19,10 @@ import { silentLogger } from "../support/silent-logger"
 const url = process.env.DATABASE_URL ?? ""
 const TOKEN = "m".repeat(48)
 const fixtures: ReturnType<typeof adminMutationDatabase>[] = []
+
+beforeAll(async () => {
+  if (url !== "") await runMigrations({ url, migrationsFolder: defaultMigrationsFolder() })
+})
 
 afterAll(async () => {
   for (const fixture of fixtures) await fixture.close()

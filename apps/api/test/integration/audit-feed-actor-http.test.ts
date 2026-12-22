@@ -1,5 +1,10 @@
-import { afterAll, describe, expect, test } from "bun:test"
-import { createAuditRepository, createDatabase } from "@multi-ai-router/db"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import {
+  createAuditRepository,
+  createDatabase,
+  defaultMigrationsFolder,
+  runMigrations,
+} from "@multi-ai-router/db"
 import { Hono } from "hono"
 import { adminAuth } from "../../src/middleware/adminAuth"
 import { errorHandler } from "../../src/middleware/errorHandler"
@@ -23,6 +28,10 @@ import { harness as settingsHarness } from "../unit/settings/fixtures"
 const url = process.env.DATABASE_URL ?? ""
 const TOKEN = "f".repeat(48)
 const handles: ReturnType<typeof createDatabase>[] = []
+
+beforeAll(async () => {
+  if (url !== "") await runMigrations({ url, migrationsFolder: defaultMigrationsFolder() })
+})
 
 afterAll(async () => {
   for (const handle of handles) await handle.close()

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Lints every shell script in bin/ with shellcheck, warnings and up. Part of `bun run lint`.
+#
+# GitHub's runners ship shellcheck, so CI always runs this and fails without it. On a machine that
+# has none it says so and passes: a missing linter is not a reason to block someone's commit when
+# the pull request will run it anyway.
+set -eu
+
+cd "$(dirname "$0")/../.."
+
+if ! command -v shellcheck >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then
+    echo "lint-shell: shellcheck is not installed on this runner" >&2
+    exit 1
+  fi
+  echo "lint-shell: shellcheck is not installed; bin/ shell scripts were not checked" >&2
+  exit 0
+fi
+
+# By shebang, not by name: bin/ has no extensions, and some of its files are TypeScript.
+# shellcheck disable=SC2046  # one path per word; no file in bin/ has a space in its name
+shellcheck --severity=warning $(grep -rlE '^#!.*(/|env )(ba)?sh$' bin)
+echo "lint-shell: ok"

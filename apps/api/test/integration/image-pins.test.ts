@@ -54,9 +54,19 @@ function bases(): readonly Base[] {
   })
 }
 
-/** Every `FROM` in the file, pinned or not — so an unpinned one is a missing pin, not a miss. */
+/**
+ * Every `FROM` that names an image, pinned or not — so an unpinned one is a missing pin, not a miss.
+ * A stage built on an earlier stage (`FROM tools AS builder`) inherits that stage's pin.
+ */
 function fromLines(): readonly string[] {
-  return DOCKERFILE.split("\n").filter((line) => /^FROM\s/.test(line))
+  const stages = new Set<string>()
+  return DOCKERFILE.split("\n").filter((line) => {
+    const [, base, stage] = line.match(/^FROM\s+(\S+)(?:\s+AS\s+(\w+))?/) ?? []
+    if (base === undefined) return false
+    const inherited = stages.has(base)
+    if (stage !== undefined) stages.add(stage)
+    return !inherited
+  })
 }
 
 describe("the container base image", () => {
@@ -109,9 +119,9 @@ describe("the container base image", () => {
   test("pins an exact bun version and a digest on every stage", () => {
     const pinned = bases()
 
-    // Both stages: the builder compiles the bundle, the runtime executes it. A floating runtime is
+    // Both bases: the builder (on `tools`) compiles the bundle, the runtime executes it. A floating runtime is
     // the worse of the two, but a builder that bundles on an untested bun ships the result.
-    expect(pinned.map((base) => base.stage)).toEqual(["builder", "runtime"])
+    expect(pinned.map((base) => base.stage)).toEqual(["tools", "runtime"])
     expect(fromLines()).toHaveLength(pinned.length)
 
     for (const base of pinned) {

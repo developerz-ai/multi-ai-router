@@ -257,10 +257,11 @@ bin/check     # before committing: lint, typecheck, test, build — the offline 
 nothing else; `bin/check --verbose` streams the suite live and prints typecheck the moment it
 finishes. A type error stops the suite and is reported at once. While you work, `bin/check --fast` runs
 lint, typecheck and only the tests your changes reach (`bin/test --changed=origin/main`) — it says
-itself that it is not the gate. A bare `bin/test` runs the suite as two shards at once, each on its
-own database (`router`, and `router_shard2`, created on demand and stamped as `bin/test`'s own — a
-database of that name it did not create is refused, because the suites truncate); `bin/test <pattern>` and
-`bin/test --changed` run one process. Off a terminal, test output is failures and the summary only.
+itself that it is not the gate. A bare `bin/test` runs the suite on one worker per core (at most four;
+`ROUTER_TEST_WORKERS=N`), each on its own database (`router`, `router_shard2`, … created on demand and
+stamped as `bin/test`'s own — a database of that name it did not create is refused, because the suites
+truncate); `bin/test <pattern>` and `bin/test --changed` run one process. Off a terminal, test output is
+failures and the summary only; `ROUTER_TEST_SLOWEST=1` adds the ten slowest files.
 
 `bin/check` needs a database and refuses to start without one, because CI's test job uses real
 PostgreSQL — the same pinned build, digest included, as the bundled and development Compose files.

@@ -521,7 +521,7 @@ describe("a keepalive comment split across reads", () => {
   const base = { dialect: "anthropic" as const, driver, maxBytes: 65_536 }
 
   test("a closed keepalive followed by a preamble in the same read commits", async () => {
-    const wire = ": open\n\n" + START
+    const wire = `: open\n\n${START}`
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode(wire))

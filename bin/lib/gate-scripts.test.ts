@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -19,11 +20,10 @@ import { fileURLToPath } from "node:url"
  * Two things here are properties of the shell the script happens to run under, which is why they
  * are executed rather than read:
  *
- * - **A shard with no database must fail.** `run_sharded` is called as `run_sharded || …`, where
- *   errexit is off; dash still aborts the shard's subshell on a failed assignment, bash (macOS's
- *   `/bin/sh`) carries on with an EMPTY `DATABASE_URL`. An empty exported value outranks `.env`,
- *   every live-Postgres suite skips, and the shard exits green: the run that proved less looking
- *   like the run that proved more.
+ * - **A run whose workers have no databases must fail, before it starts.** The helper is waited for
+ *   in a `… || …` list, where errexit is off, so a swallowed failure would start workers that empty
+ *   one another's tables, or skip every live-Postgres suite and exit green: the run that proved
+ *   less looking like the run that proved more.
  * - **A signal must stop the script's own children and nothing else.** `kill 0` signals the
  *   process group, and under CI, `timeout` or an agent's tool runner that group is the caller's.
  *   This test process shares its group with the script it starts, so a group-wide signal would
@@ -59,16 +59,29 @@ function tree(
   script(join(dir, "bin", "lib", "require-bun"), "exit 0")
   script(join(dir, "bin", "lib", "database-url"), `printf '%s' '${BASE_URL}'`)
   script(join(dir, "bin", "build-cli-owner"), "exit 0")
-  writeFileSync(join(dir, "bin", "lib", "test-timings.json"), '{"version":1,"files":{}}')
+  copyFileSync(join(ROOT, "bin/lib/own-session.ts"), join(dir, "bin/lib/own-session.ts"))
   script(join(dir, "fake", "bun"), fakeBun)
   const {
     CI: _ci,
+    // Set by the run this file is in; a plain `bun` that sees it reads other dotenv files.
+    NODE_ENV: _mode,
+    ROUTER_TEST_WORKERS: _workers,
     ROUTER_TEST_SHARDS: _shards,
     ROUTER_TEST_REQUIRE_DATABASE: _required,
     ROUTER_TEST_VERBOSE: _verbose,
+    ROUTER_TEST_SLOWEST: _slowest,
     ...rest
   } = process.env as Record<string, string>
-  return { dir, env: { ...rest, PATH: `${join(dir, "fake")}:${process.env.PATH ?? ""}`, OUT: dir } }
+  return {
+    dir,
+    env: {
+      ...rest,
+      PATH: `${join(dir, "fake")}:${process.env.PATH ?? ""}`,
+      OUT: dir,
+      // Fixed, so what these assert does not depend on this machine's core count.
+      ROUTER_TEST_WORKERS: "3",
+    },
+  }
 }
 
 async function until(condition: () => boolean, what: string): Promise<void> {
@@ -79,247 +92,302 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
+/** A zombie has ended: whether anybody collects it is up to the host's PID 1. */
 function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+  const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)])
+    .stdout.toString()
+    .trim()
+  return state !== "" && !state.startsWith("Z")
 }
 
 const pidIn = (path: string): number => Number(readFileSync(path, "utf8").trim())
 
 /** Fake-`bun` case arms, shared by the fixtures below. `$OUT` is the tree; `$1` the subcommand. */
 const ARMS = {
-  /** The shard-database helper: echoes the URL it was given ON STDIN, and records its argv. */
-  ensureOk: `bin/lib/ensure-test-database.ts) printf '%s\\n' "$*" >> "$OUT/ensure.argv"; cat; exit 0 ;;`,
-  /** `bun test` that records its pid under its shard number (0 when unsharded), then hangs. */
-  hangingTest: `test)
-    shard=$(printf '%s\\n' "$@" | sed -n 's/^--shard=\\([0-9]*\\).*/\\1/p')
-    echo $$ > "$OUT/pid.\${shard:-0}"
-    exec sleep 60 ;;`,
+  /** The worker-database helper: records its argv and the URL it was given ON STDIN. */
+  ensureOk: `bin/lib/ensure-test-database.ts) printf '%s\\n' "$*" >> "$OUT/ensure.argv"; cat > "$OUT/ensure.stdin"; exit 0 ;;`,
+  /** `bun test` that records its pid, its flags and its database, then hangs. */
+  hangingTest: `test) echo $$ > "$OUT/pid.suite"; exec sleep 60 ;;`,
+  recordingTest: `test) shift; printf '%s\\n' "$*" > "$OUT/test.argv"
+    printf '%s %s' "\${DATABASE_URL-unset}" "\${ROUTER_TEST_DATABASES-unset}" > "$OUT/test.env" ;;`,
 } as const
 
-const fakeBun = (...arms: string[]): string => `case "$1" in\n${arms.join("\n")}\nesac\nexit 0`
+const REAL_BUN = JSON.stringify(process.execPath)
+const fakeBun = (...arms: string[]): string =>
+  `case "$1" in
+--no-env-file) exec ${REAL_BUN} "$@" ;;
+${arms.join("\n")}
+esac
+exit 0`
 
-describe("bin/test shards", () => {
-  /** Shard 2's database cannot be created; a shard that still runs records the URL it ran with. */
-  const NO_SECOND_DATABASE = fakeBun(
-    `bin/lib/ensure-test-database.ts)
-    [ "$2" = 1 ] || { echo "connection refused" >&2; exit 1; }
-    cat; exit 0 ;;`,
-    `test)
-    shard=$(printf '%s\\n' "$@" | sed -n 's/^--shard=\\([0-9]*\\).*/\\1/p')
-    printf 'url=%s\\n' "\${DATABASE_URL-unset}" > "$OUT/ran.$shard" ;;`,
-  )
+describe("bin/test workers", () => {
+  const runTest = (dir: string, env: Record<string, string>, ...args: string[]) => {
+    const run = Bun.spawnSync(["sh", "bin/test", ...args], {
+      cwd: dir,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() }
+  }
 
   for (const shell of ["sh", "bash"]) {
-    test(`under ${shell}, a shard whose database could not be prepared fails the run and never starts`, () => {
-      const { dir, env } = tree(["test"], NO_SECOND_DATABASE)
+    test(`under ${shell}, a run whose databases could not be prepared fails and never starts`, () => {
+      const { dir, env } = tree(
+        ["test"],
+        fakeBun(
+          `bin/lib/ensure-test-database.ts) echo "connection refused" >&2; exit 1 ;;`,
+          ARMS.recordingTest,
+        ),
+      )
       const run = Bun.spawnSync([shell, "bin/test"], {
         cwd: dir,
         env,
         stdout: "pipe",
         stderr: "pipe",
       })
-      const output = run.stdout.toString() + run.stderr.toString()
 
       expect(run.exitCode).not.toBe(0)
-      expect(output).toContain("shard(s) 2 of 2 failed")
-      // The healthy shard ran, on the database the caller named…
-      expect(readFileSync(join(dir, "ran.1"), "utf8")).toBe(`url=${BASE_URL}\n`)
-      // …and the other never reached `bun test` — least of all with an empty DATABASE_URL.
-      expect(existsSync(join(dir, "ran.2"))).toBe(false)
+      expect(run.stderr.toString()).toContain("could not prepare the workers' databases")
+      expect(existsSync(join(dir, "test.argv"))).toBe(false)
     })
   }
 
-  test("an unreachable database stops the run before any shard starts", () => {
-    // Shard 1 never connects before it runs: without the probe a wrong database was ~80 timeouts.
+  test("an unreachable database stops the run before anything starts", () => {
+    // No worker connects before its first live suite: a wrong database was ~80 timeouts.
     const { dir, env } = tree(
       ["test"],
       fakeBun(
         `bin/lib/probe-test-database.ts) cat > "$OUT/probe.stdin"; echo "bin/test: refused" >&2; exit 1 ;;`,
         ARMS.ensureOk,
-        `test) shard=$(printf '%s\\n' "$@" | sed -n 's/^--shard=\\([0-9]*\\).*/\\1/p'); : > "$OUT/ran.$shard" ;;`,
+        ARMS.recordingTest,
       ),
     )
-    const run = Bun.spawnSync(["sh", "bin/test"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" })
+    const { code, out } = runTest(dir, env)
 
-    expect(run.exitCode).toBe(1)
-    expect(run.stderr.toString()).toContain("bin/test: refused")
+    expect(code).toBe(1)
+    expect(out).toContain("bin/test: refused")
     // The URL went in on stdin, and nothing after the probe ran.
     expect(readFileSync(join(dir, "probe.stdin"), "utf8").trim()).toBe(BASE_URL)
     expect(existsSync(join(dir, "ensure.argv"))).toBe(false)
-    expect(existsSync(join(dir, "ran.1"))).toBe(false)
+    expect(existsSync(join(dir, "test.argv"))).toBe(false)
   })
 
-  test("the database URL reaches the shard helper on stdin, never in its arguments", () => {
-    // It carries a password, and an argument is in the process list for anyone to read.
-    const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk))
-    const run = Bun.spawnSync(["sh", "bin/test"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" })
+  test("a bare run prepares a database per worker, then starts that many workers", () => {
+    const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, ARMS.recordingTest))
+    expect(runTest(dir, env).code).toBe(0)
 
-    expect(run.exitCode).toBe(0)
-    const argv = readFileSync(join(dir, "ensure.argv"), "utf8")
-    expect(argv.trim().split("\n").sort()).toEqual([
-      "bin/lib/ensure-test-database.ts 1",
-      "bin/lib/ensure-test-database.ts 2",
-    ])
-    expect(argv).not.toContain("postgres://")
-  })
-
-  test("every shard passing is the only way the run passes", () => {
-    const { dir, env } = tree(
-      ["test"],
-      fakeBun(ARMS.ensureOk, `test) case "$*" in *--shard=2/2*) exit 3 ;; esac ;;`),
+    // The URL carries a password, and an argument is in the process list for anyone to read.
+    expect(readFileSync(join(dir, "ensure.argv"), "utf8")).toBe(
+      "bin/lib/ensure-test-database.ts 3\n",
     )
-    const run = Bun.spawnSync(["sh", "bin/test"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" })
-
-    expect(run.exitCode).toBe(1)
-    expect(run.stdout.toString()).toContain("shard 2/2 — exit 3")
-    expect(run.stdout.toString()).toContain("shard 1/2 — exit 0")
+    expect(readFileSync(join(dir, "ensure.stdin"), "utf8").trim()).toBe(BASE_URL)
+    expect(readFileSync(join(dir, "test.argv"), "utf8")).toContain("--parallel=3 --no-isolate")
+    // What bin/lib/test-worker-preload.ts turns into each worker's own database.
+    expect(readFileSync(join(dir, "test.env"), "utf8")).toBe(`${BASE_URL} 3`)
   })
 
-  test("a signal stops the shards by pid and leaves the caller's process group alone", async () => {
-    const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, ARMS.hangingTest))
-    // A sibling in this process's group: what `kill 0` would have taken down with the shards.
-    const bystander = Bun.spawn(["sleep", "60"])
-    const run = Bun.spawn(["sh", "bin/test"], { cwd: dir, env, stdout: "ignore", stderr: "ignore" })
-    try {
-      await until(
-        () => existsSync(join(dir, "pid.1")) && existsSync(join(dir, "pid.2")),
-        "both shards",
+  test("a pattern, or ROUTER_TEST_WORKERS=1, is one process on the caller's database", () => {
+    for (const { args, workers } of [
+      { args: ["routing"], workers: "3" },
+      { args: [], workers: "1" },
+    ]) {
+      const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, ARMS.recordingTest))
+      expect(runTest(dir, { ...env, ROUTER_TEST_WORKERS: workers }, ...args).code).toBe(0)
+      expect(existsSync(join(dir, "ensure.argv"))).toBe(false)
+      expect(readFileSync(join(dir, "test.argv"), "utf8").trim()).toBe(
+        ["--only-failures", ...args].join(" "),
       )
-      const shards = [pidIn(join(dir, "pid.1")), pidIn(join(dir, "pid.2"))]
-      expect(shards.every(alive)).toBe(true)
-
-      run.kill("SIGTERM")
-      expect(await run.exited).toBe(130)
-      // Reaped before the script exits, not merely signalled: nothing of the run outlives it.
-      expect(shards.some(alive)).toBe(false)
-      expect(alive(bystander.pid)).toBe(true)
-    } finally {
-      bystander.kill()
-      run.kill("SIGKILL")
     }
   })
 
-  test("a signal stops a single-process run too, where bun is the wrapper's only child", async () => {
-    // `bin/test <pattern>` and `bin/test --changed`: with bun in the foreground the wrapper had no
-    // trap to run, died on TERM, and left `bun test` on the database with nobody waiting for it.
-    const { dir, env } = tree(["test"], fakeBun(ARMS.hangingTest))
-    const run = Bun.spawn(["sh", "bin/test", "--changed=origin/main"], {
+  test("the runner's old name for one process is still honoured", () => {
+    // A role without CREATEDB runs with it set; ignored, that run would fail making databases.
+    const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, ARMS.recordingTest))
+    const { ROUTER_TEST_WORKERS: _workers, ...old } = env
+    expect(runTest(dir, { ...old, ROUTER_TEST_SHARDS: "1" }).code).toBe(0)
+    expect(existsSync(join(dir, "ensure.argv"))).toBe(false)
+  })
+
+  test("a timings table cut short by a killed run is dropped, not handed to bun", () => {
+    const { dir, env } = tree(["test"], fakeBun(`-e) exit 1 ;;`, ARMS.ensureOk, ARMS.recordingTest))
+    const cache = join(dir, "node_modules", ".cache", "router")
+    mkdirSync(cache, { recursive: true })
+    writeFileSync(join(cache, "test-timings.json"), '{"version":1,"fil')
+    expect(runTest(dir, env).code).toBe(0)
+    expect(existsSync(join(cache, "test-timings.json"))).toBe(false)
+  })
+
+  test("the suite's exit is the run's exit, whatever the slowest-files report does", () => {
+    const { dir, env } = tree(
+      ["test"],
+      fakeBun(
+        ARMS.ensureOk,
+        `bin/lib/slowest-tests.ts) echo "no table" >&2; exit 1 ;;`,
+        `test) exit 3 ;;`,
+      ),
+    )
+    const { code, out } = runTest(dir, { ...env, ROUTER_TEST_SLOWEST: "1" })
+    expect(code).toBe(3)
+    expect(out).toContain("no slowest-files report")
+  })
+
+  for (const { label, args, arms, pid } of [
+    { label: "the workers", args: [], arms: [ARMS.ensureOk, ARMS.hangingTest], pid: "pid.suite" },
+    // `bin/test <pattern>` and `--changed`: the same child, started without databases.
+    {
+      label: "a single-process run",
+      args: ["--changed=origin/main"],
+      arms: [ARMS.hangingTest],
+      pid: "pid.suite",
+    },
+    // The helper runs SQL (CREATE DATABASE): it must not outlive the script that reported.
+    {
+      label: "the database helper",
+      args: [],
+      arms: [`bin/lib/ensure-test-database.ts) echo $$ > "$OUT/pid.helper"; exec sleep 60 ;;`],
+      pid: "pid.helper",
+    },
+  ]) {
+    test(`a signal stops and reaps ${label}, and leaves the caller's process group alone`, async () => {
+      const { dir, env } = tree(["test"], fakeBun(...arms))
+      // A sibling in this process's group: what `kill 0` would have taken down with the suite.
+      const bystander = Bun.spawn(["sleep", "60"])
+      const run = Bun.spawn(["sh", "bin/test", ...args], {
+        cwd: dir,
+        env,
+        stdout: "ignore",
+        stderr: "ignore",
+      })
+      try {
+        await until(() => existsSync(join(dir, pid)) && pidIn(join(dir, pid)) > 0, label)
+        const child = pidIn(join(dir, pid))
+        expect(alive(child)).toBe(true)
+
+        run.kill("SIGTERM")
+        expect(await run.exited).toBe(130)
+        // Reaped before the script exits, not merely signalled: nothing of the run outlives it.
+        expect(alive(child)).toBe(false)
+        expect(alive(bystander.pid)).toBe(true)
+      } finally {
+        bystander.kill()
+        run.kill("SIGKILL")
+      }
+    })
+  }
+})
+
+describe("bin/test on the real bun", () => {
+  // A stub is one process. The real coordinator has workers, each in a process group of its own, and
+  // the worker's test starts one more, which ignores the signal the others die of.
+  type Run = { kill(signal: NodeJS.Signals): void }
+  test.each<[string, number, number, (run: Run, coordinator: number) => unknown]>([
+    ["a signal", 1, 130, (run) => run.kill("SIGTERM")],
+    ["a signal, and a member that never leaves", 60, 130, (run) => run.kill("SIGTERM")],
+    [
+      "a second signal while the first is being honoured",
+      60,
+      130,
+      async (run) => {
+        run.kill("SIGTERM")
+        await Bun.sleep(500)
+        run.kill("SIGTERM")
+      },
+    ],
+    // Out of memory: the kernel picks one process, and nobody signalled the script.
+    [
+      "the coordinator killed alone",
+      60,
+      137,
+      (_, coordinator) => process.kill(coordinator, "SIGKILL"),
+    ],
+  ])(
+    "%s leaves no worker behind, nor what a worker's test started",
+    async (_, seconds, code, strike) => {
+      const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, `test) exec ${REAL_BUN} "$@" ;;`))
+      script(join(dir, "stubborn"), `trap '' TERM; echo $$ > "$1"; exec sleep ${seconds}`)
+      const names = ["a", "b"]
+      for (const name of names) {
+        writeFileSync(
+          join(dir, `${name}.test.ts`),
+          `import { test } from "bun:test"
+import { writeFileSync } from "node:fs"
+test("hangs", async () => {
+  Bun.spawn([${JSON.stringify(join(dir, "stubborn"))}, ${JSON.stringify(join(dir, `pid.${name}.started`))}])
+  writeFileSync(${JSON.stringify(join(dir, "pid.coordinator"))}, String(process.ppid))
+  writeFileSync(${JSON.stringify(join(dir, `pid.${name}`))}, String(process.pid))
+  await Bun.sleep(60_000)
+}, 60_000)
+`,
+        )
+      }
+      const run = Bun.spawn(["sh", "bin/test"], {
+        cwd: dir,
+        env: { ...env, ROUTER_TEST_WORKERS: "2" },
+        stdout: "ignore",
+        stderr: "ignore",
+      })
+      const files = names.flatMap((name) => [`pid.${name}`, `pid.${name}.started`])
+      const paths = files.map((name) => join(dir, name))
+      try {
+        await until(
+          () => paths.every((file) => existsSync(file) && pidIn(file) > 0),
+          "both workers",
+        )
+        const started = paths.map(pidIn)
+        expect(new Set(started).size).toBe(4)
+
+        await strike(run, pidIn(join(dir, "pid.coordinator")))
+        expect(await run.exited).toBe(code)
+        expect(started.filter(alive)).toEqual([])
+      } finally {
+        run.kill("SIGKILL")
+      }
+    },
+    20_000,
+  )
+
+  // The suites empty the database they are given, so it has to be the one that was asked about. A
+  // plain `bun` reads `.env` where `bun test` reads `.env.test`, and what it read would win.
+  test.each([
+    ["a pattern", ["seen"], "3"],
+    ["one worker", [], "1"],
+  ])("with %s, the suite reads what `bun test` alone would", (_, args, workers) => {
+    const { dir, env } = tree(
+      ["test"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) cat > "$OUT/asked" ;;`,
+        `-e) exec ${REAL_BUN} "$@" ;;`,
+        `test) exec ${REAL_BUN} "$@" ;;`,
+      ),
+    )
+    copyFileSync(join(ROOT, "bin/lib/database-url"), join(dir, "bin/lib/database-url"))
+    for (const [file, mode] of [
+      [".env", "plain"],
+      [".env.test", "test"],
+    ] as const)
+      writeFileSync(
+        join(dir, file),
+        `DATABASE_URL=postgres://dotenv/${mode}\nDOTENV_MODE=${mode}\n`,
+      )
+    writeFileSync(
+      join(dir, "seen.test.ts"),
+      `import { test } from "bun:test"
+import { writeFileSync } from "node:fs"
+test("seen", () => writeFileSync("seen", process.env.DATABASE_URL + " " + process.env.DOTENV_MODE))
+`,
+    )
+    const { DATABASE_URL: _url, ...bare } = env
+    const run = Bun.spawnSync(["sh", "bin/test", ...args], {
       cwd: dir,
-      env,
+      env: { ...bare, ROUTER_TEST_WORKERS: workers },
       stdout: "ignore",
       stderr: "ignore",
     })
-    try {
-      await until(() => existsSync(join(dir, "pid.0")), "bun test")
-      const suite = pidIn(join(dir, "pid.0"))
 
-      run.kill("SIGTERM")
-      expect(await run.exited).toBe(130)
-      expect(alive(suite)).toBe(false)
-    } finally {
-      run.kill("SIGKILL")
-    }
-  })
-
-  test("a signal during shard setup stops the database helper too, before the script exits", async () => {
-    // The helper runs SQL (CREATE DATABASE). Left in a command substitution it outlived a TERM to
-    // its shard: the script reported and exited while it was still talking to the server.
-    const { dir, env } = tree(
-      ["test"],
-      fakeBun(`bin/lib/ensure-test-database.ts) echo $$ > "$OUT/pid.helper.$2"; exec sleep 60 ;;`),
-    )
-    const run = Bun.spawn(["sh", "bin/test"], { cwd: dir, env, stdout: "ignore", stderr: "ignore" })
-    const files = [join(dir, "pid.helper.1"), join(dir, "pid.helper.2")]
-    try {
-      await until(() => files.every((file) => existsSync(file)), "both shards' helpers")
-      const helpers = files.map(pidIn)
-      expect(helpers.every(alive)).toBe(true)
-
-      run.kill("SIGTERM")
-      expect(await run.exited).toBe(130)
-      expect(helpers.some(alive)).toBe(false)
-    } finally {
-      run.kill("SIGKILL")
-    }
-  })
-
-  test("a failed shard is replayed whole even when it was streamed; a passing one is not", () => {
-    // The live follower is killed, not drained: a failure written just before the shard exited may
-    // never have been shown, and the last fifteen lines of a long log are not where it is.
-    const { dir, env } = tree(
-      ["test"],
-      fakeBun(
-        ARMS.ensureOk,
-        `test)
-    case "$*" in *--shard=2/2*) echo "(fail) the first failure, far above the summary" ;; *) echo "shard one, line one" ;; esac
-    i=0; while [ $i -lt 40 ]; do echo "line $i"; i=$((i + 1)); done
-    case "$*" in *--shard=2/2*) exit 1 ;; esac ;;`,
-      ),
-    )
-    const run = Bun.spawnSync(["sh", "bin/test"], {
-      cwd: dir,
-      env: { ...env, ROUTER_TEST_VERBOSE: "1" },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const out = run.stdout.toString()
-    const passed = out.slice(out.indexOf("── shard 1/2 — exit 0 ──"), out.indexOf("── shard 2/2"))
-    const failed = out.slice(out.indexOf("── shard 2/2 — exit 1 ──"))
-
-    expect(run.exitCode).toBe(1)
-    expect(failed).toContain("(fail) the first failure, far above the summary")
-    expect(passed).not.toContain("shard one, line one")
-    expect(passed).toContain("line 39")
-  })
-
-  test("streams the shards while they run when asked to, and still reports each at the end", async () => {
-    const { dir, env } = tree(
-      ["test"],
-      fakeBun(
-        ARMS.ensureOk,
-        `test) echo "progress from $2"; while [ ! -e "$OUT/release" ]; do sleep 0.05; done; echo "summary of $2" ;;`,
-      ),
-    )
-    const run = Bun.spawn(["sh", "bin/test"], {
-      cwd: dir,
-      env: { ...env, ROUTER_TEST_VERBOSE: "1" },
-      stdout: "pipe",
-      stderr: "ignore",
-    })
-    const reader = run.stdout.getReader()
-    const decoder = new TextDecoder()
-    let seen = ""
-    try {
-      // Both shards are still blocked on the release file: this output can only be live.
-      while (
-        !(seen.includes("progress from --shard=1/2") && seen.includes("progress from --shard=2/2"))
-      ) {
-        const { done, value } = await reader.read()
-        if (done) throw new Error(`the run ended before it streamed anything: ${seen}`)
-        seen += decoder.decode(value, { stream: true })
-      }
-      expect(existsSync(join(dir, "release"))).toBe(false)
-
-      writeFileSync(join(dir, "release"), "")
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        seen += decoder.decode(value, { stream: true })
-      }
-      expect(await run.exited).toBe(0)
-      // The closing report is not left to the follower's timing.
-      const report = seen.slice(seen.indexOf("── shard 1/2 — exit 0 ──"))
-      expect(report).toContain("summary of --shard=1/2")
-      expect(report).toContain("summary of --shard=2/2")
-    } finally {
-      writeFileSync(join(dir, "release"), "")
-      run.kill("SIGKILL")
-    }
+    expect(run.exitCode).toBe(0)
+    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://dotenv/test")
+    expect(readFileSync(join(dir, "seen"), "utf8")).toBe("postgres://dotenv/test test")
   })
 })
 
@@ -329,7 +397,7 @@ describe("bin/check", () => {
 
   for (const mode of [[], ["--fast"]] as const) {
     const label = mode.length === 0 ? "the gate" : "--fast"
-    const suitePids = mode.length === 0 ? ["pid.1", "pid.2"] : ["pid.0"]
+    const suitePids = ["pid.suite"]
 
     test(`${label}: a signal stops typecheck and the real bin/test's bun processes, and nothing else`, async () => {
       // The real wrapper under the real gate: a stub `bin/test` that is itself the sleeper cannot
@@ -401,12 +469,39 @@ describe("bin/check", () => {
     })
   }
 
+  test("a second signal does not cut short the wait for what the first one stopped", async () => {
+    const { dir, env } = tree(
+      ["check"],
+      fakeBun(
+        `run) [ "$2" = typecheck ] || exit 0; trap '' TERM; echo $$ > "$OUT/pid.typecheck"; exec sleep 2 ;;`,
+      ),
+    )
+    script(join(dir, "bin", "test"), "exec sleep 60")
+    const run = Bun.spawn(["sh", "bin/check"], {
+      cwd: dir,
+      env,
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const file = join(dir, "pid.typecheck")
+    try {
+      await until(() => existsSync(file) && pidIn(file) > 0, "typecheck")
+      run.kill("SIGTERM")
+      await Bun.sleep(300)
+      run.kill("SIGTERM")
+      expect(await run.exited).toBe(130)
+      expect(alive(pidIn(file))).toBe(false)
+    } finally {
+      run.kill("SIGKILL")
+    }
+  })
+
   test("--verbose streams the suite while it runs and prints typecheck when it finishes, not after", async () => {
     const { dir, env } = tree(
       ["check", "test"],
       fakeBun(
         ARMS.ensureOk,
-        `test) echo "progress from $2"; while [ ! -e "$OUT/release" ]; do sleep 0.05; done ;;`,
+        `test) echo "progress from the suite"; while [ ! -e "$OUT/release" ]; do sleep 0.05; done ;;`,
         `run) [ "$2" = typecheck ] && echo "typecheck: 0 errors"; exit 0 ;;`,
       ),
     )
@@ -420,9 +515,7 @@ describe("bin/check", () => {
     const decoder = new TextDecoder()
     let seen = ""
     try {
-      while (
-        !(seen.includes("progress from --shard=2/2") && seen.includes("typecheck: 0 errors"))
-      ) {
+      while (!(seen.includes("progress from the suite") && seen.includes("typecheck: 0 errors"))) {
         const { done, value } = await reader.read()
         if (done) throw new Error(`bin/check --verbose ended before it streamed: ${seen}`)
         seen += decoder.decode(value, { stream: true })
@@ -440,6 +533,139 @@ describe("bin/check", () => {
       run.kill("SIGKILL")
     }
   })
+
+  test("says so when it could not lint the shell scripts", () => {
+    // The lint stage passes without shellcheck, and a passing stage's output is not shown.
+    const { dir, env } = tree(["check"], fakeBun())
+    script(join(dir, "bin", "test"), "exit 0")
+    const tools = join(dir, "tools")
+    mkdirSync(tools)
+    for (const tool of ["sh", "dirname", "date", "mktemp", "rm", "cat", "kill"]) {
+      const path = Bun.which(tool)
+      if (path !== null) symlinkSync(path, join(tools, tool))
+    }
+    const check = (path: string) =>
+      Bun.spawnSync(["sh", "bin/check"], {
+        cwd: dir,
+        env: { ...env, PATH: `${join(dir, "fake")}:${path}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      }).stdout.toString()
+
+    expect(check(tools)).toContain("shellcheck is not installed")
+    script(join(tools, "shellcheck"), "exit 0")
+    expect(check(tools)).not.toContain("shellcheck is not installed")
+  })
+
+  // 75 is "this machine cannot grade the change"; 1 is "the change is red". Whoever runs the gate
+  // for a change throws the change away on the second and fixes the machine on the first.
+  test.each<[string, { bun?: string; url?: string; probe?: string }, string]>([
+    ["the wrong Bun", { bun: "echo 'found another Bun' >&2; exit 1" }, "found another Bun"],
+    ["no database", { url: "exit 0" }, "DATABASE_URL is not set"],
+    ["a database that refuses", { probe: `echo "it refused" >&2; exit 1` }, "it refused"],
+  ])("%s is exit 75 with the reason, before any stage runs", (_, broken, reason) => {
+    const { dir, env } = tree(
+      ["check"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) ${broken.probe ?? "exit 0"} ;;`,
+        `install) touch "$OUT/ran" ;;`,
+      ),
+    )
+    if (broken.bun !== undefined) script(join(dir, "bin", "lib", "require-bun"), broken.bun)
+    if (broken.url !== undefined) script(join(dir, "bin", "lib", "database-url"), broken.url)
+    script(join(dir, "bin", "test"), "exit 0")
+    const run = Bun.spawnSync(["sh", "bin/check"], {
+      cwd: dir,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+
+    expect(run.exitCode).toBe(75)
+    expect(run.stderr.toString()).toContain(reason)
+    expect(existsSync(join(dir, "ran"))).toBe(false)
+  })
+
+  // Printed by the pinned Bun: a refused connection, a name that does not resolve, a 5xx.
+  const UNREACHABLE = [
+    "error: ConnectionRefused downloading tarball is-odd@3.0.1",
+    "error: DNSResolveFailed downloading package manifest is-odd",
+    "error: GET https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz - 503",
+  ]
+  test.each<[string, number, readonly string[]]>([
+    ["a registry that does not answer", 75, UNREACHABLE],
+    ["a stale lockfile", 1, ["error: lockfile had changes, but lockfile is frozen"]],
+    ["a version nobody published", 1, ["error: GET https://registry.npmjs.org/x.tgz - 404"]],
+    [
+      "a stale lockfile while the registry is down",
+      1,
+      [...UNREACHABLE, "error: lockfile had changes, but lockfile is frozen"],
+    ],
+    ["an install that says nothing", 1, []],
+    ["an install killed before it said anything", 75, []],
+    ["an install interrupted halfway", 75, ["error: lockfile had changes, but lockfile is frozen"]],
+  ])("%s: the install stage exits %i with its output", (label, code, errors) => {
+    const said = errors.map((line) => `echo ${JSON.stringify(line)} >&2;`).join(" ")
+    const status = label.includes("killed") ? 137 : label.includes("interrupted") ? 143 : 1
+    const { dir, env } = tree(["check"], fakeBun(`install) ${said} exit ${status} ;;`))
+    for (const args of [[], ["--verbose"]]) {
+      const run = Bun.spawnSync(["sh", "bin/check", ...args], {
+        cwd: dir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const printed = run.stdout.toString() + run.stderr.toString()
+
+      expect(run.exitCode).toBe(code)
+      // Once each: neither hidden, nor repeated under --verbose.
+      for (const line of errors) expect(printed.split(line).length - 1).toBe(1)
+    }
+  })
+
+  test("the database that is asked is the one the suite is given", () => {
+    const { dir, env } = tree(
+      ["check", "test"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) cat >> "$OUT/asked" ;;`,
+        `-e) exec ${REAL_BUN} "$@" ;;`,
+        ARMS.ensureOk,
+        ARMS.recordingTest,
+      ),
+    )
+    // The real resolver, on the two files `bun test` and a plain `bun` read differently.
+    copyFileSync(join(ROOT, "bin/lib/database-url"), join(dir, "bin/lib/database-url"))
+    writeFileSync(join(dir, ".env"), "DATABASE_URL=postgres://dotenv/plain\n")
+    writeFileSync(join(dir, ".env.test"), "DATABASE_URL=postgres://dotenv/test\n")
+    const { DATABASE_URL: _url, ...bare } = env
+    const run = Bun.spawnSync(["sh", "bin/check"], { cwd: dir, env: bare, stdout: "ignore" })
+
+    expect(run.exitCode).toBe(0)
+    // Once by the gate, once by bin/test.
+    expect(readFileSync(join(dir, "asked"), "utf8").trim().split("\n")).toEqual([
+      "postgres://dotenv/test",
+      "postgres://dotenv/test",
+    ])
+    expect(readFileSync(join(dir, "ensure.stdin"), "utf8").trim()).toBe("postgres://dotenv/test")
+    expect(readFileSync(join(dir, "test.env"), "utf8")).toBe("postgres://dotenv/test 3")
+  })
+
+  test.each(["lint", "typecheck", "test"])(
+    "a %s stage that was killed is not a red change",
+    (name) => {
+      const { dir, env } = tree(["check"], fakeBun(`run) [ "$2" != ${name} ] || exit 137 ;;`))
+      script(join(dir, "bin", "test"), name === "test" ? "exit 137" : "exit 0")
+      const run = Bun.spawnSync(["sh", "bin/check"], {
+        cwd: dir,
+        env,
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+
+      expect(run.exitCode).toBe(75)
+      expect(run.stderr.toString()).toContain(`${name} was killed before it finished`)
+    },
+  )
 
   test("a failing stage prints its own output and names itself last", () => {
     const { dir, env } = tree(

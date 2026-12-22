@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
@@ -31,7 +31,9 @@
       },
       "style": {
         "useConst": "error",
-        "noNonNullAssertion": "error"
+        "useTemplate": "error",
+        "noNonNullAssertion": "error",
+        "noDescendingSpecificity": "off"
       },
       "correctness": {
         "noUnknownUnit": "error"
@@ -39,6 +41,17 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["apps/web/src/styles/reset.scss"],
+      "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
+    },
+    {
+      "includes": [
+        "apps/api/test/unit/onboarding-hooks.test.ts",
+        "apps/api/test/unit/setup-platform.test.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noTemplateCurlyInString": "off" } } }
+    },
     {
       "includes": [
         "bin/**",

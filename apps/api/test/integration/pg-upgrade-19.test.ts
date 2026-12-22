@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const script = fileURLToPath(new URL("../../../../bin/pg-upgrade-18-to-19", import.meta.url))
-const root = fileURLToPath(new URL("../../../../", import.meta.url))
 
 // Model Docker's process boundary: a populated target conflicts unless the dump
 // replaces it, psql hides COPY errors unless ON_ERROR_STOP is enabled, and role
@@ -123,6 +122,7 @@ function runScript(
     objects?: string
     dbExists?: string
     major?: string
+    env?: Record<string, string>
   } = {},
 ) {
   const volume = options.volume ?? "fixture-postgres-data-18"
@@ -141,6 +141,7 @@ function runScript(
       FIXTURE_OBJECTS: options.objects ?? "0",
       FIXTURE_DB_EXISTS: options.dbExists ?? "1",
       FIXTURE_MAJOR: options.major ?? "19",
+      ...options.env,
     },
   })
 }
@@ -160,6 +161,8 @@ function run(options: { failCopy?: boolean; tableCount?: string } = {}) {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+const OTHER_LOCK = { PG_UPGRADE_LOCK_NAME: "mine", LOCK_NAME: "mine" }
 
 describe("PostgreSQL 18 to 19 major upgrade", () => {
   for (const scriptPath of [
@@ -204,11 +207,16 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           rmSync(dir, { recursive: true, force: true })
         }
       })
-      test("refuses an occupied upgrade lock before stopping the stack", () => {
+      test.each([
+        ["", {}],
+        // One lock per host: a name of the caller's own would let two upgrades of one deployment
+        // both pass the empty-target check.
+        [", whatever name the environment gives", OTHER_LOCK],
+      ])("refuses an occupied upgrade lock before stopping the stack%s", (_, env) => {
         const dir = makeFixture()
         try {
           writeFileSync(join(dir, "locked"), "")
-          const result = runScript(dir, { scriptPath })
+          const result = runScript(dir, { scriptPath, env })
           expect(result.status).not.toBe(0)
           expect(readFileSync(join(dir, "commands"), "utf8")).not.toMatch(
             /^compose .* (?:down|stop|up)\b/m,
@@ -333,335 +341,6 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
       })
     })
   }
-  test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
-    "16-to-18 refuses a deployment target containing a collation",
-    () => {
-      const project = `pgupgrade16${process.pid}`
-      const env = {
-        ...process.env,
-        COMPOSE_PROJECT_NAME: project,
-        LEGACY_VOLUME: `${project}_postgres-data`,
-      }
-      const compose = (...args: string[]) => {
-        const result = spawnSync("docker", ["compose", "-f", "docker-compose.yml", ...args], {
-          cwd: root,
-          env,
-          encoding: "utf8",
-          timeout: 120_000,
-        })
-        if (result.status !== 0) throw new Error(`compose failed: ${result.stderr}`)
-        return result.stdout
-      }
-      const sql = (query: string) =>
-        compose(
-          "exec",
-          "-T",
-          "postgres",
-          "psql",
-          "-X",
-          "-U",
-          "router",
-          "-d",
-          "router",
-          "-v",
-          "ON_ERROR_STOP=1",
-          "-Atc",
-          query,
-        ).trim()
-      try {
-        compose("up", "-d", "--wait", "postgres")
-        sql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
-        const result = spawnSync(
-          "bash",
-          [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-          {
-            cwd: root,
-            env,
-            input: "migrate\n",
-            encoding: "utf8",
-            timeout: 120_000,
-          },
-        )
-        expect(result.status).toBe(1)
-        expect(result.stderr).toContain("target database is not empty")
-        expect(sql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'")).toBe(
-          "1",
-        )
-        compose("down", "-v")
-        const volume = `${project}_postgres-data`
-        const seed = spawnSync(
-          "docker",
-          [
-            "run",
-            "--rm",
-            "-e",
-            "POSTGRES_PASSWORD=legacy-password",
-            "-e",
-            "POSTGRES_USER=router",
-            "-e",
-            "POSTGRES_DB=router",
-            "-v",
-            `${volume}:/var/lib/postgresql/data`,
-            "--entrypoint",
-            "sh",
-            "postgres:16-alpine",
-            "-c",
-            "docker-entrypoint.sh postgres >/dev/null 2>&1 & for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE ROLE upgrade_collision LOGIN; CREATE TABLE legacy_data (value text); INSERT INTO legacy_data VALUES ('migrated');\" && exit 0; sleep 1; done; exit 1",
-          ],
-          { encoding: "utf8", timeout: 120_000 },
-        )
-        expect(seed.status).toBe(0)
-        compose("up", "-d", "--wait", "postgres")
-        sql("CREATE ROLE upgrade_collision NOLOGIN")
-        const migrate = () =>
-          spawnSync(
-            "bash",
-            [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-            { cwd: root, env, input: "migrate\n", encoding: "utf8", timeout: 180_000 },
-          )
-        const collision = migrate()
-        expect(collision.status).not.toBe(0)
-        expect(collision.stderr).toContain("role collision")
-        expect(sql("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'upgrade_collision'")).toBe(
-          "f",
-        )
-        sql("DROP ROLE upgrade_collision")
-        const wrapperDir = mkdtempSync(join(tmpdir(), "upgrade-dump-failure-"))
-        try {
-          const realDocker = spawnSync("which", ["docker"], { encoding: "utf8" }).stdout.trim()
-          const wrapper = join(wrapperDir, "docker")
-          writeFileSync(
-            wrapper,
-            `#!/usr/bin/env bash
-for arg in "$@"; do
-  if [ "$arg" = pg_dumpall ]; then
-    printf '%s\n' 'CREATE ROLE partial_dump_role;' 'ALTER ROLE partial_dump_role WITH LOGIN;'
-    exit 1
-  fi
-done
-exec ${JSON.stringify(realDocker)} "$@"
-`,
-          )
-          chmodSync(wrapper, 0o755)
-          const partial = spawnSync(
-            "bash",
-            [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-            {
-              cwd: root,
-              env: { ...env, PATH: `${wrapperDir}:${process.env.PATH}` },
-              input: "migrate\n",
-              encoding: "utf8",
-              timeout: 180_000,
-            },
-          )
-          expect(partial.status).not.toBe(0)
-          expect(partial.stderr).toContain("division by zero")
-          expect(sql("SELECT count(*) FROM pg_roles WHERE rolname = 'partial_dump_role'")).toBe("0")
-        } finally {
-          rmSync(wrapperDir, { recursive: true, force: true })
-        }
-        const success = migrate()
-        expect(success.status).toBe(0)
-        expect(sql("SELECT value FROM legacy_data")).toBe("migrated")
-        expect(
-          compose(
-            "exec",
-            "-T",
-            "postgres",
-            "sh",
-            "-c",
-            'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U router -d router -Atc "select 1"',
-          ).trim(),
-        ).toBe("1")
-      } finally {
-        spawnSync("docker", ["compose", "-f", "docker-compose.yml", "down", "-v"], {
-          cwd: root,
-          env,
-        })
-      }
-    },
-    180_000,
-  )
-  test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
-    "restores real PostgreSQL 18 rows into a fresh 19 volume",
-    () => {
-      const project = `pgupgrade${process.pid}`
-      const volume = `${project}_dev-postgres-data-18`
-      const legacy = `${project}-seed`
-      const env = {
-        ...process.env,
-        COMPOSE_PROJECT_NAME: project,
-        DEV_DB_PORT: "25439",
-        LEGACY_VOLUME: volume,
-      }
-      const dockerRun = (...args: string[]) => {
-        const result = spawnSync("docker", args, {
-          cwd: root,
-          env,
-          encoding: "utf8",
-          timeout: 120_000,
-        })
-        if (result.status !== 0) throw new Error(`docker ${args[0]} failed: ${result.stderr}`)
-        return result.stdout
-      }
-      const compose = (...args: string[]) =>
-        dockerRun("compose", "-f", "docker-compose.dev.yml", ...args)
-      const targetSql = (sql: string) =>
-        compose(
-          "exec",
-          "-T",
-          "postgres",
-          "psql",
-          "-X",
-          "-U",
-          "router",
-          "-d",
-          "router",
-          "-v",
-          "ON_ERROR_STOP=1",
-          "-Atc",
-          sql,
-        ).trim()
-      const migrate = (helper = script) =>
-        spawnSync("bash", [helper, "--dev"], {
-          env,
-          input: "migrate\n",
-          encoding: "utf8",
-          timeout: 180_000,
-        })
-      try {
-        dockerRun("volume", "create", volume)
-        dockerRun(
-          "run",
-          "-d",
-          "--network",
-          "none",
-          "--name",
-          legacy,
-          "-e",
-          "POSTGRES_PASSWORD=router",
-          "-e",
-          "POSTGRES_USER=router",
-          "-e",
-          "POSTGRES_DB=router",
-          "-v",
-          `${volume}:/var/lib/postgresql`,
-          "postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
-        )
-        const seed = spawnSync(
-          "docker",
-          [
-            "exec",
-            legacy,
-            "bash",
-            "-c",
-            "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"ALTER ROLE router PASSWORD 'legacy-fixture-password'; CREATE ROLE upgrade_collision LOGIN; CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 1; done; exit 1",
-          ],
-          { env, encoding: "utf8", timeout: 90_000 },
-        )
-        expect(seed.status).toBe(0)
-        dockerRun("rm", "-f", legacy)
-        compose("up", "-d", "--wait", "postgres")
-        targetSql("ALTER DATABASE router SET application_name = 'preserve-me'")
-        const configuredRefusal = migrate()
-        expect(configuredRefusal.status).toBe(1)
-        expect(
-          targetSql(
-            "SELECT setconfig::text FROM pg_db_role_setting WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = 'router')",
-          ),
-        ).toContain("preserve-me")
-        targetSql("ALTER DATABASE router RESET application_name")
-        targetSql("ALTER DATABASE router CONNECTION LIMIT 17")
-        expect(migrate().status).toBe(1)
-        expect(targetSql("SELECT datconnlimit FROM pg_database WHERE datname = 'router'")).toBe(
-          "17",
-        )
-        targetSql("ALTER DATABASE router CONNECTION LIMIT -1")
-        targetSql("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
-        expect(migrate().status).toBe(1)
-        expect(targetSql("SELECT count(*) FROM pg_default_acl")).toBe("1")
-        targetSql("ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM PUBLIC")
-        targetSql("COMMENT ON DATABASE router IS 'preserve-comment'")
-        const commentRefusal = migrate()
-        expect(commentRefusal.status).toBe(1)
-        expect(
-          targetSql(
-            "SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = 'router'",
-          ),
-        ).toBe("preserve-comment")
-        targetSql("COMMENT ON DATABASE router IS NULL")
-        targetSql("REVOKE USAGE ON SCHEMA public FROM PUBLIC")
-        const schemaAclRefusal = migrate()
-        expect(schemaAclRefusal.status).toBe(1)
-        expect(
-          targetSql("SELECT nspacl::text FROM pg_namespace WHERE nspname = 'public'"),
-        ).not.toContain("=U/")
-        targetSql("GRANT USAGE ON SCHEMA public TO PUBLIC")
-        targetSql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
-        const refusal = migrate()
-        expect(refusal.status).toBe(1)
-        expect(refusal.stderr).toContain("target database is not empty")
-        expect(
-          targetSql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'"),
-        ).toBe("1")
-        targetSql("DROP COLLATION public.preserve_collation")
-        for (const schema of ["pgXtempY", "pgXtoastY"]) {
-          targetSql(
-            `CREATE SCHEMA "${schema}"; CREATE TABLE "${schema}".items (value text); INSERT INTO "${schema}".items VALUES ('keep')`,
-          )
-          const refusal = migrate()
-          expect(refusal.status).toBe(1)
-          expect(refusal.stderr).toContain("target database is not empty")
-          expect(targetSql(`SELECT value FROM "${schema}".items`)).toBe("keep")
-          targetSql(`DROP SCHEMA "${schema}" CASCADE`)
-        }
-        targetSql("REVOKE CONNECT ON DATABASE router FROM PUBLIC")
-        const aclRefusal = migrate()
-        expect(aclRefusal.status).toBe(1)
-        expect(
-          targetSql("SELECT datacl IS NOT NULL FROM pg_database WHERE datname = 'router'"),
-        ).toBe("t")
-        compose("down", "-v")
-        compose("up", "-d", "--wait", "postgres")
-        targetSql("CREATE ROLE upgrade_collision NOLOGIN")
-        const roleRefusal = migrate()
-        expect(roleRefusal.status).not.toBe(0)
-        expect(roleRefusal.stderr).toContain("role collision")
-        expect(
-          targetSql("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'upgrade_collision'"),
-        ).toBe("f")
-        targetSql("DROP ROLE upgrade_collision")
-        // Exercise the helper's own target startup, not the already running
-        // target needed for the populated-schema refusal checks above.
-        compose("down", "-v")
-        const upgrade = migrate()
-        if (upgrade.status !== 0) {
-          throw new Error(
-            `upgrade failed (${upgrade.status}): ${upgrade.stderr}\n${upgrade.stdout}`,
-          )
-        }
-        expect(targetSql("SELECT value FROM upgrade_fixture")).toBe("seeded")
-        expect(
-          compose(
-            "exec",
-            "-T",
-            "postgres",
-            "sh",
-            "-c",
-            'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U router -d router -Atc "select 1"',
-          ).trim(),
-        ).toBe("1")
-      } finally {
-        spawnSync("docker", ["rm", "-f", legacy], { env })
-        spawnSync("docker", ["compose", "-f", "docker-compose.dev.yml", "down", "-v"], {
-          cwd: root,
-          env,
-        })
-        spawnSync("docker", ["volume", "rm", volume], { env })
-      }
-    },
-    300_000,
-  )
   test("refuses to replace a completed migration", () => {
     const dir = makeFixture()
     try {

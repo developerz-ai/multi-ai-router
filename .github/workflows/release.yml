@@ -102,13 +102,13 @@ jobs:
   #
   # Layer cache: read-only here. Actions caches are visible only to the ref that
   # wrote them and to the default branch, so a cache written under one tag is
-  # invisible to the next; ci.yml's `image` job writes the amd64 scope from main,
-  # which every tag can read. arm64 has no main writer and builds cold.
+  # invisible to the next; ci.yml's `image` job writes the amd64 `tools` stage from
+  # main, which every tag can read. arm64 has no main writer and builds cold.
   build:
     needs: [gate]
     runs-on: ${{ matrix.runner }}
-    # Generous ceiling for both legs: a tag that changes bun.lock busts the
-    # cached install layer and forces a cold dependency + SPA build.
+    # Generous ceiling for both legs: each installs dependencies and builds the
+    # SPA from scratch, and arm64 fetches its apt packages too.
     timeout-minutes: 45
     permissions:
       contents: read
@@ -161,10 +161,10 @@ jobs:
           # reading a dashboard or a log line cannot see it.
           build-args: |
             ROUTER_REVISION=${{ github.sha }}
-          # Read main's layers (ci.yml `image` writes linux-amd64). No cache-to:
+          # Read main's layers (ci.yml `image` writes tools-linux-amd64). No cache-to:
           # a cache written under a tag ref is invisible to every later tag, so
           # exporting it cost two minutes per arch for nobody.
-          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
+          cache-from: type=gha,scope=tools-${{ env.PLATFORM_PAIR }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           # BuildKit provenance and SBOM attestations, attached to each arch's
           # image. These are unsigned; the signed statement is the

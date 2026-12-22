@@ -88,7 +88,7 @@
 | Lint and typecheck only | `bin/lint` |
 | Format | `bin/fmt` |
 | Fresh clone → running stack | `bin/setup` |
-| The gate (lint + typecheck + test + build), before committing | `bin/check` — refuses to run without a `DATABASE_URL`, so it can never pass on fewer tests than CI. Prints one line per stage and only a failing stage's output (`--verbose` for all of it); the suite runs as two shards, each on its own database |
+| The gate (lint + typecheck + test + build), before committing | `bin/check` — refuses to run without a `DATABASE_URL`, so it can never pass on fewer tests than CI. Prints one line per stage and only a failing stage's output (`--verbose` for all of it); the suite runs on parallel workers, each on its own database |
 | Overhead budget: p50/p95/p99 + added TTFT vs a stub upstream | `bin/bench` |
 | Live dependency advisory gate: the resolved lockfile against OSV.dev | `bin/advisory` — exit 1 on a finding, exit 2 when the assessment could not complete; needs the network, so it is not part of `bin/check` |
 | Live check against a deployed router | `bin/smoke` — `bin/smoke --url URL --model ID --key-env NAME` |

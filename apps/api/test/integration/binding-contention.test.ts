@@ -1,8 +1,13 @@
-import { describe, expect, test } from "bun:test"
+import { beforeAll, describe, expect, test } from "bun:test"
+import { defaultMigrationsFolder, runMigrations } from "@multi-ai-router/db"
 import { runBindingContention } from "../../bench/binding-contention"
 
 const url = process.env.DATABASE_URL
 describe.skipIf(!url)("offline actual binding contention fixture", () => {
+  beforeAll(async () => {
+    if (url) await runMigrations({ url, migrationsFolder: defaultMigrationsFolder() })
+  })
+
   // The fixture drives 32 indexed/cache reads against a live Postgres, so its runtime
   // tracks the machine rather than the code under test. `bun test`'s default 5 s
   // per-test budget assumes an idle box; a loaded one (a full-suite run beside other

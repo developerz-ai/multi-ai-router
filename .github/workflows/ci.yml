@@ -128,9 +128,23 @@ jobs:
       # only reaches for apt when that fails, so a runner image that drops them still builds.
       - name: native test prerequisites
         run: bin/ci-native-prereqs
-      # A bare `bin/test` runs the suite as two shards at once, each against its own database on
-      # the service container above (`router`, and `router_shard2`, which bin/test creates). Still
-      # one job and one check named `test`: either shard failing fails it.
+      # The two real-server upgrade tests start the old PostgreSQL majors. Pulled now, behind the
+      # steps that do not need them; a test that gets there first joins the pull in progress.
+      - name: start pulling the old PostgreSQL images
+        run: |
+          sed -n 's/^LEGACY_IMAGE="\(.*\)"$/\1/p' bin/pg-upgrade-* |
+            nohup xargs -n 1 -P 2 docker pull --quiet >/dev/null 2>&1 &
+      # How long each file took last time, so the slowest start first. A hint, never an input to
+      # the verdict: without it the same files run in another order.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/router
+          key: test-timings-${{ github.run_id }}
+          restore-keys: test-timings-
+      # A bare `bin/test` runs the suite on one worker per core, each against its own database on
+      # the service container above (`router`, `router_shard2`, … which bin/test creates). Still one
+      # job and one check named `test`: a failure on any worker fails it. The slowest files go to
+      # the job summary.
       - run: bin/test
 
   advisory:
@@ -197,8 +211,11 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
+      # Half the default sample. The run is almost all waiting (the stub holds every request 20 ms so
+      # the loop is never saturated), so its length is the sample size, and 1,000 requests still put
+      # ten in each scenario's p99 tail. `bin/bench` alone keeps the full 2,000 for a number to quote.
       - name: bin/bench against the committed baseline
-        run: bin/bench --json --baseline bench/baseline.json | tee bench-report.json
+        run: bin/bench --json --requests 1000 --baseline bench/baseline.json | tee bench-report.json
       - name: publish the numbers to the job summary
         if: always()
         run: |
@@ -300,8 +317,10 @@ jobs:
     # the pruned layout — and before this job those assertions first ran on a `v*` tag, after the
     # version number was already burned. A merged PR that breaks one now fails here.
     #
-    # On pushes to main it also writes the `linux-amd64` gha layer cache: caches written from the
-    # default branch are readable from tag refs, so release.yml's amd64 leg starts warm.
+    # Only the `tools` stage (apt) is cached. The install layer used to be too, and fetching and
+    # unpacking its ~1 GB took 55 s where `bun install` takes a few; `no-cache-filters` keeps a
+    # stale copy of it from being used. Pushes to main write the cache: one written from the default
+    # branch is readable from tag refs, so release.yml's amd64 leg starts warm.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -314,12 +333,24 @@ jobs:
           context: .
           platforms: linux/amd64
           push: false
-          load: true
+          # Into the runner's docker for the checks below. Uncompressed: this copy is read once, on
+          # this machine, and gzip over the ~260 MB `claude` binary was most of the export.
+          outputs: type=docker,compression=uncompressed,force-compression=true
           tags: multi-ai-router:ci
           build-args: |
             ROUTER_REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=linux-amd64
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=linux-amd64' || '' }}
+          cache-from: type=gha,scope=tools-linux-amd64
+          no-cache-filters: builder
+      - name: cache the tools stage for later runs
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: tools
+          push: false
+          cache-from: type=gha,scope=tools-linux-amd64
+          cache-to: type=gha,mode=max,scope=tools-linux-amd64
       # The image's own entrypoint chain, end to end: the bundled CLI the Agent SDK drives must
       # start in the runtime layer, not just exist in the builder.
       - name: the shipped claude CLI runs

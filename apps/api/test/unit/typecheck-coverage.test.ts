@@ -145,7 +145,7 @@ export function unused(parameter: string) { const local = 1; return 0 }
     // Its verdict is judged, and judged before the suite's: a type error is never outvoted.
     expect(commands("bin/check")).toContain('if [ "$typecheck_status" -ne 0 ]; then')
     expect(commands("bin/check")).toContain(
-      'failed typecheck "$(seconds_since "$typecheck_started")"',
+      'failed typecheck "$(seconds_since "$typecheck_started")" "$typecheck_status"',
     )
     expect(commands("bin/lint")).toContain("bun run lint")
     expect(commands("bin/lint")).toContain("bun run typecheck")
