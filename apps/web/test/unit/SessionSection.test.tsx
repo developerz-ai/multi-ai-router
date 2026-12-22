@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
+import { clearSession } from "../../src/lib/api/session"
 import { SessionSection } from "../../src/routes/settings/SessionSection"
 
 const originalFetch = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = originalFetch
+  // The files of one worker share the session: the next one would find ops signed in on its tab.
+  clearSession()
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 25))
