@@ -303,7 +303,8 @@ test("hangs", async () => {
 
       run.kill("SIGTERM")
       expect(await run.exited).toBe(130)
-      expect(workers.some(alive)).toBe(false)
+      // They follow the coordinator out on their own, a few milliseconds behind it.
+      await until(() => !workers.some(alive), "the workers to go")
     } finally {
       run.kill("SIGKILL")
     }
@@ -447,6 +448,35 @@ describe("bin/check", () => {
     expect(check(tools)).toContain("shellcheck is not installed")
     script(join(tools, "shellcheck"), "exit 0")
     expect(check(tools)).not.toContain("shellcheck is not installed")
+  })
+
+  // 75 is "this machine cannot grade the change"; 1 is "the change is red". Whoever runs the gate
+  // for a change throws the change away on the second and fixes the machine on the first.
+  test.each([
+    ["the wrong Bun", { bun: "echo 'found another Bun' >&2; exit 1" }, "found another Bun"],
+    ["no database", { url: "exit 0" }, "DATABASE_URL is not set"],
+    ["a database that refuses", { probe: `echo "it refused" >&2; exit 1` }, "it refused"],
+  ])("%s is exit 75 with the reason, before any stage runs", (_, broken, reason) => {
+    const { dir, env } = tree(
+      ["check"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) ${broken.probe ?? "exit 0"} ;;`,
+        `install) touch "$OUT/ran" ;;`,
+      ),
+    )
+    if (broken.bun !== undefined) script(join(dir, "bin", "lib", "require-bun"), broken.bun)
+    if (broken.url !== undefined) script(join(dir, "bin", "lib", "database-url"), broken.url)
+    script(join(dir, "bin", "test"), "exit 0")
+    const run = Bun.spawnSync(["sh", "bin/check"], {
+      cwd: dir,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+
+    expect(run.exitCode).toBe(75)
+    expect(run.stderr.toString()).toContain(reason)
+    expect(existsSync(join(dir, "ran"))).toBe(false)
   })
 
   test("a failing stage prints its own output and names itself last", () => {

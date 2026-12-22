@@ -36,9 +36,12 @@ for argument in "$@"; do
   esac
 done
 
-bin/lib/require-bun
+# 75 says "this machine cannot grade the change", 1 says "the change is red". Whoever runs this gate
+# for a change drops the change on a 1, so nothing the change did not cause may answer it.
+UNGRADED=75
+bin/lib/require-bun || exit "$UNGRADED"
 
-die() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
+refuse() { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit "$UNGRADED"; }
 
 # "If it passes here it passes on the PR" is only true when this run covers what
 # CI covers. CI gives the test job a real Postgres service container, so the
@@ -59,8 +62,9 @@ export ROUTER_TEST_REQUIRE_DATABASE=1
 # after `bun install`, lint and typecheck. Advisory only: `bin/lib/database-url`
 # emulates Bun's dotenv rules, and an emulation is exactly what must not be the
 # last word here — the run itself is.
-if [ -z "$(bin/lib/database-url)" ]; then
-  die "DATABASE_URL is not set — the live-Postgres suites would skip and this gate
+database_url="$(bin/lib/database-url)"
+if [ -z "$database_url" ]; then
+  refuse "DATABASE_URL is not set — the live-Postgres suites would skip and this gate
     would pass on less than CI runs. Give it a database:
 
       bin/setup                     starts the dev Postgres and writes DATABASE_URL to .env
@@ -69,6 +73,10 @@ if [ -z "$(bin/lib/database-url)" ]; then
     \`bun test\` reads .env / .env.test and ignores .env.local: a URL set only in
     .env.local, or blanked in .env.test, is not the one this run would use."
 fi
+# On stdin: the URL carries a password.
+bun bin/lib/probe-test-database.ts <<EOF || refuse "the test database cannot be used, so nothing was graded."
+$database_url
+EOF
 
 logs="$(mktemp -d "${TMPDIR:-/tmp}/router-check.XXXXXX")"
 trap 'rm -rf "$logs"' EXIT
