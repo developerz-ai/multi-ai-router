@@ -19,7 +19,10 @@ const base = process.env.DATABASE_URL ?? ""
 
 if (id !== undefined && base !== "") {
   const worker = Number(id)
-  if (worker > Number(process.env.ROUTER_TEST_DATABASES ?? "0")) {
+  const prepared = Number(process.env.ROUTER_TEST_DATABASES ?? "0")
+  // `bin/test` runs workers from two up; any other count (`false` is NaN, above nothing and below
+  // nothing) is not one it prepared.
+  if (!Number.isInteger(prepared) || prepared < 2 || worker > prepared) {
     process.stderr.write(
       "\n\x1b[0;31m✘\x1b[0m  `bun test --parallel` would run these suites in one database, and they truncate it.\n" +
         "   Use bin/test: it gives each worker its own (ROUTER_TEST_WORKERS=N sets how many).\n\n",

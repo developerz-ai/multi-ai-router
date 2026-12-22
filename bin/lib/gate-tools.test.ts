@@ -164,10 +164,13 @@ describe("ensure-test-database", () => {
         expect(refused.stderr).toContain("bin/test did not create it")
         expect(await mark()).toBeNull()
 
-        // Absent — a fresh server, as in CI: created and stamped.
+        // Absent — a fresh server, as in CI: created and stamped. Until the stamp is read, the name
+        // is not this test's to drop.
         await sql.unsafe(`DROP DATABASE ${quoteIdentifier(second)}`)
+        created.delete(second)
         expect(run("ensure-test-database.ts", ["2"], url).status).toBe(0)
         expect(await mark()).toBe(OWNERSHIP_MARK)
+        created.add(second)
 
         // Its own, from an earlier run: reused.
         expect(run("ensure-test-database.ts", ["2"], url).status).toBe(0)
@@ -229,14 +232,23 @@ test("records", async () => {
       }
     }))
 
-  test("a parallel run nobody prepared databases for is refused, not left to truncate", () =>
+  test.each([
+    ["no count", {}],
+    ["a count that is not a number", { ROUTER_TEST_DATABASES: "false" }],
+    ["a fraction", { ROUTER_TEST_DATABASES: "2.5" }],
+    ["one database for two workers", { ROUTER_TEST_DATABASES: "1" }],
+  ])("a parallel run nobody prepared databases for is refused: %s", (_, prepared) =>
     scratch((dir) => {
-      const result = parallel(dir, { DATABASE_URL: "postgres://router@127.0.0.1:1/router" })
+      const result = parallel(dir, {
+        DATABASE_URL: "postgres://router@127.0.0.1:1/router",
+        ...prepared,
+      })
       expect(result.exitCode).not.toBe(0)
       expect(result.stderr.toString() + result.stdout.toString()).toContain("Use bin/test")
       // Neither worker may load a file: the first one would be on the caller's own database.
       expect(["a", "b"].filter((name) => existsSync(join(dir, `${name}.entered`)))).toEqual([])
-    }))
+    }),
+  )
 })
 
 describe("probe-test-database", () => {

@@ -122,6 +122,7 @@ function runScript(
     objects?: string
     dbExists?: string
     major?: string
+    env?: Record<string, string>
   } = {},
 ) {
   const volume = options.volume ?? "fixture-postgres-data-18"
@@ -140,6 +141,7 @@ function runScript(
       FIXTURE_OBJECTS: options.objects ?? "0",
       FIXTURE_DB_EXISTS: options.dbExists ?? "1",
       FIXTURE_MAJOR: options.major ?? "19",
+      ...options.env,
     },
   })
 }
@@ -159,6 +161,8 @@ function run(options: { failCopy?: boolean; tableCount?: string } = {}) {
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+const OTHER_LOCK = { PG_UPGRADE_LOCK_NAME: "mine", LOCK_NAME: "mine" }
 
 describe("PostgreSQL 18 to 19 major upgrade", () => {
   for (const scriptPath of [
@@ -203,11 +207,16 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
           rmSync(dir, { recursive: true, force: true })
         }
       })
-      test("refuses an occupied upgrade lock before stopping the stack", () => {
+      test.each([
+        ["", {}],
+        // One lock per host: a name of the caller's own would let two upgrades of one deployment
+        // both pass the empty-target check.
+        [", whatever name the environment gives", OTHER_LOCK],
+      ])("refuses an occupied upgrade lock before stopping the stack%s", (_, env) => {
         const dir = makeFixture()
         try {
           writeFileSync(join(dir, "locked"), "")
-          const result = runScript(dir, { scriptPath })
+          const result = runScript(dir, { scriptPath, env })
           expect(result.status).not.toBe(0)
           expect(readFileSync(join(dir, "commands"), "utf8")).not.toMatch(
             /^compose .* (?:down|stop|up)\b/m,
