@@ -207,6 +207,8 @@ test_seconds="$(seconds_since "$test_started")"
 
 wait "$typecheck_pid" || true
 typecheck_pid=""
+# Both are reaped, and their pids may be somebody else's before the build is done.
+trap 'exit 130' INT TERM HUP
 typecheck_status="$(cat "$logs/typecheck.status" 2>/dev/null || echo 1)"
 
 # Typecheck's verdict is read first: when it failed, the suite's exit is only the echo of being

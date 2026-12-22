@@ -43,11 +43,12 @@ function check(texts: Texts): { cited: number; dead: string[] } {
   let cited = 0
   for (const [file, text] of texts) {
     if (HISTORY.test(file)) continue
-    // A page and its section anywhere, and `(#section)` inside a page; `#123` is an issue.
+    // A page and its section anywhere, and `(#section)` inside a page; `#123` is an issue, and a path
+    // that opens with `//` is the rest of somebody else's URL.
     for (const match of text.matchAll(/([\w./-]+\.md)#([\p{L}\p{N}_-]+)|\]\(#([^)\s]+)\)/gu)) {
       const [quoted, path, section, own] = match
       const wanted = section ?? own ?? ""
-      if (/^\d+$/.test(wanted)) continue
+      if (/^\d+$/.test(wanted) || path?.startsWith("//")) continue
       cited++
       // As cited: beside the citing file, from the root, or by its bare name in `docs/idea/`.
       const page =
@@ -85,7 +86,10 @@ test("a renamed section and a deleted page are both reported", () => {
       "src/lease.ts",
       ["key-vending", "vending"].map((section) => cite("security", section)).join("\n"),
     ],
-    ["docs/README.md", cite("idea/gone", "limits")],
+    [
+      "docs/README.md",
+      `${cite("idea/gone", "limits")} ${cite("https://example.org/guide", "install")}`,
+    ],
   ])
   expect(check(texts)).toEqual({
     cited: 3,

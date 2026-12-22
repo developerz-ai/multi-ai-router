@@ -22,8 +22,8 @@
 # check lives inside the run itself (apps/api/test/support/database-gate.ts);
 # this one exists to fail fast, before `bun install` and the slow gates.
 #
-# The caller's own dotenv flags (`--no-env-file`, `--env-file=…`) come as arguments and mean here what
-# they mean to `bun test`.
+# Takes the arguments of that `bun test` and keeps its dotenv flags (`--no-env-file`, `--env-file=…`),
+# which choose the database with the files.
 #
 # Answers for the current directory, deliberately: dotenv files are resolved
 # relative to where the process starts, so a resolver that jumped to the repo
@@ -32,4 +32,8 @@
 # `bun test`.
 set -eu
 
+for arg in "$@"; do
+  shift
+  case "$arg" in --no-env-file | --env-file=*) set -- "$@" "$arg" ;; esac
+done
 exec env NODE_ENV=test bun "$@" -e 'process.stdout.write(process.env.DATABASE_URL ?? "")'

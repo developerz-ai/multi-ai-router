@@ -353,6 +353,7 @@ test("hangs", async () => {
     ["a pattern", ["seen"], "3", "postgres://dotenv/test test"],
     ["one worker", [], "1", "postgres://dotenv/test test"],
     ["`--env-file`", ["--env-file=.env", "seen"], "3", "postgres://dotenv/plain plain"],
+    ["a space in it", ["--env-file=my own.env", "seen"], "3", "postgres://dotenv/own own"],
     // Somebody who opts out of the files must not be handed the database they name, nor refused
     // because it is down.
     ["`--no-env-file`", ["--no-env-file", "seen"], "3", "undefined undefined"],
@@ -369,6 +370,7 @@ test("hangs", async () => {
     for (const [file, mode] of [
       [".env", "plain"],
       [".env.test", "test"],
+      ["my own.env", "own"],
     ] as const)
       writeFileSync(
         join(dir, file),
