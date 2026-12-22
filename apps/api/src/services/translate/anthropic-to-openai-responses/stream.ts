@@ -33,9 +33,8 @@ import { frameJson } from "../sse/parse"
  * several may arrive. So they are read there and stated once, at `message_stop`: a terminal object
  * sent with the first of them would miss a count that follows it.
  *
- * This is the seam where the two dialects agree most: **both stream in blocks**, so
- * `content_block_stop` is forwarded as the item boundary rather than reconstructed — Anthropic
- * states exactly the fact a Responses item needs to be closed. `shared/responses-stream.ts` owns the
+ * This is the seam where the two dialects agree most: **both stream in blocks**, so an item's
+ * boundary is Anthropic's own rather than reconstructed. `shared/responses-stream.ts` owns the
  * event vocabulary on the far side, as it does for every dialect translated into Responses, and what
  * lives here is only the Anthropic half of the reading. `thinking_delta` finally has somewhere to
  * go: the spec's table maps it to `response.reasoning_summary_text.delta`, where translating toward
@@ -60,8 +59,8 @@ export function anthropicToOpenAiResponsesStream(
   const emitter = createResponsesStreamEmitter(options)
   /** Tool blocks with no argument delta yet → the arguments their start stated (`startedArguments`). */
   const emptyTools = new Map<number, string>()
-  /** The last call stated no arguments: open until the next block, or the end, says it was whole. */
-  let silent = false
+  /** The open item's block stopped. A block the token limit cut stops too, so the item stays open. */
+  let stopped = false
   let usage: AnthropicUsage | null = null
   let stopReason: string | null | undefined
   /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
@@ -83,8 +82,9 @@ export function anthropicToOpenAiResponsesStream(
     const parsed = blockStartSchema.safeParse(payload)
     if (!parsed.success) return
     const { index, content_block: block } = parsed.data
-    if (silent) emitter.closeItem(out)
-    silent = false
+    // Something follows it, so the stopped block was whole.
+    if (stopped) emitter.closeItem(out)
+    stopped = false
 
     if (block.type === "tool_use") {
       // Keyed by Anthropic's own block index, which every delta for this call repeats.
@@ -111,26 +111,21 @@ export function anthropicToOpenAiResponsesStream(
       return
     }
     if (delta.type === "input_json_delta") {
-      if ((delta.partial_json ?? "").length > 0) emptyTools.delete(index)
+      if ((delta.partial_json ?? "").trim().length > 0) emptyTools.delete(index)
       emitter.toolArgs(out, index, delta.partial_json ?? "")
     }
   }
 
   /**
-   * Forwarded, not reconstructed: Anthropic states the boundary, and a Responses item needs exactly
-   * that to close with its `done` events. A block that streamed no arguments closes with the ones its
-   * start stated; one that stated none either stays open, because a block the token limit cut stops
-   * the same way, and `done` is what a client runs a call on.
+   * A tool block that streamed no arguments takes the ones its start stated. Its item closes with the
+   * next block, or at the end of the message: `done` is what a client runs a call on.
    */
   function onBlockStop(out: SseEvent[], payload: unknown): void {
+    stopped = true
     const index = readBlockIndex(payload)
-    const stated = index === undefined ? undefined : emptyTools.get(index)
-    if (index !== undefined && stated !== undefined) {
-      emptyTools.delete(index)
-      emitter.toolArgs(out, index, stated)
-    }
-    if (stated === "") silent = true
-    else emitter.closeItem(out)
+    if (index === undefined) return
+    emitter.toolArgs(out, index, emptyTools.get(index) ?? "")
+    emptyTools.delete(index)
   }
 
   /** Anthropic sends "one or more" of these, cumulative: the message's end states what they add up to. */

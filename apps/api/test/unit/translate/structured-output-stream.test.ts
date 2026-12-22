@@ -91,6 +91,12 @@ describe("a structured-output call streams as its JSON and nothing beside it", (
     )
   })
 
+  test("a call whose only fragment is blank still answers JSON", () => {
+    const stream = translator()
+    const events = [tool(0), json(0, " "), stop(0), finish("tool_use"), end]
+    expect(JSON.parse(said(events.flatMap((frame) => [...stream.push(frame)])))).toEqual({})
+  })
+
   test("a call cut before its first fragment is no answer, never `{}`", () => {
     const stream = translator()
     const events = [tool(0), stop(0), finish("max_tokens"), end]
@@ -175,8 +181,26 @@ describe("what waits, and what never does", () => {
     expect(said(stream.push(text("b")))).toBe(`${"a".repeat(1024)}b`)
     expect(said(stream.push(text("c")))).toBe("c")
 
+    stream.push(finish("end_turn"))
+    expect(stream.push(end).map((event) => event.data)).toContain("[DONE]")
+    expect(stream.translationFailure?.()).toBeNull()
+
     const bytes = translator({ maximumPendingBytes: 1024 })
     expect(said(bytes.push(text("é".repeat(513))))).toBe("é".repeat(513))
+  })
+
+  // The text is on the wire and the call's JSON behind it would parse as neither.
+  test("a call after text past the limit ends the stream in an error, and adds nothing", () => {
+    const stream = translator({ maximumPendingBytes: 1024 })
+    stream.push(text("a".repeat(1025)))
+    const events = stream.push(tool(1))
+    expect(JSON.parse(events[0]?.data ?? "null").error.code).toBe("translation_pending_overflow")
+    expect(events.at(-1)?.data).toBe("[DONE]")
+    expect(stream.translationFailure?.()).toMatchObject({
+      errorClass: "translation_pending_overflow",
+    })
+    expect(stream.push(json(1, JSON_ANSWER))).toEqual([])
+    expect(stream.push(end)).toEqual([])
   })
 })
 

@@ -14,13 +14,17 @@ import { translationPendingLimit } from "../shared/responses-snapshot-recovery"
  *
  * **Nothing else is ever held.** An answer Anthropic constrains itself (`output_config.format`)
  * arrives as text, so its caller says no tool call is due and it streams as it arrives. Held text
- * past the pending limit is sent: it is an answer by then, not a preamble.
+ * past the pending limit is sent, as an answer that ignored the tool. A call that opens after all
+ * cannot be added to it, because the two would parse as neither, so the stream fails there.
  */
 export interface StructuredContent {
   /** A text fragment → the content to send now, `""` for none. */
   text(delta: string): string
-  /** The structured-output block opened, with whatever `input` its start stated. */
-  open(index: number, input: unknown): void
+  /**
+   * The structured-output block opened, with whatever `input` its start stated. `false` when the
+   * text before it has already been sent: the call's JSON has nowhere to go.
+   */
+  open(index: number, input: unknown): boolean
   owns(index: number): boolean
   /** One of its `input_json_delta` fragments → the content to send now. */
   json(index: number, fragment: string): string
@@ -48,6 +52,7 @@ export function createStructuredContent(options: StructuredContentOptions): Stru
   let stated = ""
   let said = false
   let waiting = options.expected === true
+  let sent = false
   let held = ""
   let heldBytes = 0
 
@@ -55,6 +60,7 @@ export function createStructuredContent(options: StructuredContentOptions): Stru
     const text = held
     held = ""
     waiting = false
+    sent ||= text.length > 0
     return text
   }
 
@@ -68,15 +74,17 @@ export function createStructuredContent(options: StructuredContentOptions): Stru
     },
     open(index, input) {
       blocks.add(index)
-      if (answer !== undefined) return
-      answer = index
-      stated = startedArguments(input)
-      held = ""
+      if (answer === undefined) {
+        answer = index
+        stated = startedArguments(input)
+        held = ""
+      }
+      return !sent
     },
     owns: (index) => blocks.has(index),
     json(index, fragment) {
       if (index !== answer) return ""
-      said ||= fragment.length > 0
+      said ||= fragment.trim().length > 0
       return fragment
     },
     close(index) {

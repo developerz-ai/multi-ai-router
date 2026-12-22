@@ -482,11 +482,30 @@ describe("a tool_use whose input is stated on content_block_start", () => {
     })
   })
 
+  test("a blank fragment does not replace the stated object", () => {
+    const blank = anthropicFrame("content_block_delta", {
+      index: 0,
+      delta: { type: "input_json_delta", partial_json: " " },
+    })
+    for (const stream of [
+      anthropicToOpenAiChatStream({ created: CREATED }),
+      anthropicToOpenAiResponsesStream({ created: CREATED }),
+    ]) {
+      const frames = [messageStart, start({ city: "NY" }), blank, stop, messageDelta("tool_use")]
+      const sent = [...frames, anthropicFrame("message_stop")].flatMap((f) => [...stream.push(f)])
+      const text = sent.map((event) => event.data).join("")
+      expect(text).toContain(JSON.stringify('{"city":"NY"}').slice(1, -1))
+      expect(text).not.toContain('"{}"')
+    }
+  })
+
   test("openai-responses: the stated object is the call's arguments", () => {
     const stream = anthropicToOpenAiResponsesStream({ created: CREATED })
     stream.push(messageStart)
     stream.push(start({ city: "NY" }))
-    const done = payloads(stream.push(stop)).find(
+    stream.push(stop)
+    stream.push(messageDelta("tool_use"))
+    const done = payloads(stream.push(anthropicFrame("message_stop"))).find(
       (event) => (event as { type?: string }).type === "response.function_call_arguments.done",
     ) as { arguments?: string } | undefined
     expect(done?.arguments).toBe('{"city":"NY"}')

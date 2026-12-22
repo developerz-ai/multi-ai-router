@@ -56,7 +56,6 @@ export function openAiChatToOpenAiResponsesStream(
   const emitter = createResponsesStreamEmitter(options)
   const toolCalls = createOpenAiChatToolCallReader()
   const answer = createOpenAiChatAnswerReader()
-  let hasToolCalls = false
   let finishReason: string | null = null
   let usage: OpenAiChatUsage | null = null
   let unrecognized: string | null = null
@@ -103,16 +102,11 @@ export function openAiChatToOpenAiResponsesStream(
     emitter.reasoning(out, readOpenAiChatReasoning(choice.delta))
     emitter.text(out, answer(choice.delta))
     for (const call of choice.delta?.tool_calls ?? []) {
-      hasToolCalls = true
       const key = toolCalls.key(call)
       emitter.toolStart(out, key, { id: call.id, name: call.function?.name })
       emitter.toolArgs(out, key, call.function?.arguments ?? "")
     }
-    if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
-      finishReason = choice.finish_reason
-      // Keep tool items addressable until termination; text-only items can close promptly.
-      if (!hasToolCalls) emitter.closeItem(out)
-    }
+    finishReason = choice.finish_reason ?? finishReason
     return out
   }
 

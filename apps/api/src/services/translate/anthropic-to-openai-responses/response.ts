@@ -3,8 +3,7 @@ import { startedArguments } from "../shared/anthropic-stream-events"
 import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
 import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
-import { isCut, toOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
-import { upstreamArguments } from "../shared/tools"
+import { toOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
 import { openAiChatUsageToResponses, parseAnthropicUsage, usageToOpenAiChat } from "../shared/usage"
 
 /**
@@ -83,7 +82,7 @@ export function anthropicToOpenAiResponsesResponse(
         id: responsesItemId("function_call", id, items.length),
         call_id: block.id ?? "",
         name: block.name ?? "",
-        arguments: upstreamArguments(startedArguments(block.input), isCut(stop.value)),
+        arguments: startedArguments(block.input),
       })
       continue
     }
@@ -106,6 +105,7 @@ export function anthropicToOpenAiResponsesResponse(
       status: completion.status,
       incompleteReason: completion.incompleteReason,
       items,
+      cut: completion.status === "incomplete" ? items.at(-1) : undefined,
       // Through the openai-chat shape deliberately: the Anthropic arithmetic — three input fields
       // summed into one prompt total — is stated once there, and restating it would let one copy
       // drift (`06-protocol-translation.md#usage-and-token-fields`). Null when nobody counted.

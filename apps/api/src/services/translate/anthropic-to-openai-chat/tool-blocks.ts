@@ -43,7 +43,7 @@ export function createToolBlocks(): ToolBlocks {
     fragment(index, json) {
       const call = open.get(index)
       if (call === undefined) return null
-      if (json.length > 0) {
+      if (json.trim().length > 0) {
         call.stated = null
         silent.delete(call.ordinal)
       }

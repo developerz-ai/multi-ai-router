@@ -169,6 +169,26 @@ describe("a no-argument call is `{}`, which is JSON, and never an empty string",
     },
   )
 
+  // Not a tool input at all, so not ours to repair: the client sees what its upstream sent.
+  test("an input that is no object is forwarded, never made a no-argument call", () => {
+    const block = { type: "tool_use", id: "a", name: "rm", input: [1] }
+    for (const ingress of ["openai-chat", "openai-responses"] as const) {
+      const { body } = pairOf(ingress, "anthropic").response(
+        { id: "m", content: [block], stop_reason: "tool_use" },
+        CONTEXT,
+      )
+      expect(JSON.stringify(body)).toContain('"arguments":"[1]"')
+      const sent = streamed(ingress, "anthropic", [
+        anthropicFrame("content_block_start", { index: 0, content_block: block }),
+        anthropicFrame("content_block_stop", { index: 0 }),
+        anthropicFrame("message_delta", { delta: { stop_reason: "tool_use" } }),
+        anthropicFrame("message_stop"),
+      ])
+      expect(sent.join()).toContain('"[1]"')
+      expect(sent.join()).not.toContain('{}"')
+    }
+  })
+
   test("a call the upstream failed on is given no arguments", () => {
     const sent = streamed("openai-responses", "openai-chat", [
       openAiChatChunk({ tool_calls: [chatCall({ name: "now" })] }),
@@ -214,6 +234,30 @@ test("a call whose only argument text is blank still ends as `{}`, streamed or n
   expect(JSON.stringify(body)).toContain('"arguments":"{}"')
 })
 
+test("from an anthropic upstream too, and an empty string on the start states nothing", () => {
+  for (const [input, partial_json] of [
+    [{}, " "],
+    ["", ""],
+  ]) {
+    const sent = streamed("openai-chat", "anthropic", [
+      anthropicFrame("content_block_start", {
+        index: 0,
+        content_block: { type: "tool_use", id: "a", name: "now", input },
+      }),
+      anthropicFrame("content_block_delta", {
+        index: 0,
+        delta: { type: "input_json_delta", partial_json },
+      }),
+      anthropicFrame("content_block_stop", { index: 0 }),
+      anthropicFrame("message_delta", { delta: { stop_reason: "tool_use" } }),
+      anthropicFrame("message_stop"),
+    ])
+      .filter((data) => data !== "[DONE]")
+      .flatMap((data) => JSON.parse(data).choices[0]?.delta.tool_calls ?? [])
+    expect(JSON.parse(sent.map((part) => part.function.arguments).join(""))).toEqual({})
+  }
+})
+
 describe("integers past 2^53 keep every digit", () => {
   const ID = "1234567890123456789"
 
@@ -239,6 +283,11 @@ describe("integers past 2^53 keep every digit", () => {
     expect(JSON.stringify(parseExactJson(text))).toBe(text.replaceAll(" ", ""))
   })
 
+  test("whole numbers written with a fraction or an exponent are kept too", () => {
+    for (const written of ["9007199254740993e0", "9007199254740993.0", `-${ID}E2`, `${ID}.5`])
+      expect(JSON.stringify(parseExactJson(`{"id":${written}}`))).toBe(`{"id":${written}}`)
+  })
+
   test("after any key, however it is spelled, and never inside a string", () => {
     const keys = ["", "id", "a\\", "a\\\\", '"', 'a"', '\\"', "a\n", "é", "1234567890123456"]
     for (const key of keys.map((value) => JSON.stringify(value)))
@@ -253,7 +302,7 @@ describe("integers past 2^53 keep every digit", () => {
   test("every other value parses as JSON.parse reads it", () => {
     for (const text of [
       `{"id":"${ID}","text":"[ ${ID}, x","n":[0.1234567890123456789,1e30,12.50]}`,
-      `{"safe":9007199254740991,"fraction":${ID}.5,"nested":{"${ID}":null}}`,
+      `{"safe":9007199254740991,"fraction":4503599627370497.5,"nested":{"${ID}":null}}`,
       `"${ID}"`,
     ])
       expect(parseExactJson(text)).toEqual(JSON.parse(text))

@@ -24,7 +24,6 @@ const LONG_DIGITS = /\d{16}/
  * ends in an escaped backslash (`"a\\"`) looks the same but for the second one.
  */
 const LONG_NUMBER = /(?:[^\\]"\s*:|\\\\"\s*:|[,[])\s*-?\d{16}/
-const INTEGER = /^-?\d+$/
 
 export function parseExactJson(text: string): unknown {
   return LONG_DIGITS.test(text) && LONG_NUMBER.test(text)
@@ -40,8 +39,9 @@ function keepUnsafeInteger(
   const source = context?.source
   return typeof value === "number" &&
     source !== undefined &&
+    Number.isInteger(value) &&
     !Number.isSafeInteger(value) &&
-    INTEGER.test(source)
+    LONG_DIGITS.test(source)
     ? JSON.rawJSON(source)
     : value
 }

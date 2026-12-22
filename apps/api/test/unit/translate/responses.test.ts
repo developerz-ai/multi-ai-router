@@ -327,7 +327,8 @@ describe("anthropic -> openai-responses stream", () => {
     expect(created?.response.model).toBe("claude-sonnet-4-5")
   })
 
-  test("content_block_stop closes the item, forwarded rather than reconstructed", () => {
+  // A block the token limit cut stops too, so the stop alone does not say the item is whole.
+  test("a stopped block's item closes when the next block starts", () => {
     const stream = translator()
     stream.push(responsesFrame("message_start", { message: { id: "msg_01" } }))
     stream.push(
@@ -342,9 +343,16 @@ describe("anthropic -> openai-responses stream", () => {
         delta: { type: "text_delta", text: "hi" },
       }),
     )
-    const events = stream.push(responsesFrame("content_block_stop", { index: 0 }))
+    expect(stream.push(responsesFrame("content_block_stop", { index: 0 }))).toEqual([])
+    const events = stream.push(
+      responsesFrame("content_block_start", {
+        index: 1,
+        content_block: { type: "text", text: "there" },
+      }),
+    )
     const types = events.map((event) => event.event)
     expect(types).toContain("response.output_item.done")
+    expect(types).toContain("response.output_item.added")
   })
 
   test("thinking_delta becomes response.reasoning_summary_text.delta", () => {

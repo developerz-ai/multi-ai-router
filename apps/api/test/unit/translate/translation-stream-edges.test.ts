@@ -56,7 +56,9 @@ test("nonempty Anthropic arguments never gain an empty-object suffix", () => {
       }),
     )
     const stop = t.push(frame({ type: "content_block_stop", index: 0 }))
-    const payloads = [...start, ...delta, ...stop].map((e) => JSON.parse(e.data))
+    t.push(frame({ type: "message_delta", delta: { stop_reason: "tool_use" } }))
+    const end = t.push(frame({ type: "message_stop" })).filter((e) => e.data !== "[DONE]")
+    const payloads = [...start, ...delta, ...stop, ...end].map((e) => JSON.parse(e.data))
     if (payloads.some((e) => Array.isArray(e.choices))) {
       expect(
         payloads

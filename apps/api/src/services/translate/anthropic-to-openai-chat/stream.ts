@@ -13,6 +13,7 @@ import { parseUpstreamError } from "../shared/errors"
 import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import type { OpenAiFinishReason } from "../shared/stop-reason"
 import { CONSERVATIVE_FINISH_REASON, isCut, toOpenAiFinishReason } from "../shared/stop-reason"
+import { TranslationStreamError } from "../shared/stream-error"
 import { createTruncationWatch } from "../shared/stream-truncated"
 import { STRUCTURED_OUTPUT_TOOL } from "../shared/structured-output-anthropic"
 import type { AnthropicUsage } from "../shared/usage"
@@ -99,6 +100,7 @@ export function anthropicToOpenAiChatStream(
   let usage: AnthropicUsage | null = null
   let stopReason: string | null | undefined
   let unrecognized: string | null = null
+  let failure: TranslationStreamError | null = null
   /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
   let ending = false
   let closed = false
@@ -138,8 +140,12 @@ export function anthropicToOpenAiChatStream(
     const { index, content_block: block } = parsed.data
 
     if (block.type === "tool_use" && block.name === STRUCTURED_OUTPUT_TOOL) {
-      structured.open(index, block.input)
-      return NO_EVENTS
+      if (structured.open(index, block.input)) return NO_EVENTS
+      failure = new TranslationStreamError(
+        "translation_pending_overflow",
+        "The text before the structured answer exceeds the configured limit",
+      )
+      return onError({ error: { type: failure.errorClass, message: failure.message } })
     }
     if (block.type === "tool_use") return toolCall(tools.start(index, block))
 
@@ -277,5 +283,6 @@ export function anthropicToOpenAiChatStream(
 
     truncated: watch.truncated,
     unrecognizedStopReason: () => unrecognized,
+    translationFailure: () => failure,
   }
 }
