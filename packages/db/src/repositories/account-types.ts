@@ -18,7 +18,7 @@ import type { QuotaWindowRow } from "../schema/quota-windows"
 import type { AccountEgressMethods } from "./account-egress"
 import type { AddedAccountRepositoryMethods } from "./account-lifecycle-types"
 import type { SupportedModelsMethods } from "./account-supported-models"
-import type { BackgroundAccountSubject } from "./background-account-eligibility"
+import type { BackgroundAccountSubject, IdleAccountQuery } from "./background-account-eligibility"
 import type { AccountQuotaObservation, ObservedQuotaWindowWrite } from "./observed-quota-window"
 import type { QuotaWindowWrite } from "./quota-window-mutations"
 
@@ -116,12 +116,7 @@ export interface AccountRepository
    * `next_allowed_at`; a `pending` row does not (`background-account-eligibility.ts`). Disabled,
    * exhausted and needs_reauth accounts are excluded.
    */
-  findIdle(input: {
-    readonly before: Date
-    readonly limit: number
-    readonly providers: readonly ProviderId[]
-    readonly exclude: readonly string[]
-  }): Promise<AccountRow[]>
+  findIdle(input: IdleAccountQuery): Promise<AccountRow[]>
   /**
    * Writes one window's state, replacing whatever was there. Windows reset
    * independently, so this is per window and never a whole-account overwrite.

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountRecoveries } from "../schema/account-recoveries"
 import { type AccountRow, accounts } from "../schema/accounts"
@@ -9,7 +9,7 @@ export interface BackgroundAccountSubject
   readonly provider: AccountRow["provider"]
   readonly configDir: string | null
 }
-interface IdleAccountQuery {
+export interface IdleAccountQuery {
   readonly before: Date
   readonly limit: number
   /**
@@ -17,8 +17,8 @@ interface IdleAccountQuery {
    * the head of every batch (`nulls first`) and starve the accounts the probe exists for.
    */
   readonly providers: readonly AccountRow["provider"][]
-  /** Accounts already taken in the caller's current pass, so a full batch does not repeat. */
-  readonly exclude: readonly string[]
+  /** Only accounts behind this one: the last the caller took, so its next batch moves on. */
+  readonly after?: Pick<AccountRow, "id" | "lastUsedAt"> | undefined
 }
 /**
  * Only a recovery that may still have a call on the wire holds background work off: an `issued`
@@ -32,6 +32,15 @@ function eligible() {
     eq(accounts.status, "active"),
     sql`not exists (select 1 from ${accountRecoveries} where ${accountRecoveries.accountId} = ${accounts.id} and (${accountRecoveries.state} = 'issued' or (${accountRecoveries.state} in ('failed', 'uncertain') and ${accountRecoveries.nextAllowedAt} > now())))`,
   )
+}
+/** Behind the cursor in `last_used_at asc nulls first, id asc`. */
+function behind({ lastUsedAt, id }: NonNullable<IdleAccountQuery["after"]>) {
+  return lastUsedAt === null
+    ? or(isNotNull(accounts.lastUsedAt), gt(accounts.id, id))
+    : or(
+        gt(accounts.lastUsedAt, lastUsedAt),
+        and(eq(accounts.lastUsedAt, lastUsedAt), gt(accounts.id, id)),
+      )
 }
 /** These reads are background-only; no transaction remains open through a provider call. */
 export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
@@ -59,7 +68,7 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
       before,
       limit,
       providers,
-      exclude,
+      after,
     }: IdleAccountQuery): Promise<AccountRow[]> => {
       if (!Number.isSafeInteger(limit) || limit < 1) return []
       return db
@@ -69,8 +78,8 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
           and(
             eligible(),
             inArray(accounts.provider, [...providers]),
-            notInArray(accounts.id, [...exclude]),
             or(isNull(accounts.lastUsedAt), lt(accounts.lastUsedAt, before)),
+            after === undefined ? undefined : behind(after),
           ),
         )
         .orderBy(sql`${accounts.lastUsedAt} asc nulls first`, asc(accounts.id))

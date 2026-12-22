@@ -92,7 +92,13 @@ export interface KeyLeaseRepository {
 
 const active = (now: Date) => and(isNull(keyLeases.releasedAt), gt(keyLeases.expiresAt, now))
 
-/** Ends every active lease on the account, inside the transaction that replaces its key. */
+/** When a lease ended at `now` ended: one already past its expiry ended then. */
+const endedAt = (now: Date) => sql`least(${keyLeases.expiresAt}, ${now.toISOString()}::timestamptz)`
+
+/**
+ * Ends every lease on the account, inside the transaction that replaces its key. One that has only
+ * run out too: a renew that started before it did could otherwise revive it on the new key.
+ */
 export async function endAccountLeases(
   executor: DatabaseExecutor,
   accountId: string,
@@ -100,8 +106,8 @@ export async function endAccountLeases(
 ): Promise<void> {
   await executor
     .update(keyLeases)
-    .set({ releasedAt: now })
-    .where(and(eq(keyLeases.accountId, accountId), active(now)))
+    .set({ releasedAt: endedAt(now) })
+    .where(and(eq(keyLeases.accountId, accountId), isNull(keyLeases.releasedAt)))
 }
 
 function issueWith(executor: DatabaseExecutor) {
@@ -193,12 +199,9 @@ export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseReposito
     },
 
     release: async (holder) => {
-      // An already-expired lease ends at its expiry, not at the release call.
       await db
         .update(keyLeases)
-        .set({
-          releasedAt: sql`least(${keyLeases.expiresAt}, ${holder.now.toISOString()}::timestamptz)`,
-        })
+        .set({ releasedAt: endedAt(holder.now) })
         .where(and(held(holder), isNull(keyLeases.releasedAt)))
     },
 
@@ -237,15 +240,13 @@ export function createKeyLeaseRepository(db: DatabaseExecutor): KeyLeaseReposito
         .limit(limit),
 
     releaseExpired: async (now, limit) => {
-      const batch = db
-        .select({ id: keyLeases.id })
-        .from(keyLeases)
-        .where(and(isNull(keyLeases.releasedAt), lte(keyLeases.expiresAt, now)))
-        .limit(limit)
+      const ranOut = and(isNull(keyLeases.releasedAt), lte(keyLeases.expiresAt, now))
+      const batch = db.select({ id: keyLeases.id }).from(keyLeases).where(ranOut).limit(limit)
       const rows = await db
         .update(keyLeases)
         .set({ releasedAt: sql`${keyLeases.expiresAt}` })
-        .where(inArray(keyLeases.id, batch))
+        // Asked again of the row itself: a renew may have committed while this waited for it.
+        .where(and(inArray(keyLeases.id, batch), ranOut))
         .returning({ id: keyLeases.id })
       return rows.length
     },

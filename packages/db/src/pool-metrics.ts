@@ -8,9 +8,9 @@ import type { SqlConnection } from "./client"
  * from a consumer.
  *
  * This counts concurrently in-flight statements instead. Below `max` that is exactly the number of
- * connections doing work — postgres.js gives a statement its own connection while one is free — and
- * beyond it the excess is waiting its turn, in the driver's queue or pipelined behind a running
- * statement, which is what `waiting` would mean if the driver reported it itself.
+ * connections doing work — `client.ts` gives every statement a connection to itself — and beyond it
+ * the excess is waiting its turn in the driver's queue, which is what `waiting` would mean if the
+ * driver reported it itself.
  */
 export interface PoolSample {
   readonly inUse: number

@@ -10,6 +10,8 @@ export type SessionAdvisoryLockResult<T> =
  * holder's signal aborts or the pool stops or loses its session.
  */
 export interface SessionAdvisoryLease {
+  /** False once released by either: another holder may own the lock from then on. */
+  readonly held: boolean
   release(): Promise<void>
 }
 export interface SessionAdvisoryLock {

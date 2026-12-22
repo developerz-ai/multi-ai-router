@@ -34,5 +34,10 @@ export function leaseOnce(
   // The pool checked the holder signal before handing over; cover the gap since.
   holder.addEventListener("abort", onAbort, { once: true })
   if (holder.aborted) onAbort()
-  return { release }
+  return {
+    get held() {
+      return !released
+    },
+    release,
+  }
 }

@@ -35,7 +35,6 @@ describe.skipIf(!url)("durable background account eligibility", () => {
       before: new Date(Date.now() + 1000),
       limit: 10000,
       providers: ["zai"],
-      exclude: [],
     })
     expect(idle.some((row) => row.id === active.id)).toBe(true)
     // Pending has nothing in flight; gating on it starved keepalive (prod, 2026-10-07).

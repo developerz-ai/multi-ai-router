@@ -6,6 +6,7 @@ import {
   type AccountRepository,
   createAccountRepository,
 } from "../../src/repositories/account-repository"
+import type { IdleAccountQuery } from "../../src/repositories/background-account-eligibility"
 import { accounts } from "../../src/schema/accounts"
 
 /**
@@ -53,12 +54,12 @@ afterAll(async () => {
   await handle?.close()
 })
 
-function findIdle(input: { limit?: number; exclude?: readonly string[] } = {}) {
+function findIdle(input: Partial<Pick<IdleAccountQuery, "limit" | "after">> = {}) {
   return repository.findIdle({
     before: BEFORE,
     limit: input.limit ?? LIMIT,
     providers: ["zai"],
-    exclude: input.exclude ?? [],
+    after: input.after,
   })
 }
 
@@ -112,20 +113,32 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
 
     expect(ids).not.toContain(vend.id)
     expect(ids).not.toContain(unprobed.id)
-    expect(
-      await repository.findIdle({ before: BEFORE, limit: LIMIT, providers: [], exclude: [] }),
-    ).toEqual([])
+    expect(await repository.findIdle({ before: BEFORE, limit: LIMIT, providers: [] })).toEqual([])
   })
 
-  test("an excluded account gives its place in the batch to the next oldest", async () => {
-    const first = await seed("exclude-first", OLDEST)
-    const second = await seed("exclude-second", OLD)
-    const others = (await findIdle()).map((row) => row.id).filter((id) => id !== first)
-    const ahead = others.slice(0, others.indexOf(second))
+  test("batches resumed from the last account taken visit every one once, in order", async () => {
+    // Two of each kind, so a page can end on a tie: both never used, both stamped the same instant.
+    for (const [label, at] of [
+      ["page-never-1", undefined],
+      ["page-never-2", undefined],
+      ["page-same-1", OLD],
+      ["page-same-2", OLD],
+      ["page-oldest", OLDEST],
+    ] as const)
+      await seed(label, at)
+    const whole = (await findIdle()).map((row) => row.id)
 
-    const rows = await findIdle({ limit: 1, exclude: [first, ...ahead] })
-
-    expect(rows.map((row) => row.id)).toEqual([second])
+    for (const limit of [1, 2]) {
+      const paged: string[] = []
+      let after: IdleAccountQuery["after"]
+      for (;;) {
+        const batch = await findIdle({ limit, after })
+        after = batch.at(-1)
+        if (after === undefined) break
+        paged.push(...batch.map((row) => row.id))
+      }
+      expect(paged).toEqual(whole)
+    }
   })
 
   test("a stamp exactly at the boundary is not idle — the comparison is strict", async () => {

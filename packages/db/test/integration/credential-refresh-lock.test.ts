@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import postgres from "postgres"
+import { advisoryLockKey } from "../../src/advisory-lock"
 import { createDatabase } from "../../src/client"
 import {
   type CredentialRefreshLockPoolHandle,
@@ -25,6 +26,16 @@ afterAll(async () => {
 })
 function deferred<T>() {
   return Promise.withResolvers<T>()
+}
+/** Ends the Postgres session holding this account's lock, as a failover or an operator would. */
+async function killHolder(observer: postgres.Sql, accountId: string) {
+  // The namespace is private to this lock and the account hash narrows it further, so a fixture
+  // running beside this one cannot be killed.
+  const rows =
+    await observer`select pid from pg_locks where locktype='advisory' and classid=${0x72656672}::oid and objid=${advisoryLockKey(accountId) >>> 0}::oid`
+  const pid = rows[0]?.pid
+  if (typeof pid !== "number") throw new Error("scratch lock backend missing")
+  expect((await observer`select pg_terminate_backend(${pid}) as killed`)[0]?.killed).toBe(true)
 }
 
 describe.skipIf(!url)("dedicated credential refresh advisory sessions", () => {
@@ -171,6 +182,37 @@ describe.skipIf(!url)("dedicated credential refresh advisory sessions", () => {
     if (second.acquired) await second.lease.release()
   })
 
+  test("a lease whose Postgres session dies is no longer held, and another replica can take it", async () => {
+    const a = pool()
+    const b = pool()
+    const observer = postgres(url, { max: 1 })
+    const accountId = crypto.randomUUID()
+    try {
+      const lost = await a.tryAcquire(accountId, new AbortController().signal)
+      if (!lost.acquired) throw new Error("the first lease was refused")
+      expect(lost.lease.held).toBe(true)
+
+      await killHolder(observer, accountId)
+      for (let retry = 0; lost.lease.held && retry < 200; retry++) await Bun.sleep(10)
+      expect(lost.lease.held).toBe(false)
+
+      const taken = await b.tryAcquire(accountId, new AbortController().signal)
+      if (!taken.acquired) throw new Error("the lost lease still blocks the account")
+      // The first owner lets go late: it must not throw, and must not take the new owner's lock.
+      await lost.lease.release()
+      expect(a.poolStats().inUse).toBe(0)
+      expect(taken.lease.held).toBe(true)
+      expect(await pool().tryAcquire(accountId, new AbortController().signal)).toEqual({
+        acquired: false,
+        reason: "busy",
+      })
+      await taken.lease.release()
+      expect(taken.lease.held).toBe(false)
+    } finally {
+      await observer.end({ timeout: 0 })
+    }
+  })
+
   test("an aborted holder signal self-releases the lease and re-opens the key", async () => {
     const lock = pool()
     const controller = new AbortController()
@@ -253,18 +295,7 @@ describe.skipIf(!url)("dedicated credential refresh advisory sessions", () => {
     })
     try {
       await Promise.all([entered.promise, otherEntered.promise])
-      // Namespace is private to this implementation; PID is fetched only from this scratch lock.
-      // account hash narrows further so concurrently running fixtures cannot be killed.
-      let hash = 0x811c9dc5
-      for (const char of accountId) {
-        hash ^= char.charCodeAt(0)
-        hash = Math.imul(hash, 0x01000193)
-      }
-      const rows =
-        await observer`select pid from pg_locks where locktype='advisory' and classid=${0x72656672}::oid and objid=${hash >>> 0}::oid`
-      const pid = rows[0]?.pid
-      if (typeof pid !== "number") throw new Error("scratch lock backend missing")
-      expect((await observer`select pg_terminate_backend(${pid}) as killed`)[0]?.killed).toBe(true)
+      await killHolder(observer, accountId)
       expect(await first).toEqual({ acquired: true, value: true })
       expect(await other).toEqual({ acquired: true, value: true })
     } finally {
