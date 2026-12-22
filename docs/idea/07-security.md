@@ -265,8 +265,9 @@ reconstruct plaintext keys, so the strength of every key reduces to the strength
 decision that makes `ENCRYPTION_KEY` the single most important secret in the deployment: it now
 protects the upstream credentials going out and the router keys coming in.** We take the trade
 knowingly and pay for it with encryption at rest for key values, an audit event on every view
-(`key.revealed`), per-key rate limits, and instant revocation. The UI still shows a newly minted key
-inline with a copy button — retrieval is the recovery path, not the normal one.
+(`key.revealed`), per-key rate limits, and revocation: at once on the replica that serves it, within
+a bound on the others ([how fast](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). The UI still shows a
+newly minted key inline with a copy button — retrieval is the recovery path, not the normal one.
 
 ## Admin plane
 
@@ -456,7 +457,7 @@ Threat notes:
 
 | If this leaks | Then |
 |---|---|
-| One router key | That key's pools can be used until it is revoked. Revocation is instant and affects nothing else. No upstream credential rotates — unless the key is scoped to a vend pool: then every key in that pool may already have been leased, and each is rotated at the platform |
+| One router key | That key's pools can be used until it is revoked, and through another replica for a bounded time after ([how fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). Revocation affects nothing else. No upstream credential rotates — unless the key is scoped to a vend pool: then every key in that pool may already have been leased, and each is rotated at the platform |
 | **A host-executing SDK tool becomes reachable** (the allowlist regresses) | Everything, from any valid key, without touching the admin plane: `ENCRYPTION_KEY` and `DATABASE_URL` read from the process environment, the database decrypted with them, every Account's `CLAUDE_CONFIG_DIR`, and code execution on the host itself. Strictly worse than any leak below it, because it produces them all. This is why the allowlist is explicit and why a test gates it |
 | The database alone (dump, replica, volume) | Metadata, usage history, and audit trail are exposed. Credentials and key values are ciphertext — not usable |
 | `ENCRYPTION_KEY` alone | Nothing, without the database |
@@ -543,7 +544,7 @@ Upstream HTTP requests use manual redirect handling. Any 3xx ends that attempt a
 
 Error bodies are read up to `UPSTREAM_ERROR_MAX_BYTES` (64 KiB by default). Oversized bodies are cancelled and replaced entirely, so a truncated credential prefix cannot escape. Both dialect paths redact known credential patterns, sensitive JSON fields, and the exact selected account credential and private driver-header values (including account-routing IDs) before logging or returning errors. Successful response bytes remain untouched.
 
-Local key-cache invalidation fences pending repository and scope loads as well as completed cache entries. Identical pending verifications share one load; expired or invalidated results cannot be installed in the cache. Other replicas retain the configured key-cache TTL bound.
+Local key-cache invalidation fences pending repository and scope loads as well as completed cache entries. Identical pending verifications share one load; expired or invalidated results cannot be installed in the cache. Other replicas follow within the bounds under [How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect).
 
 Password verification reserves per-IP admission and a global `ADMIN_LOGIN_MAX_CONCURRENT` slot before expensive hashing. `ADMIN_LOGIN_MAX_TRACKED_IPS` bounds source tracking and refuses new sources when saturated. OIDC starts consume per-IP admission before discovery or state persistence. Discovery, token exchange, and JWKS reads use `ADMIN_OIDC_REQUEST_TIMEOUT_MS`; ID tokens validate issue time and the authorized party for multiple audiences.
 

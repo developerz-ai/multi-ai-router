@@ -46,7 +46,9 @@ Logical settlements are separate immutable `usage_request_terminals` facts, keye
 than assigning an earlier actionable verdict to the last failed candidate. They carry request ingress
 and settlement timestamps, upstream and caller statuses, outcome, error class and attribution kind;
 they carry no token or cost counters. A stream settles once at EOF, error, cancellation or shutdown.
-An unstarted request has no winning account. Neither has one that ends on the router's own refusal
+An unstarted request has no winning account. Neither has one that a shutdown or a leaving client
+ended between two attempts: the failed attempts keep a null `responseStatus`, and only the terminal
+says `router_shutdown` or `client_cancelled`. Neither has one that ends on the router's own refusal
 for want of a recovery permit after an attempt failed: the refusal then has its own row, with no
 account, `QuotaExhaustedError` and the caller's `429`, and the failed attempts keep a null
 `responseStatus`. Attempt days use application attempt start; request days
@@ -154,7 +156,7 @@ reads as a promise. Every rule names the module that owns it.
 | A variant is priced by the vendor's own figure | A fast-mode or otherwise variant offering is priced by the row the vendor published **for that model id**, never by multiplying a base model's rate by a factor the router chose. A derived factor is an invented price. A variant the vendor publishes under **no model id of its own** — a mode rather than a model — has no row at all: its published figure is recorded in `PRICED_OFFERINGS_WITHOUT_PUBLISHED_ID` and a request naming it prices as unknown |
 | Every retained row is pinned | Each shipped row's expected card is written out in an independent test file, so a changed rate fails the suite rather than a report |
 | Which model | The **upstream** model, after the Account's alias map — that is the name the upstream billed. A dated snapshot prices as its family, which is how the provider prices the pin; a snapshot the vendor prices apart from its family is named in full in its table, and the exact name is tried first (`services/cost/rates.ts`, `modelLookupKeys`) |
-| Long-context tiers | A tiered model carries a second card that **replaces** the standard card for the *whole request*, not just tokens beyond the threshold. Total prompt is `tokensIn + cacheReadTokens + cacheWriteTokens`, including cache reads and writes. Each vendor table names its own threshold; the selection is the router's implementation convention, not a verbatim vendor-page rule. An **override is deliberately flat**: one written for a tiered model replaces both tiers, which is the operator saying "this is the rate, whatever the prompt". The console takes a rate only as a plain decimal with a point: `1,25` is refused beside the table, never read as another number |
+| Long-context tiers | A tiered model carries a second card that **replaces** the standard card for the *whole request*, not just tokens beyond the threshold. Total prompt is `tokensIn + cacheReadTokens + cacheWriteTokens`, including cache reads and writes. Each vendor table names its own threshold; the selection is the router's implementation convention, not a verbatim vendor-page rule. An **override is deliberately flat**: one written for a tiered model replaces both tiers, which is the operator saying "this is the rate, whatever the prompt". The console takes a rate only as a decimal number with a point: `1,25` and `0x10` are refused beside the table, never read as another number |
 | Override | Operator rates are scoped to an Account or apply to a provider globally. Account exact/family overrides precede provider exact/family overrides, then eligible shipped rates. Account-scoped rows cascade on deletion and never become global. The warm book refresh after a successful settings edit includes a post-commit snapshot before returning. Settings shows unpriced configured upstream models and unknown model catalogs, except for a provider that reports its own cost per response ([below](#a-cost-the-upstream-reports)), which needs no rate (`services/cost/coverage.ts`) |
 | Unknown model | `costEstimate` is null and `costBasis` is `unknown` — never silently zero, never guessed. A family released after the image was built, or an older snapshot the vendor no longer lists, prices as unknown rather than as the nearest thing to it |
 | Priced, no tokens | `0` with a real basis. Zero tokens against a known rate is a measurement, not an admission |
@@ -481,9 +483,9 @@ same bucket expression, so their group keys match. Owner and tool attribution fo
 `SERVER_IDLE_TIMEOUT_SECONDS` (default 60) closes the client socket but cancels nothing in
 Postgres. What bounds the database side is the pool's `statement_timeout` (`DB_STATEMENT_TIMEOUT_MS`,
 60 s by default, every statement on every pooled session) and `idle_in_transaction_session_timeout`
-(`DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, 60 s), plus an optional narrower per-statement bound set
-`local` to the summary's snapshot transaction (`snapshotStatementTimeoutMs` on
-`createUsageHistoryRepository`). The summary is expected to complete well inside them, and
+(`DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, 60 s), plus a narrower per-statement bound set `local` to the
+summary's snapshot transaction: 5 s inside the idle clock (`config/usage-snapshot.ts`), and never wider
+than the pool's own. The summary is expected to complete well inside them, and
 `bin/bench-usage` is the tripwire that proves it still does.
 
 **Measured.** At the #250 fixture scale — a 30-day window over two v2 daily rollup tables of
@@ -731,8 +733,9 @@ is a no-op. Unset `USAGE_REPORT_DISCORD_WEBHOOK_URL` records `not_configured` an
 call. A 5xx or 429 retries on later ticks up to the cap; any other 4xx stops at once (the webhook is
 gone). Give-up or a terminal 4xx writes `failed` with a redacted `last_error` and exactly one
 `captureException` per period, tied to the persisted `pending → failed` transition. A row found
-`pending` at the cap lost its last outcome write; the next tick records that give-up without posting
-again, and its `last_error` says the outcome is unknown, because that post may have landed.
+`pending` at the cap is a re-send still posting or a lost outcome write. One a later tick still finds
+is the second: that tick records the give-up without posting again, and its `last_error` says the
+outcome is unknown, because that post may have landed.
 
 The post is one Discord webhook execute request: an embed with the people and services tables
 (truncated with "+N more" inside Discord's documented embed limits — named constants in
@@ -1011,7 +1014,7 @@ until they complete, so the whole summary must finish within `Bun.serve`'s respo
 connection dropped and the request aborted mid-snapshot, surfacing as a failed admin read rather than
 a slow one. The two bounds above keep a large-history summary far under that ceiling; the timeout is
 config, not a constant, so an operator who raises retention enough to approach it can raise the
-timeout with it.
+timeout with it, together with `DB_STATEMENT_TIMEOUT_MS`, which bounds each statement inside.
 
 ## Quota, resets, and manual re-check
 
@@ -1091,11 +1094,12 @@ immediately if it is healthy.
 
 `/healthz` never touches the database. `/readyz`'s database check is one `select 1` bounded by
 `HEALTH_DB_PROBE_TIMEOUT_MS` (default 2000), and concurrent polls share one in-flight check. Past the
-deadline the poll fails and the query **stays queued**: on a busy pool it shares a connection with
-other statements, and a cancel would end whichever one is running. Unanswered `DB_STATEMENT_TIMEOUT_MS`
-later, nothing ahead of it can still run, so it is cancelled and the dead connection closed. The price:
-when every connection dies silently (a database host that vanishes, not a restart, which closes its
-sockets) `/readyz` recovers after about that long. The `claude` CLI
+deadline the poll fails and the query is cancelled, so polls never pile up. It runs on the pool the
+router serves from, on purpose: a pool with no connection to give for that long is not ready. The pool
+never puts two statements on one connection, so that cancel can end nobody else's. When every
+connection dies silently under a statement (a database host that vanishes, not a restart, which closes
+its sockets), `/readyz` recovers once the driver gives up on them, `DB_STATEMENT_TIMEOUT_MS` plus about
+10 s after they were issued. The `claude` CLI
 rung is re-resolved at most once per `HEALTH_CLI_PROBE_CACHE_MS` (default 5000), so an
 unauthenticated poll does not walk the `statSync` ladder per hit (plan 101, 03.10).
 
@@ -1276,9 +1280,10 @@ the request series it is the requested name when an account declares or aliases 
 account's upstream lists it, or once an upstream has answered for it on this replica, and `other`
 otherwise (`services/dataplane/served-models.ts`), so a typo loop or a hostile key cannot mint
 series. A real model that no account declares or lists, and any name with a context tag
-(`opus[1m]`), therefore reads `other` until its first success after a restart. The usage series
+(`opus[1m]`), therefore reads `other` until its first answer after a restart. The usage series
 (`router_tokens_total`, `router_cost_basis_total`) see only attempts, so there every name waits for
-that first answer. The label is also truncated to 64 characters. `router_upstream_ttfb_seconds`
+that first answer. An answer is a success, or any measured output: a stream that broke after it
+began still names its model. The label is also truncated to 64 characters. `router_upstream_ttfb_seconds`
 labels the upstream model name only on a successful attempt, which bounds it by the models the
 deployment's accounts actually serve, under the same 64-character cut. As a backstop every metric stops adding series at `METRICS_MAX_SERIES_PER_METRIC`
 (default 4096) rather than growing without bound. The first refusal logs a `warn` naming the
@@ -1302,7 +1307,8 @@ Two deliberate absences. `router_overhead_seconds` has no sample for a request r
 egress path was chosen — there is no `path` to report, and inventing another label value to hold
 "none" would put router-only failures in the same series operators use to compare passthrough with
 translation. And `router_failovers_total` counts a hop only once a **later** attempt of the same
-request reaches an account and so proves the router moved on. A chain that gave up leaves its final
+request reaches **another** account and so proves the router moved on: asking the same one again (a
+reset, an overload, another `free` model) is no hop. A chain that gave up leaves its final
 failure uncounted, and so does the router's own refusal behind it: it moved nowhere. Requests that failed outright are counted by `router_requests_total{outcome}`.
 
 ### What "excluding upstream" excludes
@@ -1773,8 +1779,9 @@ emitter has to remember to.
   is stored, so a credential pasted into it is written as `[REDACTED]`; an auth scheme (`Bearer …`,
   `Basic …`) is redacted whatever follows it, since a name never carries one.
 - **A console tab never acts under a later sign-in.** Tabs share one session cookie, so a second
-  operator signing in replaces the first one's session. The first tab's next change is refused, not
-  resent under the new name: the console says who is signed in now, and a further press is theirs.
+  operator signing in replaces the first one's session. As soon as the first tab reads that session
+  (on focus, or when a change is refused) its console closes, open forms included, and sends no
+  change until it is reloaded as whoever is signed in then.
 - **Background work is `system`.** A scheduled task runs under `{ actor: "system", actor_says:
   <task name> }`, including a tick an operator started with "run now". The credential refresher arms
   its own timers outside the scheduler and runs every refresh flight as `system` /

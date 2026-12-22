@@ -210,13 +210,14 @@ or refuse it, and an operator should check the subscription's terms before relyi
 
 When the account or the build is not ready for that, the request goes through
 `@anthropic-ai/claude-agent-sdk`'s `query()`, the documented, first-party programmatic entry point.
+`CLAUDE_FAST_ONLY=true` turns that fallback off: the request moves to another account instead.
 With both `CLAUDE_FAST_MODE` and `CLAUDE_FAST_ONLY` set to `false` every request does, and no
 access token is read for inference. In every mode the CLI owns login and refresh, and no binary is
 patched.
 
 | Property | Value |
 |---|---|
-| Transport | direct HTTPS to Anthropic's Messages endpoint (fast mode, the default); otherwise `@anthropic-ai/claude-agent-sdk` → `query()`, one subprocess per request |
+| Transport | direct HTTPS to Anthropic's Messages endpoint (fast mode, the default); otherwise, unless `CLAUDE_FAST_ONLY=true`, `@anthropic-ai/claude-agent-sdk` → `query()`, one subprocess per request |
 | Credential store | one **`CLAUDE_CONFIG_DIR` per Account** — isolated, owned by the CLI, so N subscriptions coexist with no cross-contamination |
 | Login | the `claude` CLI's own flow, driven by the router. The admin UI shows the authorization URL and takes the pasted `code#state` back, then hands it to the CLI |
 | Second credential form | a long-lived token from `claude setup-token` |
@@ -897,7 +898,8 @@ Some vendors word more than a dead balance, and their drivers read all of it:
 - **OpenRouter** can meet a provider's throttle after it has answered `200`; `error.code: 429` in that
   body or stream holds the model, like the same throttle on a `429`. `400`, `413` and `422` there are
   the request's own fault (a context window or token limit that filled up mid-answer): one account is
-  asked, none is struck, and the client gets a `400` (`openrouter:request-refused`).
+  asked and none is struck (`openrouter:request-refused`). Met before any output, the client gets a
+  `400`; after it the `200` is sent, so the refusal is the error that ends the stream.
 - **Alibaba Model Studio** (a preset of `openai-compatible`): `AllocationQuota.FreeTierOnly` holds
   the model, `Arrearage` is `exhausted`, "Allocated quota exceeded" is a throttle.
 
@@ -912,10 +914,10 @@ So the guard is part of the mechanism (`failure/classify.ts`, `failure/wording.t
   vendor's sentence starts the message.
 - Before any rule runs, the message is cut to its first 2 KB and what it quotes is removed
   (`failure/wording.ts`, `wordingOf`): echoed values are quoted or follow `model:`. A value can hold
-  quotes, apostrophes and newlines of its own, so where it ends is a guess, and the guess is the one
-  that costs least. Everything from the first opening quote (`"`, `` ` ``, `“`, `‘`, or a `'` that
-  follows no letter) to the last closing one is the client's; after a quote that never closes, or in
-  a message the cut shortened, everything after the first is. Read span by span,
+  quotes, apostrophes and newlines of its own, so where it ends is certain only when the message holds
+  one opening quote (`"`, `` ` ``, `“`, `‘`, or a `'` that follows no letter), the one that closes it,
+  and no other. In every other case, a message the cut shortened included, everything after the first
+  quote is the client's, the guess that costs least. Read span by span,
   `'it's credit balance is too low'` and vLLM's `400`, which prints the prompt as a Python repr,
   parked every account one request was tried on. The provider's sentence before or after the quoted
   part still decides. The classification still carries the upstream's whole message.
@@ -928,7 +930,8 @@ So the guard is part of the mechanism (`failure/classify.ts`, `failure/wording.t
   answered with a status, the subprocess's stderr decides nothing about the account.
 - A type that settles whose fault it is outranks the wording: OpenRouter's `refusal` and
   `content_policy_violation` are read before any sentence, because the message beside them is the
-  provider's explanation of what the prompt asked for.
+  provider's explanation of what the prompt asked for. A guardrail's `Request blocked:` states no
+  type, so its prefix is read there too: the reason behind it can be a piece of the prompt.
 - The shared `genericCreditsRule` never reads a `404`, nor a body whose `code`/`type` names a
   missing model (`model_not_found`, `not_found_error`, `NotFoundError`).
 - Kimi's model refusal (`403 "You do not have access to model <name>"`) is read first, as `auth`

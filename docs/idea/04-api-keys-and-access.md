@@ -295,9 +295,24 @@ created (named)  ──▶  active  ──▶  revoked  ──▶  purged
 |---|---|
 | created → active | Immediate. The key works on the next request. |
 | active | The value can be decrypted and re-copied from the admin UI whenever the operator needs it. Editing name, limits, or scope never changes the value — **Edit** on any key row is the console's door to `PATCH /api/admin/keys/:id`, so a wrong scope or a missing ceiling is fixed in place rather than by minting a replacement and re-issuing a value to every client holding the old one. A rate limit is not a mint-time decision: both halves are set, changed, and removed (`rateLimit: null`) from that same form. **Mint successor** on a row opens the mint form prefilled for rotation (attribution, scope, ceiling); the value is never copied and the expiry is not inherited. |
-| active → revoked | **Immediate** on the replica that served the revoke, and within `KEY_CACHE_TTL_SECONDS` (default 60) on every other replica, because verified keys are cached per process ([09-deployment.md](09-deployment.md)) — longer only while Postgres cannot answer that replica, up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` more; after that the next request gets `401`. **In-flight requests finish**: the router does not tear down a stream mid-response, because a half-written response is worse than one extra completed call. Revocation is one-way; a revoked key is never reactivated. |
+| active → revoked | At once on the replica that served the revoke, later on the others: [How fast a revoke takes effect](#how-fast-a-revoke-takes-effect). **In-flight requests finish**: the router does not tear down a stream mid-response, because a half-written response is worse than one extra completed call. Revocation is one-way; a revoked key is never reactivated. |
 | active → revoked (reaped) | The one revocation no operator presses: the `pool_reap` task revokes a key scoped to Pools whose every Pool it deleted for having no member past `RETENTION_EMPTY_POOL_DAYS` ([02-domain-model.md](02-domain-model.md#pool)). Same row, same audit kind (`key.revoked`, `reason: "pool_reaped"`), same cache timing; a key with any other target is not revoked and just loses the Pool. |
 | revoked → purged | 30 days after revocation (configurable), so historical usage stays joinable for a while. See [09-deployment.md](09-deployment.md). |
+
+#### How fast a revoke takes effect
+
+Verified keys are cached per process, so the answer depends on the replica. An edit that narrows a
+key follows the same bounds.
+
+| Replica | The revoked key stops working |
+|---|---|
+| The one that served the revoke | On the next request, with `401`. A single replica is always this one |
+| Every other one | Within `KEY_CACHE_TTL_SECONDS` (default 60), when it checks its copy again: `401` |
+| Another one that cannot check, because Postgres is down for it or so slow that every re-check slot is taken | Up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` (default 900) after that TTL, so 16 minutes in all by default. Then `503` until Postgres answers, and `401` from there |
+
+With Postgres down for the replica that is asked, the revoke itself fails and nothing has changed:
+repeat it. To end a key sooner on every replica, roll them all: a restart empties the cache
+([09-deployment.md](09-deployment.md#troubleshooting) has the cost).
 
 Every mint, edit, and revocation writes an `AuditEvent`. Audit events never contain key
 material. A **key reveal** in the admin UI is itself an audited read.

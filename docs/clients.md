@@ -360,7 +360,7 @@ On every data-plane answer, success or failure, stream or not, before the first 
 |---|---|
 | `x-router-request-id` (also `x-request-id`) | The request id. Log it; it is what an operator searches for. Send your own `x-request-id` (`[A-Za-z0-9_.:-]`, ≤128 chars) to correlate your own traces with it |
 | `x-router-attempts` | Candidates this request attempted (`0` when refused before any). It includes a candidate refused by the router's own Claude gate before an upstream was contacted, so it can exceed the number of upstream calls made |
-| `x-router-served-model` | The model the upstream was asked for, after the account's alias map. Characters outside printable ASCII are percent-encoded |
+| `x-router-served-model` | The model the upstream was asked for, after the account's alias map. `%` and characters outside printable ASCII are percent-encoded: `decodeURIComponent` gives the name back |
 | `x-router-provider` | The serving account's provider id |
 | `x-router-account` | The serving account, opaque (`acct_…`) |
 | `x-router-reconnect-needed` | Set only when an account in your key's scope lost its login (`needs_reauth`) and was skipped: its labels, each URI-encoded, `, `-joined. Your answer still came from another account; tell your router admin. A router-authored error says the same in its message and in `error.router.reconnect` |

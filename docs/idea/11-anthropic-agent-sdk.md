@@ -451,7 +451,9 @@ only the `query()` paths hold; freshness is still taken first and the slot secon
 carries the caller's first claim (`ensureFresh(accountId, signal, held)`, `turn-admission.ts`):
 while that claim still owns the window it is answered with a no-op claim at once, however long the
 slot took: the lease keeps everyone else out until `release()`, and the queue wait (60 s by default)
-outlasts the cap a takeover is measured on. This re-admit rule
+outlasts the cap a takeover is measured on. A claim whose lease Postgres dropped meanwhile owns
+nothing (`CredentialRefreshLease.held`): it is released, and its caller rejoins behind whichever
+replica took the window. This re-admit rule
 from 101 finding 05.1 survives the fail-closed lease. Before that finding the re-ask could not tell
 its own holder from a foreign one, so the **first** request into every refresh window waited the
 full `CLAUDE_SDK_CREDENTIAL_REFRESH_WAIT_MS` (20 s) on itself, then logged that the refresh had not landed and spawned anyway. Prod logged that
@@ -1205,7 +1207,7 @@ Decisions taken while building it, each narrower than the spec text above:
 |---|---|
 | The client's declared tools stream through as real `content_block_start`/`_delta`/`_stop` triples; the hook's captures are **not** re-emitted as synthetic blocks | The model already emitted the blocks. Synthesizing a second copy would either duplicate them or require suppressing the first, and "never fabricate model output" (§6) is easier to keep when nothing is fabricated |
 | A `tool_use` block's `input_json_delta`s are **buffered** and re-emitted as one repaired fragment | Argument JSON splits mid-key, so no per-chunk rewrite is possible: the input is not a document until `content_block_stop`. Text and thinking are untouched, so time-to-first-token is unaffected — and this path is already the labeled exception to "never buffer a stream" (non-negotiable 8) |
-| Argument JSON is forwarded **verbatim** unless a key was renamed, and so is unparseable or oversized JSON | Re-serializing respells numbers, so an untouched call keeps the model's own bytes. A renamed one is parsed with `parseExactJson` ([06](06-protocol-translation.md)), as is the request, so an integer past 2^53 keeps its digits there and in a replayed history. A client that can make sense of broken JSON still can; swallowing it would turn a fidelity gap into a lost tool call |
+| Argument JSON is forwarded **verbatim** unless a key was renamed, and so is unparseable or oversized JSON | Re-serializing respells numbers, so an untouched call keeps the model's own bytes. A renamed one is parsed with `parseExactJson` ([06](06-protocol-translation.md)), as is the request, so an integer past 2^53 keeps its digits there and in a replayed history. The exception is a turn that ends while the block's JSON is still incomplete: the hook's copy of the input stands in for it, and the SDK has already parsed that one, so such an integer arrives rounded. A client that can make sense of broken JSON still can; swallowing it would turn a fidelity gap into a lost tool call |
 | Early stop terminates the subprocess and yields a synthesized `result` with `stop_reason: "tool_use"` and **no usage** | The stop reason is a fact — the calls were emitted and the turn is over. The counts are not ours to invent, so they fall back to the last `message_delta`'s: the tokens for the turn the client actually received |
 | Turn-2 suppression is conditioned on the turn having emitted a tool call | Without one, a second `message_start` is the SDK doing something we have no reason to truncate |
 | Deferred loading is implemented but **gated on `allowlist.ts` naming `ToolSearch`**, which it does not | Deferring the tail behind a search the model is not permitted to run hides it entirely, which is worse than a long prompt. The threshold is honoured the day that grant is reviewed in ([07-security.md](07-security.md)) |
@@ -1369,7 +1371,8 @@ ships Bun as the runtime, so `bun` is the decision; the point is that it is writ
 message with `is_error: true`, which the renderer raises as `SdkResultError` (`result-error.ts`)
 carrying the SDK's structured `api_error_status` and `terminal_reason` beside the sentence — so
 classification is substring matching on the message plus the subprocess stderr tail, with the
-structured status read **after** every phrase (the table's rows live in `failure-rules-request.ts`,
+structured status read **after** every phrase. A status the CLI writes at the head of its sentence
+(`API Error: 400 …`) counts as stated (the table's rows live in `failure-rules-request.ts`,
 `failure-rules-quota.ts` and `failure-rules-account.ts`, their shared vocabulary in
 `failure-rules-vocabulary.ts`, and `failure-rules.ts` composes them). Classes worth naming as our own
 error types:
@@ -1389,7 +1392,7 @@ error types:
 | Oversized prompt | `prompt is too long`, `context_length_exceeded`, `exceed context limit`, or `terminal_reason: prompt_too_long` | **400**, `invalid-request`: waiting does not fix it, and an identical retry would burn a full turn on every account in the pool and strike every breaker to fail identically (Meridian #919). No failover, no breaker strike |
 | CLI too old for the model | `Claude Code <v> does not support this model` | **400**, `invalid-request`, naming the *router image* as the thing to upgrade. Every account shares the binary, so a failover would spend the whole pool on a fact about the image (Meridian 3ce6a57) |
 | Overloaded | `overloaded`, `api_error_status` 503/529, or a bare `529` with no status stated | **`503` `upstream_overloaded`**, kind `overloaded` (the classification keeps Anthropic's `529`), retryable: an overload is about the upstream, not this credential. No breaker strike, the overload wait applies, and the client reads the `Retry-After` the router sets (the upstream's own `retry-after` when it stated one, which the fast transport reads as delay-seconds or an HTTP-date, a date becoming the seconds left on the attempt's clock and one already past stating no wait; else `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS`), as for an HTTP driver's overload. Through 2.80.0 it was `server-error` and answered an envelope-less `529`. Before this row it fell to `unknown`, which does not retry — one overloaded answer failed the request with healthy accounts unasked |
-| Model not served | `issue with the selected model`, `may not exist or you may not have access to it`, `404` `not_found_error` `model: …`, or a `403` `permission_error` about a model | **404**, `model-unsupported`: ask the next Account, no strike. Read before every balance and limit phrase, because the sentence echoes the name the client chose |
+| Model not served | `issue with the selected model`, `may not exist or you may not have access to it`, `404` `not_found_error` `model: …`, or a `403` `permission_error` about a model | **404**, `model-unsupported`: ask the next Account, no strike. Read before every other row, because the sentence echoes the name the client chose, and a model named `prompt is too long` is still only a model this Account does not serve |
 | Structured status | `api_error_status` 400/413/422 → 400; any 5xx → 502 | The fallback for a sentence nobody has recorded yet; strictly better than `unknown`, never better than a phrase |
 | Upstream idle | Guard expiry | 504 |
 
@@ -1397,8 +1400,8 @@ The table is matched in order, most specific phrase first, and two rules keep it
 (`apps/api/src/providers/claude-sdk/errors.ts`). A **bare status number is read from the message
 only, never from the stderr tail** — that is the mechanical form of "do not copy that": a `401` in a
 megabyte of a crashed subprocess's output is not evidence about *this* failure, and acting on it
-marks a working Account `needs_reauth` until a human logs in again. It is read only when no
-`api_error_status` was stated: under a `400`, `messages.401` is a place in the client's history. And **the SDK's own words never
+marks a working Account `needs_reauth` until a human logs in again. It is read only when no status
+was stated, and never inside a field path: `messages.401` is a place in the client's history. And **the SDK's own words never
 become a client-facing error**; every class carries a router-authored sentence, with the raw text
 kept only for the log line. Nothing matched is `unknown` — a `502` and a failover, never a guess.
 

@@ -77,11 +77,13 @@ does not work here: whoever holds the leaked key keeps it advancing.
 
 1. **Revoke** the key now.
 2. On a deployment with more than one replica, the others keep accepting the key for up to
-   `KEY_CACHE_TTL_SECONDS`. If that window is longer than a roll of every replica takes, roll them
-   all: a restart empties a replica's key cache. A roll gives in-flight requests on each replica up
-   to `SHUTDOWN_DRAIN_MS` to finish and then ends the rest (long streams included), for every key,
-   and resets every key's in-memory rate-limit window, so at the 60-second default waiting is
-   usually the better choice. A single replica needs nothing here.
+   `KEY_CACHE_TTL_SECONDS`, and for longer while Postgres is down
+   ([the bounds](idea/04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). If that window is
+   longer than a roll of every replica takes, roll them all: a restart empties a replica's key
+   cache. A roll gives in-flight requests on each replica up to `SHUTDOWN_DRAIN_MS` to finish and
+   then ends the rest (long streams included), for every key, and resets every key's in-memory
+   rate-limit window, so at the 60-second default waiting is usually the better choice. A single
+   replica needs nothing here.
 3. **Mint successor**, under a new name, and hand it over privately.
 
 ### Revoke
@@ -89,8 +91,9 @@ does not work here: whoever holds the leaked key keeps it advancing.
 Console: **Revoke** on the key's row. API: `POST /api/admin/keys/:id/revoke`.
 
 - The next request on the replica that handled the revoke gets `401` `key_revoked`.
-- Other replicas keep accepting the key for up to `KEY_CACHE_TTL_SECONDS` (default 60 seconds). That
-  setting is the bound; read it from your own environment. Rolling every replica drops their caches
+- Other replicas keep accepting the key for up to `KEY_CACHE_TTL_SECONDS` (default 60 seconds), and
+  one that cannot reach Postgres for longer: [How fast a revoke takes
+  effect](idea/04-api-keys-and-access.md#how-fast-a-revoke-takes-effect). Rolling every replica drops their caches
   at once, at the cost described under [Leaked or lost key](#leaked-or-lost-key). Lowering the
   setting needs a restart too, and only shortens future windows, at a database round trip per
   uncached verification.

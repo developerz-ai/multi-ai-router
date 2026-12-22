@@ -511,7 +511,7 @@ wedged or a process died holding the lock, and it is also the one row with no me
 | `active` / `cooling_down` → `needs_reauth` | Background OAuth refresh fails, or the upstream refuses the credential on a request, a recovery probe or the hourly `cooldown_recheck` | Excluded from routing rather than failing requests; surfaced in the admin UI. A refused refreshable credential gets its one refresh, off-path |
 | `needs_reauth` → `active` | Operator completes Reconnect (same OAuth flow, existing row), or a refreshable credential's one refresh succeeds, including the extra attempt Re-check now buys | Eligible again, keeping id, pool membership, and usage history |
 | `active` → `disabled` | Operator disables it | Filtered out indefinitely; no automatic return |
-| `disabled` → `active` | Operator re-enables it | Eligible again |
+| `disabled` → `active` | Operator re-enables it | Eligible again. An account that never completed its sign-in returns to `needs_reauth` instead: it has nothing to serve with |
 
 API-key accounts never enter `needs_reauth` (one exception: a vend account an app reports `invalid` — [14-key-vending.md](14-key-vending.md#state-machine-and-exits), which also gives vend accounts a balance-probe exit from `exhausted`, and leaves both states on a new `credential`) — they have no refresh and are valid until revoked
 upstream. Claude subscription accounts do not refresh through us either: the SDK's config directory
