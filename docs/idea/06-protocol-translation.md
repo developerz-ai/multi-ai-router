@@ -567,17 +567,18 @@ was cut** (`length`, `content_filter`, `incomplete`): a call with no arguments y
 one that takes none, and a client given `{}` would run it without them, so its `arguments` stay `""`
 (`upstreamArguments`, `shared/tools.ts`). Chat has no field for which call was cut, so every blank one
 in such an answer stays blank. Responses has one: an item the cut left unfinished is `status:
-"incomplete"`, with the arguments or text it got to and no `response.function_call_arguments.done`
-(`responsesItemCut`, `shared/responses-body.ts`). Text is unfinished when it came last. Chat may go
-back to an earlier call, so there every call is judged by its own arguments: whole once they are a
-closed JSON object or array, unfinished while blank or partial. Anthropic's blocks come one at a time,
-so a block with another after it was whole, even when Responses drops the later one because it is
-empty. A Responses client runs a call when its item is done, so toward it an Anthropic block's item
-closes when the next block starts or the message ends, never at its own `content_block_stop`, which a
-cut block sends too. In a non-streamed Anthropic body the last call of a cut answer is always
-`incomplete`: its `input` was parsed by the API from whatever had arrived, so an object there does not
-show that the call was whole. An `input` other than `""` and `{}` is forwarded as it came, `false` and
-`0` included, never turned into `{}`. Repeated
+"incomplete"`, with the arguments or text it got to and no `response.function_call_arguments.done`.
+Every other item is `completed`. A reasoning item states a status only when it was cut: the field is
+optional there, and some upstreams refuse it on an item a client replays. Which items are unfinished
+depends on the source. Anthropic's blocks come one at a time, so it is the last block, streamed or not,
+whatever its arguments look like: in a non-streamed body the API has already parsed what it could of a
+cut `input`. A block with another after it was whole, even when Responses drops the later one because
+it is empty. Chat may go back to an earlier call, so there every call is judged by its own arguments
+(`interleavedItemCut`, `shared/responses-body.ts`): whole once they are a closed JSON object or array,
+unfinished while blank or partial. Chat text is unfinished when it came last. A Responses client runs a
+call when its item is done, so toward it an Anthropic block's item closes when the next block starts or
+the message ends, never at its own `content_block_stop`, which a cut block sends too. An `input` other
+than `""` and `{}` is forwarded as it came, `false` and `0` included, never turned into `{}`. Repeated
 indexless fragments with the same call ID extend one call. Toward Anthropic, argument blocks remain
 open until the Chat sentinel or stream end so late argument fragments cannot target a closed block.
 A completed tool call with raw Chat `stop` or an absent finish reason maps to `tool_use`; known

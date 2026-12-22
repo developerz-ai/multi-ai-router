@@ -83,8 +83,7 @@ export function anthropicToOpenAiResponsesResponse(
       status: completion.status,
       incompleteReason: completion.incompleteReason,
       items,
-      // A call too, whatever its `input`: the API has already parsed what it could of a cut one, so
-      // an object there is no proof that it is whole.
+      // A call too, whatever its `input`: the API has already parsed what it could of a cut one.
       cut: completion.status === "incomplete" && last !== null ? new Set([last]) : undefined,
       // Through the openai-chat shape deliberately: the Anthropic arithmetic — three input fields
       // summed into one prompt total — is stated once there, and restating it would let one copy

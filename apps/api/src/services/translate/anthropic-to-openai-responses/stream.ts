@@ -56,7 +56,8 @@ export interface AnthropicToOpenAiResponsesStreamOptions extends ResponsesRecove
 export function anthropicToOpenAiResponsesStream(
   options: AnthropicToOpenAiResponsesStreamOptions,
 ): StreamTranslator {
-  const emitter = createResponsesStreamEmitter(options)
+  // Blocks come one at a time, so the last is the one that was cut, whatever its arguments look like.
+  const emitter = createResponsesStreamEmitter(options, (_item, last) => last)
   /** Tool blocks with no argument delta yet → the arguments their start stated (`startedArguments`). */
   const emptyTools = new Map<number, string>()
   /** The open item's block stopped. A block the token limit cut stops too, so the item stays open. */

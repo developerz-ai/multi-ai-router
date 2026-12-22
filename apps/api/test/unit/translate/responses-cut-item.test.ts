@@ -181,6 +181,9 @@ describe("an anthropic answer is cut in its last block, kept or not", () => {
     ["text, then an empty text", [text("hi"), text("")], ["completed"]],
     ["two calls with no arguments", [blank, blank], ["completed", "incomplete"]],
     ["a call, then text", [blank, text("hi")], ["completed", "incomplete"]],
+    // The API has parsed what it could of a cut call's input, so an object there proves nothing.
+    ["a call that states its arguments", [filled], ["incomplete"]],
+    ["two calls that state their arguments", [filled, filled], ["completed", "incomplete"]],
   ] as const)("%s", (_, content, statuses) => {
     const { output } = streamed("anthropic", [
       ...content.flatMap((content_block, index) => [
@@ -200,13 +203,10 @@ describe("an anthropic answer is cut in its last block, kept or not", () => {
     expect(body.output.map((item) => item.arguments)).toEqual(output.map((item) => item.arguments))
   })
 
-  // The API has parsed what it could of a cut call's input, so an object there proves nothing.
-  test("a body's last call is cut whatever input it states", () => {
-    const { body } = translationPair("openai-responses", "anthropic")?.response(
-      { id: "m", content: [filled, filled], stop_reason: "max_tokens" },
-      CONTEXT,
-    ) ?? { body: null }
-    expect(body).toMatchObject({ output: [{ status: "completed" }, { status: "incomplete" }] })
+  test("a last call streamed to a closed object is cut too, and gets no arguments.done", () => {
+    const { types, done } = streamed("anthropic", anthropic({ fragments: ['{"a":1}'], cut: true }))
+    expect(done).toMatchObject([{ status: "incomplete", arguments: '{"a":1}' }])
+    expect(types).not.toContain("response.function_call_arguments.done")
   })
 })
 
@@ -224,4 +224,78 @@ test("an answer that was not cut completes every item of its body", () => {
     CONTEXT,
   ).body
   expect(chatBody).toMatchObject({ output: [whole] })
+})
+
+describe("a reasoning item states its status only when it was cut", () => {
+  const anthropicThinking = (cut: boolean) => [
+    anthropicFrame("content_block_start", { index: 0, content_block: { type: "thinking" } }),
+    anthropicFrame("content_block_delta", {
+      index: 0,
+      delta: { type: "thinking_delta", thinking: "hm" },
+    }),
+    anthropicFrame("content_block_stop", { index: 0 }),
+    anthropicFrame("message_delta", { delta: { stop_reason: cut ? "max_tokens" : "end_turn" } }),
+    anthropicFrame("message_stop"),
+  ]
+  const chatThinking = (cut: boolean) => [
+    openAiChatChunk({ reasoning_content: "hm" }),
+    openAiChatFrame({
+      choices: [{ index: 0, delta: {}, finish_reason: cut ? "length" : "stop" }],
+    }),
+  ]
+
+  test.each([
+    ["anthropic", true, anthropicThinking],
+    ["anthropic", false, anthropicThinking],
+    ["openai-chat", true, chatThinking],
+    ["openai-chat", false, chatThinking],
+  ] as const)("%s upstream, cut: %p", (upstream, cut, frames) => {
+    const stated = cut ? ["incomplete"] : []
+    const statuses = (items: unknown) =>
+      (items as { type: string; status?: string }[]).flatMap((item) =>
+        item.type === "reasoning" && "status" in item ? [item.status] : [],
+      )
+    const { events, done, output } = streamed(upstream, frames(cut))
+    const added = events.find((event) => event.type === "response.output_item.added")
+    expect(added?.item).toMatchObject({ type: "reasoning" })
+    expect(statuses([added?.item])).toEqual([])
+    expect(done).toMatchObject([{ type: "reasoning" }])
+    expect(statuses(done)).toEqual(stated)
+    expect(output).toEqual(done)
+
+    const answer =
+      upstream === "anthropic"
+        ? {
+            content: [{ type: "thinking", thinking: "hm" }],
+            stop_reason: cut ? "max_tokens" : "end_turn",
+          }
+        : {
+            choices: [
+              {
+                index: 0,
+                message: { reasoning_content: "hm" },
+                finish_reason: cut ? "length" : "stop",
+              },
+            ],
+          }
+    const { body } = translationPair("openai-responses", upstream)?.response(
+      { id: "m", ...answer },
+      CONTEXT,
+    ) ?? { body: null }
+    expect(body).toMatchObject({ output: [{ type: "reasoning" }] })
+    expect(statuses((body as { output: unknown }).output)).toEqual(stated)
+  })
+
+  // A client sends the output it was given back as `input` on its next turn.
+  test("and is read back in with it, by either translated upstream", () => {
+    const { output } = streamed("openai-chat", chatThinking(true))
+    for (const upstream of ["anthropic", "openai-chat"] as const) {
+      const body = translationPair("openai-responses", upstream)?.request(
+        { model: "m", input: [{ role: "user", content: "hi" }, ...output] },
+        CONTEXT,
+      )
+      expect(body).toMatchObject({ messages: [{ role: "user" }] })
+      expect(JSON.stringify(body)).not.toContain("incomplete")
+    }
+  })
 })

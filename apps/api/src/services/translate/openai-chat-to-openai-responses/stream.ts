@@ -2,6 +2,7 @@ import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { createOpenAiChatToolCallReader } from "../shared/openai-chat-tool-calls"
 import { createOpenAiChatAnswerReader, openAiChatChunkSchema } from "../shared/openai-chat-wire"
 import { openAiChatFailure } from "../shared/response-error"
+import { interleavedItemCut } from "../shared/responses-body"
 import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import { createResponsesStreamEmitter } from "../shared/responses-stream"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
@@ -53,7 +54,7 @@ const DONE_SENTINEL = "[DONE]"
 export function openAiChatToOpenAiResponsesStream(
   options: OpenAiChatToOpenAiResponsesStreamOptions,
 ): StreamTranslator {
-  const emitter = createResponsesStreamEmitter(options)
+  const emitter = createResponsesStreamEmitter(options, interleavedItemCut)
   const toolCalls = createOpenAiChatToolCallReader()
   const answer = createOpenAiChatAnswerReader()
   let finishReason: string | null = null

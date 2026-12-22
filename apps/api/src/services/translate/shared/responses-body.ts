@@ -107,13 +107,13 @@ export function responsesDraftItem(draft: ResponsesItemDraft): ResponsesOutputIt
 }
 
 /**
- * Whether a cut answer left `item`, still open at its end, unfinished.
+ * Whether a cut Chat answer left `item`, still open at its end, unfinished.
  *
  * Chat may go back to an earlier call, so a call's place says nothing and its arguments decide: a
  * closed object cannot be continued, while a blank, a partial one or `12` can. Text has no such
  * mark, and is taken for cut when it was the `last` thing said.
  */
-export function responsesItemCut(item: ResponsesOutputItem, last: boolean): boolean {
+export function interleavedItemCut(item: ResponsesOutputItem, last: boolean): boolean {
   if (item.type !== "function_call") return last
   try {
     const input: unknown = JSON.parse(item.arguments)
@@ -154,6 +154,9 @@ export function responsesItemJson(
   return {
     id: item.id,
     type: "reasoning",
+    // Optional in OpenAI's API spec (`ReasoningItem.status`, read 2026-12-22), so stated only when it
+    // says something: a client may replay the item to an upstream that refuses the field.
+    ...(status === "incomplete" ? { status } : {}),
     summary: status === "in_progress" ? [] : [{ type: "summary_text", text: item.summary }],
   }
 }

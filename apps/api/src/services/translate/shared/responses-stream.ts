@@ -6,7 +6,6 @@ import {
   responsesBodyJson,
   responsesDoneEvents,
   responsesDraftItem,
-  responsesItemCut,
   responsesItemId,
   responsesItemJson,
   responsesTextPart,
@@ -74,8 +73,10 @@ export interface ResponsesStreamEmitter {
   fail(out: SseEvent[], payload: unknown): void
 }
 
+/** @param isCut whether an item still open when the answer is cut is unfinished; the source knows. */
 export function createResponsesStreamEmitter(
   options: ResponsesStreamEmitterOptions,
+  isCut: (item: ResponsesOutputItem, last: boolean) => boolean,
 ): ResponsesStreamEmitter {
   let id = options.id ?? ""
   let model = options.model ?? ""
@@ -185,7 +186,7 @@ export function createResponsesStreamEmitter(
     const draft = open
     if (draft === null) return
     open = null
-    const partial = cut && responsesItemCut(responsesDraftItem(draft), last)
+    const partial = cut && isCut(responsesDraftItem(draft), last)
     // The `{}` its item states (`responsesItemJson`), for a client that reads the deltas.
     if (!partial && draft.kind === "function_call" && !draft.text.trim()) callArgs(out, draft, "{}")
     const item = responsesDraftItem(draft)
