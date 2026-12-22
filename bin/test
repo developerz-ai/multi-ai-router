@@ -75,7 +75,7 @@ database_url="$(bin/lib/database-url)"
 # A signal that lands before the pid is saved is noted, then honoured by `supervise`.
 child=""
 stopping=""
-trap 'stopping=1; [ -z "$child" ] || kill "$child" 2>/dev/null || true' INT TERM
+trap 'stopping=1; [ -z "$child" ] || kill "$child" 2>/dev/null || true' INT TERM HUP
 
 # supervise <pid>: that child's exit status — or, once a signal arrived, reap it and leave.
 supervise() {
@@ -85,7 +85,9 @@ supervise() {
   wait "$child" || code=$?
   if [ -n "$stopping" ]; then
     # The signal interrupted the wait above, not the child: wait again, so nothing of this run is
-    # still on the database when the script exits.
+    # still on the database when the script exits. A second signal would interrupt this one too, and
+    # says nothing new: the child is already leaving, within a bound (bin/lib/own-session.ts).
+    trap '' INT TERM HUP
     wait "$child" 2>/dev/null || true
     exit 130
   fi
@@ -139,7 +141,7 @@ if [ "$#" -eq 0 ] && [ "$workers" -gt 1 ]; then
 $database_url
 EOF
     supervise "$!" || { echo "bin/test: could not prepare the workers' databases" >&2; exit 1; }
-    export DATABASE_URL="$database_url" ROUTER_TEST_DATABASES="$workers"
+    export ROUTER_TEST_DATABASES="$workers"
   fi
   timings="node_modules/.cache/router/test-timings.json"
   mkdir -p "$(dirname "$timings")"
@@ -148,10 +150,13 @@ EOF
   set -- "--parallel=$workers" --no-isolate "--timings=$timings" --update-timings
 fi
 
+# The suites empty the database they are given, so they are given the one that was asked about.
+[ -z "$database_url" ] || export DATABASE_URL="$database_url"
+
 status=0
 # In a session of its own, so that a signal ends its workers and whatever their tests started too.
 # shellcheck disable=SC2086  # $quiet is one flag or nothing
-bun bin/lib/own-session.ts bun test $quiet "$@" <&0 &
+bun --no-env-file bin/lib/own-session.ts bun test $quiet "$@" <&0 &
 supervise "$!" || status=$?
 
 # A red run still took the time it took. Never the verdict: a report that cannot be printed says so.

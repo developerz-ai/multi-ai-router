@@ -84,9 +84,10 @@ trap 'rm -rf "$logs"' EXIT
 # shares its caller's process group, and signalling the group would signal the caller too.
 typecheck_pid=""
 test_pid=""
-# Killed and then waited for, so nothing of this run is still on the database when it exits.
+# Killed and then waited for, so nothing of this run is still on the database when it exits. A second
+# signal would cut that wait short, so it is ignored: everything is already leaving.
 # shellcheck disable=SC2086  # each is one pid or empty
-trap 'kill $typecheck_pid $test_pid 2>/dev/null; wait $typecheck_pid $test_pid 2>/dev/null || true; exit 130' INT TERM
+trap 'trap "" INT TERM HUP; kill $typecheck_pid $test_pid 2>/dev/null; wait $typecheck_pid $test_pid 2>/dev/null || true; exit 130' INT TERM HUP
 
 seconds_since() { echo $(($(date +%s) - $1)); }
 
@@ -187,7 +188,7 @@ test_pid=$!
 typecheck_started=$(date +%s)
 (
   compiler=""
-  trap 'kill "$compiler" 2>/dev/null; wait "$compiler" 2>/dev/null || true; exit 143' INT TERM
+  trap 'trap "" INT TERM HUP; kill "$compiler" 2>/dev/null; wait "$compiler" 2>/dev/null || true; exit 143' INT TERM HUP
   bun run typecheck >"$logs/typecheck.log" 2>&1 &
   compiler=$!
   code=0

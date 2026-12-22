@@ -63,6 +63,8 @@ function tree(
   script(join(dir, "fake", "bun"), fakeBun)
   const {
     CI: _ci,
+    // Set by the run this file is in; a plain `bun` that sees it reads other dotenv files.
+    NODE_ENV: _mode,
     ROUTER_TEST_WORKERS: _workers,
     ROUTER_TEST_SHARDS: _shards,
     ROUTER_TEST_REQUIRE_DATABASE: _required,
@@ -113,7 +115,7 @@ const ARMS = {
 const REAL_BUN = JSON.stringify(process.execPath)
 const fakeBun = (...arms: string[]): string =>
   `case "$1" in
-bin/lib/own-session.ts) exec ${REAL_BUN} "$@" ;;
+--no-env-file) exec ${REAL_BUN} "$@" ;;
 ${arms.join("\n")}
 esac
 exit 0`
@@ -278,12 +280,30 @@ describe("bin/test workers", () => {
 describe("bin/test on the real bun", () => {
   // A stub is one process. The real coordinator has workers, each in a process group of its own, and
   // the worker's test starts one more, which ignores the signal the others die of.
-  test.each([
-    ["is waited for while it leaves", 1],
-    ["is killed when it does not", 60],
+  type Run = { kill(signal: NodeJS.Signals): void }
+  test.each<[string, number, number, (run: Run, coordinator: number) => unknown]>([
+    ["a signal", 1, 130, (run) => run.kill("SIGTERM")],
+    ["a signal, and a member that never leaves", 60, 130, (run) => run.kill("SIGTERM")],
+    [
+      "a second signal while the first is being honoured",
+      60,
+      130,
+      async (run) => {
+        run.kill("SIGTERM")
+        await Bun.sleep(500)
+        run.kill("SIGTERM")
+      },
+    ],
+    // Out of memory: the kernel picks one process, and nobody signalled the script.
+    [
+      "the coordinator killed alone",
+      60,
+      137,
+      (_, coordinator) => process.kill(coordinator, "SIGKILL"),
+    ],
   ])(
-    "a signal leaves no worker behind, and what a worker's test started %s",
-    async (_, seconds) => {
+    "%s leaves no worker behind, nor what a worker's test started",
+    async (_, seconds, code, strike) => {
       const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, `test) exec ${REAL_BUN} "$@" ;;`))
       script(join(dir, "stubborn"), `trap '' TERM; echo $$ > "$1"; exec sleep ${seconds}`)
       const names = ["a", "b"]
@@ -294,6 +314,7 @@ describe("bin/test on the real bun", () => {
 import { writeFileSync } from "node:fs"
 test("hangs", async () => {
   Bun.spawn([${JSON.stringify(join(dir, "stubborn"))}, ${JSON.stringify(join(dir, `pid.${name}.started`))}])
+  writeFileSync(${JSON.stringify(join(dir, "pid.coordinator"))}, String(process.ppid))
   writeFileSync(${JSON.stringify(join(dir, `pid.${name}`))}, String(process.pid))
   await Bun.sleep(60_000)
 }, 60_000)
@@ -316,8 +337,8 @@ test("hangs", async () => {
         const started = paths.map(pidIn)
         expect(new Set(started).size).toBe(4)
 
-        run.kill("SIGTERM")
-        expect(await run.exited).toBe(130)
+        await strike(run, pidIn(join(dir, "pid.coordinator")))
+        expect(await run.exited).toBe(code)
         expect(started.filter(alive)).toEqual([])
       } finally {
         run.kill("SIGKILL")
@@ -325,6 +346,49 @@ test("hangs", async () => {
     },
     20_000,
   )
+
+  // The suites empty the database they are given, so it has to be the one that was asked about. A
+  // plain `bun` reads `.env` where `bun test` reads `.env.test`, and what it read would win.
+  test.each([
+    ["a pattern", ["seen"], "3"],
+    ["one worker", [], "1"],
+  ])("with %s, the suite reads what `bun test` alone would", (_, args, workers) => {
+    const { dir, env } = tree(
+      ["test"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) cat > "$OUT/asked" ;;`,
+        `-e) exec ${REAL_BUN} "$@" ;;`,
+        `test) exec ${REAL_BUN} "$@" ;;`,
+      ),
+    )
+    copyFileSync(join(ROOT, "bin/lib/database-url"), join(dir, "bin/lib/database-url"))
+    for (const [file, mode] of [
+      [".env", "plain"],
+      [".env.test", "test"],
+    ] as const)
+      writeFileSync(
+        join(dir, file),
+        `DATABASE_URL=postgres://dotenv/${mode}\nDOTENV_MODE=${mode}\n`,
+      )
+    writeFileSync(
+      join(dir, "seen.test.ts"),
+      `import { test } from "bun:test"
+import { writeFileSync } from "node:fs"
+test("seen", () => writeFileSync("seen", process.env.DATABASE_URL + " " + process.env.DOTENV_MODE))
+`,
+    )
+    const { DATABASE_URL: _url, ...bare } = env
+    const run = Bun.spawnSync(["sh", "bin/test", ...args], {
+      cwd: dir,
+      env: { ...bare, ROUTER_TEST_WORKERS: workers },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+
+    expect(run.exitCode).toBe(0)
+    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://dotenv/test")
+    expect(readFileSync(join(dir, "seen"), "utf8")).toBe("postgres://dotenv/test test")
+  })
 })
 
 describe("bin/check", () => {
@@ -404,6 +468,33 @@ describe("bin/check", () => {
       }
     })
   }
+
+  test("a second signal does not cut short the wait for what the first one stopped", async () => {
+    const { dir, env } = tree(
+      ["check"],
+      fakeBun(
+        `run) [ "$2" = typecheck ] || exit 0; trap '' TERM; echo $$ > "$OUT/pid.typecheck"; exec sleep 2 ;;`,
+      ),
+    )
+    script(join(dir, "bin", "test"), "exec sleep 60")
+    const run = Bun.spawn(["sh", "bin/check"], {
+      cwd: dir,
+      env,
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const file = join(dir, "pid.typecheck")
+    try {
+      await until(() => existsSync(file) && pidIn(file) > 0, "typecheck")
+      run.kill("SIGTERM")
+      await Bun.sleep(300)
+      run.kill("SIGTERM")
+      expect(await run.exited).toBe(130)
+      expect(alive(pidIn(file))).toBe(false)
+    } finally {
+      run.kill("SIGKILL")
+    }
+  })
 
   test("--verbose streams the suite while it runs and prints typecheck when it finishes, not after", async () => {
     const { dir, env } = tree(
