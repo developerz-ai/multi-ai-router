@@ -1,7 +1,6 @@
 import type { VendAccountState } from "@multi-ai-router/core"
 import type {
   AccountBalanceRepository,
-  AccountRepository,
   KeyLeaseRepository,
   PoolRepository,
   VendAccountRepository,
@@ -12,18 +11,18 @@ import type { AuditSink } from "../admin/audit"
 import type { CredentialCipher } from "../crypto/cipher"
 import type { RotationCounters } from "../dataplane/rotation"
 import type { VendCooling } from "./cooling"
-import type { VendNotifier } from "./notify"
+import type { VendTransitions } from "./transitions"
 
 /** Everything the lease service touches. Repositories own SQL; the clock is injected. */
 export interface LeaseServiceDeps {
   readonly leases: KeyLeaseRepository
   readonly vendAccounts: VendAccountRepository
   readonly pools: Pick<PoolRepository, "findById" | "findByName">
-  readonly accounts: Pick<AccountRepository, "findById" | "updateStatusWhen">
   readonly balances: Pick<AccountBalanceRepository, "listForAccounts">
   readonly cipher: Pick<CredentialCipher, "decrypt">
-  readonly cooling: VendCooling
-  readonly notifier: VendNotifier
+  /** Read when issuing, which waits on no transition. */
+  readonly cooling: Pick<VendCooling, "until">
+  readonly transitions: Pick<VendTransitions, "applyReport">
   /** Per-pool round-robin counters, this service's own (never the inference ones). */
   readonly rotation: RotationCounters
   readonly audit: AuditSink

@@ -139,7 +139,11 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   const recheck =
     vend === undefined
       ? inferenceRecheck
-      : withVendRecheck(inferenceRecheck, { accounts, clear: vend.operatorRecheck, now })
+      : withVendRecheck(inferenceRecheck, {
+          accounts,
+          clear: vend.transitions.operatorRecheck,
+          now,
+        })
 
   // "Test now": one real, opt-in completion against one account. Its own cooldown and its own
   // audit kind — see `services/accounts/test-now.ts` for why it is never folded into `recheck`.
@@ -194,7 +198,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   })
   // Decorated once, and shared with "Discover models" (`account-reads.ts` for what a read adds).
   const decoratedAccounts = decorateAccountReads(
-    vend === undefined ? accountsService : withVendEdits(accountsService, vend),
+    vend === undefined ? accountsService : withVendEdits(accountsService, vend.transitions),
     deps,
     audit,
   )

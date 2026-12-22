@@ -39,7 +39,7 @@ import type { VendPlane } from "./vend"
 
 export interface AdminPlaneDeps {
   /** Key vending's console hooks: a vend account's "Re-check now" and edits, and lease reads. */
-  readonly vend?: Pick<VendPlane, "operatorRecheck" | "operatorEdited" | "leases">
+  readonly vend?: Pick<VendPlane, "transitions" | "leases">
   readonly ownership: { manager: AccountCliOwnership; config: OwnerLaunchConfig }
   /**
    * A Claude login is claimed in shared Postgres and fenced by this lease token: the replica that

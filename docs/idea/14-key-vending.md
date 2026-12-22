@@ -92,7 +92,14 @@ Each is a `RouterError` subclass with one stable code, as everywhere else.
 
 A report moves the **account**, not just the lease — the next app to lease sees it at once. Every
 transition emits a pool event and writes the operator alert line
-`msg: "vend account state changed"` with `accountId, label, vendState, cause, pools, resetAt?`.
+`msg: "vend account state changed"` with `accountId, label, vendState, cause, pools, resetAt?`. The
+event goes to the pools the account is in when it is sent.
+
+One account's transitions run one at a time, each from its first read to its event
+(`services/leases/transitions.ts`), so apps hear them in the order they took effect. An operator's
+`PATCH` is one of them, from before its commit until its event. The queue is in process, which is
+enough because one replica vends. Issuing a lease never waits on it, and a refill reads the balance
+before it takes its turn.
 
 | Report / signal | Account becomes | Exit |
 |---|---|---|
@@ -126,9 +133,10 @@ which is fenced on inference observations.
   disabled stays `disabled`. What was known about the old key goes with it: in the same transaction
   every open lease on the account ends, so an app still holding the old key gets `410` on its next
   report or renew and leases the new one. A cooldown belongs to the key that hit the limit, so the
-  new key starts without one, and a late report on the old key is not announced. `account.ready` is
-  announced whenever the account ends up ready, also when the old key was healthy. Moving `baseUrl`
-  to another origin without a new `credential` is refused, as for any provider.
+  new key can be leased as soon as it is stored, and a late report on the old key changes nothing and
+  is not announced. `account.ready` is announced whenever the account ends up ready, also when the
+  old key was healthy. Moving `baseUrl` to another origin without a new `credential` is refused, as
+  for any provider.
 
 - **Re-enabling** a disabled account announces `account.ready`. Disabling one is the operator's own
   act and is not announced.

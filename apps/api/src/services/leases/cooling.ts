@@ -7,96 +7,69 @@ import type { AccountRow } from "@multi-ai-router/db"
  * next app to hit the limit reports it again.
  *
  * **Every gate needs an exit, and this one's is its timer**: when a cooldown ends, `onExpired`
- * fires so the apps waiting on the pool hear `account.ready` instead of polling for it.
- *
- * A cooldown belongs to the key that hit the limit, not to the account. The newest key each account is
- * known to hold is kept here too, so a verdict on a replaced one is refused in the same instant it
- * would take effect. The one replica that vends is the only writer.
+ * fires so the apps waiting on the pool hear `account.ready` instead of polling for it. The entry
+ * stays until `clear` takes it, so of the timer and an operator only one announces the end.
  */
 
-/** An account and which of its keys it holds: each new key adds one to `authRecoveryVersion`. */
-export type VendKey = Pick<AccountRow, "id" | "authRecoveryVersion">
+/** An account and the sealed key it holds: a cooldown is that key's, not the account's. */
+export type VendKey = Pick<AccountRow, "id" | "authMaterial">
 
 export interface VendCooling {
-  /**
-   * Learns that the account holds this key; an older key's cooldown is dropped with its timer.
-   * `false`: it is known to hold a newer one, so whatever was read with this key is out of date.
-   */
-  holds(key: VendKey): boolean
-  /**
-   * Cools the key until `until`, replacing any shorter or longer cooldown it had. `false`, and
-   * nothing cools, when the key was replaced ({@link holds}).
-   */
-  set(key: VendKey, until: Date): boolean
-  /** The cooldown's end, while it is still ahead of `now`. */
+  /** Cools the account's key until `until`, replacing any cooldown the account had. */
+  set(key: VendKey, until: Date): void
+  /** When this key's cooldown ends, while that is still ahead of `now`. */
   until(key: VendKey, now: Date): Date | undefined
-  /** Drops the key's cooldown without announcing it (a durable state now speaks for the account). */
-  clear(key: VendKey): void
+  /** Drops the account's cooldown and its timer. Whether it had one, running or just run out. */
+  clear(accountId: string): boolean
   /** Cancels every timer. */
   stop(): void
 }
 
 export interface VendCoolingDeps {
   readonly now: () => Date
-  /** Must not throw. Called once per cooldown that ran out on its own. */
-  readonly onExpired: (key: VendKey) => void
+  /** Must not throw. The cooldown ran out; whoever `clear`s it announces that. */
+  readonly onExpired: (accountId: string) => void
 }
 
-/** The newest key an account is known to hold, and its cooldown while it has one. */
-interface HeldKey {
-  readonly version: number
-  readonly cooldown?: { readonly until: Date; readonly timer: ReturnType<typeof setTimeout> }
+interface Cooldown {
+  readonly authMaterial: string | null
+  readonly until: Date
+  readonly timer: ReturnType<typeof setTimeout>
 }
 
 /** `setTimeout` overflows to an immediate callback past this; a longer cooldown re-arms. */
 const MAX_TIMER_MS = 2_147_483_647
 
 export function createVendCooling(deps: VendCoolingDeps): VendCooling {
-  const accounts = new Map<string, HeldKey>()
+  const cooldowns = new Map<string, Cooldown>()
 
-  /** Every write goes through here, so a cooldown never leaves its timer behind. */
-  const put = (id: string, next: HeldKey): void => {
-    clearTimeout(accounts.get(id)?.cooldown?.timer)
-    accounts.set(id, next)
-  }
-
-  const cool = (id: string, version: number, until: Date): void => {
+  const set = (key: VendKey, until: Date): void => {
+    clearTimeout(cooldowns.get(key.id)?.timer)
     const wait = Math.min(Math.max(until.getTime() - deps.now().getTime(), 0), MAX_TIMER_MS)
     const timer = setTimeout(() => {
-      if (until.getTime() > deps.now().getTime()) return cool(id, version, until)
-      put(id, { version })
-      deps.onExpired({ id, authRecoveryVersion: version })
+      if (until.getTime() > deps.now().getTime()) set(key, until)
+      else deps.onExpired(key.id)
     }, wait)
     // A cooldown must never hold the process open at shutdown.
     timer.unref?.()
-    put(id, { version, cooldown: { until, timer } })
-  }
-
-  const holds = ({ id, authRecoveryVersion: version }: VendKey): boolean => {
-    const known = accounts.get(id)?.version ?? -1
-    if (known < version) put(id, { version })
-    return known <= version
+    cooldowns.set(key.id, { authMaterial: key.authMaterial, until, timer })
   }
 
   return {
-    holds,
-    set: (key, until) => {
-      if (!holds(key)) return false
-      cool(key.id, key.authRecoveryVersion, until)
-      return true
-    },
+    set,
     until: (key, now) => {
-      const held = accounts.get(key.id)
-      if (held?.version !== key.authRecoveryVersion) return undefined
-      const until = held.cooldown?.until
-      return until !== undefined && until.getTime() > now.getTime() ? until : undefined
+      const cooldown = cooldowns.get(key.id)
+      return cooldown?.authMaterial === key.authMaterial && cooldown.until > now
+        ? cooldown.until
+        : undefined
     },
-    clear: ({ id, authRecoveryVersion: version }) => {
-      if (accounts.get(id)?.version === version) put(id, { version })
+    clear: (accountId) => {
+      clearTimeout(cooldowns.get(accountId)?.timer)
+      return cooldowns.delete(accountId)
     },
     stop: () => {
-      for (const { cooldown } of accounts.values()) clearTimeout(cooldown?.timer)
-      accounts.clear()
+      for (const { timer } of cooldowns.values()) clearTimeout(timer)
+      cooldowns.clear()
     },
   }
 }

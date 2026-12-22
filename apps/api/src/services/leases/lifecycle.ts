@@ -6,7 +6,6 @@ import type { VerifiedKey } from "../dataplane"
 import { recordLeaseAudit } from "./audit"
 import type { RenewLeaseBody, ReportLeaseBody } from "./schemas"
 import { leaseExpiry, reportVerdict } from "./state"
-import { applyReport } from "./transitions"
 import type { LeaseServiceDeps, ReportOutcome } from "./types"
 
 /**
@@ -74,7 +73,7 @@ export async function reportLease(
     deps.config.rateLimitCooldownSeconds,
     now,
   )
-  const after = await applyReport(deps, account, verdict)
+  const after = await deps.transitions.applyReport(account, verdict)
   if (after === undefined) throw leaseEnded(leaseId)
   await deps.leases.report(
     { id: leaseId, routerKeyId: key.id, now },

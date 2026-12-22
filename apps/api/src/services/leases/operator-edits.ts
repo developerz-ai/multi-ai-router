@@ -1,25 +1,21 @@
-import { providerIsVend } from "../../providers"
 import type { AccountsService } from "../accounts"
+import type { VendTransitions } from "./transitions"
 
 /**
  * The accounts service, with the edits that put a vend account back told to the apps waiting for
- * it: a new key, and an enable (`docs/idea/14-key-vending.md`, *Exits*).
+ * it: a new key, and an enable (`docs/idea/14-key-vending.md`, *Exits*). A disable is announced to
+ * nobody, so it needs no place in the account's order.
  */
-export interface VendEditsDeps {
-  readonly operatorEdited: (accountId: string) => Promise<void>
-}
-
-export function withVendEdits(inner: AccountsService, deps: VendEditsDeps): AccountsService {
+export function withVendEdits(
+  inner: AccountsService,
+  vend: Pick<VendTransitions, "operatorEdit" | "accountRemoved">,
+): AccountsService {
   return {
     ...inner,
-    update: async (id, body) => {
-      const result = await inner.update(id, body)
-      if (
-        result.ok &&
-        providerIsVend(result.value.provider) &&
-        (body.credential !== undefined || body.status === "active")
-      )
-        await deps.operatorEdited(id)
+    update: (id, body) => vend.operatorEdit(id, () => inner.update(id, body)),
+    remove: async (id) => {
+      const result = await inner.remove(id)
+      if (result.ok) await vend.accountRemoved(id)
       return result
     },
   }
