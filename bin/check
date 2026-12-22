@@ -92,10 +92,12 @@ seconds_since() { echo $(($(date +%s) - $1)); }
 
 passed() { printf '\033[0;32m✔\033[0m  %-10s %ss\n' "$1" "$2"; }
 
-# The stage's own output, then the one line that says which stage it was: an agent reading the tail
-# of this run gets the failures and the verdict without scrolling.
+# failed <name> <seconds> <status>: the stage's own output, then the one line that says which stage it
+# was: an agent reading the tail of this run gets the failures and the verdict without scrolling.
 failed() {
   [ -n "$verbose" ] || cat "$logs/$1.log"
+  # SIGKILL is the kernel out of memory, or somebody else: never the change's own answer.
+  [ "$3" -ne 137 ] || refuse "$1 was killed before it finished, so nothing was graded."
   printf '\033[0;31m✘\033[0m  %-10s %ss — bin/check stopped here; the output above is that stage.\n' "$1" "$2" >&2
   exit 1
 }
@@ -105,12 +107,14 @@ stage() {
   name="$1"
   shift
   started=$(date +%s)
+  status=0
   if [ -n "$verbose" ]; then
     printf '\n▸ %s\n' "$name"
-    "$@" || failed "$name" "$(seconds_since "$started")"
+    "$@" || status=$?
   else
-    "$@" >"$logs/$name.log" 2>&1 || failed "$name" "$(seconds_since "$started")"
+    "$@" >"$logs/$name.log" 2>&1 || status=$?
   fi
+  [ "$status" -eq 0 ] || failed "$name" "$(seconds_since "$started")" "$status"
   passed "$name" "$(seconds_since "$started")"
 }
 
@@ -128,11 +132,18 @@ install_status=0
 bun install --frozen-lockfile >"$logs/install.log" 2>&1 || install_status=$?
 [ -z "$verbose" ] || { printf '\n▸ install\n'; cat "$logs/install.log"; }
 if [ "$install_status" -ne 0 ]; then
-  if registry_down "$logs/install.log"; then
-    [ -n "$verbose" ] || cat "$logs/install.log" >&2
-    refuse "the package registry did not answer, so nothing was graded."
+  outage=""
+  # Past 128 is a signal, and no change to a lockfile sends one.
+  if [ "$install_status" -gt 128 ]; then
+    outage="bun install was interrupted"
+  elif registry_down "$logs/install.log"; then
+    outage="the package registry did not answer"
   fi
-  failed install "$(seconds_since "$install_started")"
+  if [ -n "$outage" ]; then
+    [ -n "$verbose" ] || cat "$logs/install.log" >&2
+    refuse "$outage, so nothing was graded."
+  fi
+  failed install "$(seconds_since "$install_started")" "$install_status"
 fi
 passed install "$(seconds_since "$install_started")"
 
@@ -199,10 +210,10 @@ typecheck_status="$(cat "$logs/typecheck.status" 2>/dev/null || echo 1)"
 # stopped, and the type errors are the finding.
 if [ "$typecheck_status" -ne 0 ]; then
   # --verbose already printed the log when the compiler exited; `failed` prints it otherwise.
-  failed typecheck "$(seconds_since "$typecheck_started")"
+  failed typecheck "$(seconds_since "$typecheck_started")" "$typecheck_status"
 fi
 passed typecheck "$(seconds_since "$typecheck_started")"
-[ "$test_status" -eq 0 ] || failed test "$test_seconds"
+[ "$test_status" -eq 0 ] || failed test "$test_seconds" "$test_status"
 passed test "$test_seconds"
 
 if [ -n "$fast" ]; then

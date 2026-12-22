@@ -59,6 +59,7 @@ function tree(
   script(join(dir, "bin", "lib", "require-bun"), "exit 0")
   script(join(dir, "bin", "lib", "database-url"), `printf '%s' '${BASE_URL}'`)
   script(join(dir, "bin", "build-cli-owner"), "exit 0")
+  copyFileSync(join(ROOT, "bin/lib/own-session.ts"), join(dir, "bin/lib/own-session.ts"))
   script(join(dir, "fake", "bun"), fakeBun)
   const {
     CI: _ci,
@@ -89,13 +90,12 @@ async function until(condition: () => boolean, what: string): Promise<void> {
   }
 }
 
+/** A zombie has ended: whether anybody collects it is up to the host's PID 1. */
 function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+  const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)])
+    .stdout.toString()
+    .trim()
+  return state !== "" && !state.startsWith("Z")
 }
 
 const pidIn = (path: string): number => Number(readFileSync(path, "utf8").trim())
@@ -110,7 +110,13 @@ const ARMS = {
     printf '%s %s' "\${DATABASE_URL-unset}" "\${ROUTER_TEST_DATABASES-unset}" > "$OUT/test.env" ;;`,
 } as const
 
-const fakeBun = (...arms: string[]): string => `case "$1" in\n${arms.join("\n")}\nesac\nexit 0`
+const REAL_BUN = JSON.stringify(process.execPath)
+const fakeBun = (...arms: string[]): string =>
+  `case "$1" in
+bin/lib/own-session.ts) exec ${REAL_BUN} "$@" ;;
+${arms.join("\n")}
+esac
+exit 0`
 
 describe("bin/test workers", () => {
   const runTest = (dir: string, env: Record<string, string>, ...args: string[]) => {
@@ -269,68 +275,56 @@ describe("bin/test workers", () => {
   }
 })
 
-test("bin/test returns only once a worker that outlives the coordinator is gone", async () => {
-  const { dir, env } = tree(
-    ["test"],
-    fakeBun(
-      ARMS.ensureOk,
-      `test) sh -c 'echo $$ > "$OUT/pid.worker"; exec sleep 1' &
-    echo $$ > "$OUT/pid.suite"; exec sleep 60 ;;`,
-    ),
-  )
-  const run = Bun.spawn(["sh", "bin/test"], { cwd: dir, env, stdout: "ignore", stderr: "ignore" })
-  const files = ["pid.suite", "pid.worker"].map((name) => join(dir, name))
-  try {
-    await until(() => files.every((file) => existsSync(file) && pidIn(file) > 0), "the worker")
-    const worker = pidIn(join(dir, "pid.worker"))
-
-    run.kill("SIGTERM")
-    expect(await run.exited).toBe(130)
-    expect(alive(worker)).toBe(false)
-  } finally {
-    run.kill("SIGKILL")
-  }
-})
-
 describe("bin/test on the real bun", () => {
-  test("a signal leaves no worker behind", async () => {
-    // A stub is one process; the real coordinator has workers of its own to take down.
-    const { dir, env } = tree(
-      ["test"],
-      fakeBun(ARMS.ensureOk, `test) exec ${JSON.stringify(process.execPath)} "$@" ;;`),
-    )
-    const names = ["a", "b"]
-    for (const name of names) {
-      writeFileSync(
-        join(dir, `${name}.test.ts`),
-        `import { test } from "bun:test"
+  // A stub is one process. The real coordinator has workers, each in a process group of its own, and
+  // the worker's test starts one more, which ignores the signal the others die of.
+  test.each([
+    ["is waited for while it leaves", 1],
+    ["is killed when it does not", 60],
+  ])(
+    "a signal leaves no worker behind, and what a worker's test started %s",
+    async (_, seconds) => {
+      const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, `test) exec ${REAL_BUN} "$@" ;;`))
+      script(join(dir, "stubborn"), `trap '' TERM; echo $$ > "$1"; exec sleep ${seconds}`)
+      const names = ["a", "b"]
+      for (const name of names) {
+        writeFileSync(
+          join(dir, `${name}.test.ts`),
+          `import { test } from "bun:test"
 import { writeFileSync } from "node:fs"
 test("hangs", async () => {
+  Bun.spawn([${JSON.stringify(join(dir, "stubborn"))}, ${JSON.stringify(join(dir, `pid.${name}.started`))}])
   writeFileSync(${JSON.stringify(join(dir, `pid.${name}`))}, String(process.pid))
   await Bun.sleep(60_000)
 }, 60_000)
 `,
-      )
-    }
-    const run = Bun.spawn(["sh", "bin/test"], {
-      cwd: dir,
-      env: { ...env, ROUTER_TEST_WORKERS: "2" },
-      stdout: "ignore",
-      stderr: "ignore",
-    })
-    const files = names.map((name) => join(dir, `pid.${name}`))
-    try {
-      await until(() => files.every((file) => existsSync(file) && pidIn(file) > 0), "both workers")
-      const workers = files.map(pidIn)
-      expect(new Set(workers).size).toBe(2)
+        )
+      }
+      const run = Bun.spawn(["sh", "bin/test"], {
+        cwd: dir,
+        env: { ...env, ROUTER_TEST_WORKERS: "2" },
+        stdout: "ignore",
+        stderr: "ignore",
+      })
+      const files = names.flatMap((name) => [`pid.${name}`, `pid.${name}.started`])
+      const paths = files.map((name) => join(dir, name))
+      try {
+        await until(
+          () => paths.every((file) => existsSync(file) && pidIn(file) > 0),
+          "both workers",
+        )
+        const started = paths.map(pidIn)
+        expect(new Set(started).size).toBe(4)
 
-      run.kill("SIGTERM")
-      expect(await run.exited).toBe(130)
-      expect(workers.some(alive)).toBe(false)
-    } finally {
-      run.kill("SIGKILL")
-    }
-  }, 20_000)
+        run.kill("SIGTERM")
+        expect(await run.exited).toBe(130)
+        expect(started.filter(alive)).toEqual([])
+      } finally {
+        run.kill("SIGKILL")
+      }
+    },
+    20_000,
+  )
 })
 
 describe("bin/check", () => {
@@ -517,9 +511,12 @@ describe("bin/check", () => {
       [...UNREACHABLE, "error: lockfile had changes, but lockfile is frozen"],
     ],
     ["an install that says nothing", 1, []],
-  ])("%s: the install stage exits %i with its output", (_, code, errors) => {
+    ["an install killed before it said anything", 75, []],
+    ["an install interrupted halfway", 75, ["error: lockfile had changes, but lockfile is frozen"]],
+  ])("%s: the install stage exits %i with its output", (label, code, errors) => {
     const said = errors.map((line) => `echo ${JSON.stringify(line)} >&2;`).join(" ")
-    const { dir, env } = tree(["check"], fakeBun(`install) ${said} exit 1 ;;`))
+    const status = label.includes("killed") ? 137 : label.includes("interrupted") ? 143 : 1
+    const { dir, env } = tree(["check"], fakeBun(`install) ${said} exit ${status} ;;`))
     for (const args of [[], ["--verbose"]]) {
       const run = Bun.spawnSync(["sh", "bin/check", ...args], {
         cwd: dir,
@@ -535,18 +532,49 @@ describe("bin/check", () => {
     }
   })
 
-  test("the database that is asked is the one the suite will use", () => {
+  test("the database that is asked is the one the suite is given", () => {
     const { dir, env } = tree(
-      ["check"],
-      fakeBun(`bin/lib/probe-test-database.ts) cat > "$OUT/asked" ;;`),
+      ["check", "test"],
+      fakeBun(
+        `bin/lib/probe-test-database.ts) cat >> "$OUT/asked" ;;`,
+        `-e) exec ${REAL_BUN} "$@" ;;`,
+        ARMS.ensureOk,
+        ARMS.recordingTest,
+      ),
     )
-    script(join(dir, "bin", "lib", "database-url"), "echo postgres://the-suite/uses")
-    script(join(dir, "bin", "test"), "exit 0")
-    const run = Bun.spawnSync(["sh", "bin/check"], { cwd: dir, env, stdout: "ignore" })
+    // The real resolver, on the two files `bun test` and a plain `bun` read differently.
+    copyFileSync(join(ROOT, "bin/lib/database-url"), join(dir, "bin/lib/database-url"))
+    writeFileSync(join(dir, ".env"), "DATABASE_URL=postgres://dotenv/plain\n")
+    writeFileSync(join(dir, ".env.test"), "DATABASE_URL=postgres://dotenv/test\n")
+    const { DATABASE_URL: _url, ...bare } = env
+    const run = Bun.spawnSync(["sh", "bin/check"], { cwd: dir, env: bare, stdout: "ignore" })
 
     expect(run.exitCode).toBe(0)
-    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://the-suite/uses")
+    // Once by the gate, once by bin/test.
+    expect(readFileSync(join(dir, "asked"), "utf8").trim().split("\n")).toEqual([
+      "postgres://dotenv/test",
+      "postgres://dotenv/test",
+    ])
+    expect(readFileSync(join(dir, "ensure.stdin"), "utf8").trim()).toBe("postgres://dotenv/test")
+    expect(readFileSync(join(dir, "test.env"), "utf8")).toBe("postgres://dotenv/test 3")
   })
+
+  test.each(["lint", "typecheck", "test"])(
+    "a %s stage that was killed is not a red change",
+    (name) => {
+      const { dir, env } = tree(["check"], fakeBun(`run) [ "$2" != ${name} ] || exit 137 ;;`))
+      script(join(dir, "bin", "test"), name === "test" ? "exit 137" : "exit 0")
+      const run = Bun.spawnSync(["sh", "bin/check"], {
+        cwd: dir,
+        env,
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+
+      expect(run.exitCode).toBe(75)
+      expect(run.stderr.toString()).toContain(`${name} was killed before it finished`)
+    },
+  )
 
   test("a failing stage prints its own output and names itself last", () => {
     const { dir, env } = tree(
