@@ -452,7 +452,7 @@ describe("bin/check", () => {
 
   // 75 is "this machine cannot grade the change"; 1 is "the change is red". Whoever runs the gate
   // for a change throws the change away on the second and fixes the machine on the first.
-  test.each([
+  test.each<[string, { bun?: string; url?: string; probe?: string }, string]>([
     ["the wrong Bun", { bun: "echo 'found another Bun' >&2; exit 1" }, "found another Bun"],
     ["no database", { url: "exit 0" }, "DATABASE_URL is not set"],
     ["a database that refuses", { probe: `echo "it refused" >&2; exit 1` }, "it refused"],
