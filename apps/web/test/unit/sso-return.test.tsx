@@ -1,10 +1,9 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setSystemTime, test } from "bun:test"
 import { createMemoryHistory, MemoryRouter, Route, useLocation } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import type { Component } from "solid-js"
 import { render } from "solid-js/web"
 import AppLayout from "../../src/layout/AppLayout"
-import { fetchSession } from "../../src/lib/api/auth"
 import { clearSession } from "../../src/lib/api/session"
 import LoginRoute from "../../src/routes/LoginRoute"
 
@@ -17,6 +16,7 @@ afterEach(() => {
   window.location.assign = originalAssign
   sessionStorage.clear()
   clearSession()
+  setSystemTime()
 })
 
 /**
@@ -104,8 +104,9 @@ test("another operator signing in elsewhere closes the console until this tab re
   await visit("/", async (root) => {
     expect(root.textContent).toContain("Signed in as alice")
     signedIn = "bob"
-    // What the shell's own session query does when the tab regains focus.
-    await fetchSession()
+    // Back to this tab a while later: the shell's own session query reads the cookie again.
+    setSystemTime(Date.now() + 61_000)
+    window.dispatchEvent(new Event("visibilitychange"))
     await settle()
     expect(root.querySelector("#where")).toBeNull()
     expect(root.querySelector("nav")).toBeNull()

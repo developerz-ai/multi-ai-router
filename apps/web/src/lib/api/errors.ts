@@ -132,6 +132,16 @@ export class OperatorChangedError extends Error {
   }
 }
 
+/** Somebody signed out or in on this tab while a change was under way: it is not theirs to repeat. */
+export class SignInChangedError extends Error {
+  constructor() {
+    super(
+      "Somebody signed out or in on this tab before this change was accepted, so it was not made.",
+    )
+    this.name = "SignInChangedError"
+  }
+}
+
 /** True when the CSRF guard refused a mutation. It answers before the handler: nothing was written. */
 export function isStaleCsrfToken(value: unknown): boolean {
   return isApiError(value) && value.status === 403 && value.code === "csrf_token_invalid"

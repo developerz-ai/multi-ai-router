@@ -48,7 +48,9 @@ export function useLocalLogin() {
     mutationFn: (password: string) => login(password),
     // The variable is the admin password. See `router-keys.ts` for the mutation-cache rule.
     gcTime: 0,
-    onSuccess: (session) => {
+    onSuccess: async (session) => {
+      // A read still under way is about the session before this one, and would land on top of it.
+      await client.cancelQueries({ queryKey: queryKeys.session(), exact: true })
       client.setQueryData(queryKeys.session(), session)
     },
   }))

@@ -1,5 +1,5 @@
 import { request } from "./client"
-import { adoptSession, clearSession, startSession } from "./session"
+import { adoptSession, clearSession, currentSignIn, startSession } from "./session"
 import type { SessionView } from "./types"
 
 // `/api/admin/auth`. The only group mounted outside the admin guard, because
@@ -50,8 +50,9 @@ export async function login(password: string): Promise<SessionView> {
  * shell routes to the login screen.
  */
 export async function fetchSession(): Promise<SessionView> {
+  const signIn = currentSignIn()
   const session = await request<SessionView>({ method: "GET", path: "/auth/session" })
-  adoptSession(session)
+  adoptSession(session, signIn)
   return session
 }
 

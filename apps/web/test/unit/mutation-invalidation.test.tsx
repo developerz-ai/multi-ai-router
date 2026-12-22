@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
+import { fetchSession } from "../../src/lib/api/auth"
 import { clearSession } from "../../src/lib/api/session"
-import type { ApiKeyView, PoolView } from "../../src/lib/api/types"
+import type { ApiKeyView, PoolView, SessionView } from "../../src/lib/api/types"
 import {
   useAllAccounts,
   useCreateAccount,
@@ -590,6 +591,37 @@ describe("mutations whose variables hold a secret leave nothing in the mutation 
     } finally {
       harness.dispose()
       client.clear()
+    }
+  })
+
+  test("local login: a session read still under way does not name the operator before", async () => {
+    let land = () => {}
+    const held = new Promise<void>((resolve) => {
+      land = resolve
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/auth/login"))
+        return Response.json({ username: "bob", csrfToken: "b" })
+      await held
+      return Response.json({ username: "alice", csrfToken: "a" })
+    }) as typeof fetch
+    const client = newClient()
+    let login: ReturnType<typeof useLocalLogin> | undefined
+    const harness = mountHarness(client, () => {
+      login = useLocalLogin()
+      return null
+    })
+    try {
+      const read = client.fetchQuery({ queryKey: queryKeys.session(), queryFn: fetchSession })
+      read.catch(() => {})
+      await login?.mutate("pw")
+      land()
+      await settle()
+      expect(client.getQueryData<SessionView>(queryKeys.session())?.username).toBe("bob")
+    } finally {
+      harness.dispose()
+      client.clear()
+      clearSession()
     }
   })
 

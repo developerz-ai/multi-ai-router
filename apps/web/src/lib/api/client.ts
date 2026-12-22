@@ -2,10 +2,18 @@ import {
   isStaleCsrfToken,
   OperatorChangedError,
   RouterUnreachableError,
+  SignInChangedError,
   toApiError,
   UNAUTHORIZED,
 } from "./errors"
-import { adoptSession, csrfToken, markSessionLost, sessionLost, takenOverBy } from "./session"
+import {
+  adoptSession,
+  csrfToken,
+  currentSignIn,
+  markSessionLost,
+  sessionLost,
+  takenOverBy,
+} from "./session"
 import type { SessionView } from "./types"
 
 // The one place in the SPA that knows about `fetch`.
@@ -92,7 +100,8 @@ export interface RequestSpec {
  */
 export async function request<T>(spec: RequestSpec): Promise<T> {
   if (!isMutating(spec.method)) return send<T>(spec, null)
-  await ensureCsrfToken(spec.path)
+  const signIn = currentSignIn()
+  await ensureCsrfToken(spec.path, signIn)
   const token = csrfToken()
   try {
     return await send<T>(spec, token)
@@ -100,7 +109,7 @@ export async function request<T>(spec: RequestSpec): Promise<T> {
     // Signing in again in another window replaced the session behind the shared cookie, and this
     // tab still holds the old token. Read the new one and send once more.
     if (!isStaleCsrfToken(error)) throw error
-    await ensureCsrfToken(spec.path, token)
+    await ensureCsrfToken(spec.path, signIn, token)
     const fresh = csrfToken()
     if (fresh === null || fresh === token) throw error
     return send<T>(spec, fresh)
@@ -108,6 +117,7 @@ export async function request<T>(spec: RequestSpec): Promise<T> {
 }
 
 async function send<T>(spec: RequestSpec, token: string | null): Promise<T> {
+  const signIn = currentSignIn()
   const response = await fetch(
     buildPath(spec.path, spec.query),
     buildInit(spec.method, spec.body, token),
@@ -116,7 +126,7 @@ async function send<T>(spec: RequestSpec, token: string | null): Promise<T> {
   })
 
   if (response.status === UNAUTHORIZED) {
-    markSessionLost()
+    if (signIn === currentSignIn()) markSessionLost()
     throw toApiError(UNAUTHORIZED, await readBody(response))
   }
 
@@ -141,21 +151,28 @@ let pendingSession: Promise<void> | null = null
  *
  * `refused` is a token the guard turned down. Holding it counts as holding none.
  *
- * Throws when the session read is another operator's: every change goes through here, so none
- * leaves a tab whose session was replaced.
+ * Throws when the session is no longer the one the change was pressed under, `signIn`: another
+ * operator's behind the cookie, or a later sign-in on this tab. Every change takes its token after
+ * this, so none is sent as somebody else.
  */
-async function ensureCsrfToken(path: string, refused: string | null = null): Promise<void> {
+async function ensureCsrfToken(
+  path: string,
+  signIn: number,
+  refused: string | null = null,
+): Promise<void> {
   if (SESSIONLESS_PATHS.has(path)) return
   if (csrfToken() === refused && !sessionLost()) await readSession()
+  if (signIn !== currentSignIn()) throw new SignInChangedError()
   const other = takenOverBy()
   if (other !== null) throw new OperatorChangedError(other)
 }
 
 function readSession(): Promise<void> {
+  const signIn = currentSignIn()
   pendingSession ??= request<SessionView>({ method: "GET", path: "/auth/session" })
     .then(
       (session) => {
-        if (typeof session?.csrfToken === "string") adoptSession(session)
+        if (typeof session?.csrfToken === "string") adoptSession(session, signIn)
       },
       () => undefined,
     )
