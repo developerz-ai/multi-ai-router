@@ -19,6 +19,7 @@ const GATE = join(ROOT, "bin/release-gate")
 
 interface Step {
   readonly name?: string
+  readonly if?: string
   readonly uses?: string
   readonly run?: string
   readonly with?: Record<string, unknown>
@@ -72,12 +73,17 @@ describe("release.yml", () => {
     const [build] = builds(RELEASE.jobs.build)
     expect(build?.with?.["cache-to"]).toBeUndefined()
 
-    // The scope is a name in two files: renamed in one, every release builds cold and says nothing.
-    const written = builds(CI.jobs.image).flatMap((step) => {
-      const scope = /scope=(\S+)/.exec(String(step.with?.["cache-to"] ?? ""))?.[1]
-      return scope === undefined ? [] : [scope]
+    // One writer, from main only, of the `tools` stage only: exporting the install layer costs every
+    // run more than installing does. The scope is a name in two files: renamed in one, every release
+    // builds cold and says nothing.
+    const writers = builds(CI.jobs.image).filter((step) => step.with?.["cache-to"] !== undefined)
+    expect(writers).toHaveLength(1)
+    expect(writers[0]?.if).toBe("github.event_name == 'push'")
+    expect(writers[0]?.with).toMatchObject({
+      target: "tools",
+      push: false,
+      "cache-to": "type=gha,mode=max,scope=tools-linux-amd64",
     })
-    expect(written).toEqual(["tools-linux-amd64"])
     expect(build?.with?.["cache-from"]).toBe(`type=gha,scope=tools-${expr("env.PLATFORM_PAIR")}`)
   })
 

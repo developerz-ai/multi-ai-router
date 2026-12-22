@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-16-to-18` against real PostgreSQL servers: refusals, a role collision, a role dump
@@ -11,8 +12,7 @@ import { fileURLToPath } from "node:url"
  *
  * In CI only, or with `PG_UPGRADE_REAL=1`: it starts containers and pulls the old major's image.
  * A file of its own, beside `pg-upgrade-real-18.test.ts`, because each spends most of a minute
- * waiting for servers to start and `bin/test` runs files side by side. The upgrade lock is per host
- * in production, so each names its own.
+ * waiting for servers to start and `bin/test` runs files side by side (`upgradeLockShim`).
  */
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -21,11 +21,12 @@ test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
   "16-to-18 refuses a deployment target containing a collation",
   () => {
     const project = `pgupgrade16${process.pid}`
+    const lock = upgradeLockShim(project)
     const env = {
       ...process.env,
       COMPOSE_PROJECT_NAME: project,
       LEGACY_VOLUME: `${project}_postgres-data`,
-      PG_UPGRADE_LOCK_NAME: `${project}-lock`,
+      PATH: lock.path,
     }
     const compose = (...args: string[]) => {
       const result = spawnSync("docker", ["compose", "-f", "docker-compose.yml", ...args], {
@@ -111,7 +112,7 @@ test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
       sql("DROP ROLE upgrade_collision")
       const wrapperDir = mkdtempSync(join(tmpdir(), "upgrade-dump-failure-"))
       try {
-        const realDocker = spawnSync("which", ["docker"], { encoding: "utf8" }).stdout.trim()
+        const nextDocker = spawnSync("which", ["docker"], { env, encoding: "utf8" }).stdout.trim()
         const wrapper = join(wrapperDir, "docker")
         writeFileSync(
           wrapper,
@@ -122,7 +123,7 @@ if [ "$arg" = pg_dumpall ]; then
   exit 1
 fi
 done
-exec ${JSON.stringify(realDocker)} "$@"
+exec ${JSON.stringify(nextDocker)} "$@"
 `,
         )
         chmodSync(wrapper, 0o755)
@@ -131,7 +132,7 @@ exec ${JSON.stringify(realDocker)} "$@"
           [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
           {
             cwd: root,
-            env: { ...env, PATH: `${wrapperDir}:${process.env.PATH}` },
+            env: { ...env, PATH: `${wrapperDir}:${env.PATH}` },
             input: "migrate\n",
             encoding: "utf8",
             timeout: 180_000,
@@ -161,6 +162,7 @@ exec ${JSON.stringify(realDocker)} "$@"
         cwd: root,
         env,
       })
+      lock.remove()
     }
   },
   180_000,

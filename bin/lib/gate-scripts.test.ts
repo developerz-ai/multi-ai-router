@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -62,6 +63,7 @@ function tree(
   const {
     CI: _ci,
     ROUTER_TEST_WORKERS: _workers,
+    ROUTER_TEST_SHARDS: _shards,
     ROUTER_TEST_REQUIRE_DATABASE: _required,
     ROUTER_TEST_VERBOSE: _verbose,
     ROUTER_TEST_SLOWEST: _slowest,
@@ -191,6 +193,14 @@ describe("bin/test workers", () => {
     }
   })
 
+  test("the runner's old name for one process is still honoured", () => {
+    // A role without CREATEDB runs with it set; ignored, that run would fail making databases.
+    const { dir, env } = tree(["test"], fakeBun(ARMS.ensureOk, ARMS.recordingTest))
+    const { ROUTER_TEST_WORKERS: _workers, ...old } = env
+    expect(runTest(dir, { ...old, ROUTER_TEST_SHARDS: "1" }).code).toBe(0)
+    expect(existsSync(join(dir, "ensure.argv"))).toBe(false)
+  })
+
   test("a timings table cut short by a killed run is dropped, not handed to bun", () => {
     const { dir, env } = tree(["test"], fakeBun(`-e) exit 1 ;;`, ARMS.ensureOk, ARMS.recordingTest))
     const cache = join(dir, "node_modules", ".cache", "router")
@@ -257,6 +267,47 @@ describe("bin/test workers", () => {
       }
     })
   }
+})
+
+describe("bin/test on the real bun", () => {
+  test("a signal leaves no worker behind", async () => {
+    // A stub is one process; the real coordinator has workers of its own to take down.
+    const { dir, env } = tree(
+      ["test"],
+      fakeBun(ARMS.ensureOk, `test) exec ${JSON.stringify(process.execPath)} "$@" ;;`),
+    )
+    const names = ["a", "b"]
+    for (const name of names) {
+      writeFileSync(
+        join(dir, `${name}.test.ts`),
+        `import { test } from "bun:test"
+import { writeFileSync } from "node:fs"
+test("hangs", async () => {
+  writeFileSync(${JSON.stringify(join(dir, `pid.${name}`))}, String(process.pid))
+  await Bun.sleep(60_000)
+}, 60_000)
+`,
+      )
+    }
+    const run = Bun.spawn(["sh", "bin/test"], {
+      cwd: dir,
+      env: { ...env, ROUTER_TEST_WORKERS: "2" },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const files = names.map((name) => join(dir, `pid.${name}`))
+    try {
+      await until(() => files.every((file) => existsSync(file) && pidIn(file) > 0), "both workers")
+      const workers = files.map(pidIn)
+      expect(new Set(workers).size).toBe(2)
+
+      run.kill("SIGTERM")
+      expect(await run.exited).toBe(130)
+      expect(workers.some(alive)).toBe(false)
+    } finally {
+      run.kill("SIGKILL")
+    }
+  }, 20_000)
 })
 
 describe("bin/check", () => {
@@ -373,6 +424,29 @@ describe("bin/check", () => {
       writeFileSync(join(dir, "release"), "")
       run.kill("SIGKILL")
     }
+  })
+
+  test("says so when it could not lint the shell scripts", () => {
+    // The lint stage passes without shellcheck, and a passing stage's output is not shown.
+    const { dir, env } = tree(["check"], fakeBun())
+    script(join(dir, "bin", "test"), "exit 0")
+    const tools = join(dir, "tools")
+    mkdirSync(tools)
+    for (const tool of ["sh", "dirname", "date", "mktemp", "rm", "cat", "kill"]) {
+      const path = Bun.which(tool)
+      if (path !== null) symlinkSync(path, join(tools, tool))
+    }
+    const check = (path: string) =>
+      Bun.spawnSync(["sh", "bin/check"], {
+        cwd: dir,
+        env: { ...env, PATH: `${join(dir, "fake")}:${path}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      }).stdout.toString()
+
+    expect(check(tools)).toContain("shellcheck is not installed")
+    script(join(tools, "shellcheck"), "exit 0")
+    expect(check(tools)).not.toContain("shellcheck is not installed")
   })
 
   test("a failing stage prints its own output and names itself last", () => {

@@ -145,14 +145,20 @@ describe("ensure-test-database", () => {
       const base = `gate_tools_${process.pid}_${Math.floor(Math.random() * 1e9)}`
       const second = `${base}_shard2`
       const url = Object.assign(new URL(live), { pathname: `/${base}` }).toString()
+      // Only what this test made is dropped at the end: a name already taken is somebody's data.
+      const created = new Set<string>()
+      const create = async (name: string) => {
+        await sql.unsafe(`CREATE DATABASE ${quoteIdentifier(name)}`)
+        created.add(name)
+      }
       const mark = async () =>
         (
           await sql`SELECT shobj_description(oid, 'pg_database') AS mark FROM pg_database WHERE datname = ${second}`
         )[0]?.mark
       try {
-        await sql.unsafe(`CREATE DATABASE ${quoteIdentifier(base)}`)
+        await create(base)
         // Somebody else's database that happens to have the name: the suites would truncate it.
-        await sql.unsafe(`CREATE DATABASE ${quoteIdentifier(second)}`)
+        await create(second)
         const refused = run("ensure-test-database.ts", ["2"], url)
         expect(refused.status).toBe(1)
         expect(refused.stderr).toContain("bin/test did not create it")
@@ -166,8 +172,9 @@ describe("ensure-test-database", () => {
         // Its own, from an earlier run: reused.
         expect(run("ensure-test-database.ts", ["2"], url).status).toBe(0)
       } finally {
-        await sql.unsafe(`DROP DATABASE IF EXISTS ${quoteIdentifier(second)}`)
-        await sql.unsafe(`DROP DATABASE IF EXISTS ${quoteIdentifier(base)}`)
+        for (const name of created) {
+          await sql.unsafe(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)}`)
+        }
         await sql.close()
       }
     },
@@ -185,6 +192,7 @@ describe("test-worker-preload", () => {
         join(dir, `${name}.test.ts`),
         `import { test } from "bun:test"
 import { writeFileSync } from "node:fs"
+writeFileSync(${JSON.stringify(join(dir, `${name}.entered`))}, "")
 test("records", async () => {
   // Long enough that one worker cannot take both files.
   await Bun.sleep(500)
@@ -226,7 +234,8 @@ test("records", async () => {
       const result = parallel(dir, { DATABASE_URL: "postgres://router@127.0.0.1:1/router" })
       expect(result.exitCode).not.toBe(0)
       expect(result.stderr.toString() + result.stdout.toString()).toContain("Use bin/test")
-      expect(existsSync(join(dir, "a.json")) && existsSync(join(dir, "b.json"))).toBe(false)
+      // Neither worker may load a file: the first one would be on the caller's own database.
+      expect(["a", "b"].filter((name) => existsSync(join(dir, `${name}.entered`)))).toEqual([])
     }))
 })
 

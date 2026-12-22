@@ -41,8 +41,7 @@ CONTAINER="pg-upgrade-16-legacy-$$"
 # reads the old data directory; 15.x or the new 19 image may not.
 LEGACY_IMAGE="postgres:16.15@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54"
 PG_USER="${1:-router}"
-# One upgrade at a time on this host. Overridden only by the tests, which run two side by side.
-LOCK_NAME="${PG_UPGRADE_LOCK_NAME:-multi-ai-router-pg-upgrade-lock}"
+LOCK_NAME="multi-ai-router-pg-upgrade-lock"
 lock_acquired=false
 baseline_created=false
 baseline_db="router_upgrade_baseline_$$"

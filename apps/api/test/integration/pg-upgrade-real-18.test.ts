@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-18-to-19` against real PostgreSQL servers: every refusal that protects a target
@@ -17,12 +18,13 @@ test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
     const project = `pgupgrade${process.pid}`
     const volume = `${project}_dev-postgres-data-18`
     const legacy = `${project}-seed`
+    const lock = upgradeLockShim(project)
     const env = {
       ...process.env,
       COMPOSE_PROJECT_NAME: project,
       DEV_DB_PORT: "25439",
       LEGACY_VOLUME: volume,
-      PG_UPGRADE_LOCK_NAME: `${project}-lock`,
+      PATH: lock.path,
     }
     const dockerRun = (...args: string[]) => {
       const result = spawnSync("docker", args, {
@@ -184,6 +186,7 @@ test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
         env,
       })
       spawnSync("docker", ["volume", "rm", volume], { env })
+      lock.remove()
     }
   },
   300_000,

@@ -112,6 +112,9 @@ stage install bun install --frozen-lockfile
 # Cheapest first: a formatting slip stops the gate in a second, not after the suite.
 # Read-only, the same script as CI's lint job; `bin/fmt` is the writing counterpart.
 stage lint bun run lint
+# Said here because a passing stage's output is not shown (bin/lib/lint-shell).
+command -v shellcheck >/dev/null 2>&1 ||
+  printf '\033[0;33m–\033[0m  %-10s skipped: shellcheck is not installed, and CI will run it\n' "lint-shell"
 
 # Typecheck and the suite share nothing — tsc reads the sources, the suite runs them — so they run
 # at the same time and the gate costs max(typecheck, test) instead of their sum. Same script as CI's
