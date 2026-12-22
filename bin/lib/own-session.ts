@@ -1,5 +1,3 @@
-import { constants } from "node:os"
-
 /**
  * Runs a command in a session of its own, and answers with its exit status.
  *
@@ -53,11 +51,10 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     signalAll(signal)
   })
 
-await child.exited
+// 128 and the signal, as a shell has it, when the command died of one.
+const status = await child.exited
 // A second past the kill: a process stuck in the kernel is not a reason to hang the caller.
 while (killAt !== undefined && Date.now() < killAt + 1_000 && runningGroups().size > 0)
   await Bun.sleep(20)
 
-process.exit(
-  child.signalCode === null ? (child.exitCode ?? 1) : 128 + constants.signals[child.signalCode],
-)
+process.exit(status)
