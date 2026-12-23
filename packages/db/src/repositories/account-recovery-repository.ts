@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountRecoveries } from "../schema/account-recoveries"
-import { accounts } from "../schema/accounts"
 import { createOperatorChecks } from "./account-operator-check"
 import { createRecoveryBegin } from "./account-recovery-begin"
 import { createRecoveryOutcomes } from "./account-recovery-outcome"
@@ -9,19 +8,6 @@ import { createRecoveryPermits } from "./account-recovery-permit"
 import type { RecoveryRepository } from "./account-recovery-types"
 export function createRecoveryRepository(db: DatabaseExecutor): RecoveryRepository {
   return {
-    readOperatorCooldown: async (accountId) => {
-      const [row] = await db
-        .select({ account: accounts, recovery: accountRecoveries })
-        .from(accounts)
-        .innerJoin(accountRecoveries, eq(accountRecoveries.accountId, accounts.id))
-        .where(
-          and(
-            eq(accounts.id, accountId),
-            sql`${accountRecoveries.nextAllowedAt} > clock_timestamp()`,
-          ),
-        )
-      return row === undefined ? undefined : { ...row, rechecked: false, clearedStatus: null }
-    },
     ...createOperatorChecks(db),
     ...createRecoveryBegin(db),
     ...createRecoveryPermits(db),

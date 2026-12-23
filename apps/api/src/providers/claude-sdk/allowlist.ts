@@ -5,7 +5,7 @@
  * The SDK's built-ins (`Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, …) run **on the
  * router**. Leaving any of them reachable is arbitrary command execution for anyone holding any
  * router key: `ENCRYPTION_KEY`, the Postgres credentials, and every Account's `CLAUDE_CONFIG_DIR`
- * sit on that filesystem (docs/idea/07-security.md#tool-execution, CLAUDE.md non-negotiable 2).
+ * sit on that filesystem (docs/idea/07-security.md#tool-execution-on-the-agent-sdk-path, CLAUDE.md non-negotiable 2).
  *
  * Three properties are load-bearing, and each rules out a cheaper design:
  *

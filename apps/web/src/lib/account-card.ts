@@ -41,7 +41,7 @@ const TIGHT_UTILIZATION = 0.85
 
 export interface HeroInput {
   readonly account: AccountView
-  /** The login is gone and the provider has a sign-in to offer (`needsLogin`, or an expired sub). */
+  /** The login is gone and the provider has a sign-in to offer (`isLoginLost`). */
   readonly loginLost: boolean
 }
 

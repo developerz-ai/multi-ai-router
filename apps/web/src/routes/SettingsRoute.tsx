@@ -1,18 +1,18 @@
-import { For, Show } from "solid-js"
+import { useIsFetching } from "@tanstack/solid-query"
+import { createEffect, For } from "solid-js"
 import { Badge } from "../components/Badge"
 import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { type Column, Table } from "../components/Table"
 import { TableSkeleton } from "../components/TableSkeleton"
 import type { ProviderDescriptor } from "../lib/api/types"
-import { formatTimestamp } from "../lib/format"
 import { useProviders } from "../lib/queries/providers"
-import { useSession } from "../lib/queries/session"
 import styles from "./SettingsRoute.module.scss"
 import { AuditLogSection } from "./settings/AuditLogSection"
 import { EgressProxiesSection } from "./settings/EgressProxiesSection"
 import { PriceOverridesSection } from "./settings/PriceOverridesSection"
 import { RetentionSection } from "./settings/RetentionSection"
+import { SessionSection } from "./settings/SessionSection"
 import { TaskHealthSection } from "./settings/TaskHealthSection"
 import { WeeklyReportSection } from "./settings/WeeklyReportSection"
 
@@ -31,7 +31,7 @@ const SECTIONS = [
 /**
  * What the operator can see and tune about the router itself.
  *
- * Six sections, ordered by how often an operator comes here for them: the
+ * Eight sections, ordered by how often an operator comes here for them: the
  * session and the provider registry are read-only facts about this process;
  * prices are the one thing on this screen that is editable; retention, task
  * health and the audit log answer "what is the router doing on its own".
@@ -41,8 +41,17 @@ const SECTIONS = [
  * layout and nothing else.
  */
 export default function SettingsRoute() {
-  const session = useSession()
   const providers = useProviders()
+
+  // A link straight to a section: the browser looks for it before this lazy screen exists, and the
+  // sections above it grow as their reads land. So it is found once, when the first reads are in.
+  const fetching = useIsFetching()
+  let arrived = false
+  createEffect(fetching, (count) => {
+    if (count > 0 || arrived) return
+    arrived = true
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
+  })
 
   const columns: readonly Column<ProviderDescriptor>[] = [
     { id: "id", header: "Provider", cell: (provider) => provider.id },
@@ -95,31 +104,7 @@ export default function SettingsRoute() {
         </For>
       </nav>
 
-      <section aria-labelledby="session-heading" class={styles.panel}>
-        <h2 class={styles.heading} id="session-heading">
-          Session
-        </h2>
-        <Show fallback={<p class={styles.note}>Not signed in.</p>} when={session.isSuccess}>
-          <dl class={styles.facts}>
-            <div class={styles.fact}>
-              <dt class={styles.term}>Signed in as</dt>
-              <dd class={styles.value}>{session.data?.username}</dd>
-            </div>
-            <div class={styles.fact}>
-              <dt class={styles.term}>Issued</dt>
-              <dd class={styles.value}>{formatTimestamp(session.data?.issuedAt ?? null)}</dd>
-            </div>
-            <div class={styles.fact}>
-              <dt class={styles.term}>Expires</dt>
-              <dd class={styles.value}>{formatTimestamp(session.data?.expiresAt ?? null)}</dd>
-            </div>
-          </dl>
-        </Show>
-        <p class={styles.note}>
-          One admin, no user table. The session lives server-side; the CSRF token is held in memory
-          by this tab only and never written to storage.
-        </p>
-      </section>
+      <SessionSection />
 
       <section aria-labelledby="providers-heading" class={styles.section}>
         <h2 class={styles.heading} id="providers-heading">

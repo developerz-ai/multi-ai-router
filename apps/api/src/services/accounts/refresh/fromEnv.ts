@@ -19,7 +19,7 @@ import { type CredentialRefresher, createCredentialRefresher } from "./refresher
  * The catalog is passed rather than a callback because there is exactly one thing a status change
  * has to reach: an account parked at `needs_reauth` must leave candidate selection on the next
  * request, not when the catalog's own TTL happens to expire — the same coherence the admin plane's
- * `withCatalogRefresh` decorator buys for a write made in the console.
+ * `mutationCommitted` callback buys for a write made in the console.
  */
 
 export interface RefresherFromEnvDeps {

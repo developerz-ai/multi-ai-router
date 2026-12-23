@@ -27,3 +27,21 @@ export function recoveryPresentation(
     return pressed
   return server
 }
+
+/** What the last operator recovery came to, said once for the card and the detail pane. */
+export function recoveryMessage(state: AccountRecoveryView["state"]): string {
+  switch (state) {
+    case "pending":
+      return "Recovery pending"
+    case "issued":
+      return "Recovery attempt reserved — awaiting outcome"
+    case "succeeded":
+      return "Recovery attempt succeeded"
+    case "failed":
+      return "Recovery attempt failed"
+    case "uncertain":
+      return "Recovery outcome uncertain"
+    case "cancelled":
+      return "Recovery cancelled"
+  }
+}

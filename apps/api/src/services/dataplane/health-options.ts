@@ -12,6 +12,8 @@ export interface HealthStoreOptions {
     accountId: string,
     heldUntil: Date | null,
     facts: HealthObservation,
+    /** The holds a release drops, so that it leaves another replica's later one alone. */
+    released?: readonly Date[],
   ) => void
   /**
    * `MAX_REPORTED_RESET_SECONDS`: a provider-reported reset further out than this is bounded, on a

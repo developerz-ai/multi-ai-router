@@ -69,7 +69,7 @@ async function insertStatement(count: number) {
       })
     })
   })
-  await createUsageRecordRepository(h.db).insertMany(rows)
+  await createUsageRecordRepository(h.db).insertBatch({ attempts: rows, terminals: [] })
   expect(h.transactions()).toBe(1)
   const raw = h.statements.filter((entry) => entry.sql.startsWith('insert into "usage_records"'))
   expect(raw).toHaveLength(1)

@@ -42,11 +42,11 @@ describe.skipIf(!url)("stable usage event identity", () => {
     const second = event({ correlationId: first.correlationId, attempt: 2, responseStatus: 502 })
     const batch = [first, second]
     const commitThenLoseAck = async () => {
-      await repo.insertMany(batch)
+      await repo.insertBatch({ attempts: batch, terminals: [] })
       throw new Error("ack lost")
     }
     await expect(commitThenLoseAck()).rejects.toThrow("ack lost")
-    expect(await repo.insertMany(batch)).toBe(0)
+    expect((await repo.insertBatch({ attempts: batch, terminals: [] })).insertedAttempts).toBe(0)
     const persisted = await handle.db
       .select()
       .from(usageRecords)
@@ -93,16 +93,22 @@ describe.skipIf(!url)("stable usage event identity", () => {
       streamed: false,
       errorClass: null,
     }))
-    expect(await createUsageRecordRepository(handle.db).insertMany(rows)).toBe(
-      USAGE_RECORD_MAX_BATCH_ROWS,
-    )
+    expect(
+      (await createUsageRecordRepository(handle.db).insertBatch({ attempts: rows, terminals: [] }))
+        .insertedAttempts,
+    ).toBe(USAGE_RECORD_MAX_BATCH_ROWS)
   })
   test("duplicate identity never replaces the original facts", async () => {
     const repo = createUsageRecordRepository(handle.db)
     const original = event({ tokensIn: 7 })
-    expect(await repo.insertMany([original])).toBe(1)
+    expect((await repo.insertBatch({ attempts: [original], terminals: [] })).insertedAttempts).toBe(
+      1,
+    )
     await expect(
-      repo.insertMany([{ ...original, tokensIn: 999, responseStatus: 200 }]),
+      repo.insertBatch({
+        attempts: [{ ...original, tokensIn: 999, responseStatus: 200 }],
+        terminals: [],
+      }),
     ).rejects.toThrow("immutable usage identity")
     const [persisted] = await handle.db
       .select()
@@ -120,9 +126,9 @@ describe.skipIf(!url)("stable usage event identity", () => {
     try {
       const repo = createUsageRecordRepository(handle.db)
       const row = event({ apiKeyId: key.id })
-      expect(await repo.insertMany([row])).toBe(1)
+      expect((await repo.insertBatch({ attempts: [row], terminals: [] })).insertedAttempts).toBe(1)
       await handle.db.delete(apiKeys).where(eq(apiKeys.id, key.id))
-      expect(await repo.insertMany([row])).toBe(0)
+      expect((await repo.insertBatch({ attempts: [row], terminals: [] })).insertedAttempts).toBe(0)
       const [persisted] = await handle.db
         .select()
         .from(usageRecords)
@@ -136,7 +142,9 @@ describe.skipIf(!url)("stable usage event identity", () => {
     const repo = createUsageRecordRepository(handle.db)
     const valid = event(),
       invalid = event({ tokensIn: 2147483648 })
-    await expect(repo.insertMany([valid, invalid])).rejects.toMatchObject({
+    await expect(
+      repo.insertBatch({ attempts: [valid, invalid], terminals: [] }),
+    ).rejects.toMatchObject({
       cause: { code: "22003" },
     })
     const persisted = await handle.db

@@ -2,13 +2,12 @@ import type { Logger } from "../../logging/logger"
 import type { RateLimitSignal, UpstreamFailureKind } from "../../providers"
 import type { Candidate } from "../routing"
 import { recoveryAwaitsProbe } from "../routing/recovery-filter"
-import { failoverKind } from "./attempt"
 import type { HealthStore } from "./health"
-import { accountHealthFacts, type HealthObservation } from "./health-observation"
-import { strikeProbeFailure } from "./probe-verdict"
-import type { RecoveryAccess, RecoveryAttempt } from "./recovery-access"
+import { accountHealthFacts } from "./health-observation"
+import type { RecoveryAccess } from "./recovery-access"
 import type { RecoveryCapability } from "./recovery-capability"
-import { type ProbeModel, probeModel } from "./recovery-probe-model"
+import { everyModelRefused, type ProbeModel, probeModel } from "./recovery-probe-model"
+import { settleProbe } from "./recovery-probe-verdict"
 
 export { type ProbeModel, probeModel }
 
@@ -25,11 +24,14 @@ import type { RoutableAccount } from "./types"
  *
  * Bounded by construction: one offer per installed permit (one permit per generation), consumed
  * through the same designated start guard a client request uses, so a client that takes the permit
- * first leaves the router nothing to send. Nothing is offered or sent once issuance closes. A failed
- * probe strikes the breaker, whose running clock `recoveryAwaitsProbe` respects before any reopen. Two
- * cases stop further offers to an account until its lifecycle changes (a re-check, a credential or
- * status edit) or the process restarts: its transport refuses before admission, or the upstream
- * refuses the probe's own request (`client-error`, `model-unsupported`), which settles `uncertain`.
+ * first leaves the router nothing to send, and one that arrives later takes it back (`yieldTo`).
+ * Nothing is offered or sent once issuance closes. A probe that failed on every model strikes the
+ * breaker (`recovery-probe-verdict.ts`), whose running clock `recoveryAwaitsProbe` respects before any
+ * reopen. Two cases stop further offers to an account until its lifecycle changes (a re-check, a
+ * credential or status edit) or the process restarts: its transport refuses before admission, or the
+ * upstream refuses the probe's own request (`client-error`, `model-unsupported`) on every model. The
+ * second also ends once there is a model to ask that did not: one a client was served, or a new one
+ * declared.
  */
 
 /** What one router-sent probe came back with. */
@@ -54,6 +56,10 @@ export type RecoveryProbeSend = (input: {
   readonly rateLimitSink: (signal: RateLimitSignal) => void
   /** Absent is the permit's own probe; the hourly recheck names itself on the audit row. */
   readonly trigger?: "cooldown_recheck"
+  /** Aborts when a waiting client takes the permit back. */
+  readonly signal?: AbortSignal
+  /** How long the ping may take where nothing is queued or launched for it (`test-now.ts`). */
+  readonly deadlineMs?: number
 }) => Promise<RecoveryProbeResult>
 
 export interface RecoveryProbeDeps {
@@ -67,12 +73,25 @@ export interface RecoveryProbeDeps {
   readonly reach: () => Promise<Reach>
   readonly health: Pick<
     HealthStore,
-    "captureAttempt" | "recordSuccess" | "recordFailure" | "applyRateLimit"
+    | "captureAttempt"
+    | "recordSuccess"
+    | "recordFailure"
+    | "applyRateLimit"
+    | "probeHistory"
+    | "completionAnswered"
+    | "probeFailed"
   >
   /** Each provider's default probe model, used only when an account declares no models of its own. */
   readonly models: Readonly<Record<string, string>>
   /** `RECOVERY_REQUEST_WAIT_MS`: a client already waiting for the permit gets it first. */
   readonly graceMs: number
+  /** The least a permit given back is held for the client that asked for it, whatever `graceMs` is. */
+  readonly yieldGraceMs: number
+  /**
+   * The longest a client waits on a probe (`RECOVERY_PROBE_WAIT_MS`): a ping that outlasts it holds
+   * the account's one permit from everyone. Absent when no client waits at all.
+   */
+  readonly deadlineMs?: number
   readonly quotaSpentThreshold: number
   readonly schedule: (work: () => void, delayMs: number) => () => void
   readonly now: () => Date
@@ -84,11 +103,21 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
   // Per account, so bounded by the account count, never by uptime.
   const offered = new Map<string, string>()
   const timers = new Map<string, () => void>()
-  const unprobeable = new Map<string, number>()
+  const unprobeable = new Map<string, { lifecycleVersion: number; why: "transport" | "models" }>()
+  /** Probes of the router's own past their start guard: each holds its account's permit. */
+  const inFlight = new Map<string, AbortController>()
+  /** Accounts whose next permit is a waiting client's: their probe settled `gave-way`. */
+  const gaveWay = new Set<string>()
   // An operator-disabled account is never probed: the switch is the operator's (10.7).
-  const probeable = (account: RoutableAccount) =>
-    account.snapshot.status !== "disabled" &&
-    unprobeable.get(account.id) !== account.lifecycleVersion
+  const probeable = (account: RoutableAccount) => {
+    if (account.snapshot.status === "disabled") return false
+    const stopped = unprobeable.get(account.id)
+    if (stopped?.lifecycleVersion !== account.lifecycleVersion) return true
+    const history = deps.health.probeHistory(account.id)
+    return stopped.why === "models" && !everyModelRefused(account.snapshot, deps.models, history)
+  }
+  const stopOffers = ({ id, lifecycleVersion }: RoutableAccount, why: "transport" | "models") =>
+    unprobeable.set(id, { lifecycleVersion, why })
 
   const run = async (capability: RecoveryCapability, sender: RecoveryProbeSend) => {
     const id = capability.accountId
@@ -96,7 +125,7 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     const account = deps.readAccount(id)
     const live = deps.access.currentSnapshot(id)
     if (account === undefined || live?.recovery?.generation !== capability.generation) return
-    const choice = probeModel(live, deps.models)
+    const choice = probeModel(live, deps.models, deps.health.probeHistory(id))
     if (choice === undefined) return
     const { model } = choice
     const candidate: Candidate = {
@@ -115,19 +144,28 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     const observation = deps.health.captureAttempt(id, accountHealthFacts(account))
     let reading: RateLimitSignal | null = null
     let result: RecoveryProbeResult | undefined
+    const probe = new AbortController()
     try {
       result = await sender({
         accountId: id,
         model,
-        startGuard: async () => guard(),
+        startGuard: async () => {
+          guard()
+          inFlight.set(id, probe)
+        },
         rateLimitSink: (signal) => {
           reading = signal
         },
+        signal: probe.signal,
+        ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
       })
     } finally {
+      if (inFlight.get(id) === probe) inFlight.delete(id)
       if (attempt.started()) {
-        if (settle(deps, account, attempt, observation, result) === "request-refused")
-          modelRefused(account, choice, result)
+        const { aborted } = probe.signal
+        const verdict = settleProbe(deps, account, attempt, observation, choice, result, aborted)
+        if (verdict === "unprobeable") modelRefused(account, choice, result)
+        if (verdict === "gave-way") gaveWay.add(id)
         deps.health.applyRateLimit(id, reading, deps.now(), observation)
       } else if (result !== undefined) {
         notSent(account, result)
@@ -138,14 +176,14 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
   /**
    * Our own one-line ping was refused as a request (prod 2026-11-05: MiniMax `404 The model
    * "MiniMax-M2" is no longer available`, read as `succeeded`). The endpoint answered, which proves
-   * nothing about serving; re-probing with the same model would only be refused again.
+   * nothing about serving, and it had no other model left to ask.
    */
   const modelRefused = (
     account: RoutableAccount,
     choice: ProbeModel,
     result: RecoveryProbeResult | undefined,
   ) => {
-    unprobeable.set(account.id, account.lifecycleVersion)
+    stopOffers(account, "models")
     deps.log.warn("router recovery probe was refused as a request; settled uncertain", {
       accountId: account.id,
       model: choice.model,
@@ -162,7 +200,7 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
       return
     }
     // The guard never ran, so no permit was spent: re-offering would only refuse again.
-    unprobeable.set(account.id, account.lifecycleVersion)
+    stopOffers(account, "transport")
     deps.log.warn("router recovery probe cannot reach this account; client traffic only", {
       accountId: account.id,
       reason: result.kind === "refused" ? result.reason : result.message,
@@ -183,12 +221,13 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
         sender === undefined ||
         !deps.issuing() ||
         account === undefined ||
-        !probeable(account) ||
-        offered.get(id) === capability.permitId
+        offered.get(id) === capability.permitId ||
+        !probeable(account)
       )
         return
       offered.set(id, capability.permitId)
       timers.get(id)?.()
+      const graceMs = gaveWay.delete(id) ? Math.max(deps.graceMs, deps.yieldGraceMs) : deps.graceMs
       const cancel = deps.schedule(() => {
         if (timers.get(id) === cancel) timers.delete(id)
         run(capability, sender).catch((error) =>
@@ -197,8 +236,20 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
             error: error instanceof Error ? error.message : String(error),
           }),
         )
-      }, deps.graceMs)
+      }, graceMs)
       timers.set(id, cancel)
+    },
+    /**
+     * A request this account can serve is waiting: the router's own probe gives its permit back. False
+     * when none is on the wire. A probe a client is paying for is never here to abort.
+     */
+    yieldTo(accountId: string): boolean {
+      const probe = inFlight.get(accountId)
+      if (probe === undefined) return false
+      inFlight.delete(accountId)
+      probe.abort()
+      deps.log.info("router recovery probe gave way to a waiting request", { accountId })
+      return true
     },
     /** Each coordinator tick: request a recovery for every reachable account only a probe can bring back. */
     async reopen(): Promise<void> {
@@ -208,9 +259,9 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
         const live = deps.access.currentSnapshot(account.id)
         return (
           live !== undefined &&
-          probeable(account) &&
           recoveryAwaitsProbe(live, now, deps.quotaSpentThreshold) &&
-          probeModel(live, deps.models) !== undefined
+          probeable(account) &&
+          probeModel(live, deps.models, deps.health.probeHistory(account.id)) !== undefined
         )
       })
       if (due.length === 0) return
@@ -235,54 +286,10 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     forget(accountId: string): void {
       offered.delete(accountId)
       unprobeable.delete(accountId)
+      gaveWay.delete(accountId)
+      inFlight.delete(accountId)
       timers.get(accountId)?.()
       timers.delete(accountId)
     },
   }
-}
-
-/**
- * The verdict first, as the client path records it; the caller folds the reading after.
- *
- * Unlike a client's request (`chain-recovery.ts`, where a `client-error` proves the account
- * served), a refusal of the router's own ping proves only that the endpoint answered: its model or
- * body is wrong for this account. That settles `uncertain` with no health verdict either way, never
- * `succeeded`, and never `failed` (the breaker does not strike a refused request).
- */
-function settle(
-  deps: Pick<RecoveryProbeDeps, "health" | "now">,
-  account: RoutableAccount,
-  attempt: RecoveryAttempt,
-  observation: HealthObservation,
-  result: RecoveryProbeResult | undefined,
-): "settled" | "request-refused" {
-  if (result?.kind !== "answered") {
-    // Spent at the start guard with no verdict back: the call may have reached the provider.
-    attempt.finish("uncertain")
-    return "settled"
-  }
-  const kind = result.ok ? null : failoverKind(result.failureKind ?? null, 0)
-  if (kind === "client-error" || kind === "model-unsupported") {
-    attempt.finish("uncertain")
-    return "request-refused"
-  }
-  // The provider's shared backend was busy: no verdict on this account either way.
-  if (kind === "overloaded") {
-    attempt.finish("uncertain")
-    return "settled"
-  }
-  if (kind === null) {
-    attempt.finish("succeeded")
-    deps.health.recordSuccess(account.id, observation)
-    return "settled"
-  }
-  attempt.finish("failed")
-  strikeProbeFailure(
-    deps.health,
-    account,
-    { kind, message: "router recovery probe failed" },
-    deps.now(),
-    observation,
-  )
-  return "settled"
 }

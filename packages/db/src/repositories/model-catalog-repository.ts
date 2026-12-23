@@ -1,5 +1,5 @@
 import type { ModelContextSource, ModelListingSource, ModelReasoning } from "@multi-ai-router/core"
-import { and, asc, eq, inArray, max, notInArray, sql } from "drizzle-orm"
+import { and, asc, eq, max, notInArray, sql } from "drizzle-orm"
 import type { Database } from "../client"
 import { type ModelCatalogRow, modelCatalog, modelCatalogAttempts } from "../schema/model-catalog"
 
@@ -27,9 +27,6 @@ export interface ModelCatalogRepository {
 
   /** Every row, account then model. The catalog listing's one query. */
   list(): Promise<ModelCatalogRow[]>
-
-  /** Just these Accounts' rows, in the same order. Empty input is no query at all. */
-  listForAccounts(accountIds: readonly string[]): Promise<ModelCatalogRow[]>
 
   /**
    * The newest `refreshed_at` per Account. Accounts with no catalog at all are **absent** rather
@@ -197,17 +194,6 @@ export function createModelCatalogRepository(db: Database): ModelCatalogReposito
       // Absent-safe: deleting a row that is not there is the correct no-op — rows exist only for
       // accounts asked in vain, so the usual success clears nothing.
       await db.delete(modelCatalogAttempts).where(eq(modelCatalogAttempts.accountId, accountId))
-    },
-
-    listForAccounts: async (accountIds) => {
-      // `inArray` with an empty list is a SQL error in Postgres, and an empty ask has an empty
-      // answer anyway — the same guard `usage-read-repository.ts` puts on its VALUES join.
-      if (accountIds.length === 0) return []
-      return db
-        .select()
-        .from(modelCatalog)
-        .where(inArray(modelCatalog.accountId, [...accountIds]))
-        .orderBy(...order)
     },
   }
 }

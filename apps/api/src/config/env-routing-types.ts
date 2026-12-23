@@ -119,6 +119,12 @@ export interface FailoverConfig {
   /** The wait before each such ask. */
   readonly connectionRetryMs: number
   /**
+   * A gateway's own `502`/`503`/`504` that came back sooner than this lost its connection to the
+   * model server: it is retried as a dropped connection. A later one waited out a deadline. `0`
+   * retries none.
+   */
+  readonly gatewayRetryWithinMs: number
+  /**
    * Once the walk runs out after a `429` that held one model off its account, the most one chain
    * waits, in total, for such holds to lapse before asking that account again. `0` waits none.
    */

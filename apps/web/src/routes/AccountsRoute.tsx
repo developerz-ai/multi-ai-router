@@ -259,8 +259,8 @@ export default function AccountsRoute() {
         recheckingIds={row.rechecks.pending()}
         testingIds={row.tests.pending()}
         usage={usage().usage}
-        usageBucket={usage().usageBucket}
         usageLoading={usage().usageLoading}
+        usageTruncated={usage().usageTruncated}
       />
 
       <AccountsDialogs

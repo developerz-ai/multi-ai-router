@@ -252,6 +252,28 @@ describe("a non-streamed JSON body cut at a clean EOF", () => {
   })
 })
 
+describe("a 200 with no bytes at all", () => {
+  for (const [name, dialect, ingress] of [
+    ["passthrough", "anthropic", "anthropic"],
+    ["translated", "openai-chat", "anthropic"],
+  ] as const)
+    test(`${name}: the row is upstream_protocol_error, never a success`, async () => {
+      const { response, text, rows, health } = await relay(
+        dialect,
+        false,
+        reply("", "application/json"),
+        ingress,
+      )
+
+      expect(response.status).toBe(200)
+      expect(text).toBe("")
+      expect(rows.map((row) => [row.outcome, row.errorClass])).toEqual([
+        ["upstream_error", "upstream_protocol_error"],
+      ])
+      expect(health.stateOf("up").breaker.consecutiveFailures).toBe(0)
+    })
+})
+
 describe("a 200 text/plain body", () => {
   test("passthrough: the text reaches the client, the row is upstream_protocol_error", async () => {
     const { response, text, rows, health } = await relay(

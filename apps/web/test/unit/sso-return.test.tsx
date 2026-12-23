@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setSystemTime, test } from "bun:test"
 import { createMemoryHistory, MemoryRouter, Route, useLocation } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import type { Component } from "solid-js"
@@ -16,6 +16,7 @@ afterEach(() => {
   window.location.assign = originalAssign
   sessionStorage.clear()
   clearSession()
+  setSystemTime()
 })
 
 /**
@@ -87,6 +88,39 @@ test("a failed sign out shows an error and keeps the console open", async () => 
     expect(logoutCalls).toBe(1)
     expect(root.querySelector('[role="alert"]')?.textContent).toContain("Sign out failed")
     expect(root.querySelector("#where")?.textContent).toBe("/")
+  })
+})
+
+test("another operator signing in elsewhere closes the console until this tab reloads", async () => {
+  let signedIn = "alice"
+  globalThis.fetch = (async (input: RequestInfo | URL) =>
+    /\/api\/admin\/accounts(\?|$)/.test(String(input))
+      ? Response.json([])
+      : Response.json({
+          username: signedIn,
+          csrfToken: signedIn,
+          version: "1",
+        })) as typeof fetch
+  await visit("/", async (root) => {
+    expect(root.textContent).toContain("Signed in as alice")
+    signedIn = "bob"
+    // Back to this tab a while later: the shell's own session query reads the cookie again.
+    setSystemTime(Date.now() + 61_000)
+    window.dispatchEvent(new Event("visibilitychange"))
+    await settle()
+    expect(root.querySelector("#where")).toBeNull()
+    expect(root.querySelector("nav")).toBeNull()
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("now signed in as bob")
+    let reloads = 0
+    const originalReload = window.location.reload
+    window.location.reload = () => void reloads++
+    try {
+      const go = [...root.querySelectorAll("button")].find((b) => b.textContent?.includes("bob"))
+      go?.click()
+      expect(reloads).toBe(1)
+    } finally {
+      window.location.reload = originalReload
+    }
   })
 })
 

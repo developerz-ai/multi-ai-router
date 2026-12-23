@@ -1,6 +1,6 @@
 import { type SQL, sql } from "drizzle-orm"
 import { attributionRelation, bucketSql } from "./usage-attribution"
-import { historyMeasures, historySource, historySums } from "./usage-history-source"
+import { historyMeasures, historySource, historySums, rankTokens } from "./usage-history-source"
 import {
   nestUnpriced,
   type UnpricedRow,
@@ -43,7 +43,7 @@ type Row = Omit<UsageGroupRow, "unpriced"> & UnpricedRow & { readonly setMask: n
  * Facts are folded once to the (key, account, pool, model) grain — sums of sums are exact, the
  * same argument the owner/tool fold already rests on — labelled once with both the owner and the
  * tool bucket, then aggregated over `GROUPING SETS` of the empty set and each dimension alone. Each
- * set is ranked exactly as `breakdown` orders (`tokens_in + tokens_out` desc, id text nulls last)
+ * set is ranked exactly as `breakdown` orders (`rankTokens` desc, id text nulls last)
  * and cut at `limit`. Results are identical to the separate reads; the differential test pins it.
  *
  * `attribution.ids` must be unique (it is built from a map): the label join is a left join, and a
@@ -82,7 +82,7 @@ export async function readSummaryAggregates(
     grouped as (
       select ${grouping} as set_mask, ${id} as id, ${historySums(window)},
         null::float8 as "latencyP50Ms", null::float8 as "latencyP95Ms", null::float8 as "routerOverheadP95Ms",
-        sum(tokens_in) + sum(tokens_out) as rank_tokens
+        ${rankTokens} as rank_tokens
       from labelled
       group by grouping sets ((), ${sets})
     ),

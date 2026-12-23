@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { readJsonCapped } from "../../models/capped-json"
-import type { ProxyVendor, VendorProxy } from "./vendor"
+import { type ProxyVendor, randomToken, type VendorProxy } from "./vendor"
 
 /**
  * Decodo residential backconnect. Provenance: a private egress client already in production
@@ -53,12 +53,6 @@ export interface DecodoDeps {
   readonly timeoutMs: number
   readonly maxBytes: number
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>
-}
-
-function randomToken(chars: string, length: number): string {
-  let out = ""
-  for (let i = 0; i < length; i++) out += chars[Math.floor(Math.random() * chars.length)]
-  return out
 }
 
 /** `user-sp1-country-ve` → `sp1`: Decodo usernames hold no `-` after the prefix. */

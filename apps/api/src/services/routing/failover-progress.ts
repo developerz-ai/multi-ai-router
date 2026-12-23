@@ -24,7 +24,8 @@ import type { Candidate } from "./types"
  * without asking that provider again. The client usually hears `503` + `Retry-After`
  * (`UpstreamOverloadedError`), not a router-made `429` for the overload itself, but a capacity
  * verdict an earlier attempt already held can be the answer instead (for example a held `429`
- * `account_at_capacity`, since the chain returns its held verdict).
+ * `account_at_capacity`, since the chain returns its held verdict). With no wait to take, the last
+ * answer still gets its own in-place retry ({@link retryAfterReset}).
  */
 export function waitOutOverload(
   ordered: readonly Candidate[],
@@ -34,21 +35,19 @@ export function waitOutOverload(
   exhausted: FailoverStopReason,
 ): FailoverDecision {
   const busyId =
-    lastFailure.kind === "overloaded"
-      ? progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
-      : progress.overloadedAccountId
-  if (busyId === undefined)
-    return retryAfterReset(ordered, progress, lastFailure, options, exhausted)
+    lastFailure.kind === "overloaded" ? progress.lastAskedId : progress.overloadedAccountId
   const cap = Math.max(0, Math.trunc(options.overloadRetries ?? 0))
-  if (progress.overloadRetries >= cap) return { action: "stop", reason: exhausted }
   const candidate = ordered.find((entry) => entry.account.id === busyId)
-  if (candidate === undefined) return { action: "stop", reason: exhausted }
   // A provider whose gate refused this request is not asked again after a pause either: the wait
   // would land on the very gate that just refused it. Only the gate set is read here: a provider
   // that refused the body for its own wire ({@link noteProviderScoped}) is still waited out when
   // it said `overloaded` earlier, as it was before the gate wait existed.
-  if (progress.gateRefusedProviders?.includes(candidate.account.provider) === true)
-    return { action: "stop", reason: exhausted }
+  if (
+    candidate === undefined ||
+    progress.overloadRetries >= cap ||
+    progress.gateRefusedProviders?.includes(candidate.account.provider) === true
+  )
+    return retryAfterReset(ordered, progress, lastFailure, options, exhausted)
   const base = Math.max(0, options.overloadRetryBaseMs ?? 0)
   return {
     action: "retry-in-place",
@@ -59,8 +58,25 @@ export function waitOutOverload(
 }
 
 /**
- * The walk ran out on a dropped connection (`connection`: reset or refused, no byte to the client):
- * one socket failed, not the account, and with one account in scope there is nobody to walk to. So
+ * The connection failed, ours or the one behind a gateway: `connection`, or a gateway's own
+ * `502`/`503`/`504` that came back within `gatewayRetryWithinMs` ({@link AttemptFailure.gatewayMs}).
+ * A later one waited out the gateway's deadline, and one that names its own wait is the provider
+ * speaking: neither is a lost socket.
+ */
+function connectionDropped(failure: AttemptFailure, options: FailoverOptions): boolean {
+  if (failure.kind === "connection") return true
+  return (
+    failure.kind === "server-error" &&
+    failure.gatewayMs !== undefined &&
+    failure.gatewayMs < (options.gatewayRetryWithinMs ?? 0) &&
+    failure.retryAfterSeconds === undefined &&
+    failure.resetsAt === undefined
+  )
+}
+
+/**
+ * The walk ran out on a dropped connection ({@link connectionDropped}, no byte to the client): one
+ * socket failed, not the account, and with one account in scope there is nobody to walk to. So
  * that account is asked again after `connectionRetryMs`, `connectionRetries` times (prod v2.83.1: a
  * single reset on a one-account pool was the client's `503`). Bounded by the option; a timeout is
  * not retried here — its deadline already waited.
@@ -73,9 +89,9 @@ function retryAfterReset(
   exhausted: FailoverStopReason,
 ): FailoverDecision {
   const cap = Math.max(0, Math.trunc(options.connectionRetries ?? 0))
-  const lastId = progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
-  const candidate = ordered.find((entry) => entry.account.id === lastId)
-  if (lastFailure.kind !== "connection" || (progress.connectionRetries ?? 0) >= cap || !candidate)
+  const candidate = ordered.find((entry) => entry.account.id === progress.lastAskedId)
+  const spent = (progress.connectionRetries ?? 0) >= cap
+  if (!connectionDropped(lastFailure, options) || spent || candidate === undefined)
     return waitOutThrottle(ordered, progress, options, exhausted)
   return {
     action: "retry-in-place",
@@ -98,8 +114,7 @@ export function replayInPlace(
   const cap = options.maxInPlaceRetries ?? DEFAULT_MAX_IN_PLACE_RETRIES
   if (progress.inPlaceRetries >= cap) return { action: "stop", reason: "not-retryable" }
 
-  const lastId = progress.attemptedAccountIds[progress.attemptedAccountIds.length - 1]
-  const candidate = ordered.find((entry) => entry.account.id === lastId)
+  const candidate = ordered.find((entry) => entry.account.id === progress.lastAskedId)
   if (candidate === undefined) return { action: "stop", reason: "candidates-exhausted" }
 
   return { action: "retry-in-place", candidate, attempt: progress.attemptedAccountIds.length }
@@ -169,17 +184,18 @@ export function recordAttempt(
   accountId: string,
   inPlace: boolean | InPlaceReason = false,
 ): FailoverProgress {
+  const asked = { ...progress, lastAskedId: accountId }
   if (inPlace === false)
-    return { ...progress, attemptedAccountIds: [...progress.attemptedAccountIds, accountId] }
+    return { ...asked, attemptedAccountIds: [...progress.attemptedAccountIds, accountId] }
   if (inPlace === "reset")
-    return { ...progress, connectionRetries: (progress.connectionRetries ?? 0) + 1 }
+    return { ...asked, connectionRetries: (progress.connectionRetries ?? 0) + 1 }
   if (inPlace === "throttle") {
     const waited = (progress.throttleWaitedMs ?? 0) + (progress.throttled?.delayMs ?? 0)
-    return { ...progress, throttleWaitedMs: waited }
+    return { ...asked, throttleWaitedMs: waited }
   }
   return inPlace === "overload"
-    ? { ...progress, overloadRetries: progress.overloadRetries + 1 }
-    : { ...progress, inPlaceRetries: progress.inPlaceRetries + 1 }
+    ? { ...asked, overloadRetries: progress.overloadRetries + 1 }
+    : { ...asked, inPlaceRetries: progress.inPlaceRetries + 1 }
 }
 
 /** The in-place reason a planned retry carries: a replay states no delay. */
@@ -224,11 +240,6 @@ export function noteGateFull(
   const gated = refused.gateRefusedProviders ?? []
   if (gated.includes(provider)) return refused
   return { ...refused, gateRefusedProviders: [...gated, provider] }
-}
-
-/** Called the instant the first byte reaches the client. From here nothing may be retried. */
-export function markStreamed(progress: FailoverProgress): FailoverProgress {
-  return { ...progress, bytesStreamed: true }
 }
 
 /** Folds one failed attempt into the request-attributable count. Pure; returns a new value. */

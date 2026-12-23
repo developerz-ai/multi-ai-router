@@ -1,4 +1,5 @@
 import type { UsageOutcome } from "@multi-ai-router/core"
+import type { RecoveryOutcome } from "../recovery"
 import type { AttemptFailure, FailureKind } from "../routing"
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import type { ResponseObservationFacts } from "../usage/response-observer-types"
@@ -12,7 +13,7 @@ export interface RelayVerdict {
   readonly outcome: UsageOutcome
   readonly errorClass: string | null
   readonly failure: AttemptFailure | null
-  readonly recovery: "succeeded" | "failed" | "uncertain"
+  readonly recovery: RecoveryOutcome["state"]
 }
 const success: RelayVerdict = {
   outcome: "success",
@@ -110,7 +111,7 @@ export function createRelayTerminal(cleanEnd?: { readonly contentType: string | 
      * `modelOutput`: the upstream already streamed model content. A client that cancels after that
      * has proof the account served, so recovery settles `succeeded` — holding a demonstrably healthy
      * account behind another probe would be the router's fault, not the account's. A cancel before
-     * any model output proves nothing either way and stays `uncertain`.
+     * any model output proves nothing either way: `abandoned`, so the next request may probe at once.
      */
     error(error: unknown, modelOutput = false, transportClass?: string) {
       if (error instanceof TranslationStreamError) {
@@ -134,7 +135,7 @@ export function createRelayTerminal(cleanEnd?: { readonly contentType: string | 
           outcome: "client_error",
           errorClass: "client_cancelled",
           failure: null,
-          recovery: modelOutput ? "succeeded" : "uncertain",
+          recovery: modelOutput ? "succeeded" : "abandoned",
         })
       } else {
         const timedOut = error instanceof Error && error.name === "TimeoutError"

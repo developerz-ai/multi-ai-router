@@ -120,6 +120,32 @@ describe.skipIf(!historyUrl)("summaryAggregates", () => {
     // shorter than one cold pass on shared CI; this is a throughput budget, not a weaker oracle.
   }, 60_000)
 
+  test("a cached prompt outranks a bigger uncached one, so the row cap cannot drop it", async () => {
+    const at = (iso: string) => new Date(iso)
+    await fixture.usage().insertBatch({
+      attempts: [
+        historyAttempt({ createdAt: at("1984-01-20T10:00:00Z"), model: "small", tokensIn: 900 }),
+        historyAttempt({
+          createdAt: at("1984-01-20T11:00:00Z"),
+          model: "cached",
+          tokensIn: 5,
+          cacheReadTokens: 90_000,
+        }),
+        historyAttempt({
+          createdAt: at("1984-01-20T12:00:00Z"),
+          model: "written",
+          tokensIn: 5,
+          cacheWriteTokens: 50_000,
+        }),
+      ],
+      terminals: [],
+    })
+    const window = { from: at("1984-01-20T00:00:00Z"), to: at("1984-01-21T00:00:00Z") }
+    const together = await fixture.history().summaryAggregates(window, 2, {}, attribution)
+    expect(together.breakdowns.model.map((row) => row.id)).toEqual(["cached", "written"])
+    expect(together).toEqual(await separately(window, 2, {}))
+  }, 30_000)
+
   test("refuses a limit outside the breakdown bounds", async () => {
     const window: UsageWindow = { from: new Date(0), to: new Date(1) }
     await expect(fixture.history().summaryAggregates(window, 0, {}, attribution)).rejects.toThrow()

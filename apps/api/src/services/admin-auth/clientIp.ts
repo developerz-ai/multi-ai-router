@@ -9,6 +9,9 @@
  *
  * Fewer entries than hops means the request did not come through the chain the operator described,
  * so the header proves nothing and the socket peer is the answer.
+ *
+ * The entry's port is dropped: some proxies append `address:port`, and a port that changes with
+ * every connection would hand each attempt a throttle bucket of its own.
  */
 export function clientIp(
   forwardedFor: string | undefined,
@@ -19,10 +22,17 @@ export function clientIp(
     const entries = forwardedFor.split(",").map((entry) => entry.trim())
     const candidate = entries[entries.length - trustedHops]
     if (entries.length >= trustedHops && candidate !== undefined && candidate.length > 0) {
-      return candidate
+      return withoutPort(candidate)
     }
   }
   return socketAddress ?? UNKNOWN_CLIENT_IP
+}
+
+/** `203.0.113.7:4711` or `[2001:db8::1]:4711` without its port; a bare IPv6 address has none. */
+function withoutPort(entry: string): string {
+  const [, bracketed, dotted] =
+    /^(?:\[([^\]]+)\]|(\d+\.\d+\.\d+\.\d+))(?::\d+)?$/u.exec(entry) ?? []
+  return bracketed ?? dotted ?? entry
 }
 
 /** What a caller that cannot resolve a peer address records, so the field is always present. */

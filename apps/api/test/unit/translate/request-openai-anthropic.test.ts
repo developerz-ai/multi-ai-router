@@ -1,6 +1,6 @@
 /**
  * Chat Completions → `POST /v1/messages`, fixture-driven
- * (docs/idea/06-protocol-translation.md#messages-array).
+ * (docs/idea/06-protocol-translation.md#message-roles-and-content-blocks).
  */
 
 import { describe, expect, test } from "bun:test"

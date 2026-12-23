@@ -49,8 +49,8 @@ export interface SdkConcurrencySample {
 }
 
 /**
- * `modelKnown`: whether the requested model resolved against the routing catalog. `false` labels
- * the request series `model="other"` — a client-typed string is unbounded, the catalog is not.
+ * `modelKnown`: whether this deployment serves the requested model (`dataplane/served-models.ts`).
+ * `false` labels the request series `model="other"`: a client-typed string is unbounded.
  * Optional so a producer that does not set it keeps the verbatim label.
  */
 export type RequestMetricSample = RequestSample & { readonly modelKnown?: boolean }

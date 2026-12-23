@@ -60,6 +60,8 @@ export interface LoginCompleteResult {
 
 export interface AdminAuthService {
   readonly config: AdminAuthConfig
+  /** Whether the OIDC door exists. Configuration alone, so asking costs no query and cannot fail. */
+  readonly oidcConfigured: boolean
   /** Always resolves. Boots do not wait on OIDC flows. */
   ready(): Promise<void>
   /**

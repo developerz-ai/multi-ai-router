@@ -1,4 +1,5 @@
-import { QUOTA_WINDOW_SPAN_MS, type QuotaWindowKind } from "@multi-ai-router/core"
+import type { QuotaWindowKind } from "@multi-ai-router/core"
+import { QUOTA_WINDOW_SPAN_MS } from "@multi-ai-router/core/browser"
 import { For, Show } from "solid-js"
 import { TextField } from "../../components/Field"
 import type { AccountView, ProviderTransport } from "../../lib/api/types"

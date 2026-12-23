@@ -1,5 +1,6 @@
 import { encodeSseEvent } from "../sse/emit"
 import { createSseParser, type SseFrame } from "../sse/parse"
+import { parseExactJson } from "./exact-json"
 import { isRecord } from "./is-record"
 
 /**
@@ -46,7 +47,7 @@ export function jsonObjectFromText(text: string): Record<string, unknown> | null
   const candidate = fenced?.[1] === undefined ? trimmed : fenced[1].trim()
   if (!candidate.startsWith("{")) return null
   try {
-    const parsed: unknown = JSON.parse(candidate)
+    const parsed = parseExactJson(candidate)
     return isRecord(parsed) ? parsed : null
   } catch {
     return null

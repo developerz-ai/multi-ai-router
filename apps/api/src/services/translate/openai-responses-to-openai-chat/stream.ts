@@ -14,7 +14,7 @@ import {
   validResponsesTextIdentity,
 } from "../shared/responses-text-boundary"
 import type { OpenAiFinishReason } from "../shared/stop-reason"
-import { chatFinishFromResponses } from "../shared/stop-reason"
+import { chatFinishFromResponses, isCut } from "../shared/stop-reason"
 import { TranslationStreamError } from "../shared/stream-error"
 import { createTruncationWatch } from "../shared/stream-truncated"
 import { parseOpenAiResponsesUsage, responsesUsageToOpenAiChat } from "../shared/usage"
@@ -76,6 +76,8 @@ export function openAiResponsesToOpenAiChatStream(
   const watch = createTruncationWatch("openai-chat", options.requestId)
   /** Responses item key — its `item.id`, or the `output_index` — → the openai call ordinal. */
   const toolCalls = new Map<string | number, number>()
+  /** Calls no argument has reached yet: still so at a whole answer's end, each takes none. */
+  const silentCalls = new Set<number>()
 
   function chunk(delta: ChunkDelta, finishReason: OpenAiFinishReason | null): SseEvent {
     return chatStreamChunk({ id, model, created: options.created }, delta, finishReason)
@@ -101,6 +103,7 @@ export function openAiResponsesToOpenAiChatStream(
     nextToolCall += 1
     const key = item.id ?? event?.output_index ?? null
     if (key !== null) toolCalls.set(key, ordinal)
+    silentCalls.add(ordinal)
 
     const call: ToolCallDelta = {
       index: ordinal,
@@ -144,6 +147,7 @@ export function openAiResponsesToOpenAiChatStream(
 
     const delta = event?.delta ?? ""
     if (delta.length === 0) return NO_EVENTS
+    if (delta.trim().length > 0) silentCalls.delete(ordinal)
     return [chunk({ tool_calls: [{ index: ordinal, function: { arguments: delta } }] }, null)]
   }
 
@@ -173,7 +177,13 @@ export function openAiResponsesToOpenAiChatStream(
     )
     unrecognized = mapped.unrecognized ?? unrecognized
 
-    const events: SseEvent[] = [chunk({}, mapped.value)]
+    const events: SseEvent[] = []
+    // As the non-streaming half states it (`upstreamArguments`): a cut call is not a no-argument one.
+    const silent = isCut(mapped.value)
+      ? []
+      : [...silentCalls].map((index) => ({ index, function: { arguments: "{}" } }))
+    if (silent.length > 0) events.push(chunk({ tool_calls: silent }, null))
+    events.push(chunk({}, mapped.value))
     const usage = parseOpenAiResponsesUsage(response?.usage)
     if (options.includeUsage === true && usage !== null) {
       events.push({

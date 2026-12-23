@@ -4,6 +4,7 @@ import {
   anthropicToolChoiceSchema,
   type ParsedAnthropicToolChoice,
 } from "../../services/translate/shared/anthropic"
+import { parseExactJson } from "../../services/translate/shared/exact-json"
 import { type Reasoning, readReasoning } from "./reasoning"
 import { type DeclaredTool, readToolList } from "./tools"
 
@@ -116,7 +117,7 @@ export function readSdkRequest(body: Uint8Array | null): SdkRequest {
 
   let parsed: unknown
   try {
-    parsed = JSON.parse(new TextDecoder().decode(body))
+    parsed = parseExactJson(new TextDecoder().decode(body))
   } catch {
     throw new InvalidRequestError("the Claude SDK request body must be valid JSON")
   }

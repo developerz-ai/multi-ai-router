@@ -68,7 +68,8 @@ export const openAiChatMessageSchema = z.discriminatedUnion("role", [
   z.object({
     role: z.literal("assistant"),
     content: contentSchema.nullish(),
-    tool_calls: z.array(toolCallSchema).optional(),
+    // `null` is what several upstreams answer beside plain text, and a client replays it.
+    tool_calls: z.array(toolCallSchema).nullish(),
   }),
   z.object({
     role: z.literal("tool"),

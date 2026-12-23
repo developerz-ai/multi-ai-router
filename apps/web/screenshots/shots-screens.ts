@@ -71,6 +71,12 @@ export const SCREENS: readonly Screen[] = [
     ready: "text=api-failover",
     act: (page) => openDialog(page, "pool"),
   },
+  {
+    name: "pool-edit",
+    path: "/pools",
+    ready: "text=api-failover",
+    act: (page) => openDialog(page, "Edit"),
+  },
   { name: "keys", path: "/keys", ready: '[data-geometry="key-cost"][data-loaded="true"]' },
   {
     name: "key-add",

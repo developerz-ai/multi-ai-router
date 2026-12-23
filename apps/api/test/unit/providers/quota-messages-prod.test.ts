@@ -67,12 +67,13 @@ describe("openrouter key limit, 403", () => {
     }
   })
 
-  test("a 403 that is not a key limit keeps its own reading", () => {
+  test("a 403 that is not a key limit says nothing about the key either", () => {
     const result = openrouter?.classifyFailure(
       response(403, { body: { error: { message: "Forbidden", code: 403 } } }),
     )
 
-    expect(result?.kind).toBe("auth")
+    expect(result?.kind).toBe("invalid-request")
+    expect(result?.accountScoped).toBe(true)
   })
 })
 

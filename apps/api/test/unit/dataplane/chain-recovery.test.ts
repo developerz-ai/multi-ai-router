@@ -45,9 +45,9 @@ function fakeHealth(): { store: HealthStore; calls: HealthCalls } {
 
 function fakeRecovery(designated: boolean): {
   attempt: RecoveryAttempt
-  finished: Array<"succeeded" | "failed" | "uncertain">
+  finished: Parameters<RecoveryAttempt["finish"]>[0][]
 } {
-  const finished: Array<"succeeded" | "failed" | "uncertain"> = []
+  const finished: Parameters<RecoveryAttempt["finish"]>[0][] = []
   const attempt: RecoveryAttempt = {
     designated,
     started: () => true,

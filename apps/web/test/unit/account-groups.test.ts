@@ -118,6 +118,14 @@ describe("groupAccountsByProvider", () => {
           priority: 4,
           credential: cred(new Date(NOW + 20 * DAY).toISOString(), false),
         }),
+        // Switched off: nobody is asked to log it back in, so it is in neither list.
+        account({
+          label: "s5",
+          provider: "anthropic-oauth",
+          priority: 5,
+          status: "disabled",
+          credential: cred(new Date(NOW + DAY).toISOString()),
+        }),
       ],
       NOW,
     )
@@ -129,7 +137,7 @@ describe("groupAccountsByProvider", () => {
     expect(group?.attention).toBe(2)
     expect(group?.worst).toBe("needs_reauth")
     // Rows in priority order — how a priority-failover pool reads them.
-    expect(group?.accounts.map((a) => a.label)).toEqual(["s2", "s3", "s1", "s4"])
+    expect(group?.accounts.map((a) => a.label)).toEqual(["s2", "s3", "s1", "s4", "s5"])
   })
 
   test("next back: the soonest held account's return, never a routable or exhausted one", () => {

@@ -10,6 +10,8 @@
 export interface NestedAttachments {
   readonly images: number
   readonly documents: number
+  /** The images and documents it could not forward, which the line names in their place. */
+  readonly omitted: ReadonlySet<unknown>
 }
 
 /**
@@ -78,8 +80,8 @@ function resultText(content: unknown, nested: NestedAttachments): string {
 
   const parts: string[] = []
   for (const block of content) {
-    if (typeof block !== "object" || block === null) continue
-    const value: unknown = Reflect.get(block, "text")
+    if (!isRecord(block)) continue
+    const value = nested.omitted.has(block) ? renderBlock(block, nested) : block.text
     if (typeof value === "string") parts.push(value)
   }
 

@@ -484,6 +484,80 @@ describe("createTestNowService — the operator's own cooldown", () => {
   })
 })
 
+describe("createTestNowService — the router's own recovery probe is bounded", () => {
+  const hang = (request: Request) =>
+    new Promise<Response>((_resolve, reject) => {
+      request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true })
+    })
+  const permit = { startGuard: async () => {}, rateLimitSink: () => {} }
+
+  test("a hanging model is cut off at the probe's own deadline, not the attempt's", async () => {
+    const { service, audited } = harness({ fetch: hang })
+    const started = performance.now()
+    const result = await service.test("acc-1", {
+      model: "hangs",
+      recovery: { ...permit, deadlineMs: 50 },
+    })
+    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(result.ok && result.value.outcome).toBe("failed")
+    expect(audited[0]?.detail).toMatchObject({ outcome: "failed", model: "hangs" })
+  })
+
+  test("headers with no body behind them are not an answer", async () => {
+    const { service } = harness({
+      fetch: async (request) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              const abort = () => controller.error(request.signal.reason)
+              request.signal.addEventListener("abort", abort, { once: true })
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    })
+    const result = await service.test("acc-1", {
+      model: "stalls",
+      recovery: { ...permit, deadlineMs: 50 },
+    })
+    expect(result.ok && result.value.outcome).toBe("failed")
+  })
+
+  test("a probe that gave way to a client is audited as that, and logs no failed test", async () => {
+    const client = new AbortController()
+    const { service, audited, warnings } = harness({
+      fetch: (request) => {
+        queueMicrotask(() => client.abort())
+        return hang(request)
+      },
+    })
+    await service.test("acc-1", {
+      model: "hangs",
+      recovery: { ...permit, signal: client.signal },
+    })
+    expect(audited[0]?.detail).toMatchObject({ outcome: "gave_way" })
+    expect(warnings).toEqual([])
+  })
+
+  test("a subscription's probe keeps the attempt's own bound: it may queue and boot a CLI", async () => {
+    const { service } = harness({
+      row: accountRow({ provider: "anthropic-oauth", configDir: "/cfg/a", authMaterial: null }),
+      sdkProbe: {
+        run: async ({ signal }) => {
+          await Bun.sleep(60)
+          return { ok: !signal.aborted, message: "answered", rateLimitInfos: [] }
+        },
+      },
+    })
+    const result = await service.test("acc-1", {
+      model: "claude-haiku-4-5",
+      confirmed: true,
+      recovery: { ...permit, deadlineMs: 10 },
+    })
+    expect(result.ok && result.value.outcome).toBe("ok")
+  })
+})
+
 describe("the account.tested row says what a failed probe hit", () => {
   // Prod 2026-11-20: a ChatGPT account cooling on a weekly window was probed hourly by
   // `cooldown_recheck` from 02:08 to 08:55, and every `account.tested` row said only

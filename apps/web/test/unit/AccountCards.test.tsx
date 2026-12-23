@@ -96,6 +96,7 @@ const DEFAULTS: Omit<AccountCardsProps, "accounts"> = {
   usage: new Map(),
   usageBucket: "day",
   usageLoading: false,
+  usageTruncated: false,
 }
 
 /** Footer re-checks read a TanStack hook, so the cards need a real client, as in the app. */
@@ -643,6 +644,21 @@ describe("AccountCards", () => {
       (container) => {
         expect(container.textContent).toContain("—")
         expect(container.textContent ?? "").not.toMatch(/\b0 req/)
+      },
+    )
+  })
+
+  test("missing from a truncated breakdown is a dash; listed in it is the figure", () => {
+    const usage = new Map([["listed", { ...NO_USAGE, requests: 3, costMetered: 1.5 }]])
+    withMount(
+      [account({ id: "listed" }), account({ id: "cut" })],
+      { usage, usageTruncated: true },
+      (container) => {
+        const cost = (id: string) =>
+          container.querySelector(`[data-card-id="${id}"] [data-geometry="account-cost"]`)
+            ?.textContent
+        expect(cost("listed")).toContain("3 req / 7d")
+        expect(cost("cut")).toBe("Usage · 7 days—")
       },
     )
   })

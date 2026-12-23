@@ -6,6 +6,7 @@ import {
   type AccountRepository,
   createAccountRepository,
 } from "../../src/repositories/account-repository"
+import type { IdleAccountQuery } from "../../src/repositories/background-account-eligibility"
 import { accounts } from "../../src/schema/accounts"
 
 /**
@@ -53,6 +54,15 @@ afterAll(async () => {
   await handle?.close()
 })
 
+function findIdle(input: Partial<Pick<IdleAccountQuery, "limit" | "after">> = {}) {
+  return repository.findIdle({
+    before: BEFORE,
+    limit: input.limit ?? LIMIT,
+    providers: ["zai"],
+    after: input.after,
+  })
+}
+
 async function seed(label: string, lastUsedAt?: Date) {
   const row = await repository.create({ label: `test-find-idle-${label}`, provider: "zai" })
   accountIds.push(row.id)
@@ -68,7 +78,7 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
     const old = await seed("old", OLD)
     const fresh = await seed("fresh", FRESH)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
     // The dev database is shared, so assert on our rows' relative order, not absolute positions.
     const mine = rows.map((row) => row.id).filter((id) => accountIds.includes(id))
 
@@ -80,12 +90,12 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
     const disabled = await seed("disabled", OLDEST)
     await repository.disable(disabled, new Date("2026-07-21T00:00:00.000Z"))
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
 
     expect(rows.map((row) => row.id)).not.toContain(disabled)
   })
 
-  test("a vended key is never offered: it is never stamped used and has nothing to probe", async () => {
+  test("only the providers asked for are offered, so one nobody can probe never fills a batch", async () => {
     const vend = await repository.create({
       label: "test-find-idle-vend",
       provider: "generic-key",
@@ -93,23 +103,54 @@ describe.skipIf(!runnable)("findIdle against a live database", () => {
       baseUrl: "https://api.kubeez.test",
       vendProfile: { service: "kubeez", authHeader: "X-API-Key", authScheme: "raw" },
     })
-    accountIds.push(vend.id)
+    const unprobed = await repository.create({
+      label: "test-find-idle-unprobed",
+      provider: "openrouter",
+    })
+    accountIds.push(vend.id, unprobed.id)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const ids = (await findIdle()).map((row) => row.id)
 
-    expect(rows.map((row) => row.id)).not.toContain(vend.id)
+    expect(ids).not.toContain(vend.id)
+    expect(ids).not.toContain(unprobed.id)
+    expect(await repository.findIdle({ before: BEFORE, limit: LIMIT, providers: [] })).toEqual([])
+  })
+
+  test("batches resumed from the last account taken visit every one once, in order", async () => {
+    // Two of each kind, so a page can end on a tie: both never used, both stamped the same instant.
+    for (const [label, at] of [
+      ["page-never-1", undefined],
+      ["page-never-2", undefined],
+      ["page-same-1", OLD],
+      ["page-same-2", OLD],
+      ["page-oldest", OLDEST],
+    ] as const)
+      await seed(label, at)
+    const whole = (await findIdle()).map((row) => row.id)
+
+    for (const limit of [1, 2]) {
+      const paged: string[] = []
+      let after: IdleAccountQuery["after"]
+      for (;;) {
+        const batch = await findIdle({ limit, after })
+        after = batch.at(-1)
+        if (after === undefined) break
+        paged.push(...batch.map((row) => row.id))
+      }
+      expect(paged).toEqual(whole)
+    }
   })
 
   test("a stamp exactly at the boundary is not idle — the comparison is strict", async () => {
     const boundary = await seed("boundary", BEFORE)
 
-    const rows = await repository.findIdle({ before: BEFORE, limit: LIMIT })
+    const rows = await findIdle()
 
     expect(rows.map((row) => row.id)).not.toContain(boundary)
   })
 
   test("a non-positive limit asks for nothing and issues no query", async () => {
-    expect(await repository.findIdle({ before: BEFORE, limit: 0 })).toEqual([])
-    expect(await repository.findIdle({ before: BEFORE, limit: -1 })).toEqual([])
+    expect(await findIdle({ limit: 0 })).toEqual([])
+    expect(await findIdle({ limit: -1 })).toEqual([])
   })
 })

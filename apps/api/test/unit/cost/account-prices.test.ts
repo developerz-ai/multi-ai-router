@@ -105,7 +105,7 @@ test("coverage uses account scope and retains unknown model catalog evidence", (
   expect(PRICE_SOURCES.find((source) => source.id === "kimi-coding-reference")?.verifiedAt).toBe(
     "2026-11-03",
   )
-  expect(PRICE_SOURCES.find((source) => source.id === "openai")?.verifiedAt).toBe("2026-11-03")
+  expect(PRICE_SOURCES.find((source) => source.id === "openai")?.verifiedAt).toBe("2026-12-22")
 })
 
 test("displayed inherited snapshot is derived from the oldest source snapshot", () => {

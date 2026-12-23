@@ -1,8 +1,8 @@
-import { createMemo, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 import { PageHeader } from "../components/PageHeader"
 import { QueryBoundary } from "../components/QueryBoundary"
 import { TableSkeleton } from "../components/TableSkeleton"
-import { usageSummaryWindowLabel } from "../lib/api/usage"
+import { type UsageDimension, usageSummaryWindowLabel } from "../lib/api/usage"
 import { NO_USAGE_FILTERS } from "../lib/api/usage-params"
 import { createNow } from "../lib/clock"
 import { loadedData } from "../lib/loaded"
@@ -56,6 +56,9 @@ export default function UsageRoute() {
     withSelected(usageFilterOptions(loadedData(everything)), url.filters()),
   )
   const accounts = useAllAccounts()
+  // Held out here because everything under the boundary is rebuilt for each window and filter.
+  const [dimension, setDimension] = createSignal<UsageDimension>("key")
+  const kept = new Set<string>()
 
   return (
     <>
@@ -86,8 +89,8 @@ export default function UsageRoute() {
       >
         {(data) => (
           <>
-            <UsageCoverage summary={data()} />
-            <UsageTiles data={data()} />
+            <UsageCoverage kept={kept} summary={data()} />
+            <UsageTiles data={data()} kept={kept} />
             <UsageCalendar data={data()} />
             <UsageRateLimitHours
               bounds={data()}
@@ -103,7 +106,7 @@ export default function UsageRoute() {
             />
 
             {/* Quota per window lives on the Accounts cards and the Overview timeline now. */}
-            <UsageFold hint="every window, per account" summary="Quota by account">
+            <UsageFold hint="every window, per account" kept={kept} summary="Quota by account">
               <UsageQuota
                 accounts={loadedData(accounts) ?? []}
                 failed={accounts.isError}
@@ -114,16 +117,17 @@ export default function UsageRoute() {
             {/* The chart is drawn in the calendar's place when the window has no daily grain;
                 otherwise it waits here, so attempts against requests is never off the page. */}
             <Show when={usageCalendarView(data()) === "heatmaps"}>
-              <UsageFold summary="Requests, attempts and errors over time">
+              <UsageFold kept={kept} summary="Requests, attempts and errors over time">
                 <UsageChartCard data={data()} />
               </UsageFold>
             </Show>
 
             <UsageFold
               hint="key, owner, tool, account, pool, model"
+              kept={kept}
               summary="Breakdowns and top spenders"
             >
-              <UsageByDimension data={data()} />
+              <UsageByDimension data={data()} dimension={dimension()} onDimension={setDimension} />
             </UsageFold>
           </>
         )}

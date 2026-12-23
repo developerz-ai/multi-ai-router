@@ -7,25 +7,22 @@ import {
   ADMIN_LOGIN_FAILED_MESSAGE,
   AdminAuthUnavailableError,
   AdminLoginThrottledError,
+  answered,
   createAuditFire,
   LOCAL_ADMIN_USERNAME,
   UNKNOWN_ADMIN_SUBJECT,
 } from "./login-outcomes"
 import type { OIDCCallback } from "./oidc/flow"
-import { createCachedLocalConfigured, sessionPrincipalAdmitted } from "./principal"
+import { createCachedLocalConfigured } from "./principal"
 import type {
   AdminAuthDeps,
   AdminAuthService,
   LoginCompleteResult,
   LoginStartResult,
 } from "./service-types"
-import { type AdminSession, createMemorySessionStore, sessionExpiryMs } from "./sessionStore"
-import {
-  deriveSessionSigningKey,
-  mintSessionId,
-  parseSignedSessionId,
-  signSessionId,
-} from "./sessionToken"
+import { createSessionCheck } from "./session-check"
+import { type AdminSession, createMemorySessionStore } from "./sessionStore"
+import { deriveSessionSigningKey, mintSessionId, signSessionId } from "./sessionToken"
 import { createMemorySharedThrottle } from "./shared-throttle"
 import { ipThrottleKey } from "./throttle"
 
@@ -43,7 +40,6 @@ export {
   LOCAL_ADMIN_USERNAME,
 }
 
-const NOT_AUTHENTICATED = "Admin authentication required"
 const UNKNOWN_IP = UNKNOWN_CLIENT_IP
 /** `ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`' default — how stale "is a password set" may be. */
 const DEFAULT_LOCAL_CREDENTIAL_TTL_MS = 60_000
@@ -218,53 +214,9 @@ export function createAdminAuthService(deps: AdminAuthDeps): AdminAuthService {
     })
   }
 
-  async function authenticate(cookieValue: string | undefined): Promise<AdminSession> {
-    if (cookieValue === undefined || cookieValue.length === 0) {
-      throw new AdminAuthError(NOT_AUTHENTICATED)
-    }
-
-    const id = parseSignedSessionId(cookieValue, signingKey)
-    if (id === null) throw new AdminAuthError(NOT_AUTHENTICATED)
-
-    const session = await store.get(id)
-    if (session === undefined) throw new AdminAuthError(NOT_AUTHENTICATED)
-    const admitted = sessionPrincipalAdmitted(session.username, {
-      localUsername: LOCAL_ADMIN_USERNAME,
-      localConfigured: session.username === LOCAL_ADMIN_USERNAME && (await localConfigured.get()),
-      oidc: deps.env.adminOidc,
-    })
-    if (!admitted) {
-      // The password was removed or the email left the allowlist: the session goes with it.
-      await store.delete(session.id)
-      throw new AdminAuthError(NOT_AUTHENTICATED)
-    }
-
-    const nowMs = now()
-    if (sessionExpiryMs(session) <= nowMs) {
-      // Expiry is an invalidation, not a filter: the record goes away with the answer.
-      await store.delete(session.id)
-      throw new AdminAuthError("Admin session has expired")
-    }
-
-    // The slide. In-memory `lastSeenAtMs` is authoritative for this response on every request;
-    // the store write is coalesced to once per `touchIntervalSeconds` since the last *persisted*
-    // `lastSeenAtMs` — the Postgres-backed store sees one write per interval per session, not one
-    // per request. The persisted row lags by design: a session never expires early because of
-    // this (expiry is checked above, before the slide, against the last-persisted value), it only
-    // ever reports a slightly stale `lastSeenAtMs` to anything reading the store directly.
-    const slid: AdminSession = {
-      ...session,
-      lastSeenAtMs: nowMs,
-      idleExpiryMs: nowMs + config.idleTtlSeconds * 1000,
-    }
-    if (nowMs - session.lastSeenAtMs >= config.touchIntervalSeconds * 1000) {
-      if (!(await store.touch(slid))) throw new AdminAuthError(NOT_AUTHENTICATED)
-    }
-    return slid
-  }
-
   return {
     config,
+    oidcConfigured: deps.oidc != null,
     ready: () => Promise.resolve(),
     methods: async () => ({
       oidc: deps.oidc != null,
@@ -274,11 +226,18 @@ export function createAdminAuthService(deps: AdminAuthDeps): AdminAuthService {
     completeLogin,
     completeLocalLogin,
     logout: async (sessionId, ip, subjectId) => {
-      await store.delete(sessionId)
+      await answered(store.delete(sessionId))
       // After the invalidation, so the row only ever claims a logout that actually happened.
       fireAudit(AUDIT_KINDS.adminLogout, { ip: ip ?? UNKNOWN_IP }, subjectId)
     },
-    authenticate,
+    authenticate: createSessionCheck({
+      store,
+      localConfigured,
+      adminOidc: deps.env.adminOidc,
+      config,
+      signingKey,
+      now,
+    }),
     assertCsrf(session, presented) {
       if (!csrfTokenMatches(session, presented)) {
         throw new CsrfTokenError("Missing or invalid CSRF token")

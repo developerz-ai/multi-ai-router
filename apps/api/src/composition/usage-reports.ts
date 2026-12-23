@@ -30,7 +30,12 @@ export function createUsageReports(deps: {
   readonly database: Database
   readonly env: Pick<
     Env,
-    "usageReport" | "retention" | "failover" | "upstreamStream" | "serverIdleTimeoutSeconds"
+    | "usageReport"
+    | "retention"
+    | "failover"
+    | "upstreamStream"
+    | "serverIdleTimeoutSeconds"
+    | "databasePool"
   >
   readonly keys: Pick<ApiKeyRepository, "listSummaries">
   readonly keyTombstones: Pick<ApiKeyTombstoneRepository, "listAll">

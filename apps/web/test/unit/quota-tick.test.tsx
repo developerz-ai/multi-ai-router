@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test"
 import { createSignal, flush } from "solid-js"
 import { render } from "solid-js/web"
-import { ResetIndicator } from "../../src/components/ResetIndicator"
 import type { QuotaWindowView } from "../../src/lib/api/types"
 import { formatAbsolute } from "../../src/lib/format"
+import { UsageQuota } from "../../src/routes/usage/UsageQuota"
+import { withWindows } from "../support/overview-fleet"
 
 /**
- * `/accounts` ticks once a second over every window of every account, so what one tick costs is
+ * The quota section ticks over every window of every account, so what one tick costs is
  * multiplied by the fleet. Building a date formatter costs ~140 µs and an instant that did not
  * move needs no formatting at all.
  */
@@ -29,19 +30,11 @@ test("a clock tick reads each window once and never reformats an unchanged insta
       },
     } as QuotaWindowView,
   ]
+  const accounts = [withWindows({ label: "acc" }, windows)]
   const root = document.createElement("div")
   const [now, setNow] = createSignal(start)
   const dispose = render(
-    () => (
-      <ResetIndicator
-        label="acc"
-        nowMs={now()}
-        quotaWindows={windows}
-        resetSource="unknown"
-        resetsAt={null}
-        status="active"
-      />
-    ),
+    () => <UsageQuota accounts={accounts} failed={false} nowMs={now()} />,
     root,
   )
   try {

@@ -91,6 +91,55 @@ test("a cleared rate can be discarded, as the message says", async () => {
   })
 })
 
+for (const text of ["1,25", "0x10", "-1"]) {
+  test(`a rate of ${text} is named under the table and cannot be saved`, async () => {
+    await withSection([], async (root) => {
+      const rate = root.querySelector<HTMLInputElement>('input[aria-label^="Input rate"]')
+      if (rate === null) throw new Error("rate input missing")
+      typeInto(rate, text)
+      expect(rate.value).toBe(text)
+      expect(rate.getAttribute("aria-invalid")).toBe("true")
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain("decimal point")
+      expect(button(root, "Save price overrides")?.disabled).toBe(true)
+    })
+  })
+}
+
+test("a rate typed while a save is in flight is still there, unsaved, when it lands", async () => {
+  let stored: readonly PriceOverride[] = []
+  let finish = () => {}
+  await withSection([], async (root) => {
+    const answer = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/auth/session")) return Response.json({ csrfToken: "t" })
+      if (init?.method === "PATCH") {
+        const sent = JSON.parse(String(init.body)).priceOverrides as readonly PriceOverride[]
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        stored = sent.map((override) => ({ ...override, updatedAt: "2026-01-02T00:00:00Z" }))
+      }
+      return String(input).includes("/providers")
+        ? answer(input)
+        : Response.json({ prices: prices(stored) })
+    }) as typeof fetch
+    const box = (label: string) => {
+      const node = root.querySelector<HTMLInputElement>(`input[aria-label^="${label} rate"]`)
+      if (node === null) throw new Error(`${label} rate missing`)
+      return node
+    }
+    typeInto(box("Input"), "4")
+    button(root, "Save price overrides")?.click()
+    await settle()
+    typeInto(box("Output"), "9")
+    finish()
+    await settle()
+    expect(stored).toHaveLength(1)
+    expect([box("Input").value, box("Output").value]).toEqual(["4", "9"])
+    expect(root.textContent).toContain("Saving writes 1 and removes 0")
+  })
+})
+
 test("a re-added override and its rates survive another admin deleting the stored one", () => {
   createRoot((dispose) => {
     const [table, setTable] = createSignal(prices([STORED]))
@@ -104,6 +153,30 @@ test("a re-added override and its rates survive another admin deleting the store
     setTable(prices([]))
     expect(state.rows().filter((row) => row.id === "openrouter:x")).toHaveLength(1)
     expect(state.cellValue(stored, "inputPerMtok")).toBe("7")
+    dispose()
+  })
+})
+
+test("a finished save clears what it sent and keeps every later change", () => {
+  createRoot((dispose) => {
+    const [table, setTable] = createSignal(prices([STORED]))
+    const state = createPriceState(table)
+    const row = (id: string) => {
+      const found = state.rows().find((candidate) => candidate.id === id)
+      if (found === undefined) throw new Error(`${id} missing`)
+      return found
+    }
+    state.revert(row("openrouter:x"))
+    state.edit(row("zai:glm"), "inputPerMtok", "4")
+    const sent = state.edits()
+    state.add({ id: "openrouter" } as ProviderDescriptor, "y", "")
+    setTable(prices([{ provider: "zai", model: "glm", ...RATES, inputPerMtok: 4, updatedAt: "" }]))
+    state.settle(sent)
+    expect(state.rows().map((candidate) => candidate.id)).toEqual(["zai:glm", "openrouter:y"])
+    expect(state.touched()).toBe(true)
+    expect(state.unparseable().map((candidate) => candidate.id)).toEqual(["openrouter:y"])
+    state.settle(state.edits())
+    expect(state.touched()).toBe(false)
     dispose()
   })
 })

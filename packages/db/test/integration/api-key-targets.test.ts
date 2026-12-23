@@ -5,9 +5,8 @@ import { createPoolRepository } from "../../src/repositories/pool-repository"
 import { ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
 
 /**
- * The verification miss path in one statement: a scoped key's prefix lookup used to be followed
- * by two membership queries. The combined read must return exactly what those three did — the
- * usable rows, each with its pool targets in listed order and its account targets.
+ * The verification miss path in one statement: the usable rows sharing a prefix, each whole, with
+ * its pool targets in listed order and its account targets.
  */
 const fixture = ownDatabaseFixture("key_targets")
 const NOW = new Date("2026-11-10T12:00:00.000Z")
@@ -42,11 +41,8 @@ describe.skipIf(ownDatabaseUrl === "")("findUsableWithTargetsByPrefix", () => {
     expect(byName.get("direct")?.poolIds).toEqual([])
     expect(byName.get("open")).toEqual({ key: open, poolIds: [], accountIds: [] })
 
-    // Same rows as the two-step read it replaces.
-    const plain = await keys.findUsableByPrefix(prefix, NOW)
-    expect(rows.map((row) => row.key).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
-      plain.sort((a, b) => a.id.localeCompare(b.id)),
-    )
+    // Each candidate is the whole row: the verifier reads its ciphertext, limits and expiry.
+    for (const row of rows) expect(await keys.findById(row.key.id)).toEqual(row.key)
     expect(await keys.findUsableWithTargetsByPrefix("mar_live_nothing0", NOW)).toEqual([])
   })
 })

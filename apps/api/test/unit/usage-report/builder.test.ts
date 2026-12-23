@@ -316,6 +316,27 @@ describe("top models", () => {
   })
 })
 
+describe("ranking", () => {
+  test("a cached prompt counts as tokens, for the model cut and for an owner's lines", () => {
+    // Claude traffic: almost the whole prompt is cache reads, so the uncached rest is tiny.
+    const report = buildWeeklyReport(
+      [
+        row({ apiKeyId: KEY.carol, model: "cached", tokensIn: 200, cacheReadTokens: 90_000 }),
+        row({ apiKeyId: KEY.carol, model: "written", tokensIn: 100, cacheWriteTokens: 50_000 }),
+        ...Array.from({ length: 10 }, (_, i) =>
+          row({ apiKeyId: KEY.alicePerson, model: `small-${i}`, tokensIn: 1_000 }),
+        ),
+      ],
+      labels,
+      pools,
+      PERIOD,
+    )
+    expect(report.topModels).toHaveLength(10)
+    expect(report.topModels.slice(0, 2).map((m) => m.model)).toEqual(["cached", "written"])
+    expect(report.sections.people.lines.map((line) => line.owner)).toEqual(["carol", "alice"])
+  })
+})
+
 describe("overflow share", () => {
   /** K: 6 on members + 2 on the overflow account in P1; 5 in P2; one null-pool preflight failure. */
   const rows = [

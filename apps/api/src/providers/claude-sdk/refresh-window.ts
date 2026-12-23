@@ -28,18 +28,14 @@ export interface RefreshWindow {
   /** An owning claim, or `null` when the caller must wait (see `tryOwn` below). */
   tryOwn(accountId: string, signal: AbortSignal): Promise<CredentialRefreshClaim | null>
   /**
-   * Whether `held` is an owning claim of this gate, still ACTIVE, on `accountId`'s record, and
-   * backed by a lease this gate still holds. A local entry alone is never enough.
+   * Whether `held` is an owning claim of this gate, unreleased, on `accountId`'s record, and still
+   * backed by its lease: Postgres can drop that session while the caller queues, and another replica
+   * then owns the window. Its age does not matter, because a caller that queued past the cap would
+   * otherwise wait on itself.
    */
   stillOwns(accountId: string, held: CredentialRefreshClaim): boolean
   /** Resolves when any holder recorded for the Account now releases. */
   anyRelease(accountId: string): Promise<void>[]
-  /**
-   * Re-check the cross-replica lease on a poll path that already holds a local claim. Refuses when
-   * a lease cannot be won afresh: the caller must not keep refreshing on the local entry alone.
-   */
-  /** `null` when the lease is still held elsewhere; the caller goes back to waiting. */
-  recheckLease(accountId: string, signal: AbortSignal): Promise<CredentialRefreshClaim | null>
 }
 
 /**
@@ -118,15 +114,14 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
   /**
    * The cross-replica lease is the authority for a refresh window. There is no such thing as a
    * local-only admission: every acquiring path must win it, and every non-acquiring path releases
-   * whatever it took. `onRefused` is what a caller that may wait does with a lease held by another
-   * replica; a re-checking caller that already holds a claim passes no callback and refuses outright.
+   * whatever it took.
    *
-   * Returns the lease for the caller to bind, `null` to wait, or throws the fail-closed refusal.
+   * Returns the lease for the caller to bind, or `null` to wait: another replica holds it, or the
+   * lock failed. Throws when no lock is wired, or with the caller's own abort.
    */
   const acquireLease = async (
     accountId: string,
     signal: AbortSignal,
-    onRefused?: () => void,
   ): Promise<CredentialRefreshLease | null> => {
     if (deps.refreshLock === undefined) {
       throw new CredentialRefreshLeaseUnavailable(
@@ -137,40 +132,23 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
     try {
       lease = await deps.refreshLock.tryAcquire(accountId, signal)
     } catch (error) {
-      const wrapped = new CredentialRefreshLeaseUnavailable(
-        `claude credential refresh lease unavailable: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      )
-      // A caller that may wait backs off on any lock failure; a re-checker refuses.
-      if (onRefused !== undefined) {
-        deps.logger?.warn("claude credential refresh lease unavailable; waiting for owner", {
-          accountId,
-          reason: wrapped.message,
-        })
-        onRefused()
-        return null
-      }
-      throw wrapped
+      deps.logger?.warn("claude credential refresh lease unavailable; waiting for owner", {
+        accountId,
+        reason: error instanceof Error ? error.message : String(error),
+      })
+      return null
     }
     if (lease.acquired) return lease.lease
     // Busy, capacity or aborted: none of them may grant a local claim.
-    if (onRefused !== undefined) {
-      if (signal.aborted) throw abortReason(signal, "the credential refresh wait was abandoned")
-      onRefused()
-      return null
-    }
     if (signal.aborted) throw abortReason(signal, "the credential refresh wait was abandoned")
-    throw new CredentialRefreshLeaseUnavailable(
-      `claude credential refresh lease unavailable: ${lease.reason}`,
-    )
+    return null
   }
 
   /**
    * Takes ownership when no ACTIVE holder stands in the way. Resolves with the owning claim —
    * local entry plus the cross-replica lease — or `null` when the caller must wait: an ACTIVE
-   * holder or a lease somebody else already holds. A lease that cannot be won while an unreleased
-   * holder is still on the record also waits: the cap frees *ownership*, not the refresh already
-   * in flight, so a second local owner would be the double-spend race itself.
+   * holder, or a lease that cannot be won. A holder past the cap may still be inside its refresh:
+   * the cap frees *ownership*, never the lease, so a newcomer behind it waits too.
    */
   const tryOwn = async (
     accountId: string,
@@ -182,29 +160,22 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
     // waiter gives up on, so a quiet Account never arrives at its next window already blocked.
     const active = recorded !== undefined && [...recorded].some((entry) => isActive(entry))
     if (active) return null
-    // Every holder on the record that never released may still be inside its refresh window, even
-    // one that aged out. Read before `admit` — it answers "is somebody else already inside", not
-    // "is this entry on the record".
-    const unreleased = recorded !== undefined && [...recorded].some((entry) => !entry.released)
     const { entry, bind } = admit(accountId)
     const claim: CredentialRefreshClaim = { release: entry.release }
     owners.set(claim, entry)
-    // Every exit after `admit` that does not acquire the lease releases the local entry: a refusal
-    // never leaves a local owner standing behind a lease that was never won. The `onRefused`
-    // callback handles the busy/capacity wait case; thrown refusals are fail-closed, except when an
-    // unreleased owner may still be inside its window (then the caller waits for its release).
-    let lease: CredentialRefreshLease | null = null
+    // Every exit that does not acquire the lease releases the local entry: a refusal never leaves a
+    // local owner standing behind a lease that was never won.
+    let lease: CredentialRefreshLease | null
     try {
-      lease = await acquireLease(accountId, signal, entry.release)
+      lease = await acquireLease(accountId, signal)
     } catch (error) {
-      if (error instanceof CredentialRefreshLeaseUnavailable && unreleased && !signal.aborted) {
-        entry.release()
-        return null
-      }
       entry.release()
       throw error
     }
-    if (lease === null) return null
+    if (lease === null) {
+      entry.release()
+      return null
+    }
     bind(lease)
     return claim
   }
@@ -213,16 +184,15 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
     tryOwn,
     stillOwns: (accountId, held) => {
       const own = owners.get(held)
-      // A holder entry is necessary but never sufficient: the lease is the authority for the
+      // A holder entry is necessary but never sufficient: the live lease is the authority for the
       // window, and a claim that never bound one is not an admission (#101 identity rule kept).
       return (
         own !== undefined &&
-        isActive(own) &&
+        !own.released &&
         holders.get(accountId)?.has(own) === true &&
-        own.lease !== undefined
+        own.lease?.held === true
       )
     },
     anyRelease: (accountId) => recordedHolders(accountId).map((held) => held.done),
-    recheckLease: async (accountId, signal) => tryOwn(accountId, signal),
   }
 }

@@ -22,10 +22,7 @@ function mount(service: Partial<AdminAuthService>) {
   app.route(
     ADMIN_AUTH_BASE_PATH,
     adminAuthRoutes({
-      service: {
-        methods: async () => ({ oidc: true, local: true }),
-        ...service,
-      } as AdminAuthService,
+      service: { oidcConfigured: true, ...service } as AdminAuthService,
       trustProxy: false,
       sessionCookieInsecure: true,
     }),

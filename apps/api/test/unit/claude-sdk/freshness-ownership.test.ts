@@ -28,7 +28,7 @@ function oneLease() {
         if (held) return { acquired: false as const, reason: "busy" as const }
         held = true
         claims += 1
-        return { acquired: true as const, lease: { release: async () => {} } }
+        return { acquired: true as const, lease: { held: true, release: async () => {} } }
       },
     },
   }

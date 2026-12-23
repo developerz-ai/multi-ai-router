@@ -65,7 +65,7 @@ test("client cancel settles recovery by whether the model already produced outpu
   expect(before.finish(observer().snapshot())).toMatchObject({
     outcome: "client_error",
     failure: null,
-    recovery: "uncertain",
+    recovery: "abandoned",
   })
   const after = createRelayTerminal()
   after.error(new ClientCancelledError(), true)

@@ -100,13 +100,13 @@ test("designated stream failure below normal threshold retrips and records failu
   expect(f.health.stateOf("a").breaker.status).toBe("cooling_down")
   expect(f.rows).toHaveLength(1)
 })
-test("client stream cancellation records uncertainty without striking the account", async () => {
+test("client stream cancellation abandons the probe without striking the account", async () => {
   const upstream = slowStream(["first"])
   const f = fixture(upstream.response)
   if (f.relayed.body === null) throw new Error("missing body")
   const reader = f.relayed.body.getReader()
   await reader.cancel()
-  expect(f.states).toEqual(["uncertain"])
+  expect(f.states).toEqual(["abandoned"])
   expect(f.health.stateOf("a").breaker.status).toBe("active")
   expect(f.rows).toHaveLength(1)
 })
@@ -140,7 +140,7 @@ test("client cancel after model output settles recovery succeeded and keeps the 
   expect(f.rows[0]).toMatchObject({ outcome: "client_error", errorClass: "client_cancelled" })
 })
 
-test("client cancel after only envelope frames stays uncertain", async () => {
+test("client cancel after only envelope frames abandons the probe", async () => {
   const { upstream, response } = sse([MESSAGE_START, 'event: ping\ndata: {"type":"ping"}\n\n'])
   const f = fixture(response)
   if (f.relayed.body === null) throw new Error("missing body")
@@ -150,6 +150,6 @@ test("client cancel after only envelope frames stays uncertain", async () => {
   upstream.release(1)
   await reader.read()
   await reader.cancel()
-  expect(f.states).toEqual(["uncertain"])
+  expect(f.states).toEqual(["abandoned"])
   expect(f.health.stateOf("a").breaker.status).toBe("active")
 })

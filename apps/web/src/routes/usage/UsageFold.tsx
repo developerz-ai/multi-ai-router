@@ -14,6 +14,11 @@ export interface UsageFoldProps {
    * feed), so a folded section costs nothing until someone looks at it.
    */
   readonly lazy?: boolean
+  /**
+   * The folds left open on this page, by summary. A fold rebuilt with each window's figures reads
+   * it on arrival, so a new window does not shut what the operator opened.
+   */
+  readonly kept?: Set<string> | undefined
   readonly children: JSX.Element
 }
 
@@ -24,14 +29,17 @@ export interface UsageFoldProps {
 export function UsageFold(props: UsageFoldProps) {
   // Read once, at mount: after that the operator owns the toggle, and a prop change must not
   // snap the fold shut under them.
-  const initiallyOpen = props.initiallyOpen === true
+  const initiallyOpen = props.initiallyOpen === true || props.kept?.has(props.summary) === true
   const [opened, setOpened] = createSignal(initiallyOpen)
 
   return (
     <details
       class={styles.fold}
       onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true)
+        if (event.currentTarget.open) {
+          setOpened(true)
+          props.kept?.add(props.summary)
+        } else props.kept?.delete(props.summary)
       }}
       open={initiallyOpen}
     >

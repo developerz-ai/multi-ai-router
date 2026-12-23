@@ -6,6 +6,21 @@ import { responseObject } from "./response-usage"
 export function protocolFailure(signal: string): FailureClassification {
   return { kind: "server-error", status: 200, retryable: true, signal, rateLimit: null }
 }
+/**
+ * The error an openai-chat body or chunk states on a choice rather than at the top: OpenRouter's
+ * `200` for a generation that died mid-answer, with the partial text beside it.
+ */
+export function openAiChatChoiceError(
+  payload: Readonly<Record<string, unknown>>,
+): Record<string, unknown> | undefined {
+  if (!Array.isArray(payload.choices)) return undefined
+  for (const choice of payload.choices) {
+    const error = responseObject(responseObject(choice)?.error)
+    if (error !== undefined) return error
+  }
+  return undefined
+}
+
 export function readResponseTerminal(
   dialect: Dialect,
   body: unknown,
@@ -34,7 +49,8 @@ export function readResponseTerminal(
   if (!payload) return empty
   const topError = responseObject(payload.error)
   if (
-    (dialect === "openai-chat" && topError !== undefined) ||
+    (dialect === "openai-chat" &&
+      (topError !== undefined || openAiChatChoiceError(payload) !== undefined)) ||
     (dialect === "anthropic" && type === "error" && topError !== undefined) ||
     (dialect === "openai-responses" && (type === "response.failed" || type === "error"))
   )

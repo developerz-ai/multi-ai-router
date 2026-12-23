@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { outputOutsideCompletion } from "../../usage/response-usage"
 
 /**
  * Token counts across every dialect seam.
@@ -49,6 +50,8 @@ export const openAiChatUsageSchema = z.looseObject({
   total_tokens: tokenCount,
   /** DeepSeek states its cache hit here rather than in `prompt_tokens_details`. */
   prompt_cache_hit_tokens: tokenCount,
+  /** Some of Together's models state theirs here. */
+  cached_tokens: tokenCount,
   prompt_tokens_details: z
     .looseObject({ cached_tokens: tokenCount, cache_write_tokens: tokenCount })
     .nullish()
@@ -112,13 +115,19 @@ export function parseOpenAiChatUsage(value: unknown): OpenAiChatUsage | null {
   if (!parsed.success) return null
 
   const details = parsed.data.prompt_tokens_details
-  const cached = details?.cached_tokens ?? parsed.data.prompt_cache_hit_tokens ?? null
+  const cached =
+    details?.cached_tokens ??
+    parsed.data.prompt_cache_hit_tokens ??
+    parsed.data.cached_tokens ??
+    null
   const written = details?.cache_write_tokens ?? null
   const reasoning = parsed.data.completion_tokens_details?.reasoning_tokens ?? null
+  const { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total } = parsed.data
+  const outside = outputOutsideCompletion(prompt, completion, total)
   return {
-    prompt_tokens: parsed.data.prompt_tokens ?? null,
-    completion_tokens: parsed.data.completion_tokens ?? null,
-    total_tokens: parsed.data.total_tokens ?? null,
+    prompt_tokens: prompt ?? null,
+    completion_tokens: outside === 0 ? (completion ?? null) : (completion ?? 0) + outside,
+    total_tokens: total ?? null,
     prompt_tokens_details: promptTokensDetails(cached, written),
     completion_tokens_details: reasoning === null ? undefined : { reasoning_tokens: reasoning },
   }

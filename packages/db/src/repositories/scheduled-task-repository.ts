@@ -54,25 +54,9 @@ export interface ScheduledTaskRepository {
    */
   lastRun(task: ScheduledTaskName): Promise<ScheduledTaskRunRow | undefined>
   /**
-   * The most recent run that actually *completed successfully*, or `undefined`
-   * when a task has never had one.
-   *
-   * The cursor a catch-up task resumes from, and deliberately not
-   * {@link ScheduledTaskRepository.lastRun}: the row `begin` opens for the tick
-   * currently executing is itself the newest row, so a task reading `lastRun`
-   * from inside its own `run` reads *itself* and concludes no time has passed.
-   * Filtering on `success` excludes that row — it has no outcome yet — along
-   * with every run that failed without writing anything.
-   *
-   * `startedAt`, not `finishedAt`, is the cursor worth taking: a row written
-   * while that run was executing may or may not have been included in it, and
-   * the conservative bound covers both.
-   */
-  lastSuccess(task: ScheduledTaskName): Promise<ScheduledTaskRunRow | undefined>
-  /**
-   * {@link ScheduledTaskRepository.lastRun} and {@link ScheduledTaskRepository.lastSuccess} for
-   * every task at once, in two statements — the tasks screen used to issue two per task. A task
-   * that never ran (or never succeeded) is absent from the matching map.
+   * {@link ScheduledTaskRepository.lastRun} and the most recent *successful* run, for every task at
+   * once, in two statements — the tasks screen used to issue two per task. A task that never ran
+   * (or never succeeded) is absent from the matching map.
    */
   latestPerTask(): Promise<ScheduledTaskLatest>
   /**
@@ -202,16 +186,6 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
       return rows[0]
     },
 
-    lastSuccess: async (task) => {
-      const rows = await db
-        .select()
-        .from(scheduledTaskRuns)
-        .where(and(eq(scheduledTaskRuns.task, task), eq(scheduledTaskRuns.outcome, "success")))
-        .orderBy(desc(scheduledTaskRuns.startedAt), desc(scheduledTaskRuns.runSequence))
-        .limit(1)
-      return rows[0]
-    },
-
     latestPerTask: async () => {
       const [runs, successes] = await Promise.all([latestRows(db, false), latestRows(db, true)])
       return { lastRun: byTask(runs), lastSuccess: byTask(successes) }
@@ -234,7 +208,7 @@ export function createScheduledTaskRepository(db: Database): ScheduledTaskReposi
  * One row per enum value, each a `limit 1` probe of `(task, started_at)` walked backwards — a
  * `distinct on (task)` would read every row of the retained history to keep fourteen. The lateral
  * picks ids; the outer select is the typed row read. Ties use the begin-time sequence,
- * the same rule `lastRun` / `lastSuccess` use.
+ * the same rule `lastRun` uses.
  */
 function latestRows(db: Database, successOnly: boolean): Promise<ScheduledTaskRunRow[]> {
   const success = successOnly ? sql`and r.outcome = 'success'` : sql``

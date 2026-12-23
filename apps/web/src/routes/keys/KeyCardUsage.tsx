@@ -29,7 +29,6 @@ export function KeyCardUsage(props: KeyCardUsageProps) {
         Usage · {TABLE_USAGE_WINDOW_LABEL}
       </h4>
       <UsageCell
-        bucket={props.bucket}
         label={`Requests per ${props.bucket} for key ${props.keyName}`}
         loading={props.loading}
         usage={props.usage}

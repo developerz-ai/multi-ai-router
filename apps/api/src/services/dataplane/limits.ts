@@ -1,6 +1,6 @@
 /**
  * Per-key rate limiting — the ceiling stored on a router key, finally enforced
- * (docs/idea/04-api-keys-and-access.md#key-fields, docs/idea/07-security.md#threat-model).
+ * (docs/idea/04-api-keys-and-access.md#per-key-controls, docs/idea/07-security.md#threat-model).
  *
  * A stolen key's blast radius is "how much subscription quota can it burn before anyone notices",
  * and this is the bound on it. Which is why the check happens **before the request body is read**:

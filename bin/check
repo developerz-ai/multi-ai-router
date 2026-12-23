@@ -85,9 +85,11 @@ trap 'rm -rf "$logs"' EXIT
 typecheck_pid=""
 test_pid=""
 # Killed and then waited for, so nothing of this run is still on the database when it exits. A second
-# signal would cut that wait short, so it is ignored: everything is already leaving.
+# signal would cut that wait short, so it is ignored: everything is already leaving. `|| true`: one of
+# the two may have finished, and under `set -e` a `kill` that finds nobody would skip the wait. `$!` is
+# the child a signal catches between its start and the line that saves its pid.
 # shellcheck disable=SC2086  # each is one pid or empty
-trap 'trap "" INT TERM HUP; kill $typecheck_pid $test_pid 2>/dev/null; wait $typecheck_pid $test_pid 2>/dev/null || true; exit 130' INT TERM HUP
+trap 'trap "" INT TERM HUP; kill $typecheck_pid $test_pid ${!:-} 2>/dev/null || true; wait $typecheck_pid $test_pid ${!:-} 2>/dev/null || true; exit 130' INT TERM HUP
 
 seconds_since() { echo $(($(date +%s) - $1)); }
 
@@ -188,7 +190,7 @@ test_pid=$!
 typecheck_started=$(date +%s)
 (
   compiler=""
-  trap 'trap "" INT TERM HUP; kill "$compiler" 2>/dev/null; wait "$compiler" 2>/dev/null || true; exit 143' INT TERM HUP
+  trap 'trap "" INT TERM HUP; kill "$compiler" 2>/dev/null || true; wait "$compiler" 2>/dev/null || true; exit 143' INT TERM HUP
   bun run typecheck >"$logs/typecheck.log" 2>&1 &
   compiler=$!
   code=0
@@ -205,6 +207,8 @@ test_seconds="$(seconds_since "$test_started")"
 
 wait "$typecheck_pid" || true
 typecheck_pid=""
+# Both are reaped, and their pids may be somebody else's before the build is done.
+trap 'exit 130' INT TERM HUP
 typecheck_status="$(cat "$logs/typecheck.status" 2>/dev/null || echo 1)"
 
 # Typecheck's verdict is read first: when it failed, the suite's exit is only the echo of being

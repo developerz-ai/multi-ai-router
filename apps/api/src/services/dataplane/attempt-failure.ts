@@ -63,6 +63,23 @@ export function toAttemptFailure(
   }
 }
 
+/** The statuses a proxy answers itself when the server behind it did not. */
+const GATEWAY_STATUSES: ReadonlySet<number | undefined> = new Set([502, 503, 504])
+
+/**
+ * Stamps how long a gateway's own `502`/`503`/`504` took to its headers, which is what tells a lost
+ * connection from a deadline that was waited out (`routing/failover-progress.ts`,
+ * `connectionDropped`). `upstream` is the status on the wire: a wall read out of a `2xx` is the
+ * provider's verdict, never a gateway's.
+ */
+export function withGatewayTime(
+  failure: AttemptFailure,
+  upstream: number | undefined,
+  tookMs: number,
+): AttemptFailure {
+  return GATEWAY_STATUSES.has(upstream) ? { ...failure, gatewayMs: tookMs } : failure
+}
+
 /**
  * The reading an attempt carries forward. A `429` is `limited: true` to the stock header parser, but
  * an `overloaded` one (OpenCode Go's `[overloaded]`) is the provider's shared backend, not this

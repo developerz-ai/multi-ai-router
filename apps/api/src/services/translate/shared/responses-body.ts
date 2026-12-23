@@ -64,6 +64,8 @@ export interface ResponsesBodyInput {
   /** `incomplete_details.reason`, or null when the response ran to its own end. */
   readonly incompleteReason: string | null
   readonly items: readonly ResponsesOutputItem[]
+  /** The ones of `items` that a cut answer left unfinished. */
+  readonly cut?: ReadonlySet<ResponsesOutputItem> | undefined
   readonly usage: OpenAiResponsesUsage | null
   readonly error?: ResponsesError | null | undefined
 }
@@ -104,9 +106,29 @@ export function responsesDraftItem(draft: ResponsesItemDraft): ResponsesOutputIt
   }
 }
 
+/**
+ * Whether a cut Chat answer left `item`, still open at its end, unfinished.
+ *
+ * Chat may go back to an earlier call, so a call's place says nothing and its arguments decide: a
+ * closed object cannot be continued, while a blank, a partial one or `12` can. Text has no such
+ * mark, and is taken for cut when it was the `last` thing said.
+ */
+export function interleavedItemCut(item: ResponsesOutputItem, last: boolean): boolean {
+  if (item.type !== "function_call") return last
+  try {
+    const input: unknown = JSON.parse(item.arguments)
+    return typeof input !== "object" || input === null
+  } catch {
+    return true
+  }
+}
+
+/** What a client may do with an item: a call is run once it is `completed`, never when it was cut. */
+export type ResponsesItemStatus = "in_progress" | "completed" | "incomplete"
+
 export function responsesItemJson(
   item: ResponsesOutputItem,
-  status: "in_progress" | "completed",
+  status: ResponsesItemStatus,
 ): Record<string, unknown> {
   if (item.type === "message") {
     return {
@@ -124,12 +146,17 @@ export function responsesItemJson(
       status,
       call_id: item.call_id,
       name: item.name,
-      arguments: item.arguments,
+      // `""` is not JSON its client can parse, so a finished call with no arguments states `{}`. A cut
+      // one may have had some to come, and `{}` would have the client run it without them.
+      arguments: status === "completed" && item.arguments.trim() === "" ? "{}" : item.arguments,
     }
   }
   return {
     id: item.id,
     type: "reasoning",
+    // Optional in OpenAI's API spec (`ReasoningItem.status`, read 2026-12-22), so stated only when it
+    // says something: a client may replay the item to an upstream that refuses the field.
+    ...(status === "incomplete" ? { status } : {}),
     summary: status === "in_progress" ? [] : [{ type: "summary_text", text: item.summary }],
   }
 }
@@ -147,12 +174,29 @@ export interface ResponsesDoneEvent {
  * shape disagreed with the object it mirrors would be worse than no `done` at all. `summary_index`
  * and `content_index` are always 0: this build opens one part per item, which is what makes the
  * boundaries reconstructible in the first place.
+ *
+ * A cut call owes only the last: `response.function_call_arguments.done` is "emitted when function-call
+ * arguments are finalized" (OpenAI's API spec, read 2026-12-22), and a client may run it on that.
  */
 export function responsesDoneEvents(
   item: ResponsesOutputItem,
   outputIndex: number,
+  status: ResponsesItemStatus,
 ): readonly ResponsesDoneEvent[] {
-  const anchor = { item_id: item.id, output_index: outputIndex }
+  return [
+    ...contentDoneEvents(item, { item_id: item.id, output_index: outputIndex }, status),
+    {
+      type: "response.output_item.done",
+      payload: { output_index: outputIndex, item: responsesItemJson(item, status) },
+    },
+  ]
+}
+
+function contentDoneEvents(
+  item: ResponsesOutputItem,
+  anchor: Record<string, unknown>,
+  status: ResponsesItemStatus,
+): readonly ResponsesDoneEvent[] {
   if (item.type === "message") {
     return [
       {
@@ -178,6 +222,7 @@ export function responsesDoneEvents(
       },
     ]
   }
+  if (status === "incomplete") return []
   return [
     {
       type: "response.function_call_arguments.done",
@@ -194,7 +239,9 @@ export function responsesBodyJson(input: ResponsesBodyInput): Record<string, unk
     created_at: input.created,
     status: input.status,
     model: input.model,
-    output: input.items.map((item) => responsesItemJson(item, "completed")),
+    output: input.items.map((item) =>
+      responsesItemJson(item, input.cut?.has(item) ? "incomplete" : "completed"),
+    ),
     incomplete_details: input.incompleteReason === null ? null : { reason: input.incompleteReason },
     error: input.error ?? null,
     // Omitted rather than zeroed when the upstream counted nothing: a response whose cost nobody

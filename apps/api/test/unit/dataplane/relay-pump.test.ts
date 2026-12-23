@@ -120,4 +120,14 @@ describe("one pull stream between upstream and client", () => {
     expect(await new Response(body).text()).toBe("bye")
     expect(seen).toEqual(["failed:TypeError"])
   })
+
+  test("empty last words just close the stream: no error, no empty chunk", async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      pull: (c) => c.error(new TypeError("reset")),
+    })
+    const { handlers, seen } = watch()
+    const reader = pumpBody(broken, { ...handlers, lastWords: () => bytes("") }).getReader()
+    expect(await reader.read()).toEqual({ done: true, value: undefined })
+    expect(seen).toEqual(["failed:TypeError"])
+  })
 })

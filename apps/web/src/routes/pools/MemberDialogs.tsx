@@ -3,26 +3,35 @@ import { ConfirmDialog } from "../../components/ConfirmDialog"
 import { ErrorState } from "../../components/ErrorState"
 import { Modal } from "../../components/Modal"
 import { findProvider } from "../../lib/api/providers"
-import type { AccountView, PoolView } from "../../lib/api/types"
+import type { AccountView, PoolMemberView, PoolView } from "../../lib/api/types"
+import { heldRow } from "../../lib/held-row"
 import { loadedData } from "../../lib/loaded"
 import { removalConsequences } from "../../lib/pool-actions"
-import { useTestAccount, useUpdateAccount } from "../../lib/queries/accounts"
+import { useUpdateAccount } from "../../lib/queries/accounts"
 import { useRemovePoolMember } from "../../lib/queries/pools"
 import { useProviders } from "../../lib/queries/providers"
 import { AccountConnect } from "../accounts/AccountConnect"
 import { AccountEditDialog } from "../accounts/AccountEditDialog"
-import { AccountTestNow } from "../accounts/AccountTestNow"
+import { AccountTestNow, type AccountTestNowProps } from "../accounts/AccountTestNow"
 
 /** Which member dialog is open. Ids, not objects: a poll must not strand a stale copy. */
 export type MemberDialog =
   | { readonly kind: "edit" | "test" | "reconnect"; readonly accountId: string }
   | { readonly kind: "remove"; readonly poolId: string; readonly accountId: string }
 
+interface Removal {
+  readonly pool: PoolView
+  readonly member: PoolMemberView
+}
+
 export interface MemberDialogsProps {
   readonly dialog: MemberDialog | null
   readonly pools: readonly PoolView[]
   readonly accounts: readonly AccountView[]
   readonly nowMs: number
+  readonly testingIds: ReadonlySet<string>
+  readonly testErrors: ReadonlyMap<string, unknown>
+  readonly onTest: AccountTestNowProps["onTest"]
   readonly onClose: () => void
 }
 
@@ -33,15 +42,12 @@ export interface MemberDialogsProps {
 export function MemberDialogs(props: MemberDialogsProps) {
   const providers = useProviders()
   const update = useUpdateAccount()
-  const test = useTestAccount()
   const removeMember = useRemovePoolMember()
 
-  const account = createMemo(() => {
-    const dialog = props.dialog
-    return dialog === null
-      ? null
-      : (props.accounts.find((row) => row.id === dialog.accountId) ?? null)
-  })
+  const account = heldRow(
+    () => props.accounts,
+    () => props.dialog?.accountId ?? null,
+  )
   const provider = () => {
     const current = account()
     return current === null
@@ -60,12 +66,16 @@ export function MemberDialogs(props: MemberDialogsProps) {
   const reconnecting = (via: ReturnType<typeof reconnectVia>) =>
     kindIs("reconnect") && reconnectVia() === via
   const editing = () => kindIs("edit") || reconnecting("edit")
-  const removal = createMemo(() => {
+  const removal = createMemo<Removal | null>((last) => {
     const dialog = props.dialog
     if (dialog?.kind !== "remove") return null
     const pool = props.pools.find((row) => row.id === dialog.poolId)
     const member = pool?.members.find((row) => row.accountId === dialog.accountId)
-    return pool === undefined || member === undefined ? null : { pool, member }
+    if (pool !== undefined && member !== undefined) return { pool, member }
+    // Held past its row, as `heldRow` does: the refusal is read in this dialog.
+    return last?.pool.id === dialog.poolId && last.member.accountId === dialog.accountId
+      ? last
+      : null
   })
 
   const close = () => {
@@ -103,9 +113,10 @@ export function MemberDialogs(props: MemberDialogsProps) {
             <AccountTestNow
               accountId={target().id}
               accountLabel={target().label}
-              busy={test.isPending}
+              busy={props.testingIds.has(target().id)}
+              error={props.testErrors.get(target().id)}
               nowMs={props.nowMs}
-              onTest={(input) => test.mutate(input)}
+              onTest={props.onTest}
               transport={provider()?.transport}
             />
           </Modal>

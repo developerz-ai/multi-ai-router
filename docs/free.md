@@ -43,9 +43,9 @@ same kind of account with your own account id in the address.
 
 ## Smartest first
 
-Ranked by published intelligence index where one exists, then by answer quality and reliability on
-the models we have used. An index says nothing about whether a host serves the request. The ranking
-is a judgement, not a formula, and was last reviewed on **2026-12-16** (`ranking_as_of`).
+The ranking is a judgement, not a formula: the index column is shown for reference and does not set
+the order, because an index says nothing about whether a host serves the request. It was last
+reviewed on **2026-12-16** (`ranking_as_of`).
 
 The IDs below are the exact strings to send. They differ by gateway: the same weights are free under
 one provider's ID and billed under another's. Never substitute a different ID for one on this list.
@@ -60,13 +60,13 @@ one provider's ID and billed under another's. Never substitute a different ID fo
 | 6 | nemotron-3.5-super-vl | 13.6 | `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-super-vl-120b-a12b` | OpenRouter, Kilo, NVIDIA |
 | 7 | nemotron-3-ultra | 11.8 | `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3-ultra-550b-a55b` | OpenRouter, Kilo, NVIDIA |
 | 8 | nemotron-3-nano-omni | none published | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | OpenRouter, Kilo |
-| 9 | nemotron-3.5-lightning | 5.5 | `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3.5-lightning-30b-a3b` | OpenRouter, Kilo, NVIDIA |
-| 10 | particle-1 | none published | `particle-ai/particle-1:free` | OpenRouter, Kilo |
-| 11 | scaledown-toolcall-fast | none published | `scaledown/toolcall-fast:free` | OpenRouter, Kilo |
-| 12 | scaledown-toolcall | none published | `scaledown/toolcall:free` | OpenRouter, Kilo |
-| 13 | glm-5.3 | none published | `z-ai/glm-5.3:free` | OpenRouter, Kilo |
-| 14 | deepseek-v4.1-flash | none published | `deepseek-v4.1-flash:free` | OpenAI-compatible per-account endpoint |
-| 15 | mimo-v2.6-flash | none published | `mimo-v2.6-flash:free` | OpenAI-compatible per-account endpoint |
+| 9 | deepseek-v4.1-flash | none published | `deepseek-v4.1-flash:free` | OpenAI-compatible per-account endpoint |
+| 10 | mimo-v2.6-flash | none published | `mimo-v2.6-flash:free` | OpenAI-compatible per-account endpoint |
+| 11 | nemotron-3.5-lightning | 5.5 | `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3.5-lightning-30b-a3b` | OpenRouter, Kilo, NVIDIA |
+| 12 | particle-1 | none published | `particle-ai/particle-1:free` | OpenRouter, Kilo |
+| 13 | scaledown-toolcall-fast | none published | `scaledown/toolcall-fast:free` | OpenRouter, Kilo |
+| 14 | scaledown-toolcall | none published | `scaledown/toolcall:free` | OpenRouter, Kilo |
+| 15 | glm-5.3 | none published | `z-ai/glm-5.3:free` | OpenRouter, Kilo |
 
 ## Provenance
 

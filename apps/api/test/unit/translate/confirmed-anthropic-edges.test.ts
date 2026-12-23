@@ -38,11 +38,14 @@ test("context truncation survives both streaming response dialects", () => {
       target === "chat"
         ? anthropicToOpenAiChatStream({ created: 1 })
         : anthropicToOpenAiResponsesStream({ created: 1 })
-    const events = translator.push({
+    translator.push({
       event: "message_delta",
       data: JSON.stringify({ type: "message_delta", delta: { stop_reason: reason } }),
     })
-    const payloads = events.map((e) => JSON.parse(e.data))
+    const payloads = translator
+      .push({ event: "message_stop", data: JSON.stringify({ type: "message_stop" }) })
+      .filter((e) => e.data !== "[DONE]")
+      .map((e) => JSON.parse(e.data))
     expect(translator.unrecognizedStopReason()).toBeNull()
     if (target === "chat")
       expect(payloads[0]).toMatchObject({ choices: [{ finish_reason: "length" }] })

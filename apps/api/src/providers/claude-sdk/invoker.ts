@@ -5,7 +5,7 @@ import { createCliProbe } from "./cli-probe"
 import type { SdkConcurrency } from "./concurrency"
 import { ALWAYS_FRESH, type CredentialFreshness } from "./credential-freshness"
 import { classifySdkFailure } from "./errors"
-import { FORCED_TOOL_UNMET } from "./failure-rules-request"
+import { refuseUnmetForce } from "./forced-tool"
 import type { SdkInvocation, SdkInvoker } from "./invoke"
 import { createQueryLaunch, type QueryLaunch } from "./options"
 import { type OwnerLaunchFactory, ownedQuery, reportingStart } from "./owned-query"
@@ -145,12 +145,14 @@ export function createSdkInvoker(deps: SdkInvokerDeps): SdkInvoker {
     /** One `query()` turn. Releases nothing on failure — the caller below owns the slot's end. */
     const attempt = async (busySessionFork: boolean, own: TurnAdmission): Promise<Response> => {
       const stderr = createStderrTail()
+      const report = createSessionReport(invocation.onSession)
       // The passthrough's early stop kills the subprocess the launch owns: tied once both exist.
       let launch: QueryLaunch | null = null
       const passthrough: Passthrough | null = createPassthrough({
         tools: request.tools,
         toolChoice: request.toolChoice,
         abort: () => launch?.abort(),
+        onAnswerEnd: report.fire,
         // The SDK's hook timeout is in whole seconds; rounding up never expires a hold early.
         ...(deps.denyHoldMs === undefined
           ? {}
@@ -171,8 +173,6 @@ export function createSdkInvoker(deps: SdkInvokerDeps): SdkInvoker {
         ...(passthrough === null ? {} : { passthrough }),
       })
       const started = launch
-
-      const report = createSessionReport(invocation.onSession)
       const held = holdPrompt(prompt)
 
       try {
@@ -236,28 +236,7 @@ export function createSdkInvoker(deps: SdkInvokerDeps): SdkInvoker {
           },
         })
 
-        // A non-streaming turn is fully drained before `renderSdkResponse` returns (§6: "no byte is
-        // on the wire until the whole object is"), so `passthrough.captures` is settled here and a
-        // throw is still a real status, not a body already on the wire. A forced `tool_choice` that
-        // produced no captured call is the silent downgrade the acceptance criteria refuses: refuse
-        // loudly instead of answering with the plain-text turn — but only on a turn that actually
-        // *completed*: the renderer answers a turn that ended in an upstream `error` frame with that
-        // error under a `502` (`render/stream.ts`) rather than throwing, and relabelling it
-        // "forced-tool-unmet" would misname a rate limit or a crash as a compliance failure. The
-        // refusal is not attempted on a streaming turn — a chosen v1 scope decision, not a technical
-        // impossibility (docs/idea/11-anthropic-agent-sdk.md §7 item 9): a terminal SSE error frame
-        // after `message_stop` would be implementable, but this issue does not build it.
-        if (
-          !request.stream &&
-          response.status === 200 &&
-          passthrough?.required &&
-          passthrough.captures.length === 0
-        ) {
-          // The sentence's tail is load-bearing: `errors.ts` matches it to classify this refusal as
-          // `server-error` — retryable on another account, never the client's fault.
-          throw new Error(FORCED_TOOL_UNMET)
-        }
-
+        if (!request.stream) await refuseUnmetForce(response, passthrough)
         return response
       } catch (error) {
         // The renderer only throws before a byte is on the wire, so this is still allowed to be a

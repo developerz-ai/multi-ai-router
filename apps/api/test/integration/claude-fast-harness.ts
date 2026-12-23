@@ -6,7 +6,7 @@ import { harness } from "./harness"
 
 export const TOKEN = "fast-selected-account-token"
 
-export function fastRouter(upstream: () => Response) {
+export function fastRouter(upstream: () => Response, accountIds: readonly string[] = ["sub"]) {
   const sent: Record<string, unknown>[] = []
   const lines: Record<string, unknown>[] = []
   const invokeSdk = createFastInvoker({
@@ -25,10 +25,10 @@ export function fastRouter(upstream: () => Response) {
       return upstream()
     },
   })
-  const { app, usage } = harness({
-    accounts: [subscriptionAccount("sub")],
+  const { app, usage, health } = harness({
+    accounts: accountIds.map((id) => subscriptionAccount(id)),
     responses: [],
-    maxAttempts: 1,
+    maxAttempts: accountIds.length,
     invokeSdk,
     logger: createLogger({
       level: "warn",
@@ -37,13 +37,13 @@ export function fastRouter(upstream: () => Response) {
       },
     }),
   })
-  return { app, usage, sent, lines }
+  return { app, usage, health, sent, lines }
 }
 
 export const sse = (body: string) =>
   new Response(body, { headers: { "content-type": "text/event-stream" } })
 
-const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`
+export const event = (value: object) => `data: ${JSON.stringify(value)}\n\n`
 export const answer = '{"ok":true}'
 export const textWire = [
   event({

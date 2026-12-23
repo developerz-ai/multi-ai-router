@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { resolveWindow } from "../../../src/services/usage-read"
-import { axisBucketWidth, buildAxis, densify } from "../../../src/services/usage-read/axis"
+import { axisBucketWidth, buildAxis } from "../../../src/services/usage-read/axis"
 
 /**
  * The chart axis.
@@ -25,6 +25,24 @@ describe("buildAxis", () => {
 
   test("a daily window is one point per day", () => {
     expect(buildAxis(resolveWindow({ window: "7d" }, NOW))).toHaveLength(8)
+  })
+
+  test("a range ending on a bucket boundary has no bucket for the instant it excludes", () => {
+    // The weekly report's own link: Monday to Monday. An eighth day would chart as a quiet zero.
+    const week = resolveWindow(
+      { from: "2026-03-02T00:00:00.000Z", to: "2026-03-09T00:00:00.000Z" },
+      NOW,
+    )
+    const axis = buildAxis(week)
+    expect(axis).toHaveLength(7)
+    expect(axis.at(-1)).toBe("2026-03-08T00:00:00.000Z")
+  })
+
+  test("today at exactly midnight still gets its first hour", () => {
+    const midnight = new Date("2026-03-15T00:00:00.000Z")
+    expect(buildAxis(resolveWindow({ window: "today" }, midnight))).toEqual([
+      "2026-03-15T00:00:00.000Z",
+    ])
   })
 
   test("a lifetime window is capped rather than returning tens of thousands of points", () => {
@@ -54,27 +72,5 @@ describe("buildAxis", () => {
 
     // Otherwise the chart is empty for the first hour of every deployment.
     expect(axis).toEqual(["2026-03-15T14:00:00.000Z"])
-  })
-})
-
-describe("densify", () => {
-  test("a bucket with no traffic is zero, not missing", () => {
-    const axis = [
-      "2026-03-15T12:00:00.000Z",
-      "2026-03-15T13:00:00.000Z",
-      "2026-03-15T14:00:00.000Z",
-    ]
-    const points = new Map([["2026-03-15T14:00:00.000Z", 7]])
-
-    expect(densify(axis, points)).toEqual([0, 0, 7])
-  })
-
-  test("the result is always the axis length, so two rows line up", () => {
-    const axis = ["a", "b", "c"]
-
-    expect(densify(axis, new Map())).toEqual([0, 0, 0])
-    // A point off the axis is dropped, never appended: a longer series would break the alignment
-    // that is the entire reason a shared axis exists.
-    expect(densify(axis, new Map([["z", 9]]))).toHaveLength(3)
   })
 })

@@ -14,6 +14,7 @@ import {
   historyMeasures,
   historySource,
   historySums,
+  rankTokens,
 } from "./usage-history-source"
 import { readSummaryAggregates } from "./usage-history-summary"
 import type { UsageHistoryCoverage, UsageHistoryRepository } from "./usage-history-types"
@@ -173,7 +174,7 @@ function historyRepository(
         : undefined,
     )
     const rows = await read<Omit<UsageGroupRow, "unpriced"> & UnpricedRow>(
-      sql`with ${cte} select ${sql.identifier(historyDimensions[dimension])}::text as id, ${historySums(window)}, null::float8 as "latencyP50Ms", null::float8 as "latencyP95Ms", null::float8 as "routerOverheadP95Ms" from ${table} group by ${sql.identifier(historyDimensions[dimension])} order by sum(tokens_in)+sum(tokens_out) desc, ${sql.identifier(historyDimensions[dimension])}::text nulls last limit ${limit}`,
+      sql`with ${cte} select ${sql.identifier(historyDimensions[dimension])}::text as id, ${historySums(window)}, null::float8 as "latencyP50Ms", null::float8 as "latencyP95Ms", null::float8 as "routerOverheadP95Ms" from ${table} group by ${sql.identifier(historyDimensions[dimension])} order by ${rankTokens} desc, ${sql.identifier(historyDimensions[dimension])}::text nulls last limit ${limit}`,
     )
     return rows.map(nestUnpriced)
   }

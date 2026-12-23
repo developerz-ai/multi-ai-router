@@ -7,6 +7,7 @@ import { credentialHint, credentialLabel, credentialTone } from "./account-cells
 export interface PlanBadgeProps {
   readonly account: AccountView
   readonly provider: ProviderDescriptor | undefined
+  readonly nowMs: number
 }
 
 /**
@@ -21,10 +22,10 @@ export function PlanBadge(props: PlanBadgeProps) {
     <Show
       fallback={
         <Badge
-          title={credentialHint(props.account, props.provider)}
-          tone={credentialTone(props.account, props.provider)}
+          title={credentialHint(props.account, props.provider, props.nowMs)}
+          tone={credentialTone(props.account, props.provider, props.nowMs)}
         >
-          {credentialLabel(props.account, props.provider)}
+          {credentialLabel(props.account, props.provider, props.nowMs)}
         </Badge>
       }
       when={isSubscriptionLogin(props.account)}

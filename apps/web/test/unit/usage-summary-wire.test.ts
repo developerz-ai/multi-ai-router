@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { fetchUsageSummary } from "../../src/lib/api/usage"
-import { wireSummary } from "../support/usage-wire"
+import { wireRow, wireSummary } from "../support/usage-wire"
 
 /**
  * The Usage calendar's two server figures at the parse edge: per-bucket spend (metered and
@@ -62,4 +62,20 @@ describe("fetchUsageSummary — calendar figures", () => {
     expect(summary.series[0]).not.toHaveProperty("costNotional")
     expect(summary.failures).not.toHaveProperty("quotaExhaustedByHour")
   })
+})
+
+test("an unmeasured percentile stays null, in the totals and in a row, never a perfect 0 ms", async () => {
+  const none = { p50Ms: null, p95Ms: null, routerOverheadP95Ms: null, ttfbP95Ms: null }
+  const quiet = wireRow("k1", "quiet", null, { retired: false }, { requests: 0 })
+  serve({ ...wireSummary({ byKey: [quiet] }), latency: none })
+  const summary = await fetchUsageSummary("7d")
+
+  for (const totals of [summary.totals, summary.byKey[0]?.totals]) {
+    expect(totals).toMatchObject({
+      latencyP50Ms: null,
+      latencyP95Ms: null,
+      routerOverheadP95Ms: null,
+      ttfbP95Ms: null,
+    })
+  }
 })

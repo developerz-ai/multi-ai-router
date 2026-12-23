@@ -85,7 +85,6 @@ export function memoryKeys(
             .map((row) => row.accountId),
         })),
     findById: async (id) => keys.find((row) => row.id === id),
-    findByName: async (name) => keys.find((row) => row.name === name),
     update: async (id, patch, now) => {
       if (patch.name !== undefined && keys.some((row) => row.name === patch.name && row.id !== id))
         throw new ApiKeyNameTakenError(patch.name)

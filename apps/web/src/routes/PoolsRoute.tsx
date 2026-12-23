@@ -7,11 +7,14 @@ import { QueryBoundary } from "../components/QueryBoundary"
 import { Skeleton } from "../components/Skeleton"
 import type { PoolView } from "../lib/api/types"
 import { createNow } from "../lib/clock"
+import { heldRow } from "../lib/held-row"
 import { loadedData } from "../lib/loaded"
 import { deletePoolConsequences } from "../lib/pool-actions"
-import { useAllAccounts, useRecheckAccount } from "../lib/queries/accounts"
+import { useAllAccounts } from "../lib/queries/accounts"
 import { useCreatePool, useDeletePool, usePools, useUpdatePool } from "../lib/queries/pools"
 import { useKeys } from "../lib/queries/router-keys"
+import { RowFailures } from "./accounts/AccountsNotices"
+import { useAccountRowActions } from "./accounts/row-actions"
 import styles from "./PoolsRoute.module.scss"
 import type { MemberActions } from "./pools/MemberChip"
 import { type MemberDialog, MemberDialogs } from "./pools/MemberDialogs"
@@ -32,7 +35,6 @@ export default function PoolsRoute() {
   const create = useCreatePool()
   const update = useUpdatePool()
   const remove = useDeletePool()
-  const recheck = useRecheckAccount()
   const now = createNow()
 
   const [editingId, setEditingId] = createSignal<string | null>(null)
@@ -49,8 +51,10 @@ export default function PoolsRoute() {
   )
   const poolById = (id: string | null): PoolView | null =>
     id === null ? null : (poolsById().get(id) ?? null)
-  const editing = createMemo(() => poolById(editingId()))
-  const deleting = createMemo(() => poolById(deletingId()))
+  // Per account, as on Accounts: two chips can run at once, and each keeps its own answer.
+  const row = useAccountRowActions((id) => accountsById().get(id)?.label)
+  const editing = heldRow(poolList, editingId)
+  const deleting = heldRow(poolList, deletingId)
 
   const openForm = (id: string | null) => {
     create.reset()
@@ -74,8 +78,8 @@ export default function PoolsRoute() {
     onTest: (accountId) => setMemberDialog({ kind: "test", accountId }),
     onReconnect: (accountId) => setMemberDialog({ kind: "reconnect", accountId }),
     onRemove: (poolId, accountId) => setMemberDialog({ kind: "remove", poolId, accountId }),
-    onRecheck: (accountId) => recheck.mutate(accountId),
-    rechecking: (accountId) => recheck.isPending && recheck.variables === accountId,
+    onRecheck: row.onRecheck,
+    rechecking: (accountId) => row.rechecks.pending().has(accountId),
   }
 
   // Cards are keyed by id, with the latest object looked up per render, so a poll never recreates
@@ -103,6 +107,12 @@ export default function PoolsRoute() {
         subtitle="A pool turns a set of accounts into one addressable, more reliable thing a key points at."
         title="Pools"
       />
+
+      <RowFailures labelFor={row.labelFor} of={row.rechecks} title="Re-check failed" />
+      {/* The test dialog says it itself while it is open, and covers this. */}
+      <Show when={memberDialog()?.kind !== "test"}>
+        <RowFailures labelFor={row.labelFor} of={row.tests} title="Test could not run" />
+      </Show>
 
       <QueryBoundary
         errorTitle="Pools could not be loaded"
@@ -152,6 +162,7 @@ export default function PoolsRoute() {
 
       <PoolFormDialog
         accounts={accountList()}
+        accountsLoaded={loadedData(accounts) !== undefined}
         busy={create.isPending || update.isPending}
         error={editing() === null ? create.error : update.error}
         onClose={closeForm}
@@ -209,7 +220,10 @@ export default function PoolsRoute() {
         dialog={memberDialog()}
         nowMs={now()}
         onClose={() => setMemberDialog(null)}
+        onTest={row.onTest}
         pools={poolList()}
+        testErrors={row.tests.errors()}
+        testingIds={row.tests.pending()}
       />
     </>
   )

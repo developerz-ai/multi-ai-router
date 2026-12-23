@@ -171,7 +171,7 @@ export interface CredentialFreshnessDeps {
 const NO_OP: CredentialRefreshClaim = { release: () => {} }
 
 /** What one Account's window looks like right now. `null` expiry is "unknown", never "fresh". */
-type Freshness = "fresh" | "refreshing" | "no-credential"
+type Freshness = "fresh" | "unknown-expiry" | "refreshing" | "no-credential"
 
 /**
  * An unreadable credential or an unwinnable lease is a refusal, not freshness. Wraps everything
@@ -207,9 +207,9 @@ export function createCredentialFreshness(deps: CredentialFreshnessDeps): Creden
     // elsewhere; holding them back would only delay the error that tells the operator to reconnect.
     if (!metadata.hasTokens) return "no-credential"
     const expiresAt = metadata.accessTokenExpiresAt
-    // Unknown expiry is treated as fresh on purpose. A file that never carried `expiresAt` would
+    // Admitted on arrival like a fresh one, on purpose. A file that never carried `expiresAt` would
     // otherwise put every one of that Account's requests through the slow path forever.
-    if (expiresAt === null) return "fresh"
+    if (expiresAt === null) return "unknown-expiry"
     return expiresAt.getTime() - deps.now().getTime() > deps.skewMs ? "fresh" : "refreshing"
   }
 
@@ -231,6 +231,8 @@ export function createCredentialFreshness(deps: CredentialFreshnessDeps): Creden
       throwIfAborted(signal, ABANDONED)
       // Still this caller's window: its own holder is not somebody else's refresh to wait on.
       if (held !== undefined && window.stillOwns(accountId, held)) return NO_OP
+      // A claim that lost its lease owns nothing: off the record, or its caller would wait on itself.
+      held?.release()
 
       let state: Freshness
       try {
@@ -256,6 +258,20 @@ export function createCredentialFreshness(deps: CredentialFreshnessDeps): Creden
         throwIfAborted(signal, ABANDONED)
 
         const waitedMs = deps.now().getTime() - startedAt
+        let next: Freshness
+        try {
+          next = await classify(accountId)
+        } catch (error) {
+          // A read failure on the poll path is as unownable as one on the initial classify.
+          return refuse(accountId, error)
+        }
+        // A token read as fresh leaves nothing to refresh, so the waiter passes as a newcomer would,
+        // while the owner finishes its turn. A file caught mid-write or without an expiry proves
+        // nothing: that caller goes round again and needs the lease.
+        if (next === "fresh") {
+          deps.logger?.info("claude credential refresh observed", { accountId, waitedMs })
+          return NO_OP
+        }
         if (waitedMs >= deps.maxWaitMs) {
           // The window was never won: the refresh did not land and no lease is held here. Never a
           // no-op claim — that is the credential-file bypass this gate exists to prevent. The
@@ -268,22 +284,6 @@ export function createCredentialFreshness(deps: CredentialFreshnessDeps): Creden
           throw new CredentialRefreshLeaseUnavailable(
             `claude credential refresh did not land for ${accountId}`,
           )
-        }
-        let next: Freshness
-        try {
-          next = await classify(accountId)
-        } catch (error) {
-          // A read failure on the poll path is as unownable as one on the initial classify.
-          return refuse(accountId, error)
-        }
-        if (next !== "refreshing") {
-          deps.logger?.info("claude credential refresh observed", { accountId, waitedMs })
-          // The file says the window closed, but the owner may still be inside its CLI turn and
-          // holding the lease. Re-check ownership: a changed file alone never grants a local claim
-          // (#101 holder identity, now lease-backed). If the lease is still held, loop back into
-          // the wait rather than admitting a local-only claim or failing the call.
-          const reclaimed = await window.recheckLease(accountId, signal)
-          if (reclaimed !== null) return reclaimed
         }
       }
     },

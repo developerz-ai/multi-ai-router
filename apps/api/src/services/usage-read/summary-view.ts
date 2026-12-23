@@ -43,8 +43,8 @@ export type GroupedSeries = ReadonlyMap<string | null, readonly number[]>
  * O(rows + points) rather than every row re-scanning every point (100 rows x 400 buckets cost
  * ~96 ms per dimension on the loop that also relays streams). The query already emits ISO
  * instants; each distinct `at` is still normalised once so a differently formatted instant lands
- * on its bucket. A point off the axis is dropped and a duplicate instant keeps the last point,
- * exactly as `densify` does.
+ * on its bucket. A point off the axis is dropped, never appended, so every row's series keeps the
+ * axis length; a duplicate instant keeps the last point.
  */
 export function groupSeries(
   axis: readonly string[],

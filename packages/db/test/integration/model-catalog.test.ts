@@ -74,6 +74,11 @@ async function seedAccount() {
   return row.id
 }
 
+/** One account's rows out of the listing the router reads, in its order. */
+async function rowsOf(accountId: string) {
+  return (await catalog.list()).filter((row) => row.accountId === accountId)
+}
+
 describe.skipIf(!runnable)("the model catalog against a live database", () => {
   test("thinking modes round-trip as stated, and a row stating none reads back null", async () => {
     const accountId = await seedAccount()
@@ -101,7 +106,7 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
       LATER,
     )
 
-    const rows = await catalog.listForAccounts([accountId])
+    const rows = await rowsOf(accountId)
     expect(rows.find((row) => row.modelId === "thinks")?.reasoning).toEqual(reasoning)
     expect(rows.find((row) => row.modelId === "silent")?.reasoning).toBeNull()
   })
@@ -132,7 +137,7 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
       LATER,
     )
 
-    const rows = await catalog.listForAccounts([accountId])
+    const rows = await rowsOf(accountId)
 
     expect(rows).toHaveLength(2)
     expect(rows[0]).toMatchObject({
@@ -195,7 +200,7 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
       LATER,
     )
 
-    const rows = await catalog.listForAccounts([accountId])
+    const rows = await rowsOf(accountId)
 
     expect(rows.map((row) => row.modelId)).toEqual(["kept", "new"])
     // An upsert-only refresh would have left `old` behind and re-reported `kept` at its old size.
@@ -220,7 +225,7 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
     )
     await catalog.replaceForAccount(accountId, [], LATER)
 
-    expect(await catalog.listForAccounts([accountId])).toEqual([])
+    expect(await rowsOf(accountId)).toEqual([])
   })
 
   test("lastRefreshedAt reports the newest row per account, and omits accounts with none", async () => {
@@ -263,10 +268,6 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
     expect(at(untouched)).toBeUndefined()
   })
 
-  test("an empty ask is no query at all", async () => {
-    expect(await catalog.listForAccounts([])).toEqual([])
-  })
-
   test("deleting an account takes its catalog with it", async () => {
     const accountId = await seedAccount()
     await catalog.replaceForAccount(
@@ -287,7 +288,7 @@ describe.skipIf(!runnable)("the model catalog against a live database", () => {
     await db.delete(accounts).where(inArray(accounts.id, [accountId]))
     accountIds.splice(accountIds.indexOf(accountId), 1)
 
-    expect(await catalog.listForAccounts([accountId])).toEqual([])
+    expect(await rowsOf(accountId)).toEqual([])
   })
 
   test("recordAttempt is reported by lastAttemptedAt, and an account never asked in vain is absent", async () => {

@@ -5,12 +5,13 @@ Status: **implemented** — AES-256-GCM at rest, the tested log redactor, plane 
 [09-deployment.md](09-deployment.md); key semantics in
 [04-api-keys-and-access.md](04-api-keys-and-access.md).
 
-The router moves your own accounts through your own server. Claude subscriptions go through the
-first-party Claude Agent SDK — documented calls, no token extraction, no forged requests
-([11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md)); that is a deliberate account-safety
-decision. The remaining subscription OAuth flows (ChatGPT/Codex) are reverse-engineered from the
-official clients and can break when a provider changes them. Check your providers' terms for shared
-and programmatic access.
+The router moves your own accounts through your own server. By default, Claude subscriptions use
+[fast mode](claude-fast-mode.md): the router sends requests directly to Anthropic over HTTPS with the
+account's own access token, shaped like the Claude CLI's. Set `CLAUDE_FAST_MODE` and
+`CLAUDE_FAST_ONLY` to `false` to use only the documented first-party Claude Agent SDK
+([11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md)). Fast mode and the ChatGPT/Codex OAuth flow
+depend on behavior observed in the official clients and can break when a provider changes them. Check
+your providers' terms for shared and programmatic access.
 
 ## Threat model
 
@@ -216,7 +217,7 @@ field; the implementation is the compact string above and it is what the code do
 | Concern | Rule |
 |---|---|
 | Front door | HTTPS terminated by a reverse proxy in front. The container speaks plain HTTP on its own port and is not meant to be published directly |
-| `TRUST_PROXY` | When set, `X-Forwarded-For` / `X-Forwarded-Proto` are honored for client IP (rate limiting, throttling, audit) and scheme. Off by default — an untrusted forwarded header is a rate-limit bypass. The client IP is the entry `TRUST_PROXY_HOPS` (default 1) from the **right** of `X-Forwarded-For` — the one our own proxies appended — never the leftmost, which an appending proxy leaves client-chosen; a header with fewer entries falls back to the socket peer (`services/admin-auth/clientIp.ts`) |
+| `TRUST_PROXY` | When set, `X-Forwarded-For` / `X-Forwarded-Proto` are honored for client IP (rate limiting, throttling, audit) and scheme. Off by default — an untrusted forwarded header is a rate-limit bypass. The client IP is the entry `TRUST_PROXY_HOPS` (default 1) from the **right** of `X-Forwarded-For` — the one our own proxies appended — never the leftmost, which an appending proxy leaves client-chosen; a header with fewer entries falls back to the socket peer, and the port a proxy appends to an entry (`203.0.113.7:4711`, `[2001:db8::1]:4711`) is dropped, so a new connection is not a new throttle bucket (`services/admin-auth/clientIp.ts`) |
 | Cookies | `httpOnly` + `SameSite=Strict` always; `Secure` + `__Host-` by default, dropped together only under `SESSION_COOKIE_INSECURE` for a plain-HTTP LAN install (warned at boot — see [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie)). No cookie on data-plane routes |
 | Upstream | TLS to the pinned base URLs in [03-providers.md](03-providers.md). Plaintext only where the operator configured an `http` endpoint (a local `ollama` or `*-compatible`). No proxy-through of client-supplied upstream URLs. A stored credential stays with the origin it was given for: an edit that moves the account to another origin must bring the credential |
 | Egress proxy | `accounts.egress_proxy` holds one proxy URL per Account, sealed with `ENCRYPTION_KEY` like `auth_material`. Views, audit rows and errors carry `host:port` only, and a proxy failure is reported with a fixed message because a fetch error can quote the URL. `WEBSHARE_API_KEY` is an operator secret, stripped from every subprocess |
@@ -264,8 +265,9 @@ reconstruct plaintext keys, so the strength of every key reduces to the strength
 decision that makes `ENCRYPTION_KEY` the single most important secret in the deployment: it now
 protects the upstream credentials going out and the router keys coming in.** We take the trade
 knowingly and pay for it with encryption at rest for key values, an audit event on every view
-(`key.viewed`), per-key rate limits, and instant revocation. The UI still shows a newly minted key
-inline with a copy button — retrieval is the recovery path, not the normal one.
+(`key.revealed`), per-key rate limits, and revocation: at once on the replica that serves it, within
+a bound on the others ([how fast](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). The UI still shows a
+newly minted key inline with a copy button — retrieval is the recovery path, not the normal one.
 
 ## Admin plane
 
@@ -285,6 +287,7 @@ concurrency remains a per-process CPU guard, reserved before awaiting shared adm
 | Throttling | Local-password attempts are throttled per client IP on the login-throttle seam and lock after `ADMIN_LOGIN_MAX_ATTEMPTS`. Every rejection — wrong password, unconfigured door, locked address — returns one sentence, byte-identical to the OIDC callback's, so a prober cannot tell them apart |
 | MFA | For OIDC, enrollment and MFA policy belong to the IdP. The local password has no second factor — which is exactly why it is loopback-only by default |
 | Console assets | The built SPA is served from `WEB_ROOT` at the root, mounted **last** and never for a path under `/api`, `/v1`, `/healthz`, `/readyz` or `/metrics`. The history-API fallback reads one fixed filename, so the request path never reaches it. A path that escapes the root, or that the filesystem cannot name at all (a NUL byte, past `PATH_MAX`), gets the shell or a `404` — never a file outside the root, and never a `500` an unauthenticated caller can mint on demand. A path with a dot-segment (`/.git/config`, `/.env`) and a missing `/assets/*` file are `404`s, not the shell: a `200` told every scanner the file existed, and a stale tab importing a vanished bundle needs a `404` to know to reload |
+| Page headers | Every page a browser renders from the router carries `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` (`routes/page-headers.ts`). The console may load its own origin's files and nothing else (`default-src 'self'; img-src 'self' data:`, the `data:` being its icon): no inline script and no inline style, so neither may be added to `apps/web/index.html`. The two callback pages admit only their own style and their own redirect script, by hash. Both forbid framing, `<base>` and plugins. The data plane and the admin API render nothing and carry none of these |
 
 ### Admin OIDC
 
@@ -318,9 +321,10 @@ key into the admin plane. Conversely, an admin session is not accepted on `/v1/*
 |---|---|
 | Default-on | The redactor runs on every log record, not at call sites. Forgetting to redact is not a possible mistake |
 | Catches by field name | `Authorization` / `Proxy-Authorization` / `Cookie` / `Set-Cookie` / `x-api-key` / `x-goog-api-key` / `x-goog-user-project`, anything containing `password`, `secret`, `token`, `credential`, `verifier`, OAuth `code`, `state`, `code_verifier` |
-| Catches by value shape | `mar_live_…`, `sk-…`, `sk_live_…` / `sk_test_…` (Kubeez, the first vend platform), `Bearer …`, any JWT (`eyJ….….…` — a ChatGPT/Codex access token is one), URL userinfo (`postgres://user:pass@host`; a password holding an unencoded `/` too, up to 256 characters and holding none of `:` `?` `#` `&` `=` `"` except base64 `=` padding before the `@`), a credential in a query string (a parameter name ending in `key` / `token` / `secret` / `password` — `api_key`, `access_token` — or `passwd` / `pwd` / `code` / `code_verifier` / `state`; a whole OAuth callback URL logged as one value), `AIza…`, `gh[pousr]_…` / `github_pat_…`, `xai-…`, `gsk_…`, and a provider key-management URL's key hash (`…/keys/<32+ hex>` → `…/keys/[REDACTED]`; OpenRouter's key-limit refusal quotes `https://openrouter.ai/workspaces/<ws>/keys/<64 hex>`). The hash identifies the credential, so it is credential material under non-negotiable 3; the provider and workspace path stay |
+| Catches by value shape | `mar_live_…`, `sk-…`, `sk_live_…` / `sk_test_…` (Kubeez, the first vend platform), `Bearer …`, any JWT (`eyJ….….…` — a ChatGPT/Codex access token is one), URL userinfo (`postgres://user:pass@host`; a password holding an unencoded `/` too, up to 256 characters and holding none of `:` `?` `#` `&` `=` `"` except base64 `=` padding before the `@`), a credential in a query string (a parameter name ending in `key` / `token` / `secret` / `password` — `api_key`, `access_token` — or `passwd` / `pwd` / `code` / `code_verifier` / `state`; a whole OAuth callback URL logged as one value), `AIza…`, `gh[pousr]_…` / `github_pat_…`, `xai-…`, `gsk_…`, `csk-…`, `oc_sk_…`, `nvapi-…`, `tgp_v1_…` / `tgo_v1_…` (Together), and a provider key-management URL's key hash (`…/keys/<32+ hex>` → `…/keys/[REDACTED]`; OpenRouter's key-limit refusal quotes `https://openrouter.ai/workspaces/<ws>/keys/<64 hex>`). The hash identifies the credential, so it is credential material under non-negotiable 3; the provider and workspace path stay. A key is found right after a JSON or percent escape too (`\n`, `\u0022`, `%22`), as in an upstream error quoted raw |
 | Query before userinfo | Both redactors first scrub ambiguous `scheme://X:Y?…@…` text, keeping only the scheme. `Y` may be numeric: `postgres://user:1234?key=1@host` and `postgres://user:pw?TAIL@host` both become `postgres://[REDACTED]`. This also sacrifices host:port diagnostics for an @-bearing query with no intervening path, since it cannot be distinguished safely from userinfo. The scrub stops at a nested `scheme://`: a tail that is a URL of its own (`postgres://u:p?x=@postgres://v:a"…"@db`) is handed to the query and userinfo rules, so its own credential is scrubbed and only its host survives — swallowing it whole took the `://` with it and left the nested password in the clear, where the previous release had removed it. Otherwise the query rule runs before userinfo and consumes credential values whole, including their @ tails; neither later userinfo rule crosses `?`. No-port inputs `postgres://db?password=Ab:cd@ef` and `postgres://db?password=x@y` keep their endpoint and no secret tail. A DSN without a query keeps its host |
 | Keeps the diagnostic | A connection string keeps its host and a URL keeps its path — only the credential inside is replaced. Everything else is replaced whole. One price: a URL with a port and an `@` later in its path (`https://host:8080/a@b`, `https://registry.npmjs.org:443/@scope/pkg`) loses its host and port, because a password may hold an unencoded `/`. The boot-path scrubber (`scrubCredentials` in `packages/core`) pays one more: it now redacts query parameter names it ignored before, so a `?job_key=build-42` on a migration line is logged as `?job_key=[REDACTED]` — over-redaction, and the house's accepted trade. Both redactors take the same parameter names, so what one scrubs the other cannot expose |
+| Failed statements | A database error quotes the values its statement was bound to, which may be an OAuth `state` or a credential envelope. The error handler drops them from the error and every cause before anything is logged or captured (`logging/query-error.ts`); the statement and the stack stay. Text that was already flattened loses everything after `params: `, because a value may hold a newline or a line shaped like a stack frame |
 | Tested unit | Pure function, its own test file, with one assertion per secret shape and a nested case three levels deep. A new provider credential shape means a new fixture. `apps/api/test/unit/redact-differential.test.ts` freezes the pre-fix pattern sets of both redactors and compares old against new over a seeded corpus, so a rule change that quietly drops coverage fails the build |
 | Bodies | Request and response bodies are never logged, at any level. Prompts are user data |
 | Client-facing errors | No credential, no token fragment, no decrypted material, and no upstream account identity ever appears in an error returned to a client — see [06-protocol-translation.md](06-protocol-translation.md) |
@@ -397,38 +401,25 @@ The three outcomes are covered by tests against a local fixture server, using a 
 name and a synthetic advisory id. No real vulnerable dependency was added to `bun.lock` or to any
 manifest, and no test reaches the real OSV service.
 
-On 2026-12-21, the Solid Babel plugin still required `parse5` 7.x. The build pins 8.1.1 for
-GHSA-wp8c-jm64-5g84. Remove this override when the plugin accepts a patched version and
-the resolved lockfile passes `bin/advisory` without it.
+**The `overrides` block in the root `package.json` is the remediation half of this gate.** It holds a
+transitive package on a version the advisory database records as clean where its consumer's own
+declared range resolves to a flagged one:
 
-**The `overrides` block in the root `package.json` is the remediation half of this gate.** It holds
-nine transitive packages on versions the advisory database records as clean — at or above each
-advisory's recorded fix version — where the versions their consumers' own declared ranges resolve
-below are flagged. Probed against `api.osv.dev` on 2026-11-03, the same day `bin/advisory`
-assessed the whole resolved set (444 packages) `clean`:
+| Pinned | Advisory that holds below it | Leaves when |
+|---|---|---|
+| `parse5` `8.1.1` | GHSA-wp8c-jm64-5g84 | the Solid Babel plugin accepts a patched version; it requires 7.x |
+| `@modelcontextprotocol/sdk>hono` `4.13.26` | GHSA-fchq-xxfc-3c5m: path confusion in the AWS Lambda adapters, which the router does not use; fixed in 4.13.26 | the MCP SDK's range resolves to a patched 4.x |
+| `@esbuild-kit/core-utils>esbuild` `0.25.12` | GHSA-67mh-4wv8-2f99: any website can send requests to the dev server and read the responses; fixed in 0.25.0 | `drizzle-kit` drops that toolchain |
 
-| Pinned | Advisory that holds below it |
-|---|---|
-| `body-parser` `2.4.0` | GHSA-27r3-jxmh-p828 — DoS via trailing bytes after a compressed request; fixed in 2.4.0 |
-| `fast-uri` `3.1.9` | GHSA-xhq7-xmqj-769h — improper path equivalence in relative-reference normalization; fixed in 3.1.9. One of twelve advisories that hold below it |
-| `glob` `14.0.2` | GHSA-3g3m-2fjr-6pw4 — AbortSignal cancellation bypass allows post-timeout filesystem traversal; fixed in 14.0.2 |
-| `happy-dom` `21.0.4` | GHSA-834v-8h66-3h79 — an unsanitized import alias executes host code; fixed in 21.0.4 |
-| `ip-address` `10.7.4` | GHSA-rxp7-6hxx-x8q5 — quadratic-time match on a zone identifier; fixed in 10.7.4. One of several advisories that hold below it |
-| `minimatch` `11.0.1` | GHSA-g3hv-75wg-m249 — DoS via glob-parts amplification; fixed in 11.0.1 |
-| `qs` `6.16.1` | GHSA-x5fp-wj9c-mxmx — array-limit bypass via bracket-key comma parsing; fixed in 6.16.0, with one further advisory cleared only at 6.16.1 |
-| `seroval` `1.6.11` | GHSA-f86p-h4j2-7qgj — code injection through a typed array's own constructor property; fixed in 1.6.11 |
-| `@esbuild-kit/core-utils>esbuild` `0.25.12` | GHSA-67mh-4wv8-2f99 — any website can send requests to the dev server and read the responses; fixed in 0.25.0. The `esbuild` `drizzle-kit`'s toolchain resolves |
+A pin may jump out of the range its consumer declares, because the fix can lie outside it. Reverting
+one "back into range" re-opens the advisory, and this gate is what catches that.
 
-`glob` is the case to understand: GHSA-3g3m-2fjr-6pw4 holds across **every** version the `^13.0.6`
-its consumer declares allows, so no in-range resolution of it is clean — the fix lies outside the
-range, and the pin jumps the major on purpose. Reverting such a pin back "into range" re-opens the
-advisory, and this gate is what catches that.
+Twelve more pins left on 2026-12-22: without them the kept lockfile resolved the same versions, a
+fresh resolve was `clean` too, and six of them held a package below its latest patch.
 
 Two rules keep the block honest:
 
 - **A pin is never silent.** It arrives with a row above, or a CHANGELOG entry naming its advisory.
-  An override can hold a version outside the range its consumer declares, and a reader who "fixes"
-  that without knowing re-opens what the pin closed.
 - **A pin leaves when the range clears.** When a consumer's own declared range resolves only clean
   versions again, the pin goes and ordinary resolution takes over. `bin/advisory` after any manifest
   change is what proves the tree stayed clean either way.
@@ -466,7 +457,7 @@ Threat notes:
 
 | If this leaks | Then |
 |---|---|
-| One router key | That key's pools can be used until it is revoked. Revocation is instant and affects nothing else. No upstream credential rotates — unless the key is scoped to a vend pool: then every key in that pool may already have been leased, and each is rotated at the platform |
+| One router key | That key's pools can be used until it is revoked, and through another replica for a bounded time after ([how fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). Revocation affects nothing else. No upstream credential rotates — unless the key is scoped to a vend pool: then every key in that pool may already have been leased, and each is rotated at the platform |
 | **A host-executing SDK tool becomes reachable** (the allowlist regresses) | Everything, from any valid key, without touching the admin plane: `ENCRYPTION_KEY` and `DATABASE_URL` read from the process environment, the database decrypted with them, every Account's `CLAUDE_CONFIG_DIR`, and code execution on the host itself. Strictly worse than any leak below it, because it produces them all. This is why the allowlist is explicit and why a test gates it |
 | The database alone (dump, replica, volume) | Metadata, usage history, and audit trail are exposed. Credentials and key values are ciphertext — not usable |
 | `ENCRYPTION_KEY` alone | Nothing, without the database |
@@ -545,7 +536,7 @@ Not operator actions — properties of the image, listed so a reviewer can check
 | [03-providers.md](03-providers.md) | OAuth constants, refresh, and the `needs_reauth` state |
 | [04-api-keys-and-access.md](04-api-keys-and-access.md) | Key lifecycle, scopes, pool binding, rate limits |
 | [09-deployment.md](09-deployment.md) | Env validation, volume layout, retention knobs |
-| [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) | Why Claude subs hold no bearer token, how the per-Account config dirs work, and the tool-passthrough mechanics in full (§7) |
+| [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) | Why the database holds no Claude bearer token, how the per-Account config dirs work, and the tool-passthrough mechanics in full (§7) |
 
 ## Transport and authentication boundaries
 
@@ -553,7 +544,7 @@ Upstream HTTP requests use manual redirect handling. Any 3xx ends that attempt a
 
 Error bodies are read up to `UPSTREAM_ERROR_MAX_BYTES` (64 KiB by default). Oversized bodies are cancelled and replaced entirely, so a truncated credential prefix cannot escape. Both dialect paths redact known credential patterns, sensitive JSON fields, and the exact selected account credential and private driver-header values (including account-routing IDs) before logging or returning errors. Successful response bytes remain untouched.
 
-Local key-cache invalidation fences pending repository and scope loads as well as completed cache entries. Identical pending verifications share one load; expired or invalidated results cannot be installed in the cache. Other replicas retain the configured key-cache TTL bound.
+Local key-cache invalidation fences pending repository and scope loads as well as completed cache entries. Identical pending verifications share one load; expired or invalidated results cannot be installed in the cache. Other replicas follow within the bounds under [How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect).
 
 Password verification reserves per-IP admission and a global `ADMIN_LOGIN_MAX_CONCURRENT` slot before expensive hashing. `ADMIN_LOGIN_MAX_TRACKED_IPS` bounds source tracking and refuses new sources when saturated. OIDC starts consume per-IP admission before discovery or state persistence. Discovery, token exchange, and JWKS reads use `ADMIN_OIDC_REQUEST_TIMEOUT_MS`; ID tokens validate issue time and the authorized party for multiple audiences.
 

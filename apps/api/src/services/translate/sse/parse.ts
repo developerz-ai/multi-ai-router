@@ -1,3 +1,4 @@
+import { parseExactJson } from "../shared/exact-json"
 import { TranslationStreamError } from "../shared/stream-error"
 
 /**
@@ -6,7 +7,7 @@ import { TranslationStreamError } from "../shared/stream-error"
  * It exists for exactly one job: turning upstream bytes into whole events on the **translation**
  * path, where a body has to be rebuilt field by field. The passthrough path never reaches here —
  * same-dialect bytes are relayed untouched and are never parsed at all
- * (docs/idea/06-protocol-translation.md#performance-rules).
+ * (docs/idea/06-protocol-translation.md#performance-rules-hard-requirements-not-preferences).
  *
  * Incremental by construction. A chunk is not an event: a provider is free to split
  * `data: {"type":"content_bl` from `ock_delta",…}` across two TCP reads, and to end a chunk on the
@@ -228,7 +229,7 @@ function frameLimit(value: number | undefined): number | null {
  */
 export function frameJson(frame: SseFrame): unknown {
   try {
-    return JSON.parse(frame.data)
+    return parseExactJson(frame.data)
   } catch {
     return null
   }

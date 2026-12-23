@@ -4,13 +4,12 @@ import {
   KeyVerificationUnavailableError,
   routerKeyDisplayPrefix,
 } from "@multi-ai-router/core"
-import type { ApiKeyRepository, ApiKeyRow } from "@multi-ai-router/db"
 import { timingSafeEqualStrings } from "../../admin-auth"
 import type { CredentialCipher } from "../../crypto/cipher"
 import type { KeyScopeSnapshot } from "../../routing"
 import { createTtlCache } from "./cache"
 import type { RouterKeyCacheOptions } from "./cache-options"
-import type { KeyCandidateLoader, KeyScopeLoader } from "./scope"
+import type { KeyCandidate, KeyCandidateLoader } from "./scope"
 
 export type { RouterKeyCacheOptions } from "./cache-options"
 
@@ -31,13 +30,15 @@ export type { RouterKeyCacheOptions } from "./cache-options"
  * request, so a hit costs a digest and a map lookup and a miss costs one indexed query (prefix
  * row and scope targets together, `repositoryCandidateLoader`). Failures are cached too, on a
  * shorter TTL and in a cache of their own: a spray of unknown keys can neither evict a verified key
- * nor queue more than `maxPendingLoads` lookups on the pool the rest of the router shares.
+ * nor queue more than `maxPendingLoads` lookups on the pool the rest of the router shares. Re-checks
+ * of a key already verified have a ceiling of their own, the same size: sharing one would let that
+ * spray keep a key revoked on another replica served stale.
  *
  * **A warm key never waits on the database.** Past `refreshAheadFraction` of its TTL a hit is
  * answered from memory and one background reload starts; only a key whose TTL ran out with no
- * reload landed waits. If that reload fails on a store error (Postgres restarting), the last
- * verified copy is served for up to `staleOnErrorMs` past its TTL; with nothing to serve the
- * request gets a typed `503` + `Retry-After`, never a generic `500` (prod 2026-10-31: 52 of them).
+ * reload landed waits. If that reload fails on a store error (Postgres restarting), or every re-check
+ * slot is taken, the last verified copy is served for up to `staleOnErrorMs` past its TTL; with
+ * nothing to serve it is a typed `503` + `Retry-After`, never a `500` (prod 2026-10-31: 52 of them).
  *
  * Revocation is immediate for new requests, which a TTL alone cannot deliver — the admin plane
  * calls {@link RouterKeyVerifier.invalidate} when it revokes or edits a key. In-flight requests
@@ -56,20 +57,9 @@ export interface VerifiedKey {
   readonly expiresAt: Date | null
 }
 
-/**
- * Where candidate rows come from: one combined statement (`loadCandidates`, production), or the
- * prefix query plus a scope loader for the matched row.
- */
-export type RouterKeyVerifierDeps = RouterKeyVerifierBase &
-  (
-    | { readonly loadCandidates: KeyCandidateLoader }
-    | {
-        readonly repository: Pick<ApiKeyRepository, "findUsableByPrefix">
-        readonly loadScope: KeyScopeLoader
-      }
-  )
-
-interface RouterKeyVerifierBase {
+export interface RouterKeyVerifierDeps {
+  /** Usable rows only: revoked and expired keys never reach the compare. */
+  readonly loadCandidates: KeyCandidateLoader
   readonly cipher: Pick<CredentialCipher, "decrypt">
   readonly now?: () => Date
   readonly cache?: RouterKeyCacheOptions
@@ -130,6 +120,7 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
   // keyId -> the digests caching it, so a revocation can find them without scanning.
   const byKeyId = new Map<string, Set<string>>()
   const inFlight = new Map<string, Promise<VerifiedKey>>()
+  const pendingLoads = { lookup: 0, recheck: 0 }
   let generation = 0
 
   const busy = (cause?: unknown) =>
@@ -159,38 +150,19 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
     if (negativeTtlMs > 0) refused.set(digest, true)
   }
 
-  const match = (rows: readonly ApiKeyRow[], presented: string): ApiKeyRow | null => {
-    for (const row of rows) {
+  const match = (candidates: readonly KeyCandidate[], presented: string): KeyCandidate | null => {
+    for (const candidate of candidates) {
       let stored: string
       try {
-        stored = deps.cipher.decrypt(row.value)
+        stored = deps.cipher.decrypt(candidate.row.value)
       } catch {
         // A row this router cannot decrypt (rotated or corrupt envelope) is not a match and is
         // not a reason to fail every other candidate sharing the prefix.
         continue
       }
-      if (timingSafeEqualStrings(stored, presented)) return row
+      if (timingSafeEqualStrings(stored, presented)) return candidate
     }
     return null
-  }
-
-  const lookup = async (
-    prefix: string,
-    presented: string,
-  ): Promise<{ row: ApiKeyRow; scope: KeyScopeSnapshot } | null> => {
-    if ("loadCandidates" in deps) {
-      const candidates = await deps.loadCandidates(prefix, now())
-      const row = match(
-        candidates.map((candidate) => candidate.row),
-        presented,
-      )
-      const found = candidates.find((candidate) => candidate.row === row)
-      return found === undefined ? null : found
-    }
-    // The query excludes revoked and expired rows; a miss and a mismatching prefix are
-    // deliberately indistinguishable to the caller.
-    const row = match(await deps.repository.findUsableByPrefix(prefix, now()), presented)
-    return row === null ? null : { row, scope: await deps.loadScope(row) }
   }
 
   const load = async (digest: string, prefix: string, presented: string) => {
@@ -198,9 +170,10 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
     // instead of calling a valid credential revoked, but bound work under continuous edits.
     for (let attempt = 0; attempt < maxLoadAttempts; attempt++) {
       const startedGeneration = generation
-      const found = await lookup(prefix, presented)
+      const found = match(await deps.loadCandidates(prefix, now()), presented)
       if (startedGeneration !== generation) continue
       if (found === null) {
+        // An unknown prefix and a mismatching value are deliberately the same answer.
         forget(digest)
         throw new KeyRevokedError(UNKNOWN_KEY)
       }
@@ -225,13 +198,20 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
     throw busy()
   }
 
-  /** One coalesced load per digest; `null` when the pending ceiling refuses a new one. */
-  const startLoad = (digest: string, prefix: string, presented: string) => {
+  /** One coalesced load per digest; `null` when its pending ceiling refuses a new one. */
+  const startLoad = (
+    kind: keyof typeof pendingLoads,
+    digest: string,
+    prefix: string,
+    presented: string,
+  ) => {
     const pending = inFlight.get(digest)
     if (pending !== undefined) return pending
-    if (inFlight.size >= maxPending) return null
+    if (pendingLoads[kind] >= maxPending) return null
+    pendingLoads[kind] += 1
     const loading = load(digest, prefix, presented).finally(() => {
-      if (inFlight.get(digest) === loading) inFlight.delete(digest)
+      pendingLoads[kind] -= 1
+      inFlight.delete(digest)
     })
     inFlight.set(digest, loading)
     return loading
@@ -254,12 +234,15 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
       const ageMs = cached === undefined ? Number.POSITIVE_INFINITY : nowMs() - cached.loadedAtMs
       if (cached !== undefined && ageMs < ttlMs) {
         // Refresh ahead: the request is answered now; the reload's outcome lands in the cache.
-        if (ageMs >= refreshAheadMs) startLoad(digest, prefix, presented)?.catch(() => undefined)
+        if (ageMs >= refreshAheadMs)
+          startLoad("recheck", digest, prefix, presented)?.catch(() => undefined)
         return cached.key
       }
 
-      const loading = startLoad(digest, prefix, presented)
+      const kind = cached === undefined ? "lookup" : "recheck"
+      const loading = startLoad(kind, digest, prefix, presented)
       if (loading === null) {
+        // No slot is a store too slow to answer: the copy it could not re-check, on the same bound.
         if (cached !== undefined) return cached.key
         throw busy()
       }

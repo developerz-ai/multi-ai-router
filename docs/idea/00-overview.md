@@ -41,12 +41,15 @@ Claude Code / OpenCode / Codex / any OpenAI|Anthropic client
         │              upstream credential, refreshes OAuth, records usage
         ▼
 Claude Max sub · ChatGPT sub · Anthropic API · OpenRouter · z.ai · Kimi · …
-   (Agent SDK)      ────────── HTTP drivers ──────────
+(HTTPS / Agent SDK)  ────────── HTTP drivers ──────────
 ```
 
-Claude Max/Pro subscriptions are the one exception to "inject a credential and forward the bytes":
-they run through the first-party **Claude Agent SDK**, with one isolated config directory per
-account and no token extraction. That is a deliberate account-safety decision — see
+Claude Max/Pro subscriptions are the one exception to "inject a stored credential and forward the
+bytes". The Claude CLI owns login and refresh, in one isolated config directory per account. By
+default (**fast mode**) the router reads a warm account's access token from there and sends requests
+directly to Anthropic over HTTPS; otherwise they run through the first-party **Claude Agent SDK**.
+Turning both fast-mode flags off makes every request take the SDK. See
+[claude-fast-mode.md](claude-fast-mode.md) and
 [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md).
 
 ## Who it's for
@@ -109,6 +112,7 @@ Full field tables, relations, and lifecycles: [02-domain-model.md](02-domain-mod
 | [01-architecture.md](01-architecture.md) | Request lifecycle, layers, repo layout, dependency rules, extension points |
 | [02-domain-model.md](02-domain-model.md) | Entities, relations, state machines, lifecycles |
 | [03-providers.md](03-providers.md) | Provider registry, driver interface, per-provider constants and OAuth flows |
+| [claude-fast-mode.md](claude-fast-mode.md) | The default path for Claude subscriptions, and when it falls back |
 | [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md) | Claude subscriptions via the Claude Agent SDK: per-account config dirs, quota events, costs |
 | [13-admin-oidc.md](13-admin-oidc.md) | Generic admin OIDC: client registration, principal pinning, callback security, break-glass access |
 | [05-routing-and-failover.md](05-routing-and-failover.md) | Filter → policy → failover chain, the seven policies, circuit breaker |

@@ -17,7 +17,7 @@ export function createRecoveryOutcomes(
   db: DatabaseExecutor,
 ): Pick<
   RecoveryRepository,
-  "hydrateIssued" | "outcome" | "markUncertain" | "settleIssuedForOwner" | "cancel"
+  "hydrateIssued" | "outcome" | "markUncertain" | "settleIssuedForOwner"
 > {
   return {
     hydrateIssued: (input) => {
@@ -193,27 +193,5 @@ export function createRecoveryOutcomes(
       }
       return settled
     },
-    cancel: (input) =>
-      db.transaction(async (tx) => {
-        if ((await lockAccount(tx, input.accountId)) === undefined) return undefined
-        const held = await lockRecovery(tx, input.accountId)
-        if (
-          held === undefined ||
-          held.generation !== input.generation ||
-          (held.state !== "pending" && held.state !== "issued")
-        )
-          return undefined
-        const now = await recoveryClock(tx)
-        const [row] = await tx
-          .update(accountRecoveries)
-          .set({
-            state: "cancelled",
-            outcomeAt: now,
-            revision: sql`${accountRecoveries.revision}+1`,
-          })
-          .where(eq(accountRecoveries.accountId, input.accountId))
-          .returning()
-        return row
-      }),
   }
 }

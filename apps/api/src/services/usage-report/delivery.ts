@@ -13,7 +13,7 @@ import { isoDay, parseReportWeek } from "./period"
  * Discord delivery of the stored weekly report (issue #229). Two entry points over one claim:
  *
  * - {@link ReportDeliveryService.deliverDue} — the task's path. Only ever called for the latest
- *   period; only a `pending` row below the attempt cap is posted, so older `pending` or
+ *   due period; only a `pending` row below the attempt cap is posted, so older `pending` or
  *   `not_configured` rows are never resurrected by a tick. Retryable failures (429, 5xx, network,
  *   timeout) leave the row `pending` for a later tick; giving up — cap reached or a terminal 4xx —
  *   writes `failed` and captures exactly once, tied to the conditional `pending → failed`
@@ -90,6 +90,8 @@ const iso = (at: Date | null): string | null => at?.toISOString() ?? null
 
 /** The payload is not a v1 report: a static reason, the same for the task and the re-send. */
 const NOT_A_REPORT = "the stored payload is not a v1 weekly report"
+/** Not "Discord refused it": the last post may have landed, and the operator checks the channel. */
+const OUTCOME_LOST = "the outcome of the last attempt was never recorded"
 
 export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDeliveryService {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
@@ -165,9 +167,11 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
         return { action: "skipped", reason: `the row is ${row.deliveryStatus}` }
       }
       if (row.deliveryAttempts >= deps.maxDeliveryAttempts) {
-        // A row can only sit here if a give-up write lost its race; the operator re-send is its
-        // exit — the cap deliberately never clears itself on a timer.
-        return { action: "skipped", reason: "the attempt cap is reached" }
+        // A last attempt whose outcome write was lost, and never another post past the cap. Told at
+        // once: this may be the last tick that looks at this period, and a row left `pending` then
+        // stays so with nobody told. A re-send posting at this very moment reads the same, for the
+        // row holds no claim time. That costs a false alert, and its outcome is written over this.
+        return giveUp(periodStart, row.deliveryAttempts, OUTCOME_LOST)
       }
       const claimed = await deps.store.claimForDelivery(
         periodStart,

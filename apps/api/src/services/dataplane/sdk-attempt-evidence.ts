@@ -16,7 +16,14 @@ export function createEvidenceCapture() {
       report = next
     },
     successFields: () =>
-      report === undefined ? {} : { evidence: { transport: report.transport } },
+      report === undefined
+        ? {}
+        : {
+            evidence: {
+              transport: report.transport,
+              ...(report.nativeOutput === undefined ? {} : { nativeOutput: report.nativeOutput }),
+            },
+          },
     onRefusalEvidence: (next: SdkRefusalEvidence | undefined) => {
       refusal = next
     },

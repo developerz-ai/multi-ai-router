@@ -43,6 +43,12 @@ export interface EarlyStopInput {
   readonly rewriter: ToolRewriter
   /** Terminates the subprocess. Called at most once, and only for an early stop. */
   readonly abort?: () => void
+  /**
+   * The filtered stream has ended, before its last events are handed on. An early stop answers the
+   * client while the subprocess is still exiting, so whoever records the turn cannot wait for the
+   * SDK's own stream to close. Must not throw.
+   */
+  readonly onAnswerEnd?: () => void
   readonly holdTimeoutSeconds?: number
 }
 

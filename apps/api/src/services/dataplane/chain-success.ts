@@ -59,7 +59,10 @@ export function finishSuccessfulAttempt(
       ctx.runtime.clock.now(),
       at.observation,
     )
-  const answer = relaySuccess(ctx, servable, attempt, outcome.response, at)
+  const answer = relaySuccess(ctx, servable, attempt, outcome.response, {
+    ...at,
+    nativeOutput: outcome.evidence?.nativeOutput,
+  })
   // A held translation decides its status before anything is committed (`relay-translate-held.ts`).
   const held = decidedTranslation(answer)
   if (held !== undefined)

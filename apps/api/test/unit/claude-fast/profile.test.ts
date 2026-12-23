@@ -65,6 +65,18 @@ describe("Claude fast profile (2.1.354)", () => {
     expect(toolUsageHeader(["Bash", "Bash"])).toBe('[{"name":"Bash"}]')
   })
 
+  test("a name a header cannot carry is escaped; every other name goes out as it did", () => {
+    const value = toolUsageHeader(["查询", "🔎"])
+    expect(new Headers({ x: value }).get("x")).toBe(value)
+    expect(JSON.parse(value)).toEqual([{ name: "查询" }, { name: "🔎" }])
+    expect(toolUsageHeader(["café"])).toBe('[{"name":"café"}]')
+  })
+
+  test("the byte cap counts the escaped form", () => {
+    const names = Array.from({ length: 60 }, (_, i) => `${"查".repeat(80)}${i}`)
+    expect(toolUsageHeader(names).length).toBeLessThanOrEqual(7170)
+  })
+
   test("marks a truncated list with the native sentinel inside the same cap", () => {
     const names = Array.from({ length: 80 }, (_, i) => `tool_${i}`)
     const parsed = JSON.parse(toolUsageHeader(names)) as { name: string }[]

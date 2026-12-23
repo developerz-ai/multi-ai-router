@@ -18,10 +18,6 @@ const VERIFIED_BINARY = "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b700
 export const CALIBRATED_BUN_VERSION = "1.5.0"
 
 /** Boot-only calibration check against the CLI this process resolves (the staged one in the image). */
-export function fastProfileAvailable(cliOverride: string | null): boolean {
-  return fastProfileState(cliOverride) === "verified"
-}
-
 export function fastProfileState(
   cliOverride: string | null,
 ): "verified" | "override" | "runtime" | "cli" | "manifest" | "checksum" | "unavailable" {

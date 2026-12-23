@@ -38,7 +38,7 @@ apps/web/
 │   ├── layout/             AppLayout: sidebar/drawer, session guard, theme
 │   ├── components/         shared UI: Table, StatusDot, Modal, Button, …
 │   └── styles/             the only global CSS — see below
-└── test/unit/              bun:test, DOM-free
+└── test/unit/              bun:test — pure modules, and components mounted on happy-dom
 ```
 
 `src/styles/` is split by reason to change, not by convenience:
@@ -57,19 +57,17 @@ route cannot drift apart.
 
 ## Routes
 
-Every screen below renders live admin data, Usage included. The one exception is marked in the UI
-itself, on the screen and not only here: the four Settings sections listed as unbuilt have no
-endpoint behind them.
+Every screen below renders live admin data.
 
 | Path | Screen | What it shows |
 |---|---|---|
-| `/login` | Sign-in | Outside the shell. Posts to `/api/admin/auth/login`; `?next=` returns you to the surface your session expired on |
+| `/login` | Sign-in | Outside the shell. **Sign in with SSO**, the password form (posts to `/api/admin/auth/login`), or both, whichever the router offers; `?next=` returns you to the surface your session expired on |
 | `/` | Overview | Live account/pool/key counts, accounts-by-status, and a **red banner naming every `exhausted` account** |
 | `/accounts` | Accounts | Cards or a List of one row per account (View, remembered per browser). Status, availability, credential kind, re-check per account and for all, add, **edit** (label, credential rotation, endpoint, dialect, model set and aliases, weight, priority), disable, delete |
 | `/pools` | Pools | Membership, policy, overflow account, and how many members are routable *now* |
 | `/keys` | Keys | Named, scoped, mint, **edit** (name, scope, rate limit, expiry — never the value), revoke, delete — and **reveal, any time, no shown-once flow** |
 | `/usage` | Usage | Any dimension × any window, from `GET /api/admin/usage`. Requests and attempts, and metered and notional spend, are shown as separate measures and never summed |
-| `/settings` | Settings | Live session and provider registry; prices, retention, task health and audit still unbuilt |
+| `/settings` | Settings | Price table and overrides, retention and boot settings, task health, weekly report, egress proxies, audit log |
 | `*` | Not found | Inside the layout |
 
 ## Server state
@@ -78,7 +76,7 @@ Three layers, and the boundary between them is the point.
 
 | Layer | Owns |
 |---|---|
-| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence |
+| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence. A write refused with `csrf_token_invalid` (another tab signed in again) re-reads the token and is sent once more, unless the session now belongs to another operator: then this tab sends no change at all and `AppLayout` closes the console until a reload. No other failure is ever resent. An answer asked for before a sign-in or sign-out on this tab never touches the session after it (`currentSignIn`) |
 | `lib/api/<resource>.ts` | One module per endpoint group, plus the wire types — declared here, never imported from `apps/api`. The shared *vocabulary* still comes from `@multi-ai-router/core` |
 | `lib/queries/<resource>.ts` | The TanStack hooks and their invalidation. Keys come from `queryKeys` in `lib/queries/query-keys.ts` and are never written inline |
 
@@ -110,7 +108,7 @@ its latest call only, so a second press would take the first row's spinner, erro
 | `bun run preview` | Serve the built bundle locally |
 
 The proxy prefixes are the ones the API actually mounts — `ADMIN_*_BASE_PATH` is `/api/admin/<group>`
-for every admin group, so `/api` covers all five. A prefix that is *nearly* right fails silently:
+for every admin group, so `/api` covers them all. A prefix that is *nearly* right fails silently:
 the request lands on Vite's own 404 and reads as a broken API rather than a broken config.
 
 `bin/dev` at the repo root starts this and the API together. **The image is assembled by the root
@@ -243,10 +241,6 @@ otherwise freeze mid-sweep.
 > Tailwind. This app uses SCSS modules + CSS custom properties because the operator chose it
 > explicitly, and `CLAUDE.md` records it as the project stack. Not an oversight — do not "fix" it.
 
-> **Deliberate deviation from the org standard.** `docs/stack/frontend-solidjs.md` specifies
-> Tailwind. This app uses SCSS modules + CSS custom properties because the operator chose it
-> explicitly, and `CLAUDE.md` records it as the project stack. Not an oversight — do not "fix" it.
-
 ## Solid idioms
 
 Non-negotiable in every component here, because this scaffold is what future components get copied
@@ -280,9 +274,10 @@ clock injected (`describeReset(input, nowMs)`, `formatRelative(iso, nowMs)`), ne
 | `api-client` | Every mutating method carries `x-csrf-token`; absent filters are dropped, not serialised |
 | `api-errors` | Both error shapes parse; a failure always renders as a sentence, never a bare status |
 | `query-keys` | Every key is prefixed by its resource root, and the roots are disjoint |
-| `format`, `usage` | Number and time formatting; the usage contract — attempts ≥ requests, percentiles do not sum |
+| `format`, `usage`, `usage-summary-wire` | Number and time formatting; which breakdown each control reads; an unmeasured percentile stays null through the parse |
+| `core-imports` | No source here takes a runtime value from the core barrel, so Zod stays out of the bundle |
 | the `.tsx` suites | Mounted components — the tables, the dialogs, the route screens — against happy-dom, with real reactivity |
-| `solid-jsx-build` | The Solid JSX compile itself: Babel 8 output, and the declared ranges that keep the shipped build on Babel 7 |
+| `solid-jsx-build` | The Solid JSX compile itself, on Babel 8, and the declared ranges that let the shipped build use it too |
 
 ### The Solid JSX build
 
@@ -290,40 +285,18 @@ clock injected (`describeReset(input, nowMs)`, `formatRelative(iso, nowMs)`), ne
 that plugin is the whole harness: the `.tsx` suites compile and mount because of it, not because of
 a per-suite setup.
 
-- **The transform is Babel 8.** `apps/web/package.json` declares `@babel/core@^8.0.10`,
-  `@babel/plugin-syntax-jsx@^8.0.1` and `@babel/preset-typescript@^8.0.7`, and the plugin runs
-  `babel-preset-solid@^1.9.16` over every `.tsx` file Bun loads. Two Babel-8 accommodations are
-  load-bearing, and both are documented in the plugin: `@babel/preset-typescript` no longer implies
-  JSX parsing for a `.tsx` file, so `@babel/plugin-syntax-jsx` is asked for explicitly; and Babel 8
-  renamed the AST field that carries a call's type arguments, so `@babel/core` has to be on the
-  preset's major — on a Babel 7 core the same source compiles to `createSignal<T>(...)`, which Bun
-  reads as a comparison rather than a call.
-- **The `--conditions` workaround is gone.** Bun resolves a bare `solid-js/web` to its *server*
-  build, and every render then throws "Client-only API called on the server side". The plugin does
-  not use `--conditions=browser --conditions=development` — bunfig has no key for it — it hooks
-  `onLoad` for the already-resolved `.../dist/server.js` of `solid-js`, `solid-js/web` and
-  `solid-js/store` and substitutes the sibling client (`dev.js`) build's source: same resolved path,
-  different contents, so real reactivity and real DOM mutation run.
-- **A stub loader for `*.module.scss`**, `@happy-dom/global-registrator` **≥ 20** (17.x drops
-  `<tr>`/`<td>` when parsing template fragments, so no table renders) and a patch on
-  `HTMLTemplateElement.prototype.innerHTML` for table-scoped fragments round out the harness.
+- **The transform is Babel 8**, running `@solidjs/babel-plugin` over every `.tsx` file Bun loads: the
+  same compiler `@solidjs/vite-plugin` runs for the shipped build.
+- **The client build, not the server one.** Bun resolves `solid-js` and `@solidjs/web` to their
+  *server* builds, where nothing is reactive and nothing reaches the DOM. The plugin hooks `onLoad`
+  for those resolved files and serves the client build's source instead: same path, other contents.
+- **A stub loader for `*.module.scss`**, `@happy-dom/global-registrator`, and patches for what
+  happy-dom parses differently from a browser (table fragments in a `<template>`, falsy
+  `textContent`). The plugin's header lists each one and why.
 
-`solid-jsx-build` (`test/unit/solid-jsx-build.test.ts`) is the compatibility suite: it compiles JSX
-through the repository's own compile step, asserts the output is Solid DOM output, asserts a call
-with type arguments survives the Babel 8 AST rename, and reads the installed `@babel/core`,
-`babel-preset-solid` and `vite-plugin-solid` manifests to assert `@babel/core` is major 8 while the
-preset's peer range and `vite-plugin-solid`'s dependency range still say Babel 7. The range check is
-literal *and* semantic: a range can admit Babel 8 while naming only 7 (`>=7.0.0` parses as major 7
-and installs 8 all the same), so the guard also offers a concrete Babel 8 release to each range
-through `Bun.semver` — the same engine `bun install` resolves with — and admission fails the suite.
-
-**The shipped Vite build is still Babel 7.** `vite-plugin-solid@2.11.14` depends on
-`@babel/core@^7.23.3` and `babel-preset-solid@1.9.16` peers `@babel/core@^7.0.0`
-(`babel-plugin-jsx-dom-expressions@0.40.11` peers `^7.20.12`), so the SPA `bin/build` bundles
-compiles its JSX on Babel 7 while the tests compile on Babel 8. That is a declared-range
-constraint, not a crash, and nothing inside this repository can lift it: it needs upstream to ship a
-`vite-plugin-solid` that takes `@babel/core@^8` and a `babel-preset-solid` whose peer range admits
-Babel 8.
+`solid-jsx-build` (`test/unit/solid-jsx-build.test.ts`) compiles JSX through that step, asserts the
+output is Solid DOM output, and asserts that the declared ranges of `@solidjs/vite-plugin` and
+`@solidjs/babel-plugin` admit Babel 8, so both compilers stay on one major.
 
 ## Gotchas
 
@@ -334,46 +307,10 @@ Babel 8.
 | Status colour | Colour never carries meaning alone. `needs_reauth` and `exhausted` share `--danger` and differ by dot fill (hollow vs. solid) plus label; `cooling_down` (`--warn`) is never folded in with either |
 | Reset display | `exhausted` shows "needs top-up" and never a countdown, and a reset whose source is `unknown` shows no countdown at all |
 | Breakpoint duplication | `48rem` lives in `_breakpoints.scss` *and* in `lib/media.ts` as `SIDEBAR_QUERY`. The focus trap must know when the drawer stops being modal, and CSS cannot hand a value to JS. Change both; no test catches this |
-| Domain enums | Import them from `@multi-ai-router/core`, as **types only** — `import type { AccountStatus }`. A value import of a Zod enum drags Zod into the browser bundle: measured at **+51 kB raw / +14.3 kB gzip** to read five string literals. Where an ordered list is needed, `STATUS_DISPLAY_ORDER` is presentation data, `satisfies`-checked against core's union and permutation-tested against `AccountStatus.options` |
+| Domain enums | Import them from `@multi-ai-router/core`, as **types only** — `import type { AccountStatus }`. A value import of a Zod enum drags Zod into the browser bundle (about 27 kB gzip). The few runtime values a screen needs (`QUOTA_WINDOW_SPAN_MS`, `isIsoDateTime`, …) come from `@multi-ai-router/core/browser`, which imports no package; `core-imports.test.ts` fails on a value import of the barrel. Where an ordered list is needed, `STATUS_DISPLAY_ORDER` is presentation data, `satisfies`-checked against core's union and permutation-tested against `AccountStatus.options` |
 | No fallback branches on an enum | The reset-source bug was a ternary whose `else` silently relabeled anything unrecognised as "estimated". Map enum values through an exhaustive `Record` so a new member fails the build instead |
 | tsc emit | A composite project may not set `noEmit`, so type-check declarations land in the gitignored `dist-types/`. Vite emits the real bundle |
 | Lazy routes | `lazy()` needs a **default** export. Screens in `routes/` and `AppLayout` export default for that reason; everything else in `src/` uses named exports |
-
-## What the API still owes this console
-
-Two gaps, both visible on screen rather than hidden — a console that quietly invents a number is
-worse than one that says it has none.
-
-**1. The usage read API.** Everything on `/usage`, and three of the six Overview tiles, is generated
-from a fixed seed in `src/lib/api/usage.ts`. That file is the whole of it: the types below are the
-contract the screens already render against, so landing the endpoint means replacing one function
-body with a `request()` call and flipping `placeholder` to `false`. No route, component or query key
-changes.
-
-```
-GET /api/admin/usage?window=today|7d|30d|lifetime
-GET /api/admin/usage?from=<iso>&to=<iso>              custom window
-→ UsageSummary { window, bucket: "hour"|"day", from, to,
-                 totals: UsageTotals, series: number[],
-                 byKey, byAccount, byPool, byModel: UsageBreakdownRow[] }
-```
-
-`UsageTotals` keeps three pairs apart, and they must never be pre-summed by the server:
-`requests` / `attempts` (a failover chain of three is one request and three attempts),
-`costMetered` / `costNotional` (a subscription account has no per-token price, only an
-attribution), and `tokensIn` / `cacheReadTokens` / `cacheWriteTokens` (total prompt size is the sum
-of all three).
-
-**2. Quota state on `AccountView`.** The Availability column is built on `ResetIndicator`, which
-already renders absolute time *and* countdown *and* a reported/estimated qualifier — but
-`AccountView` carries no quota window, so today it can only say "Needs top-up — no reset" for an
-`exhausted` account and "Unknown — will retry with backoff" for a `cooling_down` one. Both are true;
-neither is useful. Adding core's `QuotaWindowState` to the view fills the column with no UI change.
-
-**3. `lastCheckedAt` on `AccountView`.** `POST /accounts/:id/recheck` returns it, so the row can show
-it after a press — but nothing carries it on a cold load, so a fresh tab says "Not checked from this
-console" rather than inventing a time. CLAUDE.md asks for the last-checked timestamp to be *always*
-visible; that needs the field on the read.
 
 ## See also
 

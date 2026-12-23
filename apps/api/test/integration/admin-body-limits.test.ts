@@ -84,7 +84,7 @@ describe("actual Hono bounded admin preparation", () => {
         guard: async (c, next) => {
           if (c.req.header("authorization") !== "fixture")
             return c.json({ error: "unauthorized" }, 401)
-          await next()
+          return next()
         },
         service: {
           ...keys,

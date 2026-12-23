@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import net from "node:net"
 import { createDatabase, DATABASE_POOL_DEFAULTS } from "../../src/client"
 
 /**
@@ -177,6 +178,106 @@ describe("createDatabase", () => {
         await waiter.close()
       }
     })
+  })
+
+  describe("one statement per connection", () => {
+    test.skipIf(skip)("a statement runs on whichever connection comes free first", async () => {
+      const handle = createDatabase({ url: databaseUrl ?? "", maxConnections: 2 })
+      try {
+        const long = handle.sql`select pg_sleep(1.5)`.then(() => "long")
+        const short = handle.sql`select pg_sleep(0.1)`
+        const queued = Promise.all(Array.from({ length: 6 }, () => handle.sql`select 1`))
+        // Pipelined, some of the six would sit behind the long one with a free connection beside it.
+        expect(await Promise.race([long, queued.then(() => "queued")])).toBe("queued")
+        await Promise.all([long, short])
+      } finally {
+        await handle.close()
+      }
+    })
+
+    test.skipIf(skip)("a transaction still runs statements it starts together", async () => {
+      const handle = createDatabase({ url: databaseUrl ?? "", maxConnections: 1 })
+      try {
+        const started = [1, 2, 3, 4, 5]
+        const [inside, outside] = await Promise.all([
+          handle.sql.begin((tx) =>
+            Promise.all(
+              started.map(async (n) => {
+                const [row] = await tx<{ n: number }[]>`select ${n}::int as n from pg_sleep(0.02)`
+                return row?.n
+              }),
+            ),
+          ),
+          handle.sql<{ n: number }[]>`select 9 as n`,
+        ])
+        expect(inside).toEqual(started)
+        expect(outside[0]?.n).toBe(9)
+      } finally {
+        await handle.close()
+      }
+    })
+  })
+
+  describe("the driver's own deadline", () => {
+    test("sits just past the statement timeout, and goes with it", async () => {
+      const deadline = async (statementTimeoutMs?: number) => {
+        const handle = createDatabase({
+          url: "postgres://router:router@127.0.0.1:1/router",
+          ...(statementTimeoutMs === undefined ? {} : { statementTimeoutMs }),
+        })
+        await handle.close()
+        return handle.sql.options.query_timeout
+      }
+      expect(await deadline()).toBe(65)
+      expect(await deadline(1_500)).toBe(6.5)
+      // The migration runner's: an index build may take as long as it takes.
+      expect(await deadline(0)).toBe(0)
+    })
+
+    // Nothing else notices: no FIN, no RST, and TCP retries for a quarter of an hour.
+    test.skipIf(skip)(
+      "ends a statement on a connection that died silently, and the pool dials a new one",
+      async () => {
+        const real = new URL(databaseUrl ?? "")
+        let dead = false
+        const proxy = net.createServer((client) => {
+          const muted = dead
+          const server = net.connect(Number(real.port || 5432), real.hostname)
+          // Only what was open when the host "vanished" stops carrying bytes.
+          const carries = () => muted || !dead
+          client.on("data", (bytes) => carries() && server.write(bytes))
+          server.on("data", (bytes) => carries() && client.write(bytes))
+          for (const [from, to] of [
+            [client, server],
+            [server, client],
+          ] as const) {
+            from.on("error", () => undefined)
+            from.on("close", () => to.destroy())
+          }
+        })
+        await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+        const url = new URL(real)
+        url.hostname = "127.0.0.1"
+        url.port = String((proxy.address() as net.AddressInfo).port)
+        const handle = createDatabase({
+          url: url.toString(),
+          maxConnections: 1,
+          statementTimeoutMs: 100,
+        })
+        try {
+          await handle.sql`select 1`
+          dead = true
+          const failed = await handle.sql`select 1`.catch((error: unknown) => error)
+          expect(failed).toMatchObject({ code: "QUERY_TIMEOUT" })
+          const [row] = await handle.sql<{ one: number }[]>`select 1 as one`
+          expect(row?.one).toBe(1)
+        } finally {
+          await handle.close()
+          proxy.close()
+        }
+      },
+      20_000,
+    )
   })
 
   describe("openConnections", () => {

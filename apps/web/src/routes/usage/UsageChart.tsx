@@ -1,6 +1,6 @@
 import { createMemo, For, Show } from "solid-js"
 import type { UsageChartPoint } from "../../lib/api/usage"
-import { formatDate, formatTime } from "../../lib/format"
+import { formatCount, formatTime, formatTimestamp, formatUtcDate } from "../../lib/format"
 import {
   buildChartSeries,
   CHART_VIEW_HEIGHT,
@@ -34,7 +34,9 @@ const LEGEND = [
 export function UsageChart(props: UsageChartProps) {
   const series = createMemo(() => buildChartSeries(props.points))
   const ticks = createMemo(() => pickChartTicks(props.points))
-  const formatTick = (at: string) => (props.bucket === "hour" ? formatTime(at) : formatDate(at))
+  const formatTick = (at: string) => (props.bucket === "hour" ? formatTime(at) : formatUtcDate(at))
+  const bucketName = (at: string) =>
+    props.bucket === "hour" ? formatTimestamp(at) : formatUtcDate(at)
   // Three flat lines on the baseline read as a broken chart, not as zero traffic. Say which it is.
   const silent = createMemo(() =>
     props.points.every(
@@ -60,6 +62,29 @@ export function UsageChart(props: UsageChartProps) {
       >
         <For each={series()}>{(one) => <path class={styles[one.key]} d={one.path} />}</For>
       </svg>
+
+      {/* The lines carry no value a screen reader can reach, and no other element holds these. */}
+      <div class={styles.values}>
+        <table>
+          <caption>Requests, attempts and errors, bucket by bucket</caption>
+          <thead>
+            <tr>
+              <th scope="col">Bucket</th>
+              <For each={LEGEND}>{(entry) => <th scope="col">{entry.label}</th>}</For>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={props.points}>
+              {(point) => (
+                <tr>
+                  <th scope="row">{bucketName(point.at)}</th>
+                  <For each={LEGEND}>{(entry) => <td>{formatCount(point[entry.key])}</td>}</For>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </div>
 
       <Show when={ticks().length > 0}>
         <div class={styles.axis}>

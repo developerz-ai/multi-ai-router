@@ -4,7 +4,10 @@ import { AccountCards, type AccountCardsProps } from "./AccountCards"
 import { AccountRows } from "./AccountRows"
 
 type Live = "selectedId" | "nowMs" | "discoveringIds" | "recheckingIds" | "testingIds"
-type UsageProps = Pick<AccountCardsProps, "usage" | "usageBucket" | "usageLoading">
+type UsageProps = Pick<
+  AccountCardsProps,
+  "usage" | "usageBucket" | "usageLoading" | "usageTruncated"
+>
 
 export interface SectionDeps {
   /** The live values, as accessors: each card or row reads only the one it needs. */

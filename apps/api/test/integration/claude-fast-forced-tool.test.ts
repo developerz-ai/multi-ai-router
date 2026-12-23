@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { answer, fastRouter, schema, sse, TOKEN, textWire, toolWire } from "./claude-fast-harness"
+import {
+  answer,
+  event,
+  fastRouter,
+  schema,
+  sse,
+  TOKEN,
+  textWire,
+  toolWire,
+} from "./claude-fast-harness"
 import { bearer, post, settle } from "./harness"
 
 /**
@@ -222,5 +231,105 @@ describe("a fast-mode upstream refusal", () => {
     )
     const line = h.lines.find((entry) => entry.msg === "upstream attempt failed")
     expect(line?.signal).toBe("claude-sdk:forced-tool-unmet")
+  })
+})
+
+describe("a nonstream forced turn that stopped before it could call the tool", () => {
+  const stopped = (reason: string) =>
+    sse(textWire.replace('"stop_reason":"end_turn"', `"stop_reason":"${reason}"`))
+
+  for (const reason of ["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"]) {
+    test(`${reason} is relayed from the first account, not resent as unmet`, async () => {
+      const h = fastRouter(() => stopped(reason), ["a", "b"])
+      const response = await h.app.request(
+        "/v1/messages",
+        post(
+          JSON.stringify({
+            model: "claude-opus-5-5",
+            max_tokens: 64,
+            tools: [{ name: "weather", input_schema: { type: "object" } }],
+            tool_choice: { type: "tool", name: "weather" },
+            messages: [{ role: "user", content: "hello" }],
+          }),
+          bearer(),
+        ),
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ stop_reason: reason })
+      expect(h.sent).toHaveLength(1)
+      await settle()
+      expect(h.usage.rows).toMatchObject([{ outcome: "success", tokensIn: 3, tokensOut: 4 }])
+    })
+  }
+
+  test("a json_object answer cut at max_tokens reaches an openai-chat client as length", async () => {
+    const h = fastRouter(() => stopped("max_tokens"), ["a", "b"])
+    const response = await h.app.request(
+      "/v1/chat/completions",
+      post(chatWithJsonObject(false), bearer()),
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ choices: [{ finish_reason: "length" }] })
+    expect(h.sent).toHaveLength(1)
+  })
+})
+
+describe("a nonstream forced turn whose tool runs at Anthropic", () => {
+  const ran = (use: string, result: string) =>
+    sse(
+      [
+        textWire.slice(0, textWire.indexOf("\n\n") + 2),
+        event({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: use, id: "srvtoolu_1", name: "web_search", input: {} },
+        }),
+        event({ type: "content_block_stop", index: 0 }),
+        event({
+          type: "content_block_start",
+          index: 1,
+          content_block: { type: result, tool_use_id: "srvtoolu_1", content: [] },
+        }),
+        event({ type: "content_block_stop", index: 1 }),
+        event({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn" },
+          usage: { output_tokens: 4 },
+        }),
+        event({ type: "message_stop" }),
+      ].join(""),
+    )
+
+  test.each([
+    [
+      "server_tool_use",
+      "web_search_tool_result",
+      { type: "web_search_20250305", name: "web_search" },
+      { type: "tool", name: "web_search" },
+    ],
+    [
+      "mcp_tool_use",
+      "mcp_tool_result",
+      { type: "mcp_toolset", mcp_server_name: "docs" },
+      { type: "any" },
+    ],
+  ])("%s is the forced call, not an unmet one", async (use, result, tool, toolChoice) => {
+    const h = fastRouter(() => ran(use, result), ["a", "b"])
+    const response = await h.app.request(
+      "/v1/messages",
+      post(
+        JSON.stringify({
+          model: "claude-opus-5-5",
+          max_tokens: 64,
+          tools: [tool],
+          tool_choice: toolChoice,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+        bearer(),
+      ),
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ content: [{ type: use }, { type: result }] })
+    expect(h.sent).toHaveLength(1)
   })
 })

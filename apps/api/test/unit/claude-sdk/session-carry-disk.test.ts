@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { createSessionCarrier } from "../../../src/providers/claude-sdk/session-carry"
 
 /**
@@ -42,6 +42,27 @@ describe("carrying a transcript on a real disk", () => {
     expect((await lstat(target())).mode & 0o777).toBe(0o600)
     expect((await lstat(join(root, TO, "projects"))).mode & 0o777).toBe(0o700)
     expect(await readdir(join(root, TO, "projects", `-x-${TO}`))).toEqual([`${SESSION}.jsonl`])
+  })
+
+  test("a write the volume refuses leaves no half-written copy behind", async () => {
+    await writeFile(source(), `${"x".repeat(999)}\n`.repeat(200))
+    // A file-size limit fails the staged write partway, as a full volume does. It binds a whole
+    // process, so the carry runs in a child of its own.
+    const module = resolve(import.meta.dir, "../../../src/providers/claude-sdk/session-carry")
+    const script = `
+      const { createSessionCarrier } = await import(${JSON.stringify(module)})
+      const carrier = createSessionCarrier({ root: ${JSON.stringify(root)}, maxBytes: 1e9 })
+      console.log((await carrier.carry(${JSON.stringify(input)})).reason)`
+    const child = Bun.spawnSync([
+      "bash",
+      "-c",
+      `trap '' XFSZ; ulimit -f 64; exec "$0" -e "$1"`,
+      process.execPath,
+      script,
+    ])
+
+    expect(child.stdout.toString().trim()).toBe("io-error")
+    expect(await readdir(join(root, TO, "projects", `-x-${TO}`))).toEqual([])
   })
 
   test("a target projects directory that is a link is refused, and nothing lands behind it", async () => {

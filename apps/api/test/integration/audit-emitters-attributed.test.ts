@@ -53,6 +53,8 @@ import { testSupportedModelsWriter } from "../support/supported-models-writer"
  *    - `router-key`: key vending's data plane (`/v1/leases`), run as the presenting router key —
  *      `actor` its name, `actorKind: "router_key"` (`services/leases/audit.ts`, asserted below;
  *      driven end to end in key-vending.test.ts);
+ *    - `host-cli`: `bin/admin` on the host, run as `system` saying its command
+ *      (admin-cli-audit.test.ts);
  *    - `reader`: names a kind in a query and writes nothing.
  * 2. **The drive.** The guarded emitters a request can reach without an upstream or a subprocess
  *    are driven through their real routes and the real guard here, and every row is checked.
@@ -66,6 +68,7 @@ type Entry =
   | { readonly via: "recovery" }
   | { readonly via: "initiator" }
   | { readonly via: "router-key" }
+  | { readonly via: "host-cli" }
   | { readonly via: "reader" }
 
 const ACCOUNTS = "routes/admin/accounts.ts"
@@ -178,6 +181,9 @@ const EMITTERS: Record<string, readonly Entry[]> = {
   ],
   "services/leases/issue.ts:leaseIssued": [{ via: "router-key" }],
   "services/leases/lifecycle.ts:leaseReported": [{ via: "router-key" }],
+  "bin/admin.ts:adminPasswordSet": [{ via: "host-cli" }],
+  "bin/admin.ts:adminPasswordRemoved": [{ via: "host-cli" }],
+  "bin/admin.ts:adminSessionsRevoked": [{ via: "host-cli" }],
   "services/admin-auth/service.ts:adminLogin": [{ via: "sign-in" }],
   "services/admin-auth/service.ts:adminLoginFailed": [{ via: "sign-in" }],
   "services/admin-auth/service.ts:adminLogout": [{ via: "guarded", group: "routes/admin/auth.ts" }],

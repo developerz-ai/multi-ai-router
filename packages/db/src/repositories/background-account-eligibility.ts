@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, ne, or, sql } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { accountRecoveries } from "../schema/account-recoveries"
 import { type AccountRow, accounts } from "../schema/accounts"
@@ -8,6 +8,17 @@ export interface BackgroundAccountSubject
   extends Pick<AccountObservation, "lifecycleVersion" | "authMaterial"> {
   readonly provider: AccountRow["provider"]
   readonly configDir: string | null
+}
+export interface IdleAccountQuery {
+  readonly before: Date
+  readonly limit: number
+  /**
+   * Only what the caller can probe. Any other account is never stamped used, so it would sit at
+   * the head of every batch (`nulls first`) and starve the accounts the probe exists for.
+   */
+  readonly providers: readonly AccountRow["provider"][]
+  /** Only accounts behind this one: the last the caller took, so its next batch moves on. */
+  readonly after?: Pick<AccountRow, "id" | "lastUsedAt"> | undefined
 }
 /**
  * Only a recovery that may still have a call on the wire holds background work off: an `issued`
@@ -21,6 +32,15 @@ function eligible() {
     eq(accounts.status, "active"),
     sql`not exists (select 1 from ${accountRecoveries} where ${accountRecoveries.accountId} = ${accounts.id} and (${accountRecoveries.state} = 'issued' or (${accountRecoveries.state} in ('failed', 'uncertain') and ${accountRecoveries.nextAllowedAt} > now())))`,
   )
+}
+/** Behind the cursor in `last_used_at asc nulls first, id asc`. */
+function behind({ lastUsedAt, id }: NonNullable<IdleAccountQuery["after"]>) {
+  return lastUsedAt === null
+    ? or(isNotNull(accounts.lastUsedAt), gt(accounts.id, id))
+    : or(
+        gt(accounts.lastUsedAt, lastUsedAt),
+        and(eq(accounts.lastUsedAt, lastUsedAt), gt(accounts.id, id)),
+      )
 }
 /** These reads are background-only; no transaction remains open through a provider call. */
 export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
@@ -44,7 +64,12 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
         )
       return row
     },
-    findIdle: async ({ before, limit }: { before: Date; limit: number }): Promise<AccountRow[]> => {
+    findIdle: async ({
+      before,
+      limit,
+      providers,
+      after,
+    }: IdleAccountQuery): Promise<AccountRow[]> => {
       if (!Number.isSafeInteger(limit) || limit < 1) return []
       return db
         .select()
@@ -52,10 +77,9 @@ export function createBackgroundAccountEligibility(db: DatabaseExecutor) {
         .where(
           and(
             eligible(),
-            // A vended key is never stamped used and never probed: left in, it would sit at the
-            // head of every batch (`nulls first`) and starve the accounts the probe exists for.
-            ne(accounts.provider, "generic-key"),
+            inArray(accounts.provider, [...providers]),
             or(isNull(accounts.lastUsedAt), lt(accounts.lastUsedAt, before)),
+            after === undefined ? undefined : behind(after),
           ),
         )
         .orderBy(sql`${accounts.lastUsedAt} asc nulls first`, asc(accounts.id))

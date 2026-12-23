@@ -104,9 +104,33 @@ export function createOpeningCapture(limit: number) {
         probe = -1
       }
     },
-    /** True once no further string byte can change either window, so strings may be skipped. */
-    get saturated() {
-      return this.length >= limit && probe < 0 && (filteredLength >= limit || blockReminder)
+    /**
+     * `append` for a run of string content, in one step: a body whose first user message comes late
+     * is all candidate items, and copying those byte by byte cost ~20 ns/B of the whole body.
+     */
+    appendRun(chunk: Uint8Array, start: number, end: number) {
+      if (this.bytes === null) return
+      const raw = Math.min(end, start + limit - this.length)
+      for (let i = start; i < raw; i++) this.bytes[this.length++] = chunk[i] ?? 0
+      if (filtered === null) return
+      const cut = Math.min(end, start + limit - filteredLength)
+      for (let i = start; i < cut; i++) filtered[filteredLength++] = chunk[i] ?? 0
+    },
+    /** The item's role. Anybody but the user opens nothing, so the rest of the item is not kept. */
+    speaker(role: string) {
+      this.role = role
+      if (role === "user") return
+      this.bytes = null
+      blockOpen = false
+      probe = -1
+    },
+    /** Keys directly in a candidate item are read to its end, kept or not: a second `role` is refused. */
+    readsItemKeysAt(depth: number) {
+      return !this.done && depth === this.depth
+    },
+    /** The bytes that decide whether a block is a reminder are read one at a time. */
+    get probing() {
+      return probe >= 0
     },
     snapshot() {
       return this.prefix.slice(0, this.prefixLength)
@@ -120,6 +144,7 @@ export function createOpeningCapture(limit: number) {
       }
       this.bytes = null
       this.role = null
+      this.depth = 0
     },
   }
 }

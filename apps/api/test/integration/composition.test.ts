@@ -450,3 +450,10 @@ describe("the build's identity reaches the exposition", () => {
     expect(await authorized.text()).toContain(`revision="0f1e2d3c"`)
   })
 })
+
+test("closing admission ends the key-vending event streams the HTTP drain would wait for", () => {
+  const { vend, closeAdmission } = runtimeWith({})
+  expect(vend.events.closed.aborted).toBe(false)
+  closeAdmission()
+  expect(vend.events.closed.aborted).toBe(true)
+})

@@ -127,6 +127,7 @@ export async function runAttempt(input: AttemptInput): Promise<AttemptOutcome> {
       ? input.fetch(request)
       : throughProxy(input.fetch, request, proxy))
     deadline?.headersArrived()
+    input.onUpstreamHeaders?.()
   } catch (error) {
     deadline?.release()
     if (error instanceof UpstreamAdmissionRefused) return { kind: "admission-refused" }
@@ -197,6 +198,9 @@ async function decideAnswer(
       peeked = await peekSuccess(watched, {
         ...plan,
         maxBytes: errorMaxBytes,
+        streamOnly:
+          plan.dialect === "openai-responses" &&
+          plan.driver.resolveResponsesEgress(plan.account.driver).requireStream,
         ...(input.stream === undefined
           ? {}
           : { preambleMaxBytes: input.stream.wallPreambleMaxBytes }),

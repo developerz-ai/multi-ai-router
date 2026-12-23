@@ -1,7 +1,7 @@
 import { createEffect, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { isCustomRange, type UsageRange } from "../../lib/api/usage"
-import { fromDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
+import { fromDateTimeInput, onDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
 import styles from "./UsageCustomRange.module.scss"
 
 export interface UsageCustomRangeProps {
@@ -60,7 +60,7 @@ export function UsageCustomRange(props: UsageCustomRangeProps) {
         From
         <input
           class={styles.input}
-          onInput={(event) => setFrom(event.currentTarget.value)}
+          onInput={onDateTimeInput(setFrom)}
           type="datetime-local"
           value={from()}
         />
@@ -69,7 +69,7 @@ export function UsageCustomRange(props: UsageCustomRangeProps) {
         To
         <input
           class={styles.input}
-          onInput={(event) => setTo(event.currentTarget.value)}
+          onInput={onDateTimeInput(setTo)}
           type="datetime-local"
           value={to()}
         />

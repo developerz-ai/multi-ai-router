@@ -6,7 +6,7 @@ import { Modal } from "../../components/Modal"
 import { errorMessage } from "../../lib/api/errors"
 import type { KeyScopeInput } from "../../lib/api/router-keys"
 import type { AccountView, ApiKeyView, KeyOwnerKind, PoolView } from "../../lib/api/types"
-import { fromDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
+import { fromDateTimeInput, onDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
 import { scopeReachCounts } from "../../lib/key-scope"
 import { KeyAttributionFields } from "./KeyAttributionFields"
 import styles from "./KeyFormDialog.module.scss"
@@ -104,8 +104,8 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
   /**
    * Preview of the pending selection, not a routing decision. `scopeReachCounts` uses the same
    * pure set the router intersects; because no account can be added by this form, the count only
-   * ever stays equal or narrows when a pool is selected. No account routable is a warning, never a
-   * widening of the scope the operator chose.
+   * ever stays equal or narrows when a pool is selected. No account routable right now is a
+   * warning: a reset or a top-up brings the key back, so a save still goes through.
    */
   const pendingReach = createMemo(() => {
     const chosen = targets()
@@ -148,8 +148,9 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
     if (!targetsReady()) {
       return "Account and scope data must load before saving this key."
     }
-    if (noRoutable()) {
-      return "No account in this selection can serve a request right now. Choose a pool or account that can."
+    // Only a mint: an existing key on an emptied pool must still be renamed or re-scoped.
+    if (!editing() && noRoutable() && pendingReach().total === 0) {
+      return "This selection holds no account, so the key could never serve. Choose a pool or account that has one."
     }
     if (buildScope() === undefined) {
       return `Choose at least one ${scope() === "pools" ? "pool" : "account"}, or set the scope to "all".`
@@ -182,9 +183,10 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
     <Modal
       size="md"
       description="Keys are named, stored encrypted, and readable again whenever you need them. Editing one never changes its value."
+      dismissible={!props.busy}
       footer={
         <>
-          <Button onClick={() => props.onClose()} tone="ghost">
+          <Button disabled={props.busy} onClick={() => props.onClose()} tone="ghost">
             Cancel
           </Button>
           <Button busy={props.busy} form="key-form" tone="primary" type="submit">
@@ -253,7 +255,7 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
         <TextField
           hint="Optional, in this browser's timezone. Empty means it never expires. A key set to expire in the past serves exactly no requests, and the router says so."
           label="Expires at"
-          onInput={(event) => setExpiresAt(event.currentTarget.value)}
+          onInput={onDateTimeInput(setExpiresAt)}
           type="datetime-local"
           value={expiresAt()}
         />

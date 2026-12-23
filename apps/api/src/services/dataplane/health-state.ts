@@ -2,6 +2,7 @@ import type { QuotaWindowState } from "@multi-ai-router/core"
 import type { RateLimitWindow } from "../../providers"
 import { type BreakerState, HEALTHY, type ModelRefusal } from "../routing"
 import type { TokenWindow } from "./health-tokens"
+import type { ProbeHistory } from "./recovery-probe-model"
 
 export interface AccountHealthState {
   readonly breaker: BreakerState
@@ -16,6 +17,7 @@ export interface AccountHealthState {
   readonly probeHeldUntil: Date | null
   /** Upstream models held off this account, refused as unknown (10.16) or throttled alone. */
   readonly refusedModels?: ReadonlyMap<string, ModelRefusal>
+  readonly probes?: ProbeHistory
 }
 
 export const FRESH: AccountHealthState = {

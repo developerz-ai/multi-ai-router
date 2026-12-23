@@ -137,10 +137,42 @@ describe("deliverDue — the task's path", () => {
     }
   })
 
-  test("a pending row already at the cap is skipped, not posted — its exit is the re-send", async () => {
+  // At once, on the first tick that sees it: the next one may already belong to the next period.
+  test("a pending row already at the cap is given up, not posted: its last outcome was lost", async () => {
     const h = setup({ maxDeliveryAttempts: 6 }, [REPORT_PERIOD, { deliveryAttempts: 6 }])
-    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    expect(await h.service.deliverDue(REPORT_PERIOD)).toMatchObject({
+      action: "failed",
+      attempts: 6,
+      reason: "the outcome of the last attempt was never recorded",
+    })
     expect(h.requests).toHaveLength(0)
+    expect(h.row()?.deliveryStatus).toBe("failed")
+    expect(h.captured).toHaveLength(1)
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("skipped")
+    expect(h.captured).toHaveLength(1)
+  })
+
+  test("a give-up during a re-send's own post does not outlive it: the re-send's outcome stands", async () => {
+    let answer: (response: Response) => void = () => {}
+    const h = setup(
+      {
+        maxDeliveryAttempts: 6,
+        fetchImpl: (async () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve
+          })) as unknown as typeof fetch,
+      },
+      [REPORT_PERIOD, { deliveryAttempts: 5 }],
+    )
+    const resend = h.service.redeliver(REPORT_PERIOD)
+    await Bun.sleep(1)
+    expect(h.row()).toMatchObject({ deliveryStatus: "pending", deliveryAttempts: 6 })
+    // The row cannot tell this from a lost outcome, so one false alert is the price.
+    expect((await h.service.deliverDue(REPORT_PERIOD)).action).toBe("failed")
+    answer(new Response(null, { status: 204 }))
+    await resend
+    expect(h.row()).toMatchObject({ deliveryStatus: "sent", lastError: null })
+    expect(h.captured).toHaveLength(1)
   })
 
   test("an absent period is skipped, silently", async () => {

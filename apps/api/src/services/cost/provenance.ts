@@ -46,17 +46,16 @@ const read = (id: string, url: string, on: string): PriceSource => ({
 
 export const PRICE_SOURCES: readonly PriceSource[] = [
   read("anthropic", "https://platform.claude.com/docs/en/about-claude/pricing", "2026-11-03"),
-  read("openai", "https://developers.openai.com/api/docs/pricing", "2026-11-03"),
-  read("google", "https://ai.google.dev/gemini-api/docs/pricing", "2026-11-03"),
+  read("openai", "https://developers.openai.com/api/docs/pricing", "2026-12-22"),
+  read("google", "https://ai.google.dev/gemini-api/docs/pricing", "2026-12-22"),
   read("zai", "https://docs.z.ai/guides/overview/pricing", "2026-11-03"),
   read("minimax", "https://platform.minimax.io/docs/pricing/overview", "2026-11-03"),
   read("groq", "https://console.groq.com/docs/models", "2026-11-03"),
   read("deepseek", "https://api-docs.deepseek.com/quick_start/pricing", "2026-11-03"),
-  read("xai", "https://docs.x.ai/docs/models", "2026-11-03"),
+  read("xai", "https://docs.x.ai/docs/models", "2026-12-22"),
   read("mistral", "https://mistral.ai/pricing/api", "2026-11-03"),
   read("together", "https://docs.together.ai/docs/serverless/models", "2026-11-03"),
   read("cerebras", "https://www.cerebras.ai/pricing", "2026-11-03"),
   read("opencode-go", "https://opencode.ai/v2/docs/console/go/", "2026-11-06"),
   read("kimi-coding-reference", "https://platform.kimi.ai/docs/pricing/chat", "2026-11-03"),
 ]
-export const KIMI_IDENTITY_SOURCE = "https://www.kimi.com/code/docs/en/"

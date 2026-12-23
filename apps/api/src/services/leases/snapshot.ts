@@ -58,7 +58,7 @@ export async function membersOf(
     now,
   )
   return rows.map((row) => {
-    const coolingUntil = deps.cooling.until(row.id, now)
+    const coolingUntil = deps.cooling.until(row, now)
     const state = vendStateOf(
       {
         status: row.status,

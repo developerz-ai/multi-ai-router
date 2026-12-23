@@ -9,6 +9,8 @@ export type CredentialRefreshLockResult<T> =
   | { acquired: false; reason: "busy" | "aborted" }
 /** One held cross-replica refresh mutex; `release` is idempotent. */
 export interface CredentialRefreshLease {
+  /** False once released, by its owner or by the loss of its Postgres session. */
+  readonly held: boolean
   release(): Promise<void>
 }
 export type CredentialRefreshLeaseResult =

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
-import { AdminAuthError, describeError } from "@multi-ai-router/core"
+import { AdminAuthError } from "@multi-ai-router/core"
 import type { RequiredClaim } from "../../../config/env-admin-types"
+import { describeRedacted } from "../../../logging/redact"
 import { ADMIN_LOGIN_FAILED_MESSAGE, AdminAuthUnavailableError } from "../login-outcomes"
 import { createDiscoveryService, DEFAULT_DISCOVERY_TTL_MS, OIDCDiscoveryError } from "./discovery"
 import { assertEmailVerified, OIDCIdTokenInvalidError, verifyIdToken } from "./idToken"
@@ -233,8 +234,8 @@ export function createOIDCFlow(deps: OIDCFlowDeps): OIDCFlow {
         // where a failed fetch buries the socket-level complaint one `cause` down. It cannot
         // resurrect a token-endpoint body: `exchangeCode` (`token-exchange.ts`) throws status-only errors with no cause
         // attached, by design (see the comment there), and every OIDC error here is built the
-        // same way. Bounded like any logged reason; the transport's redactor scrubs the line.
-        const reason = `${kind}: ${describeError(err, 500)}`
+        // same way. Scrubbed and bounded here because the audit row keeps it too.
+        const reason = `${kind}: ${describeRedacted(err)}`
         if (err instanceof AdminAuthUnavailableError) throw err
         if (unanswered(err)) throw new AdminAuthUnavailableError({ cause: err, reason })
         if (

@@ -1,5 +1,6 @@
 import type { Dialect } from "@multi-ai-router/core"
 import { collectResponsesStream } from "../translate"
+import { parseExactJson } from "../translate/shared/exact-json"
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import { ANSWER_CONTAINER, isAnswerBody } from "../usage/response-answer"
 import { readRelayBody } from "./relay-body-read"
@@ -27,7 +28,7 @@ const UNREADABLE = Symbol("unreadable")
 /** A JSON body, or `UNREADABLE` when the upstream sent something that is not JSON. */
 export function parsed(raw: Uint8Array): unknown {
   try {
-    return JSON.parse(new TextDecoder("utf-8").decode(raw))
+    return parseExactJson(new TextDecoder("utf-8").decode(raw))
   } catch {
     return UNREADABLE
   }

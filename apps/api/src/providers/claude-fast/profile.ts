@@ -48,6 +48,17 @@ const TOOL_HEADER_NAME_BYTES = 256
 const TOOL_HEADER_TRUNCATED = "unreadable-tools-used-before-summary"
 
 /**
+ * A header value holds Latin-1 only, and one character past it makes the whole request unsendable.
+ * Such a character becomes its JSON escape, the same name to any JSON reader; the rest is untouched.
+ */
+function headerSafe(json: string): string {
+  return json.replace(
+    /[\u0100-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  )
+}
+
+/**
  * Builds the native `x-claude-code-sandy-plover` value: a JSON array of descriptors for the
  * tools already used in the history, client tools first, capped like the CLI. It is empty for a
  * first turn and reflects `tool_use` blocks, not the available tool schema.
@@ -65,7 +76,7 @@ export function toolUsageHeader(names: readonly string[]): string {
     let bytes = 0
     for (const name of values) {
       if (entries.length === TOOL_HEADER_MAX_ENTRIES) break
-      const entry = JSON.stringify({ name })
+      const entry = headerSafe(JSON.stringify({ name }))
       const size = Buffer.byteLength(entry, "utf8") + (entries.length === 0 ? 0 : 1)
       if (bytes + size > TOOL_HEADER_MAX_BYTES) break
       entries.push(entry)

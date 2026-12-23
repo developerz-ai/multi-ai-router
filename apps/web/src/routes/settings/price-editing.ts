@@ -7,6 +7,7 @@ import type {
   SettingsView,
 } from "../../lib/api/settings"
 import { RATE_FIELDS } from "../../lib/api/settings"
+import { readNumberInput } from "../../lib/number-input"
 
 // The text layer of the price editor, and the sentences a save has to say.
 //
@@ -73,9 +74,10 @@ export function parseDraft(draft: RateDraft): ModelRates | null {
   }
 }
 
+/** The whole text or nothing: `1,25` is refused, never read as the 1 before the comma. */
 export function toRate(text: string): number | null {
-  const value = Number.parseFloat(text.trim())
-  return Number.isFinite(value) && value >= 0 ? value : null
+  const value = readNumberInput(text)
+  return value !== null && value >= 0 ? value : null
 }
 
 /** `3 / 15 / 0.3 / 3.75`, in the column order the table shows. */

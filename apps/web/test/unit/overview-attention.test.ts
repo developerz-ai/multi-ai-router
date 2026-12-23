@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { attentionCount } from "../../src/lib/nav-counts"
-import { attentionHref, attentionRows, urgentCount } from "../../src/lib/overview-attention"
+import { attentionHref, attentionRows } from "../../src/lib/overview-attention"
 import { DAY, fleetAccount, NOW } from "../support/overview-fleet"
 
 const credential = (renewsAtMs: number) => ({
@@ -77,7 +77,7 @@ describe("attentionRows", () => {
     expect(rows).toEqual([])
   })
 
-  test("the red count equals the sidebar's urgent count for the same list", () => {
+  test("the urgent rows are as many as the sidebar's red count for the same list", () => {
     const fleet = [
       fleetAccount({ status: "needs_reauth" }),
       fleetAccount({ status: "exhausted" }),
@@ -86,8 +86,9 @@ describe("attentionRows", () => {
       fleetAccount({ status: "cooling_down" }),
       fleetAccount({ status: "disabled" }),
     ]
-    expect(urgentCount(attentionRows(fleet, NOW))).toBe(3)
-    expect(urgentCount(attentionRows(fleet, NOW))).toBe(attentionCount(fleet) ?? -1)
+    const urgent = attentionRows(fleet, NOW).filter((row) => row.urgent)
+    expect(urgent).toHaveLength(3)
+    expect(attentionCount(fleet)).toBe(3)
   })
 
   test("the deep link escapes the account id", () => {

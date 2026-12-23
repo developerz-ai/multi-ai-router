@@ -1,13 +1,13 @@
 import { createMemo, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { loginFact } from "../../lib/account-card"
-import type { AccountRecoveryView } from "../../lib/api/accounts"
 import type { AccountView, ProviderDescriptor } from "../../lib/api/types"
 import { formatRelative, formatTimestamp } from "../../lib/format"
 import type { AccountCardHandlers } from "./AccountCard"
 import styles from "./AccountCardFooter.module.scss"
 import { CardActions } from "./CardActions"
 import { useRecheckState } from "./recheck-state"
+import { recoveryMessage } from "./recovery-presentation"
 
 export interface AccountCardFooterProps extends AccountCardHandlers {
   readonly account: AccountView
@@ -84,21 +84,4 @@ export function AccountCardFooter(props: AccountCardFooterProps) {
       </div>
     </footer>
   )
-}
-
-function recoveryMessage(state: AccountRecoveryView["state"]): string {
-  switch (state) {
-    case "pending":
-      return "Recovery pending"
-    case "issued":
-      return "Recovery attempt reserved — awaiting outcome"
-    case "succeeded":
-      return "Recovery attempt succeeded"
-    case "failed":
-      return "Recovery attempt failed"
-    case "uncertain":
-      return "Recovery outcome uncertain"
-    case "cancelled":
-      return "Recovery cancelled"
-  }
 }

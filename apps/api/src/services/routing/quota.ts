@@ -99,16 +99,6 @@ export function continuousHeadroom(account: AccountSnapshot, now: Date): number 
   return continuousQuotaHeadroom(account, now)
 }
 
-/** The soonest reset across a set of windows — what a `429` puts in `Retry-After`. */
-export function earliestReset(windows: readonly (Date | undefined)[]): Date | undefined {
-  let earliest: Date | undefined
-  for (const candidate of windows) {
-    if (candidate === undefined) continue
-    if (earliest === undefined || candidate.getTime() < earliest.getTime()) earliest = candidate
-  }
-  return earliest
-}
-
 /**
  * Two sets of windows folded into one, per kind: **the fresher `lastCheckedAt` wins**, and a kind
  * neither names is left standing.

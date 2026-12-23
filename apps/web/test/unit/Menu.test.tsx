@@ -153,6 +153,28 @@ describe("Menu", () => {
     })
   })
 
+  test("a mouse press on an item survives the focused one blurring first", async () => {
+    let ran = 0
+    const items: readonly MenuItem[] = [
+      { id: "a", label: "A", onSelect: () => {} },
+      { id: "b", label: "B", onSelect: () => ran++ },
+    ]
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(() => <Menu items={items} label="More" />, container)
+    try {
+      trigger(container).click()
+      // A browser blurs A on mousedown, and focus is nowhere until after the event's microtasks.
+      ;(document.activeElement as HTMLElement).blur()
+      await Promise.resolve()
+      container.querySelector<HTMLButtonElement>('[data-item-id="b"]')?.click()
+      expect(ran).toBe(1)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
   test("a press inside the menu does not count as outside", () => {
     withMount([{ id: "a", label: "A", onSelect: () => {} }], (container) => {
       trigger(container).click()

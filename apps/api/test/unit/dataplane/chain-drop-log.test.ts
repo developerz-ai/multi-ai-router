@@ -89,6 +89,7 @@ function chain(
     translated: {
       includeUsage: () => false,
       clientStreams: () => false,
+      structuredOutput: () => false,
       promptCacheKey: () => undefined,
       surfaceDropped: () => [],
       bodyFor: () => {

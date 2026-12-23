@@ -2,7 +2,22 @@
 // half of the "no router process exists" guarantee. It owns exactly one origin,
 // 127.0.0.1 on an ephemeral port, and never proxies anywhere: the only things it
 // can hand out are files under the built dist directory it is handed.
+import { CONSOLE_POLICY, pageHeaders } from "@multi-ai-router/core"
 import { serve } from "bun"
+
+/**
+ * Both stacks exist in `fonts-dejavu-core`; the gate fails if either is missing. A file of this
+ * origin, not an inline style, because the pages carry the router's own content policy.
+ */
+export const FONT_PIN_PATH = "/__font-pin.css"
+const FONT_PIN = `
+  :root {
+    --font-sans: "DejaVu Sans", sans-serif !important;
+    --font-mono: "DejaVu Sans Mono", monospace !important;
+  }
+`
+/** What the router sends with the console, so a page it would break breaks here first. */
+const PAGE_HEADERS = pageHeaders(CONSOLE_POLICY)
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -43,6 +58,8 @@ export function startStaticServer(distDir: string): Promise<StaticServer> {
         ) {
           return new Response("not found", { status: 404 })
         }
+        if (url.pathname === FONT_PIN_PATH)
+          return new Response(FONT_PIN, { headers: { "content-type": "text/css" } })
         // Resolve inside dist only: a crafted path must not read outside it.
         const path = `${distDir}/${url.pathname}`.replace(/\/+$/, "")
         const file = Bun.file(path)
@@ -70,5 +87,5 @@ function fileResponse(path: string): Response {
       ? "application/octet-stream"
       : (CONTENT_TYPES[path.slice(dot)] ?? "application/octet-stream")
   const file = Bun.file(path)
-  return new Response(file, { headers: { "content-type": type } })
+  return new Response(file, { headers: { ...PAGE_HEADERS, "content-type": type } })
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mount, resetUsagePage, settle, stub } from "../support/usage-page"
+import { fire } from "../support/dom"
+import { dimensionButton, mount, resetUsagePage, settle, stub } from "../support/usage-page"
 
 /** #595: the Usage page trimmed to E — secondary figures, coverage notes and quota fold away. */
 
@@ -75,6 +76,34 @@ describe("Usage page folds (#595)", () => {
       const quota = fold(container, "Quota by account")
       expect(quota).toBeDefined()
       expect(quota?.open).toBe(false)
+    } finally {
+      dispose()
+    }
+  })
+
+  test("another window keeps the folds the operator opened and the breakdown they picked", async () => {
+    stub({})
+    const { container, dispose } = mount("/usage?window=24h")
+    const titles = ["Breakdowns and top spenders", "Quota by account", "More figures", "How these"]
+    try {
+      await settle()
+      for (const title of titles) {
+        const details = fold(container, title)
+        if (details === undefined) throw new Error(`no ${title} fold`)
+        details.open = true
+        fire(details, "toggle")
+      }
+      dimensionButton(container, "Model").click()
+      const before = fold(container, titles[0] ?? "")
+      ;[...container.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "7 days")
+        ?.click()
+      await settle()
+      await settle()
+      // Rebuilt around the new window's figures, not the same element left standing.
+      expect(fold(container, titles[0] ?? "")).not.toBe(before)
+      expect(titles.map((title) => fold(container, title)?.open)).toEqual([true, true, true, true])
+      expect(dimensionButton(container, "Model").getAttribute("aria-pressed")).toBe("true")
     } finally {
       dispose()
     }

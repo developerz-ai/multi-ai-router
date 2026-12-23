@@ -18,7 +18,7 @@ import type { QuotaWindowRow } from "../schema/quota-windows"
 import type { AccountEgressMethods } from "./account-egress"
 import type { AddedAccountRepositoryMethods } from "./account-lifecycle-types"
 import type { SupportedModelsMethods } from "./account-supported-models"
-import type { BackgroundAccountSubject } from "./background-account-eligibility"
+import type { BackgroundAccountSubject, IdleAccountQuery } from "./background-account-eligibility"
 import type { AccountQuotaObservation, ObservedQuotaWindowWrite } from "./observed-quota-window"
 import type { QuotaWindowWrite } from "./quota-window-mutations"
 
@@ -65,8 +65,6 @@ export interface AccountRepository
    * keeps its id, its pool membership, and its joinable history.
    */
   delete(id: string): Promise<boolean>
-  /** `undefined` when no account has that id. */
-  updateStatus(id: string, status: AccountStatus, now: Date): Promise<AccountRow | undefined>
   /**
    * Conditional status write: applies `to` only where the row currently holds
    * one of `from`.
@@ -79,13 +77,15 @@ export interface AccountRepository
    * the same account concurrently and a check in TypeScript would be a race.
    *
    * `undefined` means nothing changed: no account has that id, the row holds a
-   * status outside `from`, or `from` is empty.
+   * status outside `from`, or `from` is empty. With `authMaterial`, also when the
+   * account no longer holds that credential: the verdict was reached on it.
    */
   updateStatusWhen(
     id: string,
     from: readonly AccountStatus[],
     to: AccountStatus,
     now: Date,
+    authMaterial?: string | null,
   ): Promise<AccountRow | undefined>
   /**
    * The soft delete. Rows are never removed: usage history, audit events, and
@@ -118,7 +118,7 @@ export interface AccountRepository
    * `next_allowed_at`; a `pending` row does not (`background-account-eligibility.ts`). Disabled,
    * exhausted and needs_reauth accounts are excluded.
    */
-  findIdle(input: { readonly before: Date; readonly limit: number }): Promise<AccountRow[]>
+  findIdle(input: IdleAccountQuery): Promise<AccountRow[]>
   /**
    * Writes one window's state, replacing whatever was there. Windows reset
    * independently, so this is per window and never a whole-account overwrite.

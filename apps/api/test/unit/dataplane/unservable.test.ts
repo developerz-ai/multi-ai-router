@@ -7,7 +7,7 @@ import {
   TranslationError,
 } from "@multi-ai-router/core"
 import type { CandidatePlan } from "../../../src/services/dataplane"
-import { unservableError, unservableOutcome } from "../../../src/services/dataplane"
+import { type UnservableInput, unservableOutcome } from "../../../src/services/dataplane"
 import type {
   FilterReason,
   RejectedCandidate,
@@ -68,9 +68,16 @@ function quotaError(error: RouterError): QuotaExhaustedError {
   return error
 }
 
+/** The error a refused chain carries; fails when the outcome is the estimate instead. */
+function refusalFor(input: UnservableInput): RouterError {
+  const outcome = unservableOutcome(input)
+  if (outcome.kind !== "refusal") throw new Error("expected a refusal")
+  return outcome.error
+}
+
 describe("a capable account held back by its health", () => {
   test("answers 429 with a Retry-After, not the operation gap, when it is cooling down", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([reject("anthropic", "cooling-down", RESET)]),
       capable,
@@ -84,7 +91,7 @@ describe("a capable account held back by its health", () => {
   })
 
   test("names 402 when it is out of credits, because that one needs a human and not a timer", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([reject("anthropic", "exhausted")]),
       capable,
@@ -96,7 +103,7 @@ describe("a capable account held back by its health", () => {
   })
 
   test("still reports a Retry-After when the account is cooling with no recorded reset", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([reject("anthropic", "cooling-down")]),
       capable,
@@ -108,7 +115,7 @@ describe("a capable account held back by its health", () => {
   })
 
   test("counts only the accounts that could have served it, never the whole rejected set", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([
         reject("anthropic", "cooling-down", RESET),
@@ -128,7 +135,7 @@ describe("a capable account held back by its health", () => {
 
 describe("the operation gap stands", () => {
   test("when no account that could have served it was held back at all", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([reject("openai", "cooling-down", RESET)]),
       capable,
@@ -145,7 +152,7 @@ describe("the operation gap stands", () => {
     // plan's own sentence says more about why this request cannot be served than "1 account is
     // disabled" would.
     for (const reason of ["disabled", "needs-reauth", "model-unsupported"] as const) {
-      const error = unservableError({
+      const error = refusalFor({
         plan: CANNOT_COUNT,
         decision: decision([reject("anthropic", reason)]),
         capable,
@@ -158,7 +165,7 @@ describe("the operation gap stands", () => {
   })
 
   test("when nothing was rejected by selection at all", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: CANNOT_COUNT,
       decision: decision([]),
       capable,
@@ -171,7 +178,7 @@ describe("the operation gap stands", () => {
 
 describe("the other two reasons a chain can be empty", () => {
   test("a missing translator is still the 400 it was — a fact about the request", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: {
         servable: [],
         rejection: {
@@ -192,7 +199,7 @@ describe("the other two reasons a chain can be empty", () => {
 
   test("an unresolvable endpoint surfaces its own error rather than a generic one", () => {
     const endpointError = new NoHealthyAccountError("account acct-1 has no base URL configured")
-    const error = unservableError({
+    const error = refusalFor({
       plan: { servable: [], rejection: null, endpointError },
       decision: decision([]),
       capable,
@@ -203,7 +210,7 @@ describe("the other two reasons a chain can be empty", () => {
   })
 
   test("a chain emptied with no reason at all is still never a generic 500", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: { servable: [], rejection: null, endpointError: null },
       decision: decision([]),
       capable,
@@ -217,7 +224,7 @@ describe("the other two reasons a chain can be empty", () => {
 
 describe("a held-back capable account outranks a resolvable endpoint failure too", () => {
   test("because the cooling account is the one the operator would wait on", () => {
-    const error = unservableError({
+    const error = refusalFor({
       plan: {
         servable: [],
         rejection: null,
@@ -236,11 +243,9 @@ describe("a held-back capable account outranks a resolvable endpoint failure too
 /**
  * The three-way decision, pinned as a decision.
  *
- * `unservableError` answers with a refusal and nothing else, so it cannot say which of the three
- * answers a chain that could not be planned gets. {@link unservableOutcome} can, and the order it
- * decides in is load-bearing: a health verdict on an account that could have served the request
- * outranks the router's own estimate, because a condition a clock fixes must never be reported as
- * a permanent gap — nor softened into a number the client would compact against.
+ * The order {@link unservableOutcome} decides in is load-bearing: the estimate addresses no
+ * account, so it comes before any account's health, and a health verdict comes before the plan's
+ * own refusal, because a condition a clock fixes must never be reported as a permanent gap.
  */
 describe("the three-way decision for a chain that could not be planned", () => {
   /** The plan a subscription-only scope produces: nothing to attempt, and the estimate available. */

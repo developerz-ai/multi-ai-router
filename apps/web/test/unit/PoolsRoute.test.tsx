@@ -10,6 +10,7 @@ import type {
   QuotaWindowView,
 } from "../../src/lib/api/types"
 import PoolsRoute from "../../src/routes/PoolsRoute"
+import { typeInto } from "../support/dom"
 
 /**
  * The pools screen mounted whole against a stubbed `fetch`: cards, member chips in routing order,
@@ -21,6 +22,8 @@ afterEach(() => {
   globalThis.fetch = originalFetch
   poolsServed = [POOL]
   providersServed = "ok"
+  refusing = null
+  deletedElsewhere = false
   calls = []
 })
 
@@ -134,10 +137,16 @@ interface Call {
   readonly body: unknown
 }
 
+/** Paths that answer 502 with this message, however they are called. */
+let refusing: string | null = null
+const REFUSAL = "The upstream did not answer."
 /** What GET /pools answers with; a test swaps it to change the next poll. */
 let poolsServed: readonly PoolView[] = [POOL]
 /** `hang` never answers: the provider catalog still loading. */
 let providersServed: "ok" | "hang" | "fail" = "ok"
+/** Another tab deletes `pool-1` under this one: the next write is a 404 and the row is gone. */
+let deletedElsewhere = false
+const GONE = 'no pool with id "pool-1"'
 let calls: Call[] = []
 
 function json(body: unknown, status = 200): Response {
@@ -153,6 +162,12 @@ function stubFetch(): void {
     const method = init?.method ?? "GET"
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null
     calls.push({ method, url, body })
+    if (refusing !== null && url.endsWith(refusing))
+      return json({ error: { message: REFUSAL } }, 502)
+    if (deletedElsewhere && method !== "GET") {
+      poolsServed = poolsServed.filter((pool) => pool.id !== POOL.id)
+      return json({ error: { message: GONE } }, 404)
+    }
     if (method === "PATCH" || url.includes("/members/")) return json(poolsServed[0])
     if (url.endsWith("/recheck")) return json({ accountId: url.split("/").at(-2), rechecked: true })
     if (url.endsWith("/pools")) return json(poolsServed)
@@ -401,5 +416,110 @@ describe("PoolsRoute — pool cards", () => {
       expect(buttonIn(document.body, "Try again")).toBeDefined()
       expect(document.body.textContent).not.toContain("Edit max-5")
     })
+  })
+})
+
+describe("PoolsRoute — a member press that fails says why", () => {
+  test("Re-check: a dismissible notice naming the account", () =>
+    withRoute(async (container) => {
+      refusing = "/recheck"
+      chipButton(container, "max-1").focus()
+      buttonIn(chip(container, "max-1"), "Re-check").click()
+      await settle()
+      expect(container.textContent).toContain("Re-check failed: max-1")
+      expect(container.textContent).toContain(REFUSAL)
+      buttonIn(container, "Dismiss").click()
+      expect(container.textContent).not.toContain(REFUSAL)
+    }))
+
+  test("Test now: the reason is in the dialog, and stays on the page once it closes", () =>
+    withRoute(async (container) => {
+      refusing = "/test"
+      menuItem(chip(container, "max-1"), "Test now")
+      await settle()
+      const dialog = document.body.querySelector('[role="dialog"]')
+      if (dialog === null) throw new Error("test dialog not open")
+      typeInto(dialog.querySelector("input") as HTMLInputElement, "claude-opus-5-6")
+      await settle()
+      buttonIn(dialog, "Test now").click()
+      await settle()
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(REFUSAL)
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click()
+      await settle()
+      expect(container.textContent).toContain("Test could not run: max-1")
+      expect(container.textContent).toContain(REFUSAL)
+    }))
+})
+
+describe("PoolsRoute — a pool deleted in another tab", () => {
+  const OTHER: PoolView = { ...POOL, id: "pool-2", name: "second" }
+  const headerOf = (container: HTMLElement, name: string): HTMLElement => {
+    const card = [...container.querySelectorAll("article")].find(
+      (element) => element.querySelector("h2")?.textContent === name,
+    )
+    const header = card?.querySelector("header")
+    if (!header) throw new Error(`no card for ${name}`)
+    return header
+  }
+  const dialog = () => document.body.querySelector('[role="dialog"]')
+  const setUp = () => {
+    poolsServed = [POOL, OTHER]
+    deletedElsewhere = true
+  }
+
+  test("Save keeps the form and its draft, and says why", () => {
+    setUp()
+    return withRoute(async (container) => {
+      buttonIn(headerOf(container, "claude-fleet"), "Edit").click()
+      await settle()
+      buttonLabelled("Save pool").click()
+      await settle()
+      expect(container.textContent).not.toContain("claude-fleet")
+      expect(dialog()?.textContent).toContain("Edit claude-fleet")
+      expect(dialog()?.textContent).toContain(GONE)
+      expect(dialog()?.querySelector("input")?.value).toBe("claude-fleet")
+    })
+  })
+
+  test("Delete says why, and the next pool's confirm starts clean", () => {
+    setUp()
+    return withRoute(async (container) => {
+      menuItem(headerOf(container, "claude-fleet"), "Delete…")
+      await settle()
+      buttonLabelled("Delete pool").click()
+      await settle()
+      expect(dialog()?.textContent).toContain(GONE)
+      buttonLabelled("Cancel").click()
+      await settle()
+      expect(dialog()).toBeNull()
+
+      menuItem(headerOf(container, "second"), "Delete…")
+      await settle()
+      expect(dialog()?.textContent).toContain('"second"')
+      expect(dialog()?.textContent).not.toContain(GONE)
+    })
+  })
+
+  test("Remove from pool says why", () => {
+    setUp()
+    poolsServed = [POOL]
+    return withRoute(async (container) => {
+      menuItem(chip(container, "max-1"), "Remove from pool…")
+      await settle()
+      buttonLabelled("Remove from pool").click()
+      await settle()
+      expect(container.querySelector("article")).toBeNull()
+      expect(dialog()?.textContent).toContain(GONE)
+    })
+  })
+})
+
+test("a failed accounts read is not an empty fleet in the pool form", () => {
+  refusing = "/accounts"
+  return withRoute(async () => {
+    buttonLabelled("New pool").click()
+    await settle()
+    expect(document.body.textContent).toContain("Accounts have not loaded")
+    expect(document.body.textContent).not.toContain("No accounts exist yet")
   })
 })

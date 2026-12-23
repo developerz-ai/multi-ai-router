@@ -28,9 +28,10 @@ import { type KeepAliveResult, keepAlive, type Tally } from "./idle-account-warm
  * reads timestamps, and when one says the CLI's window is open it gives the CLI a turn to refresh
  * inside, exactly as a client's request would (CLAUDE.md non-negotiables 1 and 13).
  *
- * Single-flighted per account by the test service: it records the account's turn before spawning,
- * so a second keepalive — this task's next tick, or the six-hourly sweep — is declined, not run.
- * A replica that loses this task's advisory lock skips the tick; the replica holding it does all.
+ * It never refreshes beside another turn: the refresh window (`credential-freshness.ts`) admits one
+ * at a time. A keepalive that waited there behind a client's refresh still spends its small turn, on
+ * the token that turn just refreshed. A replica that loses this task's advisory lock skips the tick;
+ * the replica holding it does all.
  *
  * After each turn the credential metadata is read again and one line says what happened, in
  * timestamps: refreshed or not, and — the question nobody has answered yet — whether a rotation

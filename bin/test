@@ -65,8 +65,8 @@ fi
 #
 # `bin/lib/database-url` reproduces `bun test`'s dotenv resolution — which is not
 # a plain `bun` run's — so this warning names the value the run below actually
-# used, not a different file's.
-database_url="$(bin/lib/database-url)"
+# used, not a different file's. Flags that choose the files choose the database too.
+database_url="$(bin/lib/database-url "$@")"
 
 # Every child runs in the background and is waited for here: a shell runs no trap while a foreground
 # child is alive, and dies on a TERM it has no trap for — leaving `bun test` on the database with
@@ -141,7 +141,7 @@ if [ "$#" -eq 0 ] && [ "$workers" -gt 1 ]; then
 $database_url
 EOF
     supervise "$!" || { echo "bin/test: could not prepare the workers' databases" >&2; exit 1; }
-    export ROUTER_TEST_DATABASES="$workers"
+    export DATABASE_URL="$database_url" ROUTER_TEST_DATABASES="$workers"
   fi
   timings="node_modules/.cache/router/test-timings.json"
   mkdir -p "$(dirname "$timings")"
@@ -149,9 +149,6 @@ EOF
   bun -e 'JSON.parse(await Bun.file(process.argv[1]).text())' "$timings" 2>/dev/null || rm -f "$timings"
   set -- "--parallel=$workers" --no-isolate "--timings=$timings" --update-timings
 fi
-
-# The suites empty the database they are given, so they are given the one that was asked about.
-[ -z "$database_url" ] || export DATABASE_URL="$database_url"
 
 status=0
 # In a session of its own, so that a signal ends its workers and whatever their tests started too.

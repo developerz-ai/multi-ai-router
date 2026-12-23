@@ -479,6 +479,96 @@ describe("the first tick after a restart", () => {
   })
 })
 
+/** The lock ends with the run, so a second replica's own timer finds it free a moment later. */
+describe("a task that runs once per interval", () => {
+  const intervalMs = 200
+
+  /** Two replicas on one run table, their timers half an interval apart, for a few intervals. */
+  const twoReplicas = async (
+    overrides: Partial<ScheduledTask> & Pick<ScheduledTask, "run">,
+    jitterFraction = 0,
+  ) => {
+    const repo = memoryTaskRepository()
+    const replica = () =>
+      createScheduler({
+        tasks: [task({ intervalMs, ...overrides })],
+        repo,
+        logger: silentLogger(),
+        lock: alwaysFree(),
+        jitterFraction,
+        // Every timer at the short end of its band, where a repeat would come soonest.
+        random: () => 0,
+      })
+    const [first, second] = [replica(), replica()]
+    first.start()
+    await new Promise((resolve) => setTimeout(resolve, intervalMs / 2))
+    second.start()
+    await new Promise((resolve) => setTimeout(resolve, intervalMs * 5))
+    await Promise.all([first.stop(), second.stop()])
+    const starts = repo.rows.map((row) => row.startedAt.getTime())
+    return starts.slice(1).map((start, index) => start - (starts[index] ?? 0))
+  }
+
+  test("is not repeated by a second replica, and keeps running", async () => {
+    const gaps = await twoReplicas({
+      oncePerInterval: true,
+      run: async () => ({ outcome: "success", itemsProcessed: 1 }),
+    })
+    expect(gaps.length).toBeGreaterThan(0)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs)
+  })
+
+  test("is not repeated early by a timer the jitter shortened", async () => {
+    const gaps = await twoReplicas(
+      {
+        oncePerInterval: true,
+        run: async () => ({ outcome: "success", itemsProcessed: 1 }),
+      },
+      0.4,
+    )
+    expect(gaps.length).toBeGreaterThan(0)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(intervalMs)
+  })
+
+  // `partial` is what a shutdown between two accounts records: the rest were never looked at.
+  test.each(["failed", "partial"] as const)(
+    "is taken over by the other replica when the run ended %s",
+    async (outcome) => {
+      const gaps = await twoReplicas({
+        oncePerInterval: true,
+        run: async () => ({ outcome, itemsProcessed: 0 }),
+      })
+      expect(Math.min(...gaps)).toBeLessThan(intervalMs)
+    },
+  )
+
+  // Several tasks feed this replica's own memory: skipping one would leave it stale.
+  test("is something a task asks for: every other one runs on each replica", async () => {
+    const gaps = await twoReplicas({
+      run: async () => ({ outcome: "success", itemsProcessed: 1 }),
+    })
+    expect(Math.min(...gaps)).toBeLessThan(intervalMs)
+  })
+
+  test("still runs at once when asked to run now", async () => {
+    const repo = memoryTaskRepository()
+    const t = task({
+      oncePerInterval: true,
+      run: async () => ({ outcome: "success", itemsProcessed: 1 }),
+    })
+    const scheduler = createScheduler({
+      tasks: [t],
+      repo,
+      logger: silentLogger(),
+      lock: alwaysFree(),
+      jitterFraction: 0,
+    })
+    await scheduler.runNow(t.name)
+    expect((await scheduler.runNow(t.name)).status).toBe("success")
+    expect(repo.rows).toHaveLength(2)
+  })
+})
+
 /** 07.5: one hung run must not hold the replica's only lock session forever. */
 describe("run deadline", () => {
   test("a run that never settles is recorded failed at its deadline and the lock is released", async () => {

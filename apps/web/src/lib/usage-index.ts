@@ -53,8 +53,9 @@ export function indexUsage(
 }
 
 /**
- * Never `undefined`: a member with no rows in the window really did serve zero,
- * and a cell reading `—` where the honest answer is `0` reads as a broken join.
+ * Never `undefined`: in a complete breakdown, a member with no rows really did serve zero, and a
+ * cell reading `—` where the honest answer is `0` reads as a broken join. Whether the breakdown is
+ * complete is `usageUnknown`'s question (`queries/table-usage.ts`), asked beside this one.
  */
 export function usageFor(index: ReadonlyMap<string, UsageRowSummary>, id: string): UsageRowSummary {
   return index.get(id) ?? NO_USAGE

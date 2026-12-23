@@ -71,6 +71,16 @@ test("an IPv6 /64 spray lands in one bucket and locks out", () => {
   expect(throttle.check([ipThrottleKey("2001:db8:1:2::ffff")], 0).allowed).toBe(false)
 })
 
+test("a proxy that appends the client's port does not give each connection its own bucket", () => {
+  const key = (entry: string) => ipThrottleKey(clientIp(entry, "10.0.0.2", 1))
+  expect(key("203.0.113.7:50001")).toBe(key("203.0.113.7:50002"))
+  expect(key("[2001:db8:1:2::1]:50001")).toBe(key("[2001:db8:1:2::9]:50002"))
+  expect(clientIp("203.0.113.7:50001", "10.0.0.2", 1)).toBe("203.0.113.7")
+  expect(clientIp("[2001:db8::1]:50001", "10.0.0.2", 1)).toBe("2001:db8::1")
+  // A bare IPv6 address ends in what looks like a port and is not one.
+  expect(clientIp("2001:db8::1:50001", "10.0.0.2", 1)).toBe("2001:db8::1:50001")
+})
+
 test("clientIp takes the entry our proxies appended, never the client-chosen leftmost", () => {
   expect(clientIp("evil, 203.0.113.9", "10.0.0.2", 1)).toBe("203.0.113.9")
   expect(clientIp("evil, 203.0.113.9, 10.0.0.5", "10.0.0.2", 2)).toBe("203.0.113.9")

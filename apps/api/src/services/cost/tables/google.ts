@@ -3,8 +3,8 @@ import { type ModelTable, rates, tiered } from "../rates"
 /**
  * Google's published per-Mtok Gemini prices, **paid tier, standard service tier**.
  *
- * Provenance: ai.google.dev/gemini-api/docs/pricing, read 2026-11-03. Blast radius: the metered
- * total for `gemini` accounts.
+ * Provenance: ai.google.dev/gemini-api/docs/pricing, read 2026-11-03; every row the page still
+ * lists was checked again 2026-12-22. Blast radius: the metered total for `gemini` accounts.
  *
  * Two things the page prices that a `UsageRecord` cannot be charged for, and which are therefore
  * absent rather than folded into a rate:

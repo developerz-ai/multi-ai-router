@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { fingerprintSessionKey, readRequestBody } from "../../../src/services/dataplane/body/read"
 import {
   createRoutingScanner,
@@ -147,4 +147,41 @@ test("single request chunk retains identity; assembled chunks retain independent
   second.fill(0)
   await readRequestBody(sourceChunks([encoder.encode('{"model":'), encoder.encode('"other"}')]))
   expect(Array.from(read.bytes)).toEqual(saved)
+})
+
+describe("a first user message behind a long run of other messages", () => {
+  const user = { role: "user", content: `go on ${'"é" \\ '.repeat(60)}` }
+  const call = { id: "c", type: "function", function: { name: "f", arguments: '{"a":[1]}' } }
+  const others = [
+    { role: "assistant", content: 'x"\n'.repeat(500), tool_calls: [call] },
+    { content: [{ type: "text", text: "role comes last" }], role: "tool" },
+    { type: "function_call", arguments: "{}".repeat(700) },
+  ]
+  const scanAt = (body: string, size: number) => {
+    const bytes = new TextEncoder().encode(body)
+    const scanner = createRoutingScanner({ conversationPrefixBytes: 256 })
+    for (let at = 0; at < bytes.length; at += size) scanner.push(bytes.subarray(at, at + size))
+    return scanner.finish()
+  }
+
+  test.each([1, 7, 1000, 1 << 20])("opens on that message's own bytes, in chunks of %i", (size) => {
+    const result = scanAt(JSON.stringify({ messages: [...others, user], model: "m" }), size)
+    expect(result.invalid).toBe(false)
+    expect(result.model).toBe("m")
+    expect(result.conversationPrefix).toEqual(
+      new TextEncoder().encode(JSON.stringify(user)).slice(0, 256),
+    )
+  })
+
+  test("a skipped message is still read for a second role, which is refused", () => {
+    const twice =
+      '{"messages":[{"role":"assistant","content":[{"a":1}],"role":"user"}],"model":"m"}'
+    expect(scanAt(twice, 1 << 20).invalid).toBe(true)
+  })
+})
+
+test("an empty `input` does not make a top-level `role` an item's", () => {
+  const scanner = createRoutingScanner({ conversationPrefixBytes: 256 })
+  scanner.push(encoder.encode('{"model":"m","input":"","role":"a","role":"b"}'))
+  expect(scanner.finish().invalid).toBe(false)
 })

@@ -162,12 +162,15 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
         input.onRefusal?.(failure, { inFlight, headers: upstream.headers })
         return response
       }
+      const report = (sending: NonNullable<typeof prepared>) =>
+        input.onTransport?.({
+          transport: "fast",
+          model: contextTag ? model.slice(0, -4) : model,
+          ...(sending.scrubRules === undefined ? {} : { scrubRules: sending.scrubRules }),
+          ...(sending.nativeSchema === undefined ? {} : { nativeOutput: true }),
+        })
       input.beforeUpstreamStart?.()
-      input.onTransport?.({
-        transport: "fast",
-        model: contextTag ? model.slice(0, -4) : model,
-        ...(prepared.scrubRules === undefined ? {} : { scrubRules: prepared.scrubRules }),
-      })
+      report(prepared)
       input.onUpstreamStarted?.()
       const native = prepared.nativeSchema
       let outcome = await send(prepared, native === undefined ? undefined : nativeTimeoutMs)
@@ -193,6 +196,7 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
             return fallback(input, "profile")
           }
           prepared = viaTool
+          report(viaTool)
           errorText = null
           outcome = await send(viaTool)
         }

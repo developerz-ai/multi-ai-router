@@ -144,7 +144,7 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
         return
       }
       p.key = overlong ? null : value
-      if (opening.bytes !== null && stack.length === opening.depth && p.key === "role") {
+      if (opening.readsItemKeysAt(stack.length) && p.key === "role") {
         if (opening.roleSeen) invalid = true
         opening.roleSeen = true
       }
@@ -158,7 +158,7 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
         }
       }
       if (opening.bytes !== null && p?.key === "role" && stack.length === opening.depth)
-        opening.role = value
+        opening.speaker(value)
       opening.closeValue(p?.key ?? null, stack.length, offset > stringStart)
       if (inputString) {
         opening.usable = offset > stringStart
@@ -190,14 +190,10 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
           valueDone()
           if (i === chunk.length) break
         }
-        if (
-          inString &&
-          (!capture || overlong) &&
-          !strings.pending &&
-          (opening.bytes === null || opening.saturated)
-        ) {
+        if (inString && (!capture || overlong) && !strings.pending && !opening.probing) {
           const end = strings.skipString(chunk, i)
           if (end > i) {
+            if (opening.bytes !== null) opening.appendRun(chunk, i, end)
             offset += end - i
             i = end
             if (i === chunk.length) break
@@ -264,8 +260,8 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
           overlong = false
           capture =
             stack.length === 1 ||
-            (opening.bytes !== null &&
-              (stack.length === opening.depth || opening.readsKeysAt(stack.length)))
+            opening.readsItemKeysAt(stack.length) ||
+            (opening.bytes !== null && opening.readsKeysAt(stack.length))
           // Only a captured key is decoded; every other key would allocate for nothing.
           if (capture) stringBytes = []
           continue

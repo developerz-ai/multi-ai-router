@@ -5,6 +5,16 @@ import { accounts as accountTable } from "../../src/schema/accounts"
 import { recoveryFixture, url } from "./account-recovery-fixture"
 
 const fixture = recoveryFixture()
+
+/** Lets the next re-check of an account past the one just made. */
+async function endCooldown(accountId: string) {
+  await fixture
+    .db()
+    .update(accountRecoveries)
+    .set({ nextAllowedAt: sql`clock_timestamp() - interval '1 second'` })
+    .where(eq(accountRecoveries.accountId, accountId))
+}
+
 describe.skipIf(!url)("operator recovery intent and database cooldown", () => {
   test("matching negative CLI report preserves billing and cancels eligibility", async () => {
     const account = await fixture.seed("exhausted")
@@ -30,10 +40,45 @@ describe.skipIf(!url)("operator recovery intent and database cooldown", () => {
       recovery: { state: "cancelled" },
     })
   })
-  test("new operator intent invalidates stale negative CLI observation", async () => {
+  test("a re-check clears exhausted alone and keeps disabled, the credential and the auth epoch", async () => {
     const account = await fixture.seed("exhausted")
     const { accounts, recovery } = fixture.repositories()
-    await accounts.recheckAccount({ id: account.id, now: new Date() })
+    const recheck = () =>
+      recovery.beginOperatorRecovery({
+        accountId: account.id,
+        generationCandidate: crypto.randomUUID(),
+        cooldownMs: 60000,
+      })
+    expect(await recheck()).toMatchObject({
+      rechecked: true,
+      clearedStatus: "exhausted",
+      account: {
+        status: "active",
+        lifecycleVersion: 1,
+        healthRecoveryVersion: 1,
+        authRecoveryVersion: 0,
+        authMaterial: account.authMaterial,
+      },
+      recovery: { state: "pending" },
+    })
+    await accounts.disable(account.id, new Date())
+    await endCooldown(account.id)
+    expect(await recheck()).toMatchObject({
+      rechecked: true,
+      clearedStatus: null,
+      account: { status: "disabled", lifecycleVersion: 3, healthRecoveryVersion: 2 },
+      recovery: { state: "cancelled" },
+    })
+  })
+  test("new operator intent invalidates stale negative CLI observation", async () => {
+    const account = await fixture.seed("exhausted")
+    const { recovery } = fixture.repositories()
+    await recovery.beginOperatorRecovery({
+      accountId: account.id,
+      generationCandidate: crypto.randomUUID(),
+      cooldownMs: 60000,
+    })
+    await endCooldown(account.id)
     const result = await recovery.beginOperatorRecovery({
       accountId: account.id,
       generationCandidate: crypto.randomUUID(),
@@ -80,10 +125,14 @@ describe.skipIf(!url)("operator recovery intent and database cooldown", () => {
       }),
     ).toBeUndefined()
   })
-  test("cooldown preflight returns current account without advancing epochs or recovery", async () => {
+  test("a reservation the cooldown refuses returns the current account without advancing epochs or recovery", async () => {
     const account = await fixture.seed()
     const repo = fixture.repositories().recovery
-    expect(await repo.readOperatorCooldown(account.id)).toBeUndefined()
+    const claimToken = crypto.randomUUID()
+    const reserve = () =>
+      repo.reserveOperatorCheck({ accountId: account.id, claimToken, leaseMs: 30000 })
+    expect(await reserve()).toMatchObject({ kind: "acquired" })
+    await repo.releaseOperatorCheck({ accountId: account.id, claimToken })
     const begin = await repo.beginOperatorRecovery({
       accountId: account.id,
       generationCandidate: crypto.randomUUID(),
@@ -94,22 +143,20 @@ describe.skipIf(!url)("operator recovery intent and database cooldown", () => {
       .update(accountTable)
       .set({ status: "needs_reauth" })
       .where(eq(accountTable.id, account.id))
-    const held = await repo.readOperatorCooldown(account.id)
+    const held = await reserve()
     expect(held).toMatchObject({
-      rechecked: false,
-      clearedStatus: null,
+      kind: "cooldown",
       account: { status: "needs_reauth", lifecycleVersion: 1, healthRecoveryVersion: 1 },
       recovery: { state: "pending" },
     })
-    expect(held?.recovery).toEqual(begin?.recovery)
-    await fixture
-      .db()
-      .update(accountRecoveries)
-      .set({ nextAllowedAt: sql`clock_timestamp() - interval '1 second'` })
-      .where(eq(accountRecoveries.accountId, account.id))
-    expect(await repo.readOperatorCooldown(account.id)).toBeUndefined()
+    if (held?.kind !== "cooldown" || held.recovery === undefined || begin === undefined)
+      throw new Error("expected the cooldown to refuse")
+    expect(held.recovery).toEqual(begin.recovery)
+    expect(held.retryAt).toEqual(held.recovery.nextAllowedAt)
+    await endCooldown(account.id)
+    expect(await reserve()).toMatchObject({ kind: "acquired" })
     await fixture.db().delete(accountTable).where(eq(accountTable.id, account.id))
-    expect(await repo.readOperatorCooldown(account.id)).toBeUndefined()
+    expect(await reserve()).toBeUndefined()
   })
   test("a settled re-check publishes a closed generation instead of a probe", async () => {
     const account = await fixture.seed()

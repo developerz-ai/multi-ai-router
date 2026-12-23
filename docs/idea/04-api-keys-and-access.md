@@ -144,7 +144,10 @@ logs in again, which is the honest outcome rather than a session silently downgr
 
 - A CSRF token is required on every **mutating** admin request (`POST`/`PATCH`/`DELETE`).
   `SameSite=Strict` is the first line; the token is the second, because one is a browser
-  behavior and the other is an application invariant.
+  behavior and the other is an application invariant. Signing in again in one tab gives the browser
+  a new token, so the console answers a `403 csrf_token_invalid` by re-reading the session and
+  sending that write once more. The check runs before the handler, so the refused write did nothing;
+  no other failure is resent.
 - **OIDC start/callback throttling** on the admin plane is keyed by client IP. `GET /oidc/start`
   is charged before state is created; the callback has its own per-IP bucket, checked before the
   one-shot state is consumed and reset (with the start bucket) by a completed sign-in. IPv6
@@ -224,14 +227,19 @@ with `Retry-After: 1`; confirmed unknown, revoked, or expired keys return `401`.
 
 Refusals are remembered in a **separate** cache (`KEY_CACHE_NEGATIVE_MAX`, `KEY_CACHE_NEGATIVE_TTL_SECONDS`;
 `0` caches none): a spray of well-formed unknown keys can neither evict a verified key nor queue
-more than the pending ceiling's worth of queries on the pool the rest of the router shares.
+more than the pending ceiling's worth of queries on the pool the rest of the router shares. Re-checks
+of a key already verified are counted apart, to the same ceiling, so that spray cannot hold them up
+and keep a key revoked on another replica alive.
 
 **A warm key never waits on Postgres.** Past 80 % of `KEY_CACHE_TTL_SECONDS` a hit is answered from
 memory and starts one background reload; only a key whose TTL ran out with no reload landed waits
-for the lookup. When that lookup fails on a store error (Postgres restarting), the last verified
+for the lookup. When that lookup fails on a store error (Postgres restarting), or cannot start
+because all `KEY_VERIFY_MAX_PENDING` re-check slots are waiting on a slow store, the last verified
 copy keeps being served for up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` (default 900) past its TTL;
 a key with no verified copy gets `503 key_verification_unavailable` + `Retry-After`, never a `500`.
-A key the store answers as gone, or one revoked on this replica, is never served stale.
+A key the store answers as gone, or one revoked on this replica, is never served stale. One revoked
+on **another** replica is, until this one can ask the store again: refusing every good key while the
+store is slow would be the worse failure, and the same setting bounds it (`0` serves nothing stale).
 
 Key create, edit, revoke and delete operations commit their row, scope targets and redacted audit
 record together. Key names are unique in the database (`api_keys(name)`, migration 0045): a create or rename that
@@ -287,9 +295,24 @@ created (named)  ──▶  active  ──▶  revoked  ──▶  purged
 |---|---|
 | created → active | Immediate. The key works on the next request. |
 | active | The value can be decrypted and re-copied from the admin UI whenever the operator needs it. Editing name, limits, or scope never changes the value — **Edit** on any key row is the console's door to `PATCH /api/admin/keys/:id`, so a wrong scope or a missing ceiling is fixed in place rather than by minting a replacement and re-issuing a value to every client holding the old one. A rate limit is not a mint-time decision: both halves are set, changed, and removed (`rateLimit: null`) from that same form. **Mint successor** on a row opens the mint form prefilled for rotation (attribution, scope, ceiling); the value is never copied and the expiry is not inherited. |
-| active → revoked | **Immediate** on the replica that served the revoke, and within `KEY_CACHE_TTL_SECONDS` (default 60) on every other replica, because verified keys are cached per process ([09-deployment.md](09-deployment.md)); after that the next request gets `401`. **In-flight requests finish**: the router does not tear down a stream mid-response, because a half-written response is worse than one extra completed call. Revocation is one-way; a revoked key is never reactivated. |
+| active → revoked | At once on the replica that served the revoke, later on the others: [How fast a revoke takes effect](#how-fast-a-revoke-takes-effect). **In-flight requests finish**: the router does not tear down a stream mid-response, because a half-written response is worse than one extra completed call. Revocation is one-way; a revoked key is never reactivated. |
 | active → revoked (reaped) | The one revocation no operator presses: the `pool_reap` task revokes a key scoped to Pools whose every Pool it deleted for having no member past `RETENTION_EMPTY_POOL_DAYS` ([02-domain-model.md](02-domain-model.md#pool)). Same row, same audit kind (`key.revoked`, `reason: "pool_reaped"`), same cache timing; a key with any other target is not revoked and just loses the Pool. |
 | revoked → purged | 30 days after revocation (configurable), so historical usage stays joinable for a while. See [09-deployment.md](09-deployment.md). |
+
+#### How fast a revoke takes effect
+
+Verified keys are cached per process, so the answer depends on the replica. An edit that narrows a
+key follows the same bounds.
+
+| Replica | The revoked key stops working |
+|---|---|
+| The one that served the revoke | On the next request, with `401`. A single replica is always this one |
+| Every other one | Within `KEY_CACHE_TTL_SECONDS` (default 60), when it checks its copy again: `401` |
+| Another one that cannot check, because Postgres is down for it or so slow that every re-check slot is taken | Up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` (default 900) after that TTL, so 16 minutes in all by default. Then `503` until Postgres answers, and `401` from there |
+
+With Postgres down for the replica that is asked, the revoke itself fails and nothing has changed:
+repeat it. To end a key sooner on every replica, roll them all: a restart empties the cache
+([09-deployment.md](09-deployment.md#troubleshooting) has the cost).
 
 Every mint, edit, and revocation writes an `AuditEvent`. Audit events never contain key
 material. A **key reveal** in the admin UI is itself an audited read.
@@ -396,10 +419,13 @@ scope and `routable` of those that could serve the next request now. Both come f
 set the router filters and intersects, so an account listed in two overlapping pools, or twice in
 an explicit list, counts once. A spent quota, `cooling_down`, `exhausted` or missing credential
 drops only the routable count; it never narrows the persisted scope. When a scope resolves to
-accounts but none is routable, both the card and the mint/edit form say so. The form's pool tiles
+accounts but none is routable, both the card and the mint/edit form say so. A Claude subscription
+counts by its login and a keyless local endpoint always counts: neither has a stored secret to miss.
+The form's pool tiles
 are labeled, keyboard-selectable controls showing member status and account chips; their preview
 warns before a save but submits the same `KeyScopeInput` as before and never changes a live key's
-value or scope on the operator's behalf.
+value or scope on the operator's behalf. Only minting a key whose selection holds no account at all
+is blocked: that key could never serve, while an existing one must stay editable.
 Saving requires loaded account data, and pool-scoped saves also require loaded pool data. Other
 scopes do not wait for pools. If the required data is unavailable, the form blocks the save.
 
@@ -515,9 +541,10 @@ guard — `GET /admin/accounts/oauth/callback`, the redirect capture, authorized
 them carries an authorization code, a `state`, or a token.
 
 Data-plane routes (`/v1/messages`, `/v1/messages/count_tokens`, `/v1/chat/completions`,
-`/v1/responses`, `/v1/embeddings`, `/v1/models`) are in
+`/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/models/:id`, `/v1/catalog`, `/v1/providers`,
+`/v1/free-models`) are in
 [06-protocol-translation.md](06-protocol-translation.md). Operational endpoints (`/healthz`,
-`/readyz`, `/metrics`) are unauthenticated liveness surfaces and are covered in
+`/readyz`, and `/metrics`, which takes `METRICS_TOKEN` when one is set) need no router key and are covered in
 [08-observability.md](08-observability.md).
 
 ## Read next

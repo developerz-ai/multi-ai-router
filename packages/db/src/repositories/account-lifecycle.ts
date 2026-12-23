@@ -7,6 +7,7 @@ import { accounts } from "../schema/accounts"
 import type { AccountLifecycleMethods, AccountObservation } from "./account-lifecycle-types"
 import { credentialFingerprint, duration } from "./account-recovery-common"
 import { publishAccountRecovery } from "./account-recovery-generation"
+import { endAccountLeases } from "./key-lease-repository"
 import { createQuotaWindowMutations } from "./quota-window-mutations"
 
 function observedGeneration(id: string, expected: string | null | undefined) {
@@ -167,7 +168,7 @@ export function createAccountLifecycle(
         ? mutate(db)
         : db.transaction(mutate)
     },
-    updateOperatorAccount: async ({ id, patch, now }) => {
+    updateOperatorAccount: async ({ id, patch, unpark = false, signsIn = false, now }) => {
       const credential = patch.authMaterial !== undefined
       const intent = credential || patch.status !== undefined
       const mutate = async (executor: DatabaseExecutor) => {
@@ -176,6 +177,16 @@ export function createAccountLifecycle(
           .set({
             ...patch,
             updatedAt: now,
+            ...(unpark
+              ? {
+                  status: sql`case when ${accounts.status} in ('needs_reauth', 'exhausted') then 'active'::account_status else ${accounts.status} end`,
+                }
+              : {}),
+            ...(signsIn && patch.status === "active" && !credential
+              ? {
+                  status: sql`case when ${accounts.authMaterial} is null then 'needs_reauth'::account_status else 'active'::account_status end`,
+                }
+              : {}),
             ...(credential
               ? {
                   tokenExpiresAt: patch.tokenExpiresAt ?? null,
@@ -195,6 +206,7 @@ export function createAccountLifecycle(
           .where(eq(accounts.id, id))
           .returning()
         const account = rows[0]
+        if (account !== undefined && credential) await endAccountLeases(executor, id, now)
         if (account !== undefined && (credential || patch.status === "active"))
           await publishAccountRecovery(
             executor,
@@ -206,26 +218,6 @@ export function createAccountLifecycle(
       }
       return credential || patch.status === "active" ? db.transaction(mutate) : mutate(db)
     },
-    recheckAccount: ({ id, now }) =>
-      db.transaction(async (tx) => {
-        const [before] = await tx.select().from(accounts).where(eq(accounts.id, id)).for("update")
-        if (before === undefined) return undefined
-        const [account] = await tx
-          .update(accounts)
-          .set({
-            lifecycleVersion: sql`${accounts.lifecycleVersion} + 1`,
-            healthRecoveryVersion: sql`${accounts.healthRecoveryVersion} + 1`,
-            status: before.status === "exhausted" ? "active" : before.status,
-            updatedAt: now,
-          })
-          .where(eq(accounts.id, id))
-          .returning()
-        if (account === undefined) throw new Error("recheckAccount: locked row disappeared")
-        return {
-          account,
-          clearedStatus: before.status === "exhausted" ? ("exhausted" as const) : null,
-        }
-      }),
     recoverObservedAuthentication: (input) => {
       if (input.expected.status !== "needs_reauth") return Promise.resolve(undefined)
       return completeAuthorization(

@@ -106,14 +106,6 @@ describe("a provider-scoped 4xx", () => {
     expect(recordFailure(HEALTHY, wire, NOW)).toBe(HEALTHY)
   })
 
-  test("nothing is retried once bytes are on the wire", () => {
-    const streamed = { ...refusedOn(chain, "g1"), bytesStreamed: true }
-    expect(planNextAttempt(chain, streamed, wire)).toEqual({
-      action: "stop",
-      reason: "bytes-streamed",
-    })
-  })
-
   test("an unflagged client error still stops at once", () => {
     const bad: AttemptFailure = { kind: "client-error", status: 400, message: "bad request" }
     expect(planNextAttempt(chain, recordAttempt(NO_ATTEMPTS, "g1"), bad)).toEqual({

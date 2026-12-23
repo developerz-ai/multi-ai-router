@@ -31,6 +31,8 @@ export interface SuccessClock extends AttemptClock {
   readonly upstreamStarted: number
   /** The tool this attempt's request forces on a vendor that ignores a force (`forced-tool-coercion.ts`). */
   readonly forcedTool?: string
+  /** A JSON answer arrives as text, not as the structured-output tool's call (`SdkTransportReport`). */
+  readonly nativeOutput?: boolean | undefined
   readonly observation?: HealthObservation
 }
 
@@ -43,7 +45,7 @@ export interface AttemptRelay {
   readonly translation: TranslationContext
   readonly translated?: Pick<
     import("./translate-body").TranslatedRequestBody,
-    "includeUsage" | "clientStreams"
+    "includeUsage" | "clientStreams" | "structuredOutput"
   >
   readonly log: Logger | undefined
   /**

@@ -220,6 +220,22 @@ describe("model sizes on the listing", () => {
     expect(models[0]).toMatchObject({ contextTokens: 64_000, maxOutputTokens: 8_192 })
   })
 
+  test("a probe states the size the listing states, a cooling sibling's included", () => {
+    const at = (status: "active" | "cooling_down") =>
+      catalog([
+        account("large", { snapshot: { supportedModels: ["m"] } }),
+        account("small", { snapshot: { supportedModels: ["m"], status } }),
+      ])
+    const sizes = warm({ large: [sized("m", 204_800, 8_192)], small: [sized("m", 128_000, null)] })
+
+    for (const accounts of [at("active"), at("cooling_down")]) {
+      const probed = reachableModel(accounts, health(), keyWithFullScope(), "m", NOW, sizes)
+      const [listed] = reachableModels(accounts, health(), keyWithFullScope(), NOW, sizes)
+      expect(probed).toMatchObject({ contextTokens: 128_000, maxOutputTokens: 8_192 })
+      expect(probed).toEqual({ ...(listed as NonNullable<typeof listed>) })
+    }
+  })
+
   test("a model nothing sized stays null — never a default", () => {
     const [model] = reachableModels(
       catalog([account("a", { snapshot: { supportedModels: ["m"] } })]),

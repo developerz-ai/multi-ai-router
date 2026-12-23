@@ -1,6 +1,7 @@
 import {
   all,
   any,
+  apiStatus,
   CREDITS_SPENT,
   EXTRA_USAGE_GATED,
   EXTRA_USAGE_SPENT,
@@ -11,33 +12,59 @@ import {
 } from "./failure-rules-vocabulary"
 
 /**
- * The next rows of the Agent-SDK failure classification table
- * (docs/idea/11-anthropic-agent-sdk.md §9): the failures that are about *quota* — a model this
- * plan cannot reach, a dead credit balance, Extra Usage spent, a plan window that is spent, or a
- * bare rate limit. They sit after the request rows because each of their sentences is a statement
- * about the account, not about the request.
- *
- * Order inside this array is load-bearing: the credit-balance row must stay ahead of every bare
- * status token (a dead balance arrives as a `400`), and the extra-usage-gated row must stay ahead
- * of overage-required because it is the more specific sentence.
+ * A model this plan cannot reach. Read before every other row, because these sentences print the
+ * name the client asked for, unquoted: a model called `prompt is too long` or `overloaded` is still
+ * only a model this account does not serve.
  */
-export const SDK_QUOTA_FAILURE_RULES: readonly SdkRule[] = [
+export const SDK_MODEL_FAILURE_RULES: readonly SdkRule[] = [
   {
     // The CLI's sentence for a model the API does not know or this plan cannot reach — `There's an
     // issue with the selected model (k3). It may not exist or you may not have access to it. Run
     // /model to pick a different model.` (production, 2026-10-04: `k3` and `MiniMax-M3` routed to a
     // subscription). It fell to `unknown`, a `502` that struck the breaker and pushed a healthy
     // account into a recovery probe. `model-unsupported`: retryable — the next account may serve
-    // that vendor — and never a strike. `404` is what Anthropic's API answers an unknown model with.
+    // that vendor — and never a strike. `404` is what Anthropic's API answers an unknown model with,
+    // and its own words are `not_found_error` `model: <name>` (the fast transport reads them raw).
     kind: "model-unsupported",
     signal: "claude-sdk:model-unsupported",
     status: 404,
     clientMessage: "the Claude subscription does not serve the requested model",
-    match: phrase(
-      "issue with the selected model",
-      "may not exist or you may not have access to it",
+    match: any(
+      phrase("issue with the selected model", "may not exist or you may not have access to it"),
+      (text) =>
+        apiStatus(404)(text) &&
+        text.message.includes("not_found_error") &&
+        /\bmodel:/.test(text.message),
     ),
   },
+  {
+    // A `403` about one model on this plan. Parking the subscription for it took every other model
+    // out of rotation until the six-hourly credential check put it back.
+    kind: "model-unsupported",
+    signal: "claude-sdk:model-forbidden",
+    status: 404,
+    clientMessage: "the Claude subscription does not serve the requested model",
+    match: (text) =>
+      apiStatus(403)(text) &&
+      text.message.includes("permission_error") &&
+      /\baccess to (?:the |this )?(?:requested )?model\b|\bmodel[:\s][^"]{0,200}\bnot (?:available|allowed|permitted)\b|\baccess to claude-/.test(
+        text.message,
+      ),
+  },
+]
+
+/**
+ * The next rows of the Agent-SDK failure classification table
+ * (docs/idea/11-anthropic-agent-sdk.md §9): the failures that are about *quota* — a dead credit
+ * balance, Extra Usage spent, a plan window that is spent, or a bare rate limit. They sit after the
+ * request rows because each of their sentences is a statement about the account, not about the
+ * request.
+ *
+ * Order inside this array is load-bearing: the credit-balance row must stay ahead of every bare
+ * status token (a dead balance arrives as a `400`); and the extra-usage-gated row must stay ahead of
+ * overage-required because it is the more specific sentence.
+ */
+export const SDK_QUOTA_FAILURE_RULES: readonly SdkRule[] = [
   {
     // The one condition non-negotiable 7 forbids conflating with a rate limit: the underlying
     // account is billing-dead, and no clock revives it. `402`, `exhausted`, never timer-retried.

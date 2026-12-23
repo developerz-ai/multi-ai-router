@@ -11,13 +11,13 @@ import {
 } from "../../src/repositories/usage-read-repository"
 import type { UsageRecordInsert } from "../../src/repositories/usage-repository"
 import { usageRecords } from "../../src/schema/usage-records"
-import { usageHistoryFixture } from "./usage-history-fixture"
+import { historyAttempt, historyTerminal, usageHistoryFixture } from "./usage-history-fixture"
 
 /**
  * Needs a real PostgreSQL 18.
  *
- * The aggregate readers — `totals`, `breakdown`, `series`, `seriesByDimension`, `latency` — are
- * built from raw fragments no unit test can execute: `percentile_disc ... within group`, filtered
+ * The aggregate readers — the history facts' `totals`, `series` and `seriesByDimension`, the raw
+ * detail's `breakdown`, `outcomes` and `latency` — are built from raw fragments no unit test can execute: `percentile_disc ... within group`, filtered
  * counts, `date_trunc` over a bound bucket name, and a group-by-ordinal that exists because
  * repeating the bucket expression would bind a second placeholder and unground the select
  * (`usage-read-repository.ts` documents the hazard). Each of them has to run against a live
@@ -152,31 +152,7 @@ beforeAll(async () => {
 })
 
 describe.skipIf(!runnable)("usage aggregates against a live database", () => {
-  test("totals: nine measures over the window, requests distinct from attempts", async () => {
-    const totals = await usage.totals(WINDOW, {})
-
-    expect(totals).toMatchObject({
-      requests: 3,
-      attempts: 4,
-      errors: 1,
-      tokensIn: 1_150,
-      tokensOut: 113,
-      cacheReadTokens: 55,
-      cacheWriteTokens: 22,
-    })
-    // Metered and notional stay apart — asserting both proves neither absorbed the other.
-    expect(Number(totals.costMetered)).toBeCloseTo(0.5)
-    expect(Number(totals.costNotional)).toBeCloseTo(1.25)
-  })
-
-  test("totals: a token sum past 2^31 is answered, not raised as integer out of range", async () => {
-    const totals = await usage.totals(BIG_WINDOW, {})
-
-    expect(totals.cacheReadTokens).toBe(2 * HALF_OVERFLOW)
-    expect(totals.attempts).toBe(2)
-    expect(totals.requests).toBe(2)
-
-    // The same aggregates behind every grouped reader: none may keep an `int` cast of its own.
+  test("breakdown and outcomes: a token sum past 2^31 is answered, not raised as out of range", async () => {
     const byAccount = await usage.breakdown(BIG_WINDOW, "accountId", undefined, undefined, {})
     expect(byAccount.map((row) => row.cacheReadTokens).sort()).toEqual([
       HALF_OVERFLOW,
@@ -184,14 +160,6 @@ describe.skipIf(!runnable)("usage aggregates against a live database", () => {
     ])
     const outcomes = await usage.outcomes(BIG_WINDOW, {})
     expect(outcomes).toEqual([{ outcome: "success", attempts: 2, isoDow: null, hourUtc: null }])
-  })
-
-  test("totals: an empty window answers zeros, not an absent row", async () => {
-    const totals = await usage.totals(EMPTY_WINDOW, {})
-
-    expect(totals.requests).toBe(0)
-    expect(totals.attempts).toBe(0)
-    expect(Number(totals.costMetered)).toBe(0)
   })
 
   test("breakdown: grouped by account, biggest first, per-group percentiles", async () => {
@@ -208,38 +176,6 @@ describe.skipIf(!runnable)("usage aggregates against a live database", () => {
       routerOverheadP95Ms: 15,
     })
     expect(rows[1]).toMatchObject({ requests: 1, attempts: 1, errors: 0, latencyP50Ms: 400 })
-  })
-
-  test("series: hour buckets in order, ISO strings formatted in Postgres", async () => {
-    const points = await usage.series(WINDOW, "hour", {})
-
-    expect(points).toEqual([
-      { at: `${DAY}T10:00:00.000Z`, requests: 2, attempts: 2, errors: 1 },
-      { at: `${DAY}T11:00:00.000Z`, requests: 1, attempts: 1, errors: 0 },
-      { at: `${DAY}T14:00:00.000Z`, requests: 1, attempts: 1, errors: 0 },
-    ])
-  })
-
-  test("series: the day bucket collapses the same rows to one point", async () => {
-    const points = await usage.series(WINDOW, "day", {})
-
-    expect(points).toEqual([{ at: `${DAY}T00:00:00.000Z`, requests: 3, attempts: 4, errors: 1 }])
-  })
-
-  test("seriesByDimension: one query, one point per (group, bucket)", async () => {
-    const points = await usage.seriesByDimension(WINDOW, "hour", "accountId", {})
-
-    // Unordered by contract — sort before comparing.
-    const sorted = [...points].sort((a, b) =>
-      a.id === b.id ? a.at.localeCompare(b.at) : (a.id ?? "").localeCompare(b.id ?? ""),
-    )
-    const expected = [
-      { id: accountA, at: `${DAY}T10:00:00.000Z`, requests: 2 },
-      { id: accountA, at: `${DAY}T11:00:00.000Z`, requests: 1 },
-      { id: accountB, at: `${DAY}T14:00:00.000Z`, requests: 1 },
-    ].sort((a, b) => (a.id === b.id ? a.at.localeCompare(b.at) : a.id.localeCompare(b.id)))
-
-    expect(sorted).toEqual(expected)
   })
 
   test("latency: global percentiles, TTFB excluding the attempt that relayed no byte", async () => {
@@ -357,5 +293,139 @@ describe.skipIf(!runnable)("usage aggregates against a live database", () => {
     expect(only?.model).toEqual([])
     expect(only?.apiKeyId).toEqual([])
     expect(only?.poolId.map((row) => row.id)).toEqual([null])
+  })
+})
+
+/**
+ * The facts behind the usage page's totals and charts, written the way the recorder writes them:
+ * one batch of attempts with a settled terminal per request.
+ */
+describe.skipIf(!runnable)("usage history facts against a live database", () => {
+  const FACTS_DAY = "1984-05-01"
+  const FACTS_WINDOW: UsageWindow = {
+    from: new Date(`${FACTS_DAY}T00:00:00.000Z`),
+    to: new Date("1984-05-02T00:00:00.000Z"),
+  }
+  const at = (time: string) => new Date(`${FACTS_DAY}T${time}`)
+  /** A request counts where it settled, so each settles with the attempt that served it. */
+  const settled = (row: UsageRecordInsert) => historyTerminal(row, { settledAt: row.createdAt })
+
+  beforeAll(async () => {
+    const first = historyAttempt({
+      accountId: accountA,
+      createdAt: at("10:15:00.000Z"),
+      tokensIn: 100,
+      tokensOut: 10,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 2,
+      costEstimate: "0.5",
+      costBasis: "metered",
+    })
+    // One request, two attempts: a failure at 10:45 and the account that served it at 11:15.
+    const failed = historyAttempt({
+      accountId: accountA,
+      createdAt: at("10:45:00.000Z"),
+      outcome: "upstream_error",
+      tokensIn: 20,
+      tokensOut: 0,
+      costEstimate: "1.25",
+      costBasis: "notional",
+    })
+    const served = historyAttempt({
+      accountId: accountA,
+      correlationId: failed.correlationId,
+      createdAt: at("11:15:00.000Z"),
+      tokensIn: 30,
+      tokensOut: 3,
+      costEstimate: "0",
+    })
+    const other = historyAttempt({
+      accountId: accountB,
+      createdAt: at("14:30:00.000Z"),
+      tokensIn: 1_000,
+      tokensOut: 100,
+      cacheReadTokens: 50,
+      cacheWriteTokens: 20,
+      costEstimate: "0",
+    })
+    await fixture.usage().insertBatch({
+      attempts: [first, failed, served, other],
+      terminals: [settled(first), settled(served), settled(other)],
+    })
+  })
+
+  test("totals: nine measures over the window, requests distinct from attempts", async () => {
+    const totals = await fixture.history().totals(FACTS_WINDOW, {})
+
+    expect(totals).toMatchObject({
+      requests: 3,
+      attempts: 4,
+      errors: 1,
+      tokensIn: 1_150,
+      tokensOut: 113,
+      cacheReadTokens: 55,
+      cacheWriteTokens: 22,
+    })
+    // Metered and notional stay apart — asserting both proves neither absorbed the other.
+    expect(Number(totals.costMetered)).toBeCloseTo(0.5)
+    expect(Number(totals.costNotional)).toBeCloseTo(1.25)
+  })
+
+  test("a token sum past 2^31 is answered, not raised as integer out of range", async () => {
+    const window = { from: new Date("1984-06-01"), to: new Date("1984-06-02") }
+    const rows = [accountA, accountB].map((accountId) =>
+      historyAttempt({
+        accountId,
+        createdAt: new Date("1984-06-01T10:00:00.000Z"),
+        cacheReadTokens: HALF_OVERFLOW,
+      }),
+    )
+    await fixture.usage().insertBatch({ attempts: rows, terminals: rows.map(settled) })
+
+    expect(await fixture.history().totals(window, {})).toMatchObject({
+      cacheReadTokens: 2 * HALF_OVERFLOW,
+      attempts: 2,
+      requests: 2,
+    })
+    const byModel = await fixture.history().breakdown(window, "model", undefined, {})
+    expect(byModel.map((row) => row.cacheReadTokens)).toEqual([2 * HALF_OVERFLOW])
+  })
+
+  test("totals: an empty window answers zeros, not an absent row", async () => {
+    const empty = { from: new Date("1984-07-01"), to: new Date("1984-07-02") }
+    const totals = await fixture.history().totals(empty, {})
+
+    expect(totals).toMatchObject({ requests: 0, attempts: 0, errors: 0, tokensIn: 0 })
+    expect(Number(totals.costMetered)).toBe(0)
+  })
+
+  test("series: buckets in order, ISO strings formatted in Postgres", async () => {
+    const hours = await fixture.history().series(FACTS_WINDOW, "hour", undefined, {})
+    expect(hours).toMatchObject([
+      { at: `${FACTS_DAY}T10:00:00.000Z`, requests: 1, attempts: 2, errors: 1 },
+      { at: `${FACTS_DAY}T11:00:00.000Z`, requests: 1, attempts: 1, errors: 0 },
+      { at: `${FACTS_DAY}T14:00:00.000Z`, requests: 1, attempts: 1, errors: 0 },
+    ])
+
+    const days = await fixture.history().series(FACTS_WINDOW, "day", undefined, {})
+    expect(days).toMatchObject([
+      { at: `${FACTS_DAY}T00:00:00.000Z`, requests: 3, attempts: 4, errors: 1 },
+    ])
+  })
+
+  test("seriesByDimension: one query, one point per (group, bucket)", async () => {
+    const points = await fixture
+      .history()
+      .seriesByDimension(FACTS_WINDOW, "hour", "accountId", undefined, undefined, {})
+
+    // Unordered by contract — sort before comparing.
+    const sorted = points
+      .map(({ id, at, requests }) => ({ id, at, requests }))
+      .sort((a, b) => a.at.localeCompare(b.at))
+    expect(sorted).toEqual([
+      { id: accountA, at: `${FACTS_DAY}T10:00:00.000Z`, requests: 1 },
+      { id: accountA, at: `${FACTS_DAY}T11:00:00.000Z`, requests: 1 },
+      { id: accountB, at: `${FACTS_DAY}T14:00:00.000Z`, requests: 1 },
+    ])
   })
 })

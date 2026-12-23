@@ -14,8 +14,8 @@ const CUT_SALVAGE: ReadonlySet<string> = new Set(["unclosed", "in-string"])
  *   finish and lost only its terminator is whole, as every translator reads it. Evidence lost
  *   mid-stream may have been the ending itself, so only a stream cut inside its last frame is read.
  * - A JSON body that did not parse, or an over-cap one that ended inside its object, was cut.
- * - A `text/plain` body that is not a JSON answer, or a whole JSON body without its dialect's answer
- *   container (`usage/response-answer.ts`), answered nothing.
+ * - A `text/plain` body that is not a JSON answer, a whole JSON body without its dialect's answer
+ *   container (`usage/response-answer.ts`), or a body with no bytes at all, answered nothing.
  *
  * Null when the body is whole, when its frames already gave a verdict, or when nothing can be told.
  */

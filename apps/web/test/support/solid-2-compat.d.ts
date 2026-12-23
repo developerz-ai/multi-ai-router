@@ -19,10 +19,6 @@ declare module "solid-js/web" {
   export * from "@solidjs/web"
 }
 
-declare module "solid-js/store" {
-  export * from "solid-js"
-}
-
 declare module "@solidjs/babel-plugin" {
   import type { PluginAPI, PluginObject } from "@babel/core"
 

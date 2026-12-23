@@ -66,22 +66,12 @@ function withReferences(configPath: string, seen: Set<string>): readonly string[
   return [configPath, ...references.flatMap((reference) => withReferences(reference, seen))]
 }
 
-/** Every tsconfig the root `typecheck` script hands to tsc, `--build` references included. */
+/** Every tsconfig `bin/typecheck` hands to tsc, `--build` references included. */
 function typecheckedProjects(): readonly Project[] {
-  const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-    scripts?: Record<string, string>
-  }
-  const script = manifest.scripts?.typecheck ?? ""
-  const seen = new Set<string>()
-  const paths: string[] = []
-  for (const [, flag, target] of script.matchAll(
-    /tsc\s+(--build|-b|--project|-p)\b\s*([^\s&;|]*)/g,
-  )) {
-    const build = flag === "--build" || flag === "-b"
-    const config = target && !target.startsWith("-") ? target : "tsconfig.json"
-    paths.push(...(build ? withReferences(config, seen) : [config]))
-  }
-  return paths.map(project)
+  const script = readFileSync(join(ROOT, "bin/typecheck"), "utf8")
+  const built = script.includes('"$tsc" --build') ? withReferences("tsconfig.json", new Set()) : []
+  const listed = /^projects="([^"]*)"/m.exec(script)?.[1]?.trim().split(/\s+/) ?? []
+  return [...built, ...listed].map(project)
 }
 
 function covered(file: string, projects: readonly Project[]): boolean {

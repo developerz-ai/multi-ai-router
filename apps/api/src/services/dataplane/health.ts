@@ -20,6 +20,7 @@ import {
   type HealthObservation,
 } from "./health-observation"
 import { configuredBreaker, type HealthStoreOptions } from "./health-options"
+import { type ProbeHistoryStore, probeHistoryMethods } from "./health-probe-history"
 import { foldRateLimit } from "./health-reading"
 import { type AccountHealthState, FRESH } from "./health-state"
 import { rotateTokens } from "./health-tokens"
@@ -39,7 +40,7 @@ export interface ProbeAdmission {
 const ADMITTED_WITHOUT_HOLD: ProbeAdmission = { admitted: true, held: false }
 const REFUSED: ProbeAdmission = { admitted: false, held: false }
 
-export interface HealthStore {
+export interface HealthStore extends ProbeHistoryStore {
   stateOf(accountId: string): AccountHealthState
   /**
    * The same verified, fresh `spend_limit` reset the breaker uses to cool `failure`, for the client
@@ -192,6 +193,8 @@ export function createHealthStore(options: HealthStoreOptions = {}): HealthStore
       )
         return
       if (!observations.acceptsSuccess(accountId, observation)) return
+      // Nothing to clear: publishing it would write the row once a flush for every busy account.
+      if (before.status === "active" && before.consecutiveFailures === 0) return
       write(accountId, { breaker: recordSuccess() })
       publish(accountId, read(accountId).breaker, observation)
     },
@@ -241,6 +244,7 @@ export function createHealthStore(options: HealthStoreOptions = {}): HealthStore
     },
 
     ...modelHoldMethods(read, write, options, configured, breakerOptions),
+    ...probeHistoryMethods(read, write),
 
     admitProbe(accountId, now) {
       const state = read(accountId)
@@ -259,15 +263,14 @@ export function createHealthStore(options: HealthStoreOptions = {}): HealthStore
       const token = ++nextProbeToken
       probeTokens.set(accountId, token)
       probeAdmitted += 1
-      durability.publishHold(accountId, heldUntil)
+      durability.takeHold(accountId, heldUntil, now)
       return { admitted: true, held: true, token }
     },
 
     releaseProbe(accountId, token) {
       if (token !== undefined && probeTokens.get(accountId) !== token) return
       probeTokens.delete(accountId)
-      if (states.has(accountId)) write(accountId, { probeHeldUntil: null })
-      durability.publishHold(accountId, null)
+      durability.dropHold(accountId)
     },
 
     probeHoldUntil(accountId, now) {

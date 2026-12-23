@@ -6,7 +6,7 @@ import { createDatabaseProbe } from "../../../src/services/health/databaseProbe"
 const silent = createLogger({ level: "error", write: () => {} })
 
 /** A `sql` tag whose every query hangs until cancelled, counting both. */
-function wedged() {
+function wedged(refusesCancel = false) {
   const counts = { queries: 0, cancels: 0 }
   const sql = (() => {
     counts.queries++
@@ -15,8 +15,9 @@ function wedged() {
       reject = fail
     })
     return Object.assign(pending, {
-      cancel: () => {
+      cancel: async () => {
         counts.cancels++
+        if (refusesCancel) throw new Error("ECONNREFUSED")
         reject(new Error("cancelled"))
       },
     })
@@ -31,6 +32,13 @@ describe("createDatabaseProbe against a wedged database", () => {
     const probe = createDatabaseProbe({ handle, log: silent, timeoutMs: 10 })
     expect(await probe()).toBe(false)
     expect(counts).toEqual({ queries: 1, cancels: 1 })
+  })
+
+  test("a cancel the database refuses is still just a failed probe", async () => {
+    const { handle, counts } = wedged(true)
+    const probe = createDatabaseProbe({ handle, log: silent, timeoutMs: 10 })
+    expect(await probe()).toBe(false)
+    expect(counts.cancels).toBe(1)
   })
 
   test("concurrent polls share one query", async () => {

@@ -97,6 +97,8 @@ const OPENAI_CHAT_TO_ANTHROPIC: PairDefinition = {
   stream: (context) =>
     anthropicToOpenAiChatStream({
       includeUsage: context.includeUsage,
+      structuredOutput: context.structuredOutput,
+      maximumPendingBytes: context.maximumPendingBytes,
       created: context.created,
       id: `${OPENAI_CHAT_ID_PREFIX}${context.fallbackId}`,
       model: context.model,

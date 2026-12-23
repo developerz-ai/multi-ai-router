@@ -85,7 +85,7 @@ export function toMeasures(acc: Accumulator): ReportMeasures {
   }
 }
 
-/** Ranking key: total tokens. */
+/** Ranking key: total tokens. The prompt is all three input counts, or cached traffic ranks last. */
 export function tokensOf(acc: Accumulator): number {
-  return acc.tokensIn + acc.tokensOut
+  return acc.tokensIn + acc.cacheRead + acc.cacheWrite + acc.tokensOut
 }

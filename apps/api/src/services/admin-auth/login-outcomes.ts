@@ -16,8 +16,8 @@ export const UNKNOWN_ADMIN_SUBJECT = "unknown"
 export const ADMIN_LOGIN_FAILED_MESSAGE = "Sign-in failed. Try again."
 
 /**
- * The sign-in could not be judged at all: the store behind it did not answer. Not a verdict on what
- * was presented, so it is not a 401.
+ * The caller could not be judged at all, at sign-in or on a guarded route: the store behind it did
+ * not answer. Not a verdict on what was presented, so it is not a 401.
  */
 export class AdminAuthUnavailableError extends Error {
   /** Operator-only, as `AdminAuthError.reason` is: which dependency, for the log and the audit. */
@@ -32,6 +32,15 @@ export class AdminAuthUnavailableError extends Error {
 
 export const ADMIN_LOGIN_UNAVAILABLE_MESSAGE =
   "Sign-in is temporarily unavailable. Try again shortly."
+
+/** A read or write the admin plane cannot judge a caller without: its failure is an outage. */
+export async function answered<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work
+  } catch (cause) {
+    throw new AdminAuthUnavailableError({ cause })
+  }
+}
 
 /** The session username a password login runs under — one principal, no user table. */
 export const LOCAL_ADMIN_USERNAME = "local-admin"

@@ -17,7 +17,8 @@
  *
  * - **Once bytes have been streamed to the client, nothing is retried.** Replaying a partially
  *   delivered stream produces a response the client cannot reconcile — duplicated tokens, a
- *   second `message_start`, a tool call emitted twice. Hard rule, not a tunable.
+ *   second `message_start`, a tool call emitted twice. Hard rule, not a tunable. Kept by the chain,
+ *   which returns on its first success and never plans again (`dataplane/chain.ts`).
  * - **Attempts are bounded by the pool**: the chain walks to the next account, and the next, until
  *   one serves or every eligible account has been tried. An operator who wants to fail sooner than
  *   that sets `ROUTING_MAX_ATTEMPTS`; nothing raises the bound past the candidates that exist.
@@ -52,6 +53,8 @@ export interface FailoverOptions {
   /** `ROUTING_CONNECTION_RETRIES` / `_MS`: asks of the last account after a reset ({@link retryAfterReset}). */
   readonly connectionRetries?: number
   readonly connectionRetryMs?: number
+  /** `ROUTING_GATEWAY_RETRY_WITHIN_MS`: a gateway's `5xx` sooner than this is a reset too. */
+  readonly gatewayRetryWithinMs?: number
   /** `ROUTING_MODEL_THROTTLE_WAIT_MS`: this chain's total wait on model holds. Absent: none. */
   readonly modelThrottleWaitMs?: number
   /** The account this session is bound to, when it has a binding. */
@@ -69,6 +72,11 @@ export const REQUEST_WALL_AFTER = 2
 export interface FailoverProgress {
   /** In attempt order. Its length is the attempt count that lands in the `UsageRecord`. */
   readonly attemptedAccountIds: readonly string[]
+  /**
+   * The account of the last attempt, an in-place retry included, so whose the last failure is. The
+   * last of `attemptedAccountIds` is only the last one walked to: an overload wait goes back.
+   */
+  readonly lastAskedId?: string
   /** Stale-session replays on the same account ({@link replayInPlace}). */
   readonly inPlaceRetries: number
   /**
@@ -78,8 +86,6 @@ export interface FailoverProgress {
   readonly overloadRetries: number
   /** Same-account asks after a connection reset ({@link retryAfterReset}). Absent: none. */
   readonly connectionRetries?: number
-  /** Set the instant the first byte reaches the client. Never unset. */
-  readonly bytesStreamed: boolean
   /**
    * The account that last answered `overloaded` and has answered nothing else since
    * ({@link noteOverload}). Once the walk runs out it is the one waited out, whatever the last
@@ -106,11 +112,9 @@ export const NO_ATTEMPTS: FailoverProgress = {
   attemptedAccountIds: [],
   inPlaceRetries: 0,
   overloadRetries: 0,
-  bytesStreamed: false,
 }
 
 export type FailoverStopReason =
-  | "bytes-streamed"
   | "not-retryable"
   | "attempts-exhausted"
   | "candidates-exhausted"
@@ -158,9 +162,6 @@ export function planNextAttempt(
   options: FailoverOptions = {},
 ): FailoverDecision {
   if (lastFailure === null) return firstAttempt(ordered, progress)
-
-  // The streaming rule dominates everything below it, on both paths.
-  if (progress.bytesStreamed) return { action: "stop", reason: "bytes-streamed" }
 
   if (lastFailure.kind === "stale-session") return replayInPlace(ordered, progress, options)
   // The two refusals of a request that are not the request's fault everywhere: another vendor, or

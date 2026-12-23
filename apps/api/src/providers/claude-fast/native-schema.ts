@@ -1,3 +1,5 @@
+import { isRecord } from "../../services/translate/shared/is-record"
+
 /**
  * Whether a JSON Schema can travel as Anthropic's native `output_config.format` json_schema.
  *
@@ -174,8 +176,4 @@ function isObjectNode(node: Record<string, unknown>): boolean {
   if (type === "object") return true
   if (Array.isArray(type)) return type.includes("object")
   return type === undefined && isRecord(node.properties)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

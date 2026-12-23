@@ -1,10 +1,10 @@
 import type { RouterError } from "@multi-ai-router/core"
 import type { Logger } from "../../logging/logger"
 import type { RejectedCandidate, SelectionDecision, SelectionResult } from "../routing"
-import type { ActiveRequestLease } from "./active-requests"
 import { isAwaitingRecoveryPermit, owesRefusalRecord } from "./chain-refusals"
 import type { RecoveryWaitOptions } from "./dispatcher-config"
 import { awaitsModelHold } from "./model-hold-wait"
+import type { RecoveryAccess } from "./recovery-access"
 import type { DataPlaneClock } from "./types"
 
 /**
@@ -67,6 +67,11 @@ export const sleepUnlessAborted: Sleep = (milliseconds, signal) =>
   })
 
 export interface RecoveryWaiter {
+  /**
+   * Whether a permit given back now can still reach this request: it returns on the coordinator's
+   * next ticks, so a request on its last look, or one that never waits, cuts no probe short.
+   */
+  canAwaitPermit(): boolean
   /** Wall-clock instant the remaining budget reaches, read from `now`. */
   deadline(now: Date): Date
   /** Sleeps one interval within the budget; false, without sleeping, once it is spent. */
@@ -119,6 +124,7 @@ export function createRecoveryWaiter(deps: {
     return true
   }
   return {
+    canAwaitPermit: () => left(probeBudgetMs) > intervalMs,
     deadline: (now) => new Date(now.getTime() + left(budgetMs)),
     pause: () => sleepWithin(budgetMs, "waiting for a recovery permit"),
     pauseForProbe: () => sleepWithin(probeBudgetMs, "riding a recovery probe in flight"),
@@ -145,30 +151,26 @@ export function createRecoveryWaiter(deps: {
   }
 }
 
-/** Whether a probe already on the wire holds an account this failed selection was waiting on. */
-export function ridesProbe(
-  decision: SelectionDecision,
-  probing: ((accountId: string) => boolean) | undefined,
-): boolean {
-  if (probing === undefined) return false
-  const binding = decision.binding
+/** The accounts a probe holds from this request; a blocked binding names the one it may use. */
+function heldByProbe({ binding, rejected }: SelectionDecision): readonly string[] {
   if (binding.state === "blocked")
-    return binding.reason === "probe-in-flight" && probing(binding.accountId)
-  return decision.rejected.some(
-    (entry) => entry.reason === "probe-in-flight" && probing(entry.accountId),
-  )
+    return binding.reason === "probe-in-flight" ? [binding.accountId] : []
+  return rejected.filter(({ reason }) => reason === "probe-in-flight").map((one) => one.accountId)
 }
 
 /**
  * Re-select while the only obstacle is a router-owned hold the budget can outlast — and past the
- * budget, while that hold is a probe already on the wire, ride its outcome (12.5).
+ * budget, while that hold is a probe already on the wire, ride its outcome (12.5). When that probe is
+ * the router's own it gives way instead, once per request: one permit is all a request can use.
  */
 export async function selectThroughRecovery(
   select: () => SelectionResult,
   waiter: RecoveryWaiter,
   now: () => Date,
   probing?: (accountId: string) => boolean,
+  yieldProbe?: (accountId: string) => boolean,
 ): Promise<SelectionResult> {
+  let gaveWay: string | undefined
   for (;;) {
     const selection = select()
     if (selection.ok) return selection
@@ -179,47 +181,16 @@ export async function selectThroughRecovery(
       if (await waiter.pause()) continue
       return selection
     }
+    const held = heldByProbe(selection.decision)
+    if (waiter.canAwaitPermit()) gaveWay ??= held.find((id) => yieldProbe?.(id) === true)
     if (awaitsRouterRecovery(selection.decision, waiter.deadline(now()))) {
       if (await waiter.pause()) continue
     }
     if (awaitsModelHold(selection.decision, waiter.modelDeadline(now()))) {
       if (await waiter.pauseForModel()) continue
     }
-    if (!ridesProbe(selection.decision, probing) || !(await waiter.pauseForProbe()))
-      return selection
-  }
-}
-
-/**
- * A lease whose `release` is held while a chain runs. The chain releases it on its way to the
- * "awaiting a recovery permit" refusal; a request about to wait and retry is still active, and a
- * released lease is one shutdown would neither abort nor drain.
- */
-export function holdLease(lease: ActiveRequestLease | undefined) {
-  let held = true
-  let requested = false
-  const wrapped: ActiveRequestLease | undefined =
-    lease === undefined
-      ? undefined
-      : {
-          signal: lease.signal,
-          setAbandon: (callback) => lease.setAbandon(callback),
-          release: () => {
-            if (held) requested = true
-            else lease.release()
-          },
-        }
-  return {
-    lease: wrapped,
-    /** The chain settled for good: a release it asked for happens now, later ones pass through. */
-    settle() {
-      held = false
-      if (requested) lease?.release()
-    },
-    /** The chain will run again: forget the release the refused one asked for. */
-    keep() {
-      requested = false
-    },
+    const rides = held.some((id) => id === gaveWay || probing?.(id) === true)
+    if (!rides || !(await waiter.pauseForProbe())) return selection
   }
 }
 
@@ -230,64 +201,44 @@ export function holdLease(lease: ActiveRequestLease | undefined) {
 export async function runChainThroughRecovery(
   run: () => Promise<Response>,
   waiter: RecoveryWaiter,
-  lease: ReturnType<typeof holdLease>,
   fail: (error: RouterError) => never,
   rows: { attempted: boolean },
   ridingProbe: () => boolean = () => false,
 ): Promise<Response | "retry"> {
-  let response: Response
   try {
-    response = await run()
+    return await run()
   } catch (error) {
-    if (!isAwaitingRecoveryPermit(error)) {
-      lease.settle()
-      throw error
-    }
+    if (!isAwaitingRecoveryPermit(error)) throw error
     // Rows are per request: once any chain's attempt wrote one, no later refusal owes its own.
     rows.attempted ||= !owesRefusalRecord(error)
-    let again = false
-    try {
-      again = (await waiter.pause()) || (ridingProbe() && (await waiter.pauseForProbe()))
-    } finally {
-      if (again) lease.keep()
-      else lease.settle()
-    }
-    if (again) return "retry"
+    if ((await waiter.pause()) || (ridingProbe() && (await waiter.pauseForProbe()))) return "retry"
     // An attempt already wrote this request's rows; the refusal only names the answer.
     if (rows.attempted) throw error
     return fail(error)
   }
-  lease.settle()
-  return response
 }
 
-/** Everything one request needs to wait out a recovery: one budget, one held lease. */
+/** Everything one request needs to wait out a recovery: one budget, one count of its rows. */
 export function createRequestRecovery(deps: {
   readonly options: RecoveryWaitOptions | undefined
   readonly clock: DataPlaneClock
   readonly sleep: Sleep | undefined
   readonly signal: AbortSignal
   readonly log: Logger | undefined
-  readonly lease: ActiveRequestLease | undefined
-  readonly probing?: ((accountId: string) => boolean) | undefined
+  readonly probes?: Pick<RecoveryAccess, "probing" | "yieldProbe"> | undefined
   readonly onWaited?: (milliseconds: number) => void
 }) {
   const waiter = createRecoveryWaiter({ ...deps, sleep: deps.sleep ?? sleepUnlessAborted })
-  const held = holdLease(deps.lease)
   const rows = { attempted: false }
-  const { probing } = deps
+  const probing = (accountId: string) => deps.probes?.probing?.(accountId) ?? false
   return {
-    lease: held.lease,
     select: (select: () => SelectionResult) =>
-      selectThroughRecovery(select, waiter, deps.clock.now, probing),
+      selectThroughRecovery(select, waiter, deps.clock.now, probing, deps.probes?.yieldProbe),
     /** `accountIds`: the chain's candidates — a refusal rides a probe only on one of them. */
     chain: (
       run: () => Promise<Response>,
       fail: (error: RouterError) => never,
       accountIds: readonly string[] = [],
-    ) =>
-      runChainThroughRecovery(run, waiter, held, fail, rows, () =>
-        accountIds.some((id) => probing?.(id) ?? false),
-      ),
+    ) => runChainThroughRecovery(run, waiter, fail, rows, () => accountIds.some(probing)),
   }
 }

@@ -55,7 +55,8 @@ export const SDK_ACCOUNT_FAILURE_RULES: readonly SdkRule[] = [
     // run /login", "Session expired. Please run /login"; and from 2.1.286, "OAuth refresh token is
     // no longer valid; run /login to re-authenticate" — the dead half of a failed refresh, where
     // the contended half is the rule above. `authentication failed` is read from the message
-    // only: the same words describe an MCP server's own trouble on stderr.
+    // only: the same words describe an MCP server's own trouble on stderr. The bare error type is
+    // not read under a status about the request, whose sentence can list tool ids the client chose.
     kind: "auth",
     signal: "claude-sdk:credential-expired",
     status: 401,
@@ -71,9 +72,9 @@ export const SDK_ACCOUNT_FAILURE_RULES: readonly SdkRule[] = [
         "please run /login",
         "invalid api key",
         "invalid authentication",
-        "authentication_error",
       ),
       messagePhrase("authentication failed"),
+      (text) => !apiStatus(400, 404, 413, 422)(text) && phrase("authentication_error")(text),
     ),
   },
   {

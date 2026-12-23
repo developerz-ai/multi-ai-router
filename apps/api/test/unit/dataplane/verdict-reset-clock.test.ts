@@ -57,6 +57,7 @@ function fixture(status: number, headers: Record<string, string>, unknownRetry =
     translated: {
       includeUsage: () => false,
       clientStreams: () => false,
+      structuredOutput: () => false,
       promptCacheKey: () => undefined,
       surfaceDropped: () => [],
       bodyFor: () => body,

@@ -164,7 +164,14 @@ for (const frame of [
   test.skipIf(process.platform !== "linux")(
     `native ${frame} renewal cannot extend preparation authority`,
     async () => {
-      const f = await nativeGuardian()
+      // The admission wait ends in the same 75, so it is set past the test: what ends the guardian
+      // is the refusal of a bad frame, or the original lease under an unterminated one.
+      const f = await nativeGuardian(
+        "run-fenced",
+        frame === "partial" ? 1_500 : 30_000,
+        undefined,
+        30_000,
+      )
       try {
         await f.registered()
         const next = f.deadline + 30_000n
@@ -177,7 +184,8 @@ for (const frame of [
           unbounded: `U ${f.owner} 2 ${f.deadline + 600_000n}\n`,
         }
         f.control.write(frames[frame])
-        expect(await f.exited).toBe(75)
+        const waiting = Bun.sleep(3_000).then(() => "still waiting for admission")
+        expect(await Promise.race([f.exited, waiting])).toBe(75)
         expect(await f.markers()).toEqual([])
       } finally {
         await f.dispose()

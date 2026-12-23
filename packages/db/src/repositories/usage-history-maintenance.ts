@@ -36,11 +36,18 @@ function afterSql(after: { createdAt: Date; id: string } | undefined) {
 export function createUsageHistoryMaintenance(db: Database) {
   // A committed sweep advances through the indexed event clock. Exhaustion resets this hint so
   // newly arrived older legacy rows are picked up next sweep; correctness remains receipt-based.
-  let cursor: { createdAt: Date; id: string } | undefined
+  // One per mode: a sweep resumed from where a full scan stopped would anti-join everything after
+  // it under the history lock, and a full scan resumed from a sweep's place would skip rows.
+  const cursors: Record<"sweep" | "full", { createdAt: Date; id: string } | undefined> = {
+    sweep: undefined,
+    full: undefined,
+  }
   /** A raw row with no banked receipt: what a sweep adopts. */
   const unbanked = sql`not exists (select 1 from ${usageContributions} c where c.kind = 'attempt' and c.id = ${usageRecords.id} and c.source <> 'legacy_pending')`
   const backfill = async ({ limit, fullScan = false }: { limit: number; fullScan?: boolean }) => {
     boundUsageBatch(limit)
+    const mode = fullScan ? "full" : "sweep"
+    const cursor = cursors[mode]
     // A full scan anti-joins every retained row (prod: 1.1M rows, 10-14 s, zero ever found), and
     // under the history lock that stalled every usage admission for as long. So the search runs
     // first, without the lock, and is bounded: it picks at most `limit` candidates. Admission
@@ -56,7 +63,7 @@ export function createUsageHistoryMaintenance(db: Database) {
         .orderBy(asc(usageRecords.createdAt), asc(usageRecords.id))
         .limit(limit)
       if (candidates.length === 0) {
-        cursor = undefined
+        cursors.full = undefined
         return { processed: 0, remaining: false }
       }
     }
@@ -140,7 +147,7 @@ export function createUsageHistoryMaintenance(db: Database) {
         ? { processed: rows.length, remaining: rows.length === limit, last: rows.at(-1) }
         : { processed: rows.length, remaining: chosen.length === limit, last: chosen.at(-1) }
     })
-    cursor =
+    cursors[mode] =
       committed.remaining && committed.last !== undefined
         ? { createdAt: committed.last.createdAt, id: committed.last.id }
         : undefined

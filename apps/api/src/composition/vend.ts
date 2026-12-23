@@ -6,15 +6,15 @@ import type { CredentialCipher } from "../services/crypto/cipher"
 import { createRotationCounters } from "../services/dataplane/rotation"
 import type { FetchLike } from "../services/dataplane/types"
 import {
-  announceCooldownEnd,
   createLeaseService,
   createVendCooling,
   createVendEventHub,
   createVendNotifier,
+  createVendTransitions,
   type LeaseService,
-  markReady,
   probeVendBalance,
   type VendEventHub,
+  type VendTransitions,
 } from "../services/leases"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 
@@ -29,8 +29,8 @@ export interface VendPlane {
   readonly events: VendEventHub
   readonly leaseSweep: LeaseSweepPorts
   readonly vendRefill: VendRefillPorts
-  /** The operator's "Re-check now" on an exhausted vend account (`services/leases/recheck.ts`). */
-  readonly operatorReady: (accountId: string) => Promise<boolean>
+  /** What an operator does to an account (`services/leases/recheck.ts`, `operator-edits.ts`). */
+  readonly transitions: Pick<VendTransitions, "operatorRecheck" | "operatorEdit" | "accountRemoved">
   /** Cancels the cooldown timers. */
   stop(): void
 }
@@ -60,24 +60,32 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
   const notifier = createVendNotifier({ pools: repositories.pools, hub: events, logger, now })
   const cooling = createVendCooling({
     now,
-    // Runs only after `cooling` exists: a timer fires no sooner than the next tick.
+    // Runs only after `transitions` exists: a timer fires no sooner than the next tick.
     onExpired: (accountId) => {
-      announceCooldownEnd(transitions, accountId).catch((error: unknown) =>
-        log.error("vend cooldown end could not be announced", { accountId, error: String(error) }),
+      transitions.cooldownExpired(accountId).catch((error: unknown) =>
+        log.error("vend cooldown end could not be announced", {
+          accountId,
+          error: String(error),
+        }),
       )
     },
   })
-  const transitions = { accounts: repositories.accounts, cooling, notifier, now }
+  const transitions = createVendTransitions({
+    accounts: repositories.accounts,
+    vendAccounts,
+    cooling,
+    notifier,
+    now,
+  })
 
   const service = createLeaseService({
     leases,
     vendAccounts,
     pools: repositories.pools,
-    accounts: repositories.accounts,
     balances: repositories.balances,
     cipher: deps.cipher,
     cooling,
-    notifier,
+    transitions,
     rotation: createRotationCounters(),
     audit: repositories.auditEvents,
     logger,
@@ -106,9 +114,9 @@ export function createVendPlane(deps: VendPlaneDeps): VendPlane {
           row,
           signal,
         ),
-      markReady: (accountId, cause) => markReady(transitions, accountId, cause),
+      markReady: transitions.markReady,
     },
-    operatorReady: (accountId) => markReady(transitions, accountId, "operator"),
+    transitions,
     stop: () => cooling.stop(),
   }
 }

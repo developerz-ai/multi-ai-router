@@ -2,7 +2,7 @@ import { createAnthropicStreamEmitter } from "../shared/anthropic-stream"
 import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { createOpenAiChatToolCallReader } from "../shared/openai-chat-tool-calls"
 import { createOpenAiChatAnswerReader, openAiChatChunkSchema } from "../shared/openai-chat-wire"
-import { carriesOpenAiChatError } from "../shared/response-error"
+import { openAiChatFailure } from "../shared/response-error"
 import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import { CONSERVATIVE_STOP_REASON, toAnthropicStopReason } from "../shared/stop-reason"
 import { createTruncationWatch } from "../shared/stream-truncated"
@@ -90,8 +90,9 @@ export function openAiChatToAnthropicStream(
 
     const payload = frameJson(frame)
     if (payload === null || typeof payload !== "object") return NO_EVENTS
-    if (carriesOpenAiChatError(payload as Record<string, unknown>)) {
-      emitter.fail(out, payload)
+    const failed = openAiChatFailure(payload as Record<string, unknown>)
+    if (failed !== null) {
+      emitter.fail(out, failed)
       return out
     }
 

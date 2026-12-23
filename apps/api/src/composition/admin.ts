@@ -20,7 +20,7 @@ import {
 } from "../services/accounts"
 import { createAuditRecorder, keyMutationCommitted } from "../services/admin"
 import { createKeysService, type KeysServiceDeps } from "../services/keys"
-import { inferenceAccounts, withVendRecheck } from "../services/leases"
+import { inferenceAccounts, withVendEdits, withVendRecheck } from "../services/leases"
 import { createPoolReaper, createPoolsService } from "../services/pools"
 import { createSettingsService } from "../services/settings"
 import { accountProviders, catalogLabels, createUsageService } from "../services/usage-read"
@@ -119,7 +119,11 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
     cooldownSeconds: env.accountRecheckCooldownSeconds,
     operatorCheckLeaseMs: env.recovery.operatorCheckLeaseMs,
     recovery: deps.recovery.repository,
-    onRecoveryRequested: (accountId) => deps.recovery.coordinator.demand(accountId),
+    onRecoveryRequested: (accountId) => {
+      deps.recovery.coordinator.demand(accountId)
+      // A refresh that gave up while the account was `exhausted` starts over with the recovery.
+      void refresher.sync(accountId)
+    },
     // A re-check of an account the router already sees as healthy settles at once instead of
     // issuing a recovery permit that holds live traffic behind it (03.1).
     isLiveHealthy: liveHealthCheck({ catalog, health, now }),
@@ -135,7 +139,11 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
   const recheck =
     vend === undefined
       ? inferenceRecheck
-      : withVendRecheck(inferenceRecheck, { accounts, markReady: vend.operatorReady, now })
+      : withVendRecheck(inferenceRecheck, {
+          accounts,
+          clear: vend.transitions.operatorRecheck,
+          now,
+        })
 
   // "Test now": one real, opt-in completion against one account. Its own cooldown and its own
   // audit kind — see `services/accounts/test-now.ts` for why it is never folded into `recheck`.
@@ -182,11 +190,18 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
     configDirs,
     audit,
     now,
-    mutationCommitted: () => deps.coherence.refreshCatalog(),
+    mutationCommitted: async (accountId) => {
+      // An enable makes the credential's refresh due again; nothing else re-arms its timer.
+      await refresher.sync(accountId)
+      await deps.coherence.refreshCatalog()
+    },
   })
-  // Decorated once, and shared: "Discover models" writes through the same service the route does,
-  // so its write refreshes the warm catalog exactly like an operator's edit would.
-  const decoratedAccounts = decorateAccountReads(accountsService, deps, audit)
+  // Decorated once, and shared with "Discover models" (`account-reads.ts` for what a read adds).
+  const decoratedAccounts = decorateAccountReads(
+    vend === undefined ? accountsService : withVendEdits(accountsService, vend.transitions),
+    deps,
+    audit,
+  )
 
   const onCommitted: KeysServiceDeps["onCommitted"] = (id, kind) =>
     keyMutationCommitted(deps.coherence, id, kind)
@@ -199,9 +214,6 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
     supportedModels,
     services: {
       auth: createAdminAuth(deps, audit),
-      // Two decorators in the order they must run: `withCatalogRefresh` makes a write land on the
-      // request path, `withAvailability` answers a read with what the router currently observes
-      // rather than with the row the operator last wrote.
       accounts: decoratedAccounts,
       egressProxies: createEgressProxyService({ ...deps, audit, ...egressVendors }),
       pools: createPoolsService({

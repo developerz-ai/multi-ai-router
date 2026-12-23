@@ -89,10 +89,17 @@ describe.skipIf(!url)("recovery quota capture", () => {
     expect(
       await fixture.repositories().recovery.listPending({ limit: 1, accountIds: [account.id] }),
     ).toEqual([])
-    const held = await fixture.repositories().recovery.readOperatorCooldown(account.id)
-    expect(held?.recovery).toMatchObject({
-      state: "cancelled",
-      quotaRevisions: { five_hour: estimated.revision, seven_day_opus: elapsed.revision },
+    const held = await fixture.repositories().recovery.reserveOperatorCheck({
+      accountId: account.id,
+      claimToken: crypto.randomUUID(),
+      leaseMs: 30000,
+    })
+    expect(held).toMatchObject({
+      kind: "cooldown",
+      recovery: {
+        state: "cancelled",
+        quotaRevisions: { five_hour: estimated.revision, seven_day_opus: elapsed.revision },
+      },
     })
   })
 })

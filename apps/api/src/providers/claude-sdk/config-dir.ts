@@ -1,7 +1,8 @@
 import { lstat, readdir, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { safeHomeDir } from "./cli-probe"
 import { makeAnchoredDirectory, setDirectoryMode } from "./config-dir-fs"
+import { isMissing } from "./transcripts"
 
 /**
  * Where one Claude subscription Account's `CLAUDE_CONFIG_DIR` lives, and who creates it.
@@ -41,7 +42,7 @@ const CLI_DEFAULT_DIR = ".claude"
  * directory: …"), and the model's tools execute on the *client* — so running the subprocess in
  * the Account's config directory told any key holder's model a router-side credential path and
  * the Account's internal id, and misled it about where its tools run (issue #296,
- * docs/idea/07-security.md#subprocess-isolation). One shared directory that holds nothing says
+ * docs/idea/07-security.md#subprocess-isolation--settingsources-). One shared directory that holds nothing says
  * nothing: not whose turn it is, not where the credentials live, not what the client's own
  * working directory is. Isolation stays exactly where it always was — the per-Account
  * `CLAUDE_CONFIG_DIR` environment variable (`env.ts`), never the cwd.
@@ -212,15 +213,6 @@ const nodeConfigDirFs: ConfigDirFs = {
   },
 }
 
-function isMissing(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "ENOENT"
-  )
-}
-
 function usableRoot(root: string, homeDir: string | null): string {
   if (!isAbsolute(root)) {
     throw new ConfigDirError(
@@ -242,13 +234,4 @@ function usableRoot(root: string, homeDir: string | null): string {
 function isInside(parent: string, child: string): boolean {
   const rel = relative(parent, child)
   return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel)
-}
-
-function safeHomeDir(): string | null {
-  try {
-    const home = homedir()
-    return home.length > 0 ? home : null
-  } catch {
-    return null
-  }
 }

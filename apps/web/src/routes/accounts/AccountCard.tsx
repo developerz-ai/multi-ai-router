@@ -127,7 +127,7 @@ export function AccountCard(props: AccountCardProps) {
           </p>
         </div>
         <span class={styles.plan}>
-          <PlanBadge account={props.account} provider={props.provider} />
+          <PlanBadge account={props.account} nowMs={props.nowMs} provider={props.provider} />
         </span>
       </header>
 
@@ -159,7 +159,6 @@ export function AccountCard(props: AccountCardProps) {
             Usage · {TABLE_USAGE_WINDOW_LABEL}
           </h4>
           <TrafficCell
-            bucket={props.usageBucket}
             label={`Requests per ${props.usageBucket} for account ${props.account.label}`}
             loading={props.usageLoading}
             showNotional={showsNotional(props.account, props.usage)}

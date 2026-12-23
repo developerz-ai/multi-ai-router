@@ -151,14 +151,18 @@ describe("the text path", () => {
 })
 
 describe("the terminal events", () => {
-  test("stop_reason arrives on message_delta, not message_stop", () => {
+  const end = anthropicFrame("message_stop")
+
+  test("the stop_reason of message_delta is stated once the message stops", () => {
     const stream = translator()
     stream.push(messageStart)
-    const finish = payloads(stream.push(messageDelta("end_turn"))) as Chunk[]
-    expect(finish[0]?.choices[0]?.finish_reason).toBe("stop")
-    expect(finish[0]?.choices[0]?.delta).toEqual({})
-    // message_stop carries nothing but the sentinel; a translator waiting for it finds no reason.
-    expect(stream.push(anthropicFrame("message_stop"))).toEqual([{ data: "[DONE]" }])
+    // Another `message_delta` may still raise the count, so nothing leaves with this one.
+    expect(stream.push(messageDelta("end_turn"))).toEqual([])
+    const events = stream.push(end)
+    const [finish] = payloads(events) as Chunk[]
+    expect(finish?.choices[0]?.finish_reason).toBe("stop")
+    expect(finish?.choices[0]?.delta).toEqual({})
+    expect(events.at(-1)).toEqual({ data: "[DONE]" })
   })
 
   /**
@@ -171,10 +175,12 @@ describe("the terminal events", () => {
   test("a terminal chunk always states a finish reason, even when the upstream named none", () => {
     const stream = translator()
     stream.push(messageStart)
-    const finish = payloads(stream.push(messageDelta(null))) as Chunk[]
+    // Anthropic may send another `message_delta` that names it, so the claim waits for the end.
+    expect(stream.push(messageDelta(null))).toEqual([])
+    const [finish, done] = stream.push(anthropicFrame("message_stop"))
 
-    expect(finish[0]?.choices[0]?.finish_reason).toBe("stop")
-    expect(stream.push(anthropicFrame("message_stop"))).toEqual([{ data: "[DONE]" }])
+    expect(JSON.parse(finish?.data ?? "null").choices[0].finish_reason).toBe("stop")
+    expect(done).toEqual({ data: "[DONE]" })
   })
 
   test("an absent stop reason is still not an unrecognized one — nothing to report", () => {
@@ -189,7 +195,8 @@ describe("the terminal events", () => {
   test("usage arrives on message_delta too, summed across the three input fields", () => {
     const stream = translator(true)
     stream.push(messageStart)
-    const events = payloads(stream.push(messageDelta("end_turn"))) as Chunk[]
+    stream.push(messageDelta("end_turn"))
+    const events = payloads(stream.push(end)) as Chunk[]
     expect(events).toHaveLength(2)
     expect(events[1]?.choices).toEqual([])
     expect(events[1]?.usage).toEqual({
@@ -203,13 +210,15 @@ describe("the terminal events", () => {
   test("usage is omitted when the caller did not request include_usage", () => {
     const stream = anthropicToOpenAiChatStream({ created: CREATED })
     stream.push(messageStart)
-    expect(payloads(stream.push(messageDelta("end_turn")))).toHaveLength(1)
+    stream.push(messageDelta("end_turn"))
+    expect(payloads(stream.push(end))).toHaveLength(1)
   })
 
   test("a count the upstream never sent is null, never zero", () => {
     const stream = anthropicToOpenAiChatStream({ created: CREATED, includeUsage: true })
     stream.push(anthropicFrame("message_start", { message: { id: "msg_02", usage: null } }))
-    const events = payloads(stream.push(messageDelta("end_turn"))) as Chunk[]
+    stream.push(messageDelta("end_turn"))
+    const events = payloads(stream.push(end)) as Chunk[]
     expect(events[1]?.usage).toEqual({
       prompt_tokens: null,
       completion_tokens: 50,
@@ -222,9 +231,8 @@ describe("the terminal events", () => {
     stream.push(
       anthropicFrame("message_start", { message: { id: "msg_04", usage: { input_tokens: 100 } } }),
     )
-    const events = payloads(
-      stream.push(anthropicFrame("message_delta", { delta: { stop_reason: "end_turn" } })),
-    ) as Chunk[]
+    stream.push(anthropicFrame("message_delta", { delta: { stop_reason: "end_turn" } }))
+    const events = payloads(stream.push(end)) as Chunk[]
     expect(events[0]?.choices[0]?.finish_reason).toBe("stop")
     // What message_start stated survives; a count the upstream never sent stays null.
     expect(events[1]?.usage).toMatchObject({ prompt_tokens: 100, completion_tokens: null })
@@ -233,10 +241,8 @@ describe("the terminal events", () => {
   test("a stream that counted nothing anywhere emits no usage chunk at all", () => {
     const stream = anthropicToOpenAiChatStream({ created: CREATED })
     stream.push(anthropicFrame("message_start", { message: { id: "msg_03" } }))
-    const events = stream.push(
-      anthropicFrame("message_delta", { delta: { stop_reason: "end_turn" } }),
-    )
-    expect(events).toHaveLength(1)
+    stream.push(anthropicFrame("message_delta", { delta: { stop_reason: "end_turn" } }))
+    expect(payloads(stream.push(end))).toHaveLength(1)
   })
 
   test("the full mapped sequence, end to end", () => {
@@ -278,11 +284,13 @@ describe("the terminal events", () => {
     expect(stream.flush()).toEqual([])
   })
 
-  test("flush owes the sentinel when message_delta landed but message_stop never did", () => {
+  test("flush owes the ending when message_delta landed but message_stop never did", () => {
     const stream = translator()
     stream.push(messageStart)
     stream.push(messageDelta("end_turn"))
-    expect(stream.flush()).toEqual([{ data: "[DONE]" }])
+    const events = stream.flush()
+    expect((payloads(events)[0] as Chunk).choices[0]?.finish_reason).toBe("stop")
+    expect(events.at(-1)).toEqual({ data: "[DONE]" })
     expect(stream.flush()).toEqual([])
   })
 
@@ -420,7 +428,7 @@ describe("failure mid-stream", () => {
     expect(stream.flush()).toEqual([])
   })
 
-  test("an error after the completion already finished does not restate the finish", () => {
+  test("an error after the stop reason is told, and the stream still finishes once", () => {
     const stream = translator()
     stream.push(messageStart)
     stream.push(messageDelta("end_turn"))
@@ -428,9 +436,12 @@ describe("failure mid-stream", () => {
       anthropicFrame("error", { error: { type: "api_error", message: "late" } }),
     )
 
-    // One terminal chunk per stream: the upstream stated its own ending before the error arrived.
-    expect(payloads(events)).toHaveLength(1)
+    const [error, finish, ...rest] = payloads(events) as (Chunk & { error?: { message: string } })[]
+    expect(error?.error?.message).toBe("late")
+    expect(finish?.choices[0]?.finish_reason).toBe("stop")
+    expect(rest).toEqual([])
     expect(events.at(-1)?.data).toBe("[DONE]")
+    expect(stream.push(anthropicFrame("message_stop"))).toEqual([])
   })
 
   test("a malformed frame is skipped rather than thrown over", () => {
@@ -463,17 +474,38 @@ describe("a tool_use whose input is stated on content_block_start", () => {
     const stream = translator()
     stream.push(messageStart)
     stream.push(start({}))
-    const events = stream.push(stop)
+    stream.push(stop)
+    stream.push(messageDelta("tool_use"))
+    const events = stream.push(anthropicFrame("message_stop"))
     expect((payloads(events)[0] as Chunk).choices[0]?.delta).toEqual({
       tool_calls: [{ index: 0, function: { arguments: "{}" } }],
     })
+  })
+
+  test("a blank fragment does not replace the stated object", () => {
+    const blank = anthropicFrame("content_block_delta", {
+      index: 0,
+      delta: { type: "input_json_delta", partial_json: " " },
+    })
+    for (const stream of [
+      anthropicToOpenAiChatStream({ created: CREATED }),
+      anthropicToOpenAiResponsesStream({ created: CREATED }),
+    ]) {
+      const frames = [messageStart, start({ city: "NY" }), blank, stop, messageDelta("tool_use")]
+      const sent = [...frames, anthropicFrame("message_stop")].flatMap((f) => [...stream.push(f)])
+      const text = sent.map((event) => event.data).join("")
+      expect(text).toContain(JSON.stringify('{"city":"NY"}').slice(1, -1))
+      expect(text).not.toContain('"{}"')
+    }
   })
 
   test("openai-responses: the stated object is the call's arguments", () => {
     const stream = anthropicToOpenAiResponsesStream({ created: CREATED })
     stream.push(messageStart)
     stream.push(start({ city: "NY" }))
-    const done = payloads(stream.push(stop)).find(
+    stream.push(stop)
+    stream.push(messageDelta("tool_use"))
+    const done = payloads(stream.push(anthropicFrame("message_stop"))).find(
       (event) => (event as { type?: string }).type === "response.function_call_arguments.done",
     ) as { arguments?: string } | undefined
     expect(done?.arguments).toBe('{"city":"NY"}')

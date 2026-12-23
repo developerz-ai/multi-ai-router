@@ -131,6 +131,9 @@ function sharedLease() {
         return {
           acquired: true as const,
           lease: {
+            get held() {
+              return held
+            },
             release: async () => {
               if (!held) return
               held = false
@@ -144,7 +147,7 @@ function sharedLease() {
 }
 
 describe("concurrent refresh turns on one account across two router instances", () => {
-  test("produces one refresh exchange when the second replica reacquires after the first releases", async () => {
+  test("produces one refresh exchange: the second replica proceeds on the token the first one refreshed", async () => {
     const lease = sharedLease()
     let metadata = EXPIRING
     const a = gate(lease.lock, () => metadata)
@@ -225,8 +228,8 @@ describe("concurrent refresh turns on one account across two router instances", 
     expect(queries).toBe(1)
 
     // This is the CLI's durable write: it lands before A's stream ends and its lease is released.
-    // B then reacquires the shared lease, sees the fresh expiry, and may run a normal turn without
-    // spending the rotating refresh token a second time.
+    // B then sees the fresh expiry and runs a normal turn: it takes no lease, because it has no
+    // refresh token to spend.
     metadata = { ...EXPIRING, accessTokenExpiresAt: new Date(NOW_MS + 8 * 3_600_000) }
     releaseRefresh()
     const firstResponse = await Promise.allSettled([first])
@@ -236,12 +239,11 @@ describe("concurrent refresh turns on one account across two router instances", 
       result.status === "fulfilled" ? result.value.status : "rejected",
     )
     expect(statuses).toEqual([200, 200])
-    // B reacquired after A released, so this covers the path the prior permanently-busy fake hid.
-    expect(lease.claims).toBe(2)
+    expect(lease.claims).toBe(1)
     expect(exchanges).toBe(1)
     expect(queries).toBe(2)
     expect(b.warnings).toEqual([])
-    expect(lease.releases).toBe(2)
+    expect(lease.releases).toBe(1)
   })
 })
 

@@ -464,3 +464,16 @@ describe("PoolFormDialog revision (#580)", () => {
     })
   })
 })
+
+describe("PoolFormDialog without the accounts list", () => {
+  test("says the accounts did not load, and never that there are none", () => {
+    withMount(base({ accounts: [], accountsLoaded: false, pool: pool([SUB], null) }), () => {
+      const text = document.body.textContent
+      expect(text).toContain("Accounts have not loaded")
+      expect(text).not.toContain("No accounts exist yet")
+    })
+    withMount(base({ accounts: [], accountsLoaded: true }), () => {
+      expect(document.body.textContent).toContain("No accounts exist yet")
+    })
+  })
+})

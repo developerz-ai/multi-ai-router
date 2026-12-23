@@ -64,7 +64,7 @@ export interface ScheduledTaskDeps
    * The janitor's sweep of the task run log. The runner uses this repository separately to
    * persist task outcomes; contribution backfill tracks progress through durable receipts.
    */
-  readonly scheduledTasks: Pick<ScheduledTaskRepository, "lastSuccess" | "deleteOlderThan">
+  readonly scheduledTasks: Pick<ScheduledTaskRepository, "deleteOlderThan">
   /** The quota floor's freshness read. It never writes health — see that task's note. */
   readonly health: Pick<HealthStore, "stateOf">
   /**

@@ -7,6 +7,7 @@ import {
   createHealthStore,
   type RoutableAccount,
 } from "../../../src/services/dataplane"
+import { createActiveRequestRegistry } from "../../../src/services/dataplane/active-requests"
 import type { RecoveryAccess } from "../../../src/services/dataplane/recovery-access"
 import type { RecoverySnapshot } from "../../../src/services/routing"
 import {
@@ -78,8 +79,10 @@ function harness(
     },
   }
   const calls: string[] = []
+  const activeRequests = createActiveRequestRegistry({ maximumEntries: 4 })
   const dispatcher = createDispatcher({
     catalog,
+    activeRequests,
     accountEligible: () => owned,
     invokeSdk: ownedInvoker(
       {
@@ -147,6 +150,7 @@ function harness(
     usage,
     sleeps,
     calls,
+    activeRequests,
     setOwned(value: boolean) {
       owned = value
     },
@@ -368,6 +372,22 @@ describe("recovery wait", () => {
     expect(h.usage.rows.map((row) => row.accountId).sort()).toEqual(["a", "b"])
   })
 
+  // A lease the refused chain gave up is one shutdown would neither abort nor wait for.
+  test("a request waiting to be retried is still active, and only until it is answered", async () => {
+    for (const accounts of [[permitted("a")], [permitted("a"), account("b")]]) {
+      const h = harness(accounts, {
+        budgetMs: 5_000,
+        refuseAdmissions: 1,
+        answer: spentElsewhere,
+      })
+      const active: number[] = []
+      h.whenSlept(() => active.push(h.activeRequests.size))
+      await (await h.dispatch()).text()
+      expect(active).toEqual([1])
+      expect(h.activeRequests.size).toBe(0)
+    }
+  })
+
   test("past the budget it answers the refusal's probe hold, not the held window", async () => {
     const h = harness([permitted("a"), account("b")], {
       budgetMs: 500,
@@ -381,7 +401,20 @@ describe("recovery wait", () => {
       message: "recovering accounts are awaiting a recovery permit",
     })
     expect(h.calls).toEqual(["sk-b"])
-    // b's attempt is the request's row; the refusal adds none of its own.
-    expect(h.usage.rows.map((row) => row.accountId)).toEqual(["b"])
+    // b's `429` is not what the client was told: the refusal has its own row, and it says so.
+    expect(
+      h.usage.rows.map((row) => [row.attempt, row.accountId, row.httpStatus, row.responseStatus]),
+    ).toEqual([
+      [1, "b", 429, null],
+      [2, null, null, 429],
+    ])
+    expect(h.usage.rows[1]).toMatchObject({
+      outcome: "quota_exhausted",
+      errorClass: "QuotaExhaustedError",
+      // It starts where b's attempt ended, and asleep for the permit is not router work.
+      startedAt: h.usage.rows[0]?.finishedAt,
+      latencyMs: 500,
+      routerOverheadMs: 0,
+    })
   })
 })

@@ -35,6 +35,7 @@ function trim(value: number): string {
 export function formatCost(value: number): string {
   if (!Number.isFinite(value)) return "—"
   if (value === 0) return "$0.00"
+  if (Math.abs(value) < 0.00005) return "<$0.0001"
   if (Math.abs(value) < 0.01) return `$${value.toFixed(4)}`
   if (Math.abs(value) < 1000) return `$${value.toFixed(2)}`
   return `$${Math.round(value).toLocaleString()}`
@@ -44,6 +45,7 @@ export function formatCost(value: number): string {
 export function formatPercent(numerator: number, denominator: number): string {
   if (denominator <= 0) return "—"
   const share = (numerator / denominator) * 100
+  if (share > 0 && share < 0.005) return "<0.01%"
   return share < 1 && share > 0 ? `${share.toFixed(2)}%` : `${share.toFixed(1)}%`
 }
 
@@ -60,6 +62,7 @@ export function formatAbsolute(epochMs: number, locale?: string): string {
 const STYLES = {
   instant: { dateStyle: "short", timeStyle: "short" },
   date: { dateStyle: "medium" },
+  utcDate: { dateStyle: "medium", timeZone: "UTC" },
   time: { timeStyle: "short" },
 } as const satisfies Readonly<Record<string, Intl.DateTimeFormatOptions>>
 
@@ -90,6 +93,12 @@ export function formatDate(iso: string | null, locale?: string): string {
   const parsed = Date.parse(iso)
   if (Number.isNaN(parsed)) return "—"
   return formatter("date", locale).format(parsed)
+}
+
+/** A usage day bucket's date. It starts at UTC midnight, still the day before west of Greenwich. */
+export function formatUtcDate(iso: string): string {
+  const parsed = Date.parse(iso)
+  return Number.isNaN(parsed) ? "—" : formatter("utcDate", undefined).format(parsed)
 }
 
 /** Time only, viewer's zone — for an hourly-bucketed chart axis, where the date is implied. */

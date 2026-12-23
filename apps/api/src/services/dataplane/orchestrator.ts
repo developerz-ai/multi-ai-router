@@ -18,12 +18,12 @@ import { logRemovedModelRefusal } from "./removed-model-log"
 import { createRequestAccounting, type RequestAccounting } from "./request-accounting"
 import { requestLifetime } from "./request-lifetime"
 import { requestSelector } from "./request-select"
-import { requestTerminalObserver } from "./request-terminal"
 import { requestTranslation } from "./request-translation"
 import { createRotationCounters } from "./rotation"
 import { ROUTER_ATTEMPTS_HEADER, reconnectHeaders, withHeaders } from "./router-headers"
 import { createRuntime } from "./runtime"
 import { sharedRuntimeInput } from "./runtime-shared"
+import { createServedModels } from "./served-models"
 import { logRefusedBinding, sessionBindings } from "./session-binding"
 import { createTranslatedRequestBody } from "./translate-body"
 import { createTranslationDropLog, dropReporter } from "./translation-drop-log"
@@ -60,6 +60,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   const shared = sharedRuntimeInput(deps, options, clock, call)
   // Per pool, per replica, in memory — the caller-owned half of `round-robin` (`rotation.ts`).
   const rotation = createRotationCounters()
+  const servedModels = createServedModels(deps)
   const dropLog = createTranslationDropLog({
     windowMs: options.translationDropLogWindowMs,
     now: () => clock.elapsed(),
@@ -105,20 +106,19 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     const waited = (ms: number) => {
       progress.recoveryWaitMs += ms
     }
-    // One wait budget and a lease held while a chain runs, so a waiting request stays active.
+    // One wait budget for the whole request.
     const recovery = createRequestRecovery({
       options: options.recoveryWait,
       clock,
       sleep: deps.sleep,
       signal: input.request.signal,
       log,
-      lease: input.activeRequest,
-      probing: deps.recovery?.probing?.bind(deps.recovery),
+      probes: deps.recovery,
       onWaited: waited,
     })
     const runtime = createRuntime({
       ...shared,
-      ...(recovery.lease === undefined ? {} : { activeRequest: recovery.lease }),
+      ...(input.activeRequest === undefined ? {} : { activeRequest: input.activeRequest }),
       ...(deps.sessions === undefined || session.source === "unbound"
         ? {}
         : { sessions: deps.sessions }),
@@ -174,10 +174,6 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     // Loops only while the router's own recovery hold is the obstacle (`recovery-wait.ts`).
     for (;;) {
       const selection = await recovery.select(select)
-      // An unresolved model is labelled `other`: a client-typed string is unbounded.
-      progress.modelKnown =
-        selection.ok ||
-        selection.decision.rejected.some((entry) => entry.reason !== "model-unsupported")
       progress.pools = poolNames(selection.decision.groups)
       progress.reconnect = reconnectDetail(selection.decision.rejected).reconnect
       // A `blocked` binding is kept: its account returns on a clock (`invalidated`: see below).
@@ -251,7 +247,10 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         fail,
         plan.servable.map((entry) => entry.account.id),
       )
-      if (response !== "retry") return response
+      if (response === "retry") continue
+      // A relay ends the lease with its body; a failure here, once no leg is left to answer.
+      if (!response.ok) input.activeRequest?.release()
+      return response
     }
   }
 
@@ -273,7 +272,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         progress,
         clock,
         (event) => deps.usage.record(event),
-        requestTerminalObserver(scopedInput, progress, clock, deps.onRequest),
+        servedModels.terminalObserver(scopedInput, progress, clock, deps.onRequest),
         deps.usage.recordTerminal,
       )
       const lifetime = requestLifetime(scopedInput, deps.activeRequests, accounting)

@@ -1,8 +1,8 @@
 # Providers
 
-Status: the driver contract, the total registry, and sixteen HTTP drivers are **implemented**
-(`apps/api/src/providers/`). `anthropic-oauth` is served by the Agent SDK; every other declared id
-has an HTTP driver. Every constant below is pinned in code with a provenance comment; where this
+Status: the driver contract, the total registry, and every driver are **implemented**
+(`apps/api/src/providers/`). `anthropic-oauth` is served by fast mode or the Agent SDK and `generic-key` vends
+keys; every other declared id has an HTTP driver. Every constant below is pinned in code with a provenance comment; where this
 page and a driver file disagree, the driver file is the truth.
 
 ## Provider vs Account
@@ -58,6 +58,7 @@ admin UI, in usage breakdowns, and in logs; the credential itself never appears 
 | `kilo` | **none** — a credential is optional, as for `ollama`, but the endpoint is pinned and public | OpenAI Chat Completions | `https://api.kilo.ai/api/gateway` | Free models with no key, under OpenRouter's own `…:free` ids. See [Free models](#free-models). |
 | `nvidia` | API key, `Authorization: Bearer` | OpenAI Chat Completions | `https://integrate.api.nvidia.com/v1` | NVIDIA's hosted NIM endpoints: open-weight models on a free developer key. See [Free models](#free-models). |
 | `opencode-go` | API key, `Authorization: Bearer` | OpenAI Chat Completions, Anthropic Messages, or OpenAI Responses — the Account picks | `https://opencode.ai/inference/go/openai/v1` (`/anthropic` for that surface) | OpenCode's flat-fee Go plan, one **personal** key per team member. Requires `x-opencode-session` on every request and states `user-agent: developerz.ai` — see [below](#opencode-go--a-flat-fee-plan-that-requires-the-conversation-named). |
+| `opencode-oauth` | OAuth (device code) | OpenAI Chat Completions | `https://opencode.ai/inference/openai/v1` | An OpenCode Console member's login. Every request names its workspace (`x-opencode-org-id`) and its conversation. See [below](#opencode-console-device-login). |
 | `ollama` | **none** — a credential is optional, and sent as `Authorization: Bearer` when there is one | OpenAI Chat Completions | operator-supplied | A local or self-hosted Ollama. With `kilo`, one of two providers whose Account may hold **no credential at all**. No pinned endpoint on purpose: Ollama's own default is `http://localhost:11434`, and in a container that address is the *router*. |
 | `openai-compatible` | API key | OpenAI Chat Completions | operator-supplied | Escape hatch. Any vLLM / LiteLLM / vendor endpoint that speaks OpenAI and takes a key. |
 | `anthropic-compatible` | API key | Anthropic Messages | operator-supplied | Escape hatch for Anthropic-shaped endpoints. |
@@ -187,8 +188,8 @@ absent or stubbed into something that looks like it works:
 
 | Transport | Ids | Meaning |
 |---|---|---|
-| `http` | `anthropic-api`, `openai-api`, `openai-oauth`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `opencode-go`, `ollama`, `openai-compatible`, `anthropic-compatible` | A driver in `providers/drivers/`, satisfying the interface above |
-| `agent-sdk` | `anthropic-oauth` | Served by `query()`. Its own driver interface in `providers/claude-sdk/driver.ts`, not a `ProviderDriver`: there is no base URL to resolve, no headers to build, and failures arrive as strings |
+| `http` | `anthropic-api`, `openai-api`, `openai-oauth`, `openrouter`, `zai`, `kimi`, `minimax`, `gemini`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `cerebras`, `kilo`, `nvidia`, `opencode-go`, `opencode-oauth`, `ollama`, `openai-compatible`, `anthropic-compatible` | A driver in `providers/drivers/`, satisfying the interface above |
+| `agent-sdk` | `anthropic-oauth` | Served by direct HTTPS in [fast mode](claude-fast-mode.md) (the default) or by `query()`. Its own driver interface in `providers/claude-sdk/driver.ts`, not a `ProviderDriver`: there is no base URL to resolve, no headers to build, and failures arrive as strings |
 | `vend` | `generic-key` | No driver: `httpDriver()` is `null`. The account's key is leased to apps ([14-key-vending.md](14-key-vending.md)), never used for inference. Vend accounts are left out of the warm routing catalog at load (accounts, pool memberships, overflow role), so selection, `/v1/models` and every probe never see one; egress refuses `vend` as a second fence |
 | `unimplemented` | *(none today)* | Where an id declared in `packages/core` ahead of its driver lands. Selecting one is a configuration error, refused by name before any upstream call. Kept rather than deleted because that is the whole point of a total registry — the alternative is a new id compiling into a half-wired provider |
 
@@ -198,22 +199,29 @@ is a question the compiler answers rather than a provider-id comparison scattere
 plane. A request routed to an account whose provider has no implementation fails saying so; it never
 degrades into a lossy approximation.
 
-## `anthropic-oauth` — Claude Max/Pro subscription, via the Claude Agent SDK
+## `anthropic-oauth` — Claude Max/Pro subscription, fast mode and the Claude Agent SDK
 
-**Requests to a Claude subscription do not leave this router as HTTP.** They go through
-`@anthropic-ai/claude-agent-sdk`'s `query()` — the documented, first-party programmatic entry
-point. No OAuth token is extracted, no request is forged against `api.anthropic.com` with a
-borrowed subscription token, no binary is patched. Anthropic keeps control of authentication,
-prompt caching, context management, compaction, and rate limiting, because the router depends on
-their mechanisms instead of routing around them.
+**By default, requests to a Claude subscription go directly to Anthropic over HTTPS.** Fast mode
+(`CLAUDE_FAST_MODE=true`) serves warm accounts on a verified Linux x64 build: the router reads the
+account's current access token from its config directory and sends it with a request shaped like the
+Claude CLI's own. This depends on behavior observed in a first-party client, so Anthropic can change
+or refuse it, and an operator should check the subscription's terms before relying on it. See
+[claude-fast-mode.md](claude-fast-mode.md).
+
+When the account or the build is not ready for that, the request goes through
+`@anthropic-ai/claude-agent-sdk`'s `query()`, the documented, first-party programmatic entry point.
+`CLAUDE_FAST_ONLY=true` turns that fallback off: the request moves to another account instead.
+With both `CLAUDE_FAST_MODE` and `CLAUDE_FAST_ONLY` set to `false` every request does, and no
+access token is read for inference. In every mode the CLI owns login and refresh, and no binary is
+patched.
 
 | Property | Value |
 |---|---|
-| Transport | `@anthropic-ai/claude-agent-sdk` → `query()`, one subprocess per request |
+| Transport | direct HTTPS to Anthropic's Messages endpoint (fast mode, the default); otherwise, unless `CLAUDE_FAST_ONLY=true`, `@anthropic-ai/claude-agent-sdk` → `query()`, one subprocess per request |
 | Credential store | one **`CLAUDE_CONFIG_DIR` per Account** — isolated, owned by the CLI, so N subscriptions coexist with no cross-contamination |
 | Login | the `claude` CLI's own flow, driven by the router. The admin UI shows the authorization URL and takes the pasted `code#state` back, then hands it to the CLI |
 | Second credential form | a long-lived token from `claude setup-token` |
-| Refresh | happens inside the config directory. **The router never mints, stores, or attaches a subscription token** |
+| Refresh | happens inside the config directory, by the CLI. **The router never refreshes or stores a subscription token.** Fast mode reads the current access token and holds it in memory only |
 | Reconnect | `POST /api/admin/accounts/:id/reconnect` re-runs the same CLI login against the same directory, preserving id, pool membership, and usage history |
 | Credential probe | `claude auth status --json` against the Account's directory, carried by **Re-check now**. Local, unbilled, and the only thing that makes a silently revoked login visible before every request has failed |
 | Runtime requirement | the `claude` CLI present in the image |
@@ -221,15 +229,14 @@ their mechanisms instead of routing around them.
 | Model catalog | the SDK's `initialize` handshake — `Query.supportedModels()` on a query that never sends a turn (below). Falls back to the shipped table |
 | Usage endpoint | `GET https://api.anthropic.com/api/oauth/usage` — **optional and secondary**, never the primary source |
 
-**Why, plainly:** the point of the router is to make a team's subscriptions usable, and that only
-works if the accounts survive. **Injecting subscription OAuth tokens into raw HTTP calls is the
-fast path to a banned account** — that is the *rejected* approach, and it is rejected on account
-safety, not on taste.
+**Which to run:** fast mode avoids a subprocess per request and relays Anthropic's own bytes. SDK-only
+stays on the documented entry point. An operator who weighs account safety above latency sets both
+flags to `false`.
 
-**Costs we accept, stated plainly:** a subprocess per request (heavier than an HTTP proxy hop);
+**What the SDK path costs:** a subprocess per request (heavier than an HTTP proxy hop);
 the `claude` CLI has to ship in the image; and **protocol re-synthesis** — the SDK's output must
 be rendered back into Anthropic/OpenAI wire format, which is where the per-client adapter work
-lives. The path is slower and heavier and we take it anyway.
+lives.
 
 ### Quota signals — `rate_limit_event`
 
@@ -496,7 +503,7 @@ user agent, and it was accepted on every surface.
 
 | Fact | Detail |
 |---|---|
-| Key | A member's **personal** key. A service-account key of the same workspace authenticates and is refused on every Go model: `403 permission_error`, "Go Teams covers workspace members, not service accounts". Status default reads it as `auth`, so the key is refused like any other |
+| Key | A member's **personal** key. A service-account key of the same workspace authenticates and is refused on every Go model: `403 permission_error`, "Go Teams covers workspace members, not service accounts". Read as `credits-exhausted` (`opencode-go:plan-not-entitled`): the key is valid and only a human changes the plan |
 | Conversation | `400 MissingSessionID` without `x-opencode-session`, on all three surfaces. `ProviderSurface.sessionHeader` declares it; `runAttempt` sends `conversationId()` — a hash of router key and session key, stable across turns and failover, carrying no client value. A listing or account test is no conversation and goes under a one-off id. The client's own header of that name is stripped at the trust boundary like any other |
 | Billing | `subscription`. A response's `usage.opencode` states `billing_source: go-teams`, `cost: 0`, `list_cost`, and `allowance`, the plan spend it drew. `allowance` is not `list_cost`: the ratio varies by model |
 | Limits | The plan states 5-hour, weekly and monthly limits **per model**; `GET /zen/go/v1/usage` reports three account-level windows as percentages. `ProviderDriver.quotaRead` reads them off the request path (below). A `429` still cools the whole Account, not the model, and per-model cooldown is deliberately unbuilt: no spent-window `429` has been observed to key the fix on |
@@ -679,7 +686,7 @@ request authenticated by a listed key — passthrough and translated, streamed o
 OpenRouter account in the key's scope serves it. Scoped by key rather than by account on purpose: a
 dev key reaches both its own OpenRouter account and a shared production one, and a cap on the account
 alone would let a refused request fail over to the uncapped one. Resolved once per request from the
-in-memory option (`dataplane/provider-rules.ts`, a `Set.has` on the key id); no store is read. Unlike
+in-memory option (`dataplane/price-ceiling.ts`, a `Set.has` on the key id); no store is read. Unlike
 every preference above, it is a **ceiling**: per field the body carries the lower of the ceiling and
 the client's own `max_price` value, so a client may tighten it and never loosen it; a client value
 that is not a finite, non-negative number, and a client `provider` that is not an object (`null`, a
@@ -821,7 +828,8 @@ It is the weakest evidence there is, so it yields three ways (`drivers/compatibl
 ## API-key providers — z.ai, Kimi, MiniMax, OpenRouter, Gemini, and the OpenAI-shaped fleet
 
 No refresh, no expiry, no OAuth state. An Account is a base URL, a key, and an alias map.
-Valid until revoked upstream; a 401 moves the Account to `disabled`, not `needs_reauth`.
+Valid until revoked upstream; a 401 cools the Account as `credential-rejected`, re-tested on a clock
+([05-routing-and-failover.md](05-routing-and-failover.md)), not `needs_reauth`.
 
 These are the providers whose money can run out — a prepaid balance for most of them, a billing
 account for Gemini — so their drivers carry the other half of the job: recognizing that response,
@@ -838,14 +846,14 @@ and the router keeps selecting a credential that can no longer serve a request.
 
 | Provider | Signal the driver keys on | Why it is not just the status code |
 |---|---|---|
-| `anthropic-api` | `400` · `error.type: invalid_request_error` · message **starts** `Your credit balance is too low`; or `error.type` is `billing_error` | Anthropic answers a spent console balance with **`400 invalid_request_error`**. Read the status alone and it classifies as a client mistake |
-| `openai-oauth` | `detail.code` / `error.code` / `type` in `usage_limit_reached`, `rate_limit_exceeded` (→ `rate-limited`); `account_deactivated`, `insufficient_quota`, `credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded` (→ `credits-exhausted`: on a `429`, by code, and as a `type` only `insufficient_quota`; in a stream, only from `response.error.code` of a frame whose own JSON `type` is `response.failed`) | Codex answers a spent balance with **`429`**, as OpenAI's API does, and the Codex CLI treats those four quota codes as fatal (`QuotaExceeded`, openai/codex `codex-rs/codex-api/src/sse/responses_error.rs`). The stream hook shares the lists ([05-routing-and-failover.md](05-routing-and-failover.md)) |
+| `anthropic-api` | `400` · `error.type: invalid_request_error` · message **starts** `Your credit balance is too low`; or `error.type` is `billing_error` | Anthropic answers a spent console balance with **`400 invalid_request_error`**. Read the status alone and it classifies as a client mistake. A spent **spend limit** is the opposite case, a clock: `You have reached your specified [workspace] API usage limits` on a `400`, or the usage tier's cap on a `429`, is `rate-limited` (`anthropic:spend-limit`) until the "You will regain access on …" date, which only the message states |
+| `openai-oauth` | `detail.code` / `error.code` / `type` in `usage_limit_reached`, `rate_limit_exceeded` (→ `rate-limited`); `account_deactivated`, `insufficient_quota`, `credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`, `api_key_spend_limit_exceeded`, `usage_not_included` (→ `credits-exhausted`: on a `429`, by code, and as a `type` only `insufficient_quota` and `usage_not_included`; in a stream, only from `response.error.code` of a frame whose own JSON `type` is `response.failed`) | Codex answers a spent balance with **`429`**, as OpenAI's API does, and the Codex CLI treats those quota codes as fatal (`QuotaExceeded`, openai/codex `codex-rs/codex-api/src/sse/responses_error.rs`). The stream hook shares the lists ([05-routing-and-failover.md](05-routing-and-failover.md)) |
 | `openai-api` | `error.code` / `error.type` in `insufficient_quota`, `billing_hard_limit_reached`, `account_deactivated` | OpenAI returns **`429`** for a spent balance — the same status it uses for real rate limiting. Status alone marks a dead account `cooling_down` and retries it on a timer forever |
 | `openrouter` | on `402`/`403`, message matches `insufficient credits` / `requires more credits` / `add more using`; or `error.code` is `402`; or on `403`, message matches `Key limit exceeded` (a `total` cap, or one naming no window) | OpenRouter echoes the numeric HTTP status back in `error.code` rather than a string. The wording rule is what still catches it when the `402` is proxied through as a `403`. A per-key spend cap arrives as a **`403`** — read on status alone it was `auth`, and a valid key sat in "credential rejected" (prod, 2026-10-04). A cap that resets `daily` / `weekly` / `monthly` is the opposite case: `rate-limited`, estimated re-test — and, with the key's own fresh `GET /api/v1/key` reading spent, any of these key-cap refusals cools until the cap's reset boundary instead ([OpenRouter](#openrouter--provider-preferences-key-caps-and-per-model-throttles)). A `400`/`404` saying `is not a valid model ID` or `is no longer available` (a delisted model, prod 2026-11-09) is `model-unsupported`: the next account gets its turn and this one is not struck `error.metadata.limit_source` decides first: `openrouter_in_flight_budget` is `rate-limited`; `openrouter_key_limit` and a guardrail or workspace budget with `resets_at` are `rate-limited` to that instant, without one `credits-exhausted` (the body's `resets_at` is the fallback: a reset or `Retry-After` in the response headers is used first); `reason: weight_exceeds_budget` is about the one request. A refusal naming the balance never borrows a near-spent key cap's reset |
 | `zai` | `error.code` in `1113`, `1112`; or, on `400`/`402`/`429`, message matches `insufficient balance` / `balance is insufficient` (never a bare `account balance`, which also merely describes one) | Numeric vendor codes on both surfaces. `130x` is throttling and `100x` is auth — three families that all arrive as one HTTP status |
 | `kimi` | `error.type` is `exceeded_current_quota_error` **unless the message reports a spent usage window** (read first — see the mirror-image table); or, on `400`/`402`/`429`, message matches `insufficient balance` / `account … not active` | Anthropic-shaped body, Moonshot's own `type` vocabulary. Without it the account cools down on a timer instead of being flagged for a human. Since 2026-11-09 Kimi also sends that type on the weekly-window `429`; read on the type alone it parked a healthy account `exhausted` five times in 37 h and answered 28 requests `402` (sweep 101, 10.1) |
-| `minimax` | `base_resp.status_code` is `1008`. A spent Token Plan window — `429`, message `… Token Plan usage limit reached … (2056)` — is `rate-limited` (`minimax:token-plan-limit`), never a dead balance, though it names Credits | **MiniMax reports failures in a `base_resp` envelope that can arrive with HTTP 200.** A driver reading only the status sees a success and hands an error body to the client as a completion |
-| `gemini` | message matches `enable billing` / `requires billing` / `billing account … not found` / `has been suspended` — and **nothing else** | Google's `RESOURCE_EXHAUSTED` (429) covers a per-minute limit *and* a spent free-tier day, and its message says "check your plan and billing details". Both refill on a clock, so both are `cooling_down`. Keying on the word "billing" would flip every throttled request to `exhausted` and pull a healthy key out of the pool. Only a project with billing off, a billing account that no longer resolves, or a suspended project is permanent |
+| `minimax` | `base_resp.status_code` is `1008` or `2053`. A spent Token Plan window — `429`, message `… Token Plan usage limit reached … (2056)` — is `rate-limited` (`minimax:token-plan-limit`), never a dead balance, though it names Credits | **MiniMax reports failures in a `base_resp` envelope that can arrive with HTTP 200.** A driver reading only the status sees a success and hands an error body to the client as a completion |
+| `gemini` | message matches `enable billing` / `requires billing` / `billing account … not found` / `has been suspended` / `prepayment credits are depleted`, or HTTP `402` — and **nothing else** | Google's `RESOURCE_EXHAUSTED` (429) covers a per-minute limit *and* a spent free-tier day, and its message says "check your plan and billing details". Both refill on a clock, so both are `cooling_down`. Keying on the word "billing" would flip every throttled request to `exhausted` and pull a healthy key out of the pool. Only a project with billing off, a billing account that no longer resolves, a suspended project, or a spent prepaid balance is permanent; Google sends that last one as a `402` or a `429`, both under the same `RESOURCE_EXHAUSTED`. `exceeded its monthly spending cap` lifts when the month turns, so it cools, re-tested hourly (`gemini:monthly-cap`) |
 | `groq` | `error.code` is `blocked_api_access` — on an HTTP **400** | Groq's only documented billing-dead signal is a spend limit, and it wears the status of a malformed request. Read the status alone and a blocked organization is debugged as a bad request while it fails every call it is handed |
 | `deepseek` | HTTP `402`; on `402`/`400`, message **starts** `insufficient balance` | The one vendor here that answers a spent balance with the status that means it. The wording rule exists for the relayed case and to record a signal better than `http-status:402` |
 | `together` | HTTP `402` — a monthly spending cap | Documented and unambiguous. What is *not* documented is the status a zero prepaid balance returns, and Together is fully prepaid, so the shared wording rule stands behind the status |
@@ -861,7 +869,7 @@ Each classification also records **which signal decided it** (`openai:insufficie
 `minimax:base_resp-1008`, …) so a misclassification is debuggable rather than a mystery. Expect
 drift: a vendor renaming a code is a one-file fix, and that is the whole point of pinning them.
 
-Four vendors word more than a dead balance, and their drivers read all of it:
+Some vendors word more than a dead balance, and their drivers read all of it:
 
 - **z.ai** words its walls as `429`s: `1308`, `1310` and `1316`-`1321` are spent windows and carry
   their reset in the message (`1316`/`1317` also say "Insufficient balance for extra usage", which
@@ -878,6 +886,20 @@ Four vendors word more than a dead balance, and their drivers read all of it:
   `invalid_request_error` "property '…' is unsupported" (`groq:unsupported-field`) is
   provider-scoped: Groq refuses a body property it does not name, such as OpenRouter's `reasoning`,
   that another vendor may accept.
+- **A `403` is not always a rejected key.** OpenRouter answers a dead key with `401` only; its `403`s
+  say the key is valid and this request was not allowed. A provider's refusal or a content filter
+  (`metadata.error_type` `refusal`, `content_policy_violation`) ends the chain
+  (`openrouter:declined`); a guardrail or a missing permission is the account's own setting, so the
+  next account is asked (`openrouter:forbidden`). Neither parks a key: read as `auth`, one blocked
+  prompt took every OpenRouter key out of rotation. OpenAI's `model_not_found` (`403` or `404`) and
+  Groq's `model_permission_blocked_org` / `_project` name one model, so they are
+  `model-unsupported`. An HTML `403` in front of `chatgpt.com` is Cloudflare, not the backend:
+  `server-error` (`openai-oauth:edge-forbidden`).
+- **OpenRouter** can meet a provider's throttle after it has answered `200`; `error.code: 429` in that
+  body or stream holds the model, like the same throttle on a `429`. `400`, `413` and `422` there are
+  the request's own fault (a context window or token limit that filled up mid-answer): one account is
+  asked and none is struck (`openrouter:request-refused`). Met before any output, the client gets a
+  `400`; after it the `200` is sent, so the refusal is the error that ends the stream.
 - **Alibaba Model Studio** (a preset of `openai-compatible`): `AllocationQuota.FreeTierOnly` holds
   the model, `Arrearage` is `exhausted`, "Allocated quota exceeded" is a throttle.
 
@@ -885,14 +907,31 @@ Four vendors word more than a dead balance, and their drivers read all of it:
 text — `404 "model: <name>"`, `"The model \`<name>\` does not exist"`, a block `type` in quotes — and a
 rule free to read any status turned a model named `credit balance is too low` into a dead balance,
 parking a whole pool of undeclared accounts `exhausted` one request at a time (sweep 101, 04.1).
-So the guard is part of the mechanism (`failure/classify.ts`), not of each driver:
+So the guard is part of the mechanism (`failure/classify.ts`, `failure/wording.ts`), not of each driver:
 
 - `messageRule` takes the **statuses** its provenance sentence was observed on (required) and,
   where the vendor types its errors, the **types**; a driver anchors a phrase with `^` where the
   vendor's sentence starts the message.
-- Before any rule runs, the message is cut to its first 2 KB and every quoted span (`"…"`, `` `…` ``,
-  `'…'` that is not an apostrophe, `“…”`, `‘…’`) is removed — echoed values are always quoted or
-  follow `model:`. The classification still carries the upstream's whole message.
+- Before any rule runs, the message is cut to its first 2 KB and what it quotes is removed
+  (`failure/wording.ts`, `wordingOf`): echoed values are quoted or follow `model:`. A value can hold
+  quotes, apostrophes and newlines of its own, so where it ends is certain only when the message holds
+  one opening quote (`"`, `` ` ``, `“`, `‘`, or a `'` that follows no letter), the one that closes it,
+  and no other. In every other case, a message the cut shortened included, everything after the first
+  quote is the client's, the guess that costs least. Read span by span,
+  `'it's credit balance is too low'` and vLLM's `400`, which prints the prompt as a Python repr,
+  parked every account one request was tried on. The provider's sentence before or after the quoted
+  part still decides. The classification still carries the upstream's whole message.
+- An `invalid-request` rule alone reads the words between two quoted values too: it holds no account
+  and no model, and Groq's `'messages.0' : … property 'reasoning' is unsupported` needs them.
+- A reset stated in a message (z.ai's, the compatible quota body's) is read through the same guard.
+- Both Claude transports classify through it too (`claude-sdk/errors.ts`). The CLI may put
+  Anthropic's raw JSON body behind `API Error: 400`, whose own quotes are not an echo: the body is
+  opened first, and only there, so JSON the client wrote cannot pose as it. Once Anthropic has
+  answered with a status, the subprocess's stderr decides nothing about the account.
+- A type that settles whose fault it is outranks the wording: OpenRouter's `refusal` and
+  `content_policy_violation` are read before any sentence, because the message beside them is the
+  provider's explanation of what the prompt asked for. A guardrail's `Request blocked:` states no
+  type, so its prefix is read there too: the reason behind it can be a piece of the prompt.
 - The shared `genericCreditsRule` never reads a `404`, nor a body whose `code`/`type` names a
   missing model (`model_not_found`, `not_found_error`, `NotFoundError`).
 - Kimi's model refusal (`403 "You do not have access to model <name>"`) is read first, as `auth`
@@ -1171,10 +1210,8 @@ where its model page has one (922,000 of 1,050,000; 272,000 of 400,000), not the
    the registry — `catalogSweep: "declared"` (the hourly catalog sweep keeps only the models an account names; OpenRouter),
    `idleProbeModel` (the idle keepalive's model), `shippedPrices: "notional"` (Kimi's list-price
    attribution) — never a provider-id comparison in that service (non-negotiable 12).
-   **Not yet true everywhere:** `services/cost/prices.ts` (`kimi`),
-   `services/routing/failover.ts` (`anthropic-oauth` session restart) and
-   `scheduler/tasks/idle-account-probe.ts` (`IDLE_PROBE_MODELS`) still name providers; the driver
-   fields they should read exist (sweep 101, 04.3).
+   **Not yet true everywhere:** `services/cost/prices.ts` still names `kimi`; the driver field it
+   should read exists (sweep 101, 04.3).
 
 A provider that needs something the shared body cannot express supplies its own `readFacts` or
 `parseRateLimit` (MiniMax does), or implements `ProviderDriver` directly. That escape hatch is why
@@ -1244,7 +1281,7 @@ redacted.
 
 OpenAI OAuth credentials retain normalized provider account identity inside the encrypted token envelope. Initial authorization derives identity from the new ID-token claims first, then new access-token claims, and refuses credentials without usable identity. Refresh accepts fresh identity first, then preserves held normalized identity or derives it from the held legacy access token when fresh claims are omitted. A fresh authorization never inherits the previous login's identity. Egress sends the identity from the same encrypted credential as the bearer token; no account identity or ID token appears in admin DTOs or audit logs.
 
-Refresh runs off the request path under a dedicated PostgreSQL advisory-lock session and rereads current credentials before exchange. A successful rotation saves with exact old-ciphertext CAS, preserving concurrent disabled/exhausted status and operator epochs. A superseded grant is not exchanged again immediately. Unknown upstream rotation after a lost response remains an issuer/transport limitation; the lock does not establish remote exactly-once execution. Claude tokens stay exclusively owned by the Agent SDK/CLI.
+Refresh runs off the request path under a dedicated PostgreSQL advisory-lock session and rereads current credentials before exchange. A successful rotation saves with exact old-ciphertext CAS, preserving concurrent disabled/exhausted status and operator epochs. A superseded grant is not exchanged again immediately. Unknown upstream rotation after a lost response remains an issuer/transport limitation; the lock does not establish remote exactly-once execution. An HTML `403` from the token endpoint is the edge in front of the issuer, so it is retried like a `5xx`, within `OAUTH_REFRESH_MAX_ATTEMPTS`; a JSON `4xx` is the issuer's own refusal and parks at once. Claude tokens stay exclusively owned by the Agent SDK/CLI.
 
 Successful Claude CLI login confirms the original lifecycle and ciphertext atomically. Background status observations during login do not supersede operator authorization: current `needs_reauth` becomes active, while current disabled, exhausted, or cooling status is preserved. A newer operator lifecycle or credential replacement rejects confirmation. Passive auth probes still require the exact observed status. Login audits name the status when login began and the committed status rather than implying a status transition that was not observed.
 

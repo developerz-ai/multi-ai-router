@@ -159,9 +159,10 @@ export function AccountFormDialog(props: AccountFormDialogProps) {
     <Modal
       size="lg"
       description="Many accounts of the same provider is the normal case — five Claude subscriptions side by side is what this is for."
+      dismissible={!props.busy}
       footer={
         <>
-          <Button onClick={() => props.onClose()} tone="ghost">
+          <Button disabled={props.busy} onClick={() => props.onClose()} tone="ghost">
             Cancel
           </Button>
           <Button busy={props.busy} form="account-form" tone="primary" type="submit">

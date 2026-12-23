@@ -137,11 +137,9 @@ export function openAiResponsesToAnthropicRequestFromParsed(
           dropEncryptedReasoning(item, at, onDrop)
           break
         case "item_reference":
-          rejectStatefulItem(at, item.type)
-          break
+          return rejectStatefulItem(at, item.type)
         case UNSUPPORTED:
-          rejectField(`${at}.type`, `\`${item.actual}\` has no anthropic counterpart`)
-          break
+          return rejectField(`${at}.type`, `\`${item.actual}\` has no anthropic counterpart`)
         default: {
           // `{role, content}` with no `type` at all is the shorthand every Responses client writes.
           const blocks = contentBlocks(item.content, `${at}.content`)

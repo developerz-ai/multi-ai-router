@@ -18,6 +18,8 @@ export interface TranslationContext {
    */
   readonly created: number
   readonly includeUsage?: boolean | undefined
+  /** The answer is due from the router's structured-output tool, not as text (`structured-content.ts`). */
+  readonly structuredOutput?: boolean | undefined
   /** Exactly what the client asked for. Used until the upstream names a model of its own. */
   readonly model: string
   /**

@@ -12,7 +12,7 @@ function harness(
   initial: AccountRow,
   auth: Pick<AccountAuthProbe, "check">,
   begin: OperatorRecoveryRepository["beginOperatorRecovery"],
-  read: OperatorRecoveryRepository["readOperatorCooldown"] = async () => undefined,
+  read: Parameters<typeof operatorCheckRepository>[0]["read"] = async () => undefined,
 ) {
   let row = initial
   let demanded = 0

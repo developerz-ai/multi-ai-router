@@ -19,16 +19,16 @@ client request that hits a rate-limited account, fails over, and succeeds on the
 | `id` / internal `eventId` | uuid | Stable event identity minted before queue admission; retries reuse it and persistence conflicts on this primary key |
 | `correlationId` | uuid | Shared by every attempt of one client request. **Router-owned**, freshly minted for every ingress even when a caller supplies a UUID |
 | `clientRequestId` | string? | The caller's `x-request-id`, verbatim, when it sent one. A **trace** field, never a join key — it is caller-controlled, so two clients both sending `req-1` must not have their chains merged |
-| `attempt` | int | 1-based position in the failover chain |
+| `attempt` | int | 1-based position in the request's failover chain. It runs on across the models of a `free` request and across a chain run again after a recovery wait, so the highest is the last row written. An in-place retry of one account keeps its number: order those by `createdAt` |
 | `apiKeyId` / `accountId` / `poolId` / `sessionKey` | refs | Attribution: which key presented, which Account served or failed, which Pool it was selected from, which conversation it belonged to. `poolId` is null when no pool was in play: the key's scope was `all` or an explicit account list, or no account was selected (a pre-selection failure is null even for a pool-scoped key) |
 | `provider` | enum? | Denormalized so the row survives the Account it names |
 | `model` | string? | Exactly what the client sent; null when authenticated refusal occurs before a model is identified. No fabricated model sentinel |
 | `upstreamModel` | string? | The name actually put on the wire, after the Account's alias map. A separate **fact**, not a derivation: the alias map is mutable, so re-deriving it later answers "what would we send now", never "what did we send then" |
 | `ingressDialect` | enum? | The API surface the client called |
-| `egressMode` | enum? | `passthrough` \| `translate` \| `agent-sdk` — the per-row twin of the `path` label on `router_overhead_seconds`. Carried instead of an egress *dialect*: the fact worth storing is the relationship between the two, and the SDK path has no egress dialect at all |
+| `egressMode` | enum? | `passthrough` \| `translate` \| `agent-sdk` \| `claude-fast` — the per-row twin of the `path` label on `router_overhead_seconds`. Carried instead of an egress *dialect*: the fact worth storing is the relationship between the two, and the SDK path has no egress dialect at all |
 | `streamed` | bool | Whether bytes reached the client. A streamed attempt is never retried, so this column is the audit of that rule |
-| `tokensIn` / `tokensOut` | int? | Upstream's own numbers, never the translated ones. NULL when nothing was measured: no response that stated usage (a failed attempt, a count, an unread completion). Zero is a measurement. `NOT NULL DEFAULT 0` until migration 0048, so earlier rows hold 0 for both cases |
-| `cacheReadTokens` / `cacheWriteTokens` | int? | Where the provider reports them. Anthropic always does. NULL on the same rule |
+| `tokensIn` / `tokensOut` | int? | Upstream's own numbers, never the translated ones. On `openai-chat`, `tokensOut` also takes what the total states beyond prompt plus completion: xAI and Gemini bill reasoning there and leave it out of `completion_tokens`. NULL when nothing was measured: no response that stated usage (a failed attempt, a count, an unread completion). Zero is a measurement. `NOT NULL DEFAULT 0` until migration 0048, so earlier rows hold 0 for both cases |
+| `cacheReadTokens` / `cacheWriteTokens` | int? | Where the provider reports them. Anthropic does; a `null` count from an Anthropic-shaped upstream is no cache, not a malformed sample. NULL on the same rule |
 | `reasoningTokens` | int? | The part of `tokensOut` an OpenAI-dialect upstream states it spent reasoning (`completion_tokens_details` / `output_tokens_details`). NULL when unstated: every Anthropic upstream, every row before migration 0048. The one place a GPT reasoning count survives the Anthropic wire, which has no field for it. Not priced separately: the upstream bills it inside `tokensOut` |
 | `costEstimate` | decimal? | See below. Null for an unknown model — never silently zero |
 | `costBasis` | enum | `metered` \| `notional` \| `unknown`. Which of the first two a priced attempt takes comes from the **Account's** `billing`, not from its provider — see below |
@@ -46,7 +46,12 @@ Logical settlements are separate immutable `usage_request_terminals` facts, keye
 than assigning an earlier actionable verdict to the last failed candidate. They carry request ingress
 and settlement timestamps, upstream and caller statuses, outcome, error class and attribution kind;
 they carry no token or cost counters. A stream settles once at EOF, error, cancellation or shutdown.
-An unstarted request has no winning account. Attempt days use application attempt start; request days
+An unstarted request has no winning account. Neither has one that a shutdown or a leaving client
+ended between two attempts: the failed attempts keep a null `responseStatus`, and only the terminal
+says `router_shutdown` or `client_cancelled`. Neither has one that ends on the router's own refusal
+for want of a recovery permit after an attempt failed: the refusal then has its own row, with no
+account, `QuotaExhaustedError` and the caller's `429`, and the failed attempts keep a null
+`responseStatus`. Attempt days use application attempt start; request days
 use application settlement. Database ingestion timestamps are bookkeeping, never substitutes for
 event time. Historical UUID dimensions survive deletion of their named subjects.
 
@@ -151,7 +156,7 @@ reads as a promise. Every rule names the module that owns it.
 | A variant is priced by the vendor's own figure | A fast-mode or otherwise variant offering is priced by the row the vendor published **for that model id**, never by multiplying a base model's rate by a factor the router chose. A derived factor is an invented price. A variant the vendor publishes under **no model id of its own** — a mode rather than a model — has no row at all: its published figure is recorded in `PRICED_OFFERINGS_WITHOUT_PUBLISHED_ID` and a request naming it prices as unknown |
 | Every retained row is pinned | Each shipped row's expected card is written out in an independent test file, so a changed rate fails the suite rather than a report |
 | Which model | The **upstream** model, after the Account's alias map — that is the name the upstream billed. A dated snapshot prices as its family, which is how the provider prices the pin; a snapshot the vendor prices apart from its family is named in full in its table, and the exact name is tried first (`services/cost/rates.ts`, `modelLookupKeys`) |
-| Long-context tiers | A tiered model carries a second card that **replaces** the standard card for the *whole request*, not just tokens beyond the threshold. Total prompt is `tokensIn + cacheReadTokens + cacheWriteTokens`, including cache reads and writes. Each vendor table names its own threshold; the selection is the router's implementation convention, not a verbatim vendor-page rule. An **override is deliberately flat**: one written for a tiered model replaces both tiers, which is the operator saying "this is the rate, whatever the prompt" |
+| Long-context tiers | A tiered model carries a second card that **replaces** the standard card for the *whole request*, not just tokens beyond the threshold. Total prompt is `tokensIn + cacheReadTokens + cacheWriteTokens`, including cache reads and writes. Each vendor table names its own threshold; the selection is the router's implementation convention, not a verbatim vendor-page rule. An **override is deliberately flat**: one written for a tiered model replaces both tiers, which is the operator saying "this is the rate, whatever the prompt". The console takes a rate only as a decimal number with a point: `1,25` and `0x10` are refused beside the table, never read as another number |
 | Override | Operator rates are scoped to an Account or apply to a provider globally. Account exact/family overrides precede provider exact/family overrides, then eligible shipped rates. Account-scoped rows cascade on deletion and never become global. The warm book refresh after a successful settings edit includes a post-commit snapshot before returning. Settings shows unpriced configured upstream models and unknown model catalogs, except for a provider that reports its own cost per response ([below](#a-cost-the-upstream-reports)), which needs no rate (`services/cost/coverage.ts`) |
 | Unknown model | `costEstimate` is null and `costBasis` is `unknown` — never silently zero, never guessed. A family released after the image was built, or an older snapshot the vendor no longer lists, prices as unknown rather than as the nearest thing to it |
 | Priced, no tokens | `0` with a real basis. Zero tokens against a known rate is a measurement, not an admission |
@@ -166,8 +171,11 @@ Both include the published 5m/1h cache-write rates and apply to subscription not
 Price provenance: the Anthropic and OpenAI rows for `claude-fable-5-2`, `claude-haiku-5-5`,
 `claude-sonnet-5-5`, `gpt-6.2-sol` and
 `gpt-6.1-terra` were read 2026-11-24; the rest of both tables keep 2026-11-03. Sonnet 5.5 cache
-reads are the published 0.05x ($0.10 / MTok), not the standard 0.1x. GPT-5.6 Sol's $4 / $20 is
-promotional "until November 30, 2026" and is due a re-read in December.
+reads are the published 0.05x ($0.10 / MTok), not the standard 0.1x. The OpenAI, Gemini and xAI
+pages were read again 2026-12-22, against every row they still list. That moved GPT-5.6 Sol to
+$5 / $30 (its $4 / $20 promotion ended November 30, 2026) and gave `gpt-5.4-pro` and `gpt-5.5-pro`
+their long-context card, $60 / $270. Gemini 3.6 Flash and 3.8 Flash double on 2027-01-01, so both
+rows are due a change that day.
 
 The shipped set is the twelve wired vendor tables answering for fourteen providers:
 `anthropic-api` and `anthropic-oauth` share the Anthropic table, `openai-api` and `openai-oauth`
@@ -178,9 +186,8 @@ share the OpenAI one, and `gemini`, `zai`, `kimi`, `minimax`, `groq`, `deepseek`
 Kimi coding identities are reference-only: they carry a verified API-equivalent reference for
 subscription attribution and do not establish metered USD Extra Usage charges, so a metered coding
 identity and a cache write without a known TTL stay unpriced unless the operator supplies an
-override. The identities and their reference rates live in `services/cost/tables/kimi-coding.ts`;
-the identity page they are read against is `KIMI_IDENTITY_SOURCE` in
-`services/cost/provenance.ts`. A model a vendor's price list does not carry prices as unknown until
+override. The identities, their reference rates and the identity page they are read against live in
+`services/cost/tables/kimi-coding.ts`. A model a vendor's price list does not carry prices as unknown until
 an operator overrides it — the table says so by its absence, and the shipped rows are the only
 place a price is stated. Pricing never changes the client model or the model sent upstream.
 
@@ -468,16 +475,17 @@ same bucket expression, so their group keys match. Owner and tool attribution fo
   real owner or tool literally named `unassigned` is a separate, ordinary row.
 - `byKey` rows carry a boolean `retired`: true only for a key that survives solely as a tombstone.
   It is false for live keys and for the `deleted` and `none` rows; `note` keeps its meaning.
-- `coverage.breakdown.truncated` lists `owner` / `tool` when capped. `/recent` is unchanged.
+- `coverage.breakdown.truncated` lists every dimension the row cap cut: `owner`, `tool`, `model`,
+  `apiKeyId`, `accountId`, `poolId`. `/recent` is unchanged.
 
 ### Summary read budget (#250)
 
 `SERVER_IDLE_TIMEOUT_SECONDS` (default 60) closes the client socket but cancels nothing in
 Postgres. What bounds the database side is the pool's `statement_timeout` (`DB_STATEMENT_TIMEOUT_MS`,
 60 s by default, every statement on every pooled session) and `idle_in_transaction_session_timeout`
-(`DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, 60 s), plus an optional narrower per-statement bound set
-`local` to the summary's snapshot transaction (`snapshotStatementTimeoutMs` on
-`createUsageHistoryRepository`). The summary is expected to complete well inside them, and
+(`DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, 60 s), plus a narrower per-statement bound set `local` to the
+summary's snapshot transaction: 5 s inside the idle clock (`config/usage-snapshot.ts`), and never wider
+than the pool's own. The summary is expected to complete well inside them, and
 `bin/bench-usage` is the tripwire that proves it still does.
 
 **Measured.** At the #250 fixture scale — a 30-day window over two v2 daily rollup tables of
@@ -688,7 +696,8 @@ Rows are swept by the janitor on `period_start`, strictly older than `RETENTION_
   (NOTIONAL, a list-price attribution on subscription accounts, never added to METERED) and
   `unpricedAttempts`. Money is summed exactly and rendered as six-decimal strings. `unpricedAttempts`
   is `null` ("not measured") for a week before the measure started, never 0.
-- `topModels` by tokens, and `overflow`: per (service key, pool with an overflow account) the key's
+- `topModels` by total tokens (uncached input, cache reads, cache writes and output, the order every
+  usage breakdown is ranked and cut by), and `overflow`: per (service key, pool with an overflow account) the key's
   attempts in the pool, how many landed on the overflow account, and the share. A pool with no
   overflow account has no line, and attempts with no pool are in no ratio. Each line carries the key
   name, the pool name and the provider id of the pool's overflow account (never an account label).
@@ -710,9 +719,11 @@ Monday, `404` if absent) and `POST /api/admin/usage/reports/preview` (builds the
 and stores nothing).
 
 **Delivery** (issue #229). A stored report is delivered to a Discord incoming webhook by the same
-`usage_weekly_report` task — every post-anchor tick, not just the generating one, so a retryable
-failure is retried by the next tick. Each tick delivers only the latest period's row and only while
-it is `pending` with attempts below `USAGE_REPORT_MAX_DELIVERY_ATTEMPTS` (default 6): older
+`usage_weekly_report` task — every tick, not just the generating one, so a retryable
+failure is retried by the next tick. Each tick delivers only the latest **due** period's row (last
+week's until this week's anchor passes, so a schedule late in the week keeps retrying across Monday
+00:00) and only while it is `pending` with attempts below `USAGE_REPORT_MAX_DELIVERY_ATTEMPTS`
+(default 6): older
 `pending` or `not_configured` rows are never posted by the task, whatever piled up before delivery
 shipped. Before any request the deliverer claims the row with a conditional
 `UPDATE ... SET delivery_attempts = delivery_attempts + 1 WHERE delivery_status = $read AND
@@ -721,7 +732,11 @@ made; every outcome write is conditional on the claimed attempts value, so a sta
 is a no-op. Unset `USAGE_REPORT_DISCORD_WEBHOOK_URL` records `not_configured` and makes no network
 call. A 5xx or 429 retries on later ticks up to the cap; any other 4xx stops at once (the webhook is
 gone). Give-up or a terminal 4xx writes `failed` with a redacted `last_error` and exactly one
-`captureException` per period, tied to the persisted `pending → failed` transition.
+`captureException` per period, tied to the persisted `pending → failed` transition. A row found
+`pending` at the cap lost its last outcome write: the tick that finds it records the give-up without
+posting again, and its `last_error` says the outcome is unknown, because that post may have landed. A
+re-send posting at that very moment looks the same, so it can raise that alert falsely; its own
+outcome then replaces the `failed`.
 
 The post is one Discord webhook execute request: an embed with the people and services tables
 (truncated with "+N more" inside Discord's documented embed limits — named constants in
@@ -751,7 +766,7 @@ key x account x pool x model rows fails loudly rather than producing a truncated
 ends `failed` with a message naming the variable and the preview answers `400 report_too_large`;
 with the cap already at 100000 the message says building the week needs a code change, rather than
 suggesting a raise boot would refuse.
-The top ten models by tokens are kept in `topModels`; that cut is part of the payload contract, not
+The top ten models by total tokens are kept in `topModels`; that cut is part of the payload contract, not
 a setting.
 
 ### Where the numbers appear
@@ -760,7 +775,7 @@ a setting.
 |---|---|
 | `/keys` cards | A live total per key card — requests for the selected window plus an inline sparkline, with spend in its own block beside it (metered solid and notional hatched, never summed). Cards are grouped Active / Expired / Revoked; the operator sees the busy key without opening anything |
 | Key detail | Full measure set, all windows, broken down by account and by model |
-| `/accounts` cards | Same live per-account totals on each card, grouped by provider — trend, count and both spend figures in one usage block (`TrafficCell`) — plus a status hero and one aligned row per quota window with utilization and reset ([below](#quota-resets-and-manual-re-check)). The **List** view (View: Cards \| List, remembered per browser) puts the same figures on one row per account: the hero's headline in words, the 5h and 7d windows as small bars with their percent, requests per day and both spend figures (never summed), last checked, and the card's primary press; the trend, models and the rest are in the detail pane |
+| `/accounts` cards | Same live per-account totals on each card, grouped by provider — trend, count and both spend figures in one usage block (`TrafficCell`) — plus a status hero and one aligned row per quota window with utilization and reset ([below](#quota-resets-and-manual-re-check)). The **List** view (View: Cards \| List, remembered per browser) puts the same figures on one row per account: the hero's headline in words, the 5h and 7d windows as small bars with their percent, the last 7 days' requests and both spend figures (never summed), last checked, and the card's primary press; the trend, models and the rest are in the detail pane |
 | Account detail | Full measure set, plus per-window quota history |
 | `/pools` cards | One card per pool with a chip per member account. The chips are a policy overview, not a live attempt log: `priority-failover` lists by priority (`p<n>`), `weighted` ranks the eligible members by weight (`1st · w 300`), `quota-aware` ranks them by continuous headroom (`1st`), and members that cannot serve right now follow unranked. `sticky`, `round-robin` and `least-used` rotate their head per session or by load, so they have no fixed order: their chips stay in declared order with no rank. The overflow member sits apart in a parked tray. Each chip's fill is the capacity left in its binding window (the spent or fullest one whose reset has not passed; `overage` never binds); cooling chips are hatched with their return time, exhausted ones say "needs top-up" with no time — the answer to "is my policy doing what I set it to" |
 | `/usage` | The dedicated screen: any dimension (key, owner, tool, account, pool, model), any window, charts and leaderboards, the [failure split](#the-failure-split) under the daily heatmaps, the live request feed in a fold below them, and the stored [weekly reports](#weekly-usage-report) with a per-row Resend control. Owner, tool and model filters narrow every figure; see [the Usage page](#the-usage-page) |
@@ -781,7 +796,8 @@ The console reads the API above and adds no figures of its own.
   names its date and value, and arrow keys walk the grid as one tab stop that survives a refresh.
   The heatmaps need one-day buckets; any other grain (Today, a short custom range, a lifetime
   window wide enough to widen its buckets) draws the requests/attempts/errors line chart in their
-  place and says why, and a daily window with no buckets says there are no days to draw. Under
+  place and says why (its day ticks are the UTC day the server bucketed, its hour ticks local time,
+  and the same numbers are in a table for a screen reader), and a daily window with no buckets says there are no days to draw. Under
   `coverage.incomplete` each heatmap is captioned incomplete, its total reads as a floor ("at
   least …", or "none recorded in the available history"), and a quiet window is never called a
   zero. Then provider rate limits by UTC weekday × hour (a floor when `failures.partial`; a
@@ -791,7 +807,8 @@ The console reads the API above and adds no figures of its own.
   when the URL carries a custom range or a filter; quota by account, the line chart (when the
   heatmaps are drawn), the breakdowns and the live feed are collapsed, and the feed polls only once
   opened. How the figures are counted (chart grain, retained detail, capped breakdowns) is folded
-  too; the legacy-history and incomplete-history warnings are not.
+  too; the legacy-history and incomplete-history warnings are not. A fold the operator opened and
+  the breakdown they chose stay so when the window or a filter changes.
 
 - **State is the URL.** `window` (omitted for the default, 30 days: the window that fills the daily heatmaps) or a custom `from` and `to`, plus
   `owner`, `tool` and `model`, each repeated once per value (`?owner=alice&owner=bob`, never
@@ -804,7 +821,11 @@ The console reads the API above and adds no figures of its own.
   matches the slug against both kinds. The breakdown tables are capped, so a selected value the
   capped table no longer lists is still shown, checked and removable.
 - **Cache.** The unfiltered read keeps the key `["usage", "summary", <window>]` that the keys and
-  accounts tables share; filters append a sorted segment only when one is set.
+  accounts tables share; filters append a sorted segment only when one is set. Those tables read a
+  missing row as zero only while the breakdown is whole: when the read failed, or
+  `coverage.breakdown.truncated` names their dimension, the row's usage is a dash.
+- **Too small to print is not zero.** A cost under $0.00005 reads `<$0.0001` and a share under
+  0.005% reads `<0.01%`; `$0.00` and `0.0%` mean exactly that.
 - **Owner rows** show the owner's kind beside the slug, so a person and a service sharing one are two
   distinguishable rows; a key that names no kind reads `unknown`. **Tool rows** show the tool slug.
   The `unassigned`, `deleted` and `none` buckets render under their own labels, and a key that
@@ -971,7 +992,9 @@ Why it is output-safe, and not a heuristic:
   or a 2.15.x replica during a rolling upgrade), until a **full** sweep (`backfill({ fullScan:
   true })`) adopts it. The hourly sweep is floored at W (below), so it never sees such a row; the
   full pass runs on its own long cadence (`USAGE_BACKFILL_FULL_SCAN_HOURS`, 24 h by default, owned
-  by the rollup task) or after the remedy below clears W. The full pass first asks, without the
+  by the rollup task, after that tick's floored sweep and with a resume place of its own) or after
+  the remedy below clears W. One that fails waits its cadence again, so it never holds up the
+  floored sweep; one cut short by the run deadline resumes on the next tick. The full pass first asks, without the
   history lock, whether any raw row lacks a banked receipt. Admission commits a row and its receipt
   in one transaction, so a snapshot sees both or neither and the answer is as true as under the
   lock. Only a hit takes the lock and adopts in bounded batches. A clean pass certifies nothing and
@@ -992,7 +1015,7 @@ until they complete, so the whole summary must finish within `Bun.serve`'s respo
 connection dropped and the request aborted mid-snapshot, surfacing as a failed admin read rather than
 a slow one. The two bounds above keep a large-history summary far under that ceiling; the timeout is
 config, not a constant, so an operator who raises retention enough to approach it can raise the
-timeout with it.
+timeout with it, together with `DB_STATEMENT_TIMEOUT_MS`, which bounds each statement inside.
 
 ## Quota, resets, and manual re-check
 
@@ -1065,15 +1088,19 @@ immediately if it is healthy.
 | `GET /healthz` | none | Liveness. The process is up and serving, and the build it is: `{"status":"ok","version":"1.0.0"}` | `200` always while serving |
 | `GET /readyz` | none | Readiness: **database reachable, startup account ownership acquired (or no local accounts), and no shutdown started**. A third dimension, ownership (`none` / `pending` / `acquired`), gates only while `pending`: a replacement withholds traffic until it owns every config-dir account. Two dimensions are reported without gating: the account pool (`ok` / `none` / `blocked`) and the `claude` CLI (the resolution rung that won, or `missing`) | `200` `ready`; `503` `not_ready` with reason `database unreachable` or `account ownership handoff pending`; `503` `shutting_down` while draining |
 | `GET /metrics` | `METRICS_TOKEN` when set, none when not | Prometheus text exposition | `200`, `401` when the token is set and not presented |
-| `GET /v1/usage/quota` | router key or admin session | Per-Account, per-window utilization, `resetsAt`, `resetSource`, `status`, `lastCheckedAt` — the same shape the UI renders, so an operator can alert on it externally | `200` |
 | `POST /api/admin/accounts/:id/recheck` | admin session | Manual re-check. `POST /api/admin/accounts/recheck` re-checks every account (bounded concurrency, one catalog reload). A live-healthy account gets a settled generation, never a probe permit. For Claude subscriptions it also carries the credential probe, reported as `auth` | `200` always — a cooldown refusal is `rechecked: false`, not `429` |
 | `GET /api/admin/usage` | admin session | Totals, series and breakdowns per key / account / pool / model over a window, plus the [failure split](#the-failure-split) behind the error rate. Narrowed by the six repeated-param [filters](#filters) (`owner`, `tool`, `model`, `keyId`, `poolId`, `accountId`) | `200`; `400` on a malformed window, a non-uuid id, an empty or NUL-bearing value, more than 500 values, or any unknown query key |
 | `GET /api/admin/usage/recent` | admin session | The [live request feed](#the-live-request-feed): individual attempts, newest first. `limit` (1..200), `failed` or `outcome` (never both), `requestId` (matches either id) | `200`, `400` on a limit out of range or both filters at once |
 | `GET /api/admin/usage/reports`, `GET /api/admin/usage/reports/:periodStart`, `POST /api/admin/usage/reports/preview`, `POST /api/admin/usage/reports/:periodStart/deliver` | admin session (`POST` needs CSRF) | The stored [weekly usage reports](#weekly-usage-report): the list, one week by its Monday, a preview of the last complete week that stores nothing, and the Discord re-send | `200`, `400` (malformed or non-Monday `:periodStart`), `404` (no report stored for that week); the re-send answers `200` with `deliveryStatus` even when delivery itself failed |
 
 `/healthz` never touches the database. `/readyz`'s database check is one `select 1` bounded by
-`HEALTH_DB_PROBE_TIMEOUT_MS` (default 2000); on the deadline the query is **cancelled**, not left
-queued on the pool requests share, and concurrent polls share one in-flight check. The `claude` CLI
+`HEALTH_DB_PROBE_TIMEOUT_MS` (default 2000), and concurrent polls share one in-flight check. Past the
+deadline the poll fails and the query is cancelled, so polls never pile up. It runs on the pool the
+router serves from, on purpose: a pool with no connection to give for that long is not ready. The pool
+never puts two statements on one connection, so that cancel can end nobody else's. When every
+connection dies silently under a statement (a database host that vanishes, not a restart, which closes
+its sockets), `/readyz` recovers once the driver gives up on them, `DB_STATEMENT_TIMEOUT_MS` plus about
+10 s after they were issued. The `claude` CLI
 rung is re-resolved at most once per `HEALTH_CLI_PROBE_CACHE_MS` (default 5000), so an
 unauthenticated poll does not walk the `statSync` ladder per hit (plan 101, 03.10).
 
@@ -1153,7 +1180,7 @@ on whether the account is back.
 
 Joining that path means joining its gate: exactly one request is admitted onto the account, and the
 rest are told `429` until it reports
-([05-routing-and-failover.md](05-routing-and-failover.md#exactly-one-half-open-probe)). Otherwise a
+([05-routing-and-failover.md](05-routing-and-failover.md#half-open-bookkeeping-and-durable-recovery-admission)). Otherwise a
 button that restores eligibility mid-outage is a button that throws the whole waiting backlog at the
 account.
 
@@ -1167,26 +1194,25 @@ and a CLI that cannot answer reports *nothing* rather than a definite "logged ou
 re-check writes an `account.rechecked` audit event; a cooldown refusal writes none, because nothing
 happened. Rationale: [11-anthropic-agent-sdk.md §3.2](11-anthropic-agent-sdk.md).
 
-`GET /v1/usage/quota` is scoped to the presenting key's reachable
-accounts and returns labels and utilization only — never a credential, never an account's provider
-identity beyond its label.
+To alert on quota from outside, scrape `router_quota_utilization` and `router_quota_reset_seconds`.
+There is no quota endpoint on the data plane.
 
 ## Metrics
 
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
 | `router_build_info` | gauge | `version`, `revision` | Always `1`; the labels are the payload. First in the exposition. Join on it — `router_build_info * on() group_left(version) …` — to annotate a graph with the build that produced it, instead of putting a `version` label on every other series and multiplying their cardinality to say the same thing once. `revision` is the commit sha the image was built from, because a version is not an identity: a rebuilt `latest`, an rc cut twice and a locally built image all report the same one. `unknown` when nothing stamped the build (`ROUTER_REVISION`) — never a fabricated sha |
-| `router_requests_total` | counter | `ingress_dialect`, `model`, `key_id`, `outcome` | Client-facing requests. `model` is the requested name when it resolved against the routing catalog, `other` when it did not. Every request that reaches an inference route counts once, including one refused **before** dispatch — an unknown key (`key_id="none"`), a key store that could not answer — under its own `outcome`, so an alert on this counter sees them (`middleware/requestCounting.ts`). A body Bun refuses over `maxRequestBodySize` never reaches the app and is not counted |
+| `router_requests_total` | counter | `ingress_dialect`, `model`, `key_id`, `outcome` | Client-facing requests. `model` is the requested name when this deployment serves it, `other` when it is not known to ([label discipline](#label-discipline)). Every request that reaches an inference route counts once, including one refused **before** dispatch — an unknown key (`key_id="none"`), a key store that could not answer — under its own `outcome`, so an alert on this counter sees them (`middleware/requestCounting.ts`), and a body over `MAX_REQUEST_BODY_BYTES` (`outcome="request_too_large"`): the listener has no ceiling of its own to refuse it first (`config/listen.ts`) |
 | `router_pool_serving_members` | gauge | `pool_id`, `kind` | Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Every pool, no inventory needed. `kind` is `vend` for a vend-only pool, `inference` for an inference-capable pool (absent pool kind is `inference`). **Alert at `0` on `kind="inference"`**: the pool has no member left to serve, so every request to it fails over or is refused (13.14). A vend-only pool structurally has `0` inference serving members: its keys are leased, not inferred, so a zero there is not an inference outage. The gauge covers inference availability, not vend readiness, so pair the alert with the absent-success alert below |
 | `router_pool_roster_drift` | gauge | `pool_id`, `kind` | Drift between the configured deployment roster and live pools — see [Pool roster drift](#pool-roster-drift). Absent when there is none, so alert on `> 0` |
 | `router_request_duration_seconds` | histogram | `ingress_dialect`, `model`, `streamed` | End-to-end client request latency, upstream time included |
-| **`router_overhead_seconds`** | histogram | `ingress_dialect`, `path` (`passthrough`\|`translate`\|`agent_sdk`) | **Time spent in the router, excluding upstream.** First-class: shown on the dashboard next to upstream latency, because "the router is slow" and "the provider is slow" are different problems. A regression here is a bug, not a tuning opportunity ([06-protocol-translation.md](06-protocol-translation.md)). Kept at exactly two labels: `bin/bench` selects this series by its exact `path` label |
+| **`router_overhead_seconds`** | histogram | `ingress_dialect`, `path` (`passthrough`\|`translate`\|`agent_sdk`\|`claude_fast`) | **Time spent in the router, excluding upstream.** First-class: shown on the dashboard next to upstream latency, because "the router is slow" and "the provider is slow" are different problems. A regression here is a bug, not a tuning opportunity ([06-protocol-translation.md](06-protocol-translation.md)). Kept at exactly two labels: `bin/bench` selects this series by its exact `path` label |
 | `router_overhead_by_size_seconds` | histogram | `ingress_dialect`, `path`, `body_size_bucket` | The same router overhead, split by a **closed, six-value** size bucket from the request's byte count. Exists to answer what the production baseline could not: is the translate p99 driven by long transcripts or by a tail that hits short requests too? A parallel series, not a fourth label on the one above, so the budget gate is not fragmented. Observed in the usage drain, off the request path |
 | `router_upstream_duration_seconds` | histogram | `provider`, `account_id`, `streamed` | Upstream time alone. Together with the above, the two halves always add up |
 | `router_upstream_ttfb_seconds` | histogram | `provider`, `model` | An account's time to its first relayed byte, measured from the attempt's start: no earlier failover, selection or recovery wait, only the account's answer time plus that attempt's own preparation (decrypt, header build, a translated body's conversion, and on a Claude subscription its slot wait at the concurrency gate). It is attempt-to-first-byte, not vendor time alone. The row's `ttfbMs` is measured from the request entering the router, so it also carries every earlier failover and wait; this series does not. `model` is the name the router sent (`upstreamModel`, after the alias map). **Successful attempts only**, so every `model` value is one an account in this deployment served: a client's typo sent to an account that refused it mints no series. Buckets 0.1 s to 120 s |
 | `router_upstream_attempts_total` | counter | `provider`, `account_id`, `outcome` | Upstream attempts — one per `UsageRecord` row |
 | `router_tokens_total` | counter | `provider`, `account_id`, `model`, `direction` (`input`\|`output`\|`cache_read`\|`cache_creation`) | Tokens consumed. `input` is the uncached remainder — sum all three input directions for prompt size |
-| `router_cost_basis_total` | counter | `provider`, `model`, `basis` (`metered`\|`notional`\|`unknown`) | **How much of this deployment's traffic the price table can see.** Every attempt that reached an account, priced or not — a counter that moved only for the priced ones would report 100% coverage of whatever it happened to cover. `basis="unknown"` over the total is the coverage ratio: the fraction of spend nobody here can report. Counted per attempt rather than in dollars, because a dollar sum would answer the question with the very number that is missing. Labelled by model (the name the client asked for, as on `router_tokens_total`) so a table gone stale against a renamed family shows up as one model going unknown rather than as a total quietly drifting |
+| `router_cost_basis_total` | counter | `provider`, `model`, `basis` (`metered`\|`notional`\|`unknown`) | **How much of this deployment's traffic the price table can see.** Every attempt that reached an account, priced or not — a counter that moved only for the priced ones would report 100% coverage of whatever it happened to cover. `basis="unknown"` over the total is the coverage ratio: the fraction of spend nobody here can report. Counted per attempt rather than in dollars, because a dollar sum would answer the question with the very number that is missing. Labelled by model (the name the client asked for, as on `router_tokens_total`; `other` until an upstream has answered for it on this replica) so a table gone stale against a renamed family shows up as one model going unknown rather than as a total quietly drifting |
 | `router_price_table_asof_timestamp_seconds` | gauge | — | Unix time of the oldest inherited source snapshot in the shipped price table (`PRICE_TABLE_AS_OF`), not a claim that every vendor was reverified on that date. **Age is the signal** — `time() - router_price_table_asof_timestamp_seconds` past what the deployment tolerates is the alert. Fixed for the life of the process; absent rather than zero if the date fails to parse, because an epoch timestamp would invent a source date |
 | `router_price_overrides_loaded_timestamp_seconds` | gauge | — | Unix time the operator's price overrides were last loaded. **Absent until the first successful load.** Read it beside the gauge above: that one says how stale the shipped defaults are, this one says whether the corrections layered over them are arriving at all |
 | `router_upstream_errors_total` | counter | `provider`, `account_id`, `status`, `error_class` | Upstream failures by kind; `error_class="success_wall"` counts walls read out of a `2xx` |
@@ -1195,7 +1221,7 @@ identity beyond its label.
 | `router_breaker_state` | gauge | `account_id`, `phase` (`closed`\|`open`\|`half-open`\|`blocked`) | The breaker's own `phase()`, not the stored `status` above: `router_accounts{status="cooling_down"}` cannot say whether the reset has already passed. One series per account per phase, `1` for the current one and `0` for the rest, cleared and rebuilt every scrape so a deleted account stops reporting rather than reads stale |
 | `router_credential_rejected` | gauge | `account_id` | `1` while an account is cooling down because the provider refused its credential — `cooldownReason: "credential-rejected"` ([05-routing-and-failover.md](05-routing-and-failover.md)) — `0` otherwise. **The human half of a cooldown:** such an account reads `router_accounts{status="cooling_down"}` and `router_breaker_state{phase="open"}` exactly like a spent window, because it is re-tested on a clock that doubles per refusal; this is what an alert for "a key needs fixing" keys on (through v2.14.0 the same account read `status="disabled"` / `phase="blocked"`). Read from the same health-overlaid snapshot as `router_accounts`, so an account the operator disabled reads `0`. One series per account, zeroed, cleared and rebuilt every scrape |
 | `router_breaker_probe_admissions_total` | counter | `result` (`admitted`\|`refused`) | Half-open gate decisions (`HealthStore.admitProbe`, pairs with `phase="half-open"` above). `admitted` is the one request that got the hold; `refused` is every other request behind it finding it already taken — not an error, the gate working as designed. Sustained `refused` under sustained `half-open` means requests are queuing behind one probe per recovering account |
-| `router_quota_utilization` | gauge | `account_id`, `provider`, `window` (`five_hour`\|`seven_day`\|`seven_day_opus`\|`seven_day_sonnet`\|`overage`\|`spend_limit`\|`provider_specific`) | Fraction (0..1) of a quota window consumed. `spend_limit` is a metered key's own spend cap (OpenRouter's per-key `limit`), read by `plan_quota_read`: absent for a key with no limit or an unreadable answer |
+| `router_quota_utilization` | gauge | `account_id`, `provider`, `window` (`five_hour`\|`seven_day`\|`seven_day_opus`\|`seven_day_sonnet`\|`overage`\|`spend_limit`) | Fraction (0..1) of a quota window consumed. `spend_limit` is a metered key's own spend cap (OpenRouter's per-key `limit`), read by `plan_quota_read`: absent for a key with no limit or an unreadable answer |
 | `router_quota_reset_seconds` | gauge | `account_id`, `window`, `source` (`provider-reported`\|`estimated`\|`unknown`) | Seconds until reset. Absent for `exhausted` accounts — there is no reset to report |
 | `router_quota_last_checked_timestamp_seconds` | gauge | `account_id` | When the utilization above was last refreshed. Read the two together or you are alerting on a stale number |
 | `router_usage_queue_depth` | gauge | — | Pending `UsageRecord`s awaiting batch write, the batch held for its retry included. Rising depth means reporting lag, not request lag |
@@ -1246,14 +1272,21 @@ For this read-heavy session, most of the growth was in re-encoding the request, 
 `sum(increase(router_requests_total{outcome="success"}[15m])) == 0 and sum(increase(router_requests_total[15m])) > 0`
 (requests arriving, none succeeding). For each pool, the same expression on `router_pool_model_requests_total{result=~"success.*"}` covers the configured pool/model pairs.
 
+<a id="label-discipline"></a>
 Label discipline: no unbounded label values. `key_id` and `account_id` are bounded by the
 deployment's own inventory; `session_id`, `request_id`, and user-supplied strings are **never**
 metric labels — they live on the `UsageRecord` and in logs. `model` is the one label a client can
-influence: on the request series it is the requested name only when the routing catalog resolved
-it, else `other`, so a typo loop or a hostile key cannot mint series; it is also truncated to 64
-characters. `router_upstream_ttfb_seconds` labels the upstream model name only on a successful
-attempt, which bounds it by the models the deployment's accounts actually serve, under the same
-64-character cut. As a backstop every metric stops adding series at `METRICS_MAX_SERIES_PER_METRIC`
+influence, and routing cannot bound it: an account that declares no models admits any string. On
+the request series it is the requested name when an account declares or aliases it, when an
+account's upstream lists it, or once an upstream has answered for it on this replica, and `other`
+otherwise (`services/dataplane/served-models.ts`), so a typo loop or a hostile key cannot mint
+series. A real model that no account declares or lists, and any name with a context tag
+(`opus[1m]`), therefore reads `other` until its first answer after a restart. The usage series
+(`router_tokens_total`, `router_cost_basis_total`) see only attempts, so there every name waits for
+that first answer. An answer is a success, or any measured output: a stream that broke after it
+began still names its model. The label is also truncated to 64 characters. `router_upstream_ttfb_seconds`
+labels the upstream model name only on a successful attempt, which bounds it by the models the
+deployment's accounts actually serve, under the same 64-character cut. As a backstop every metric stops adding series at `METRICS_MAX_SERIES_PER_METRIC`
 (default 4096) rather than growing without bound. The first refusal logs a `warn` naming the
 metric; every refusal counts on `router_metric_series_dropped_total{metric}`.
 
@@ -1268,15 +1301,16 @@ knowing which clock each one is on:
 | `router_requests_total`, `router_request_duration_seconds` | Once per client request, where the request ends | Duration is measured to the response being handed back. A **streamed** body drains after that, so a streamed sample is time-to-response, not time-to-last-token — never average the two `streamed` label values together |
 | `router_accounts`, `router_breaker_state`, `router_credential_rejected`, `router_quota_*`, `router_usage_queue_depth`, `router_sdk_subprocess*`, `router_price_overrides_loaded_timestamp_seconds` | Sampled **per scrape** from the same warm state the request path reads | Cannot disagree with the router about which accounts are cooling down, or about how many subprocesses it is holding. A gauge mirrored on every acquire would put bookkeeping on the path the gate exists to bound |
 | `router_price_table_asof_timestamp_seconds` | Set once at construction | The date is compiled into the image; nothing at runtime can move it |
-| `router_task_*` | Each settled scheduler tick | `skipped_locked` (held task exclusion) and `skipped_capacity` (local session capacity) record no duration/items and leave the failure streak alone |
+| `router_task_*` | Each settled scheduler tick | `skipped_locked` (held task exclusion, or an interval another replica already covered) and `skipped_capacity` (local session capacity) record no duration/items and leave the failure streak alone |
 | `router_pool_roster_drift` | Each settled `pool_roster_check` tick, **replaced wholesale** | The whole of what is drifted right now, not an increment: a repaired drift drops its series on the next run and a clean roster exports none. A **failed** run leaves the previous series in place rather than reporting clean |
 
 Two deliberate absences. `router_overhead_seconds` has no sample for a request rejected before an
-egress path was chosen — there is no `path` to report, and inventing a fourth label value to hold
+egress path was chosen — there is no `path` to report, and inventing another label value to hold
 "none" would put router-only failures in the same series operators use to compare passthrough with
 translation. And `router_failovers_total` counts a hop only once a **later** attempt of the same
-request proves the router moved on, so a chain that gave up leaves its final failure uncounted:
-it moved nowhere. Requests that failed outright are counted by `router_requests_total{outcome}`.
+request reaches **another** account and so proves the router moved on: asking the same one again (a
+reset, an overload, another `free` model) is no hop. A chain that gave up leaves its final
+failure uncounted, and so does the router's own refusal behind it: it moved nowhere. Requests that failed outright are counted by `router_requests_total{outcome}`.
 
 ### What "excluding upstream" excludes
 
@@ -1473,7 +1507,7 @@ Every candidate the request chain drops without an upstream attempt logs one `in
 |---|---|
 | `error` | A request the router could not serve; a failed OAuth refresh; a decrypt failure; a scheduled task that threw |
 | `warn` | A failover, a circuit breaker opening, an account entering `needs_reauth` or `exhausted`, a rejected translation, a translation that dropped fields, a shed usage record |
-| `info` | Exactly one transport line per client request: `request completed`, or `request failed` at the error handler's level for a request it rendered — never both. A successful request to a `LOG_QUIET_PATHS` path (the Prometheus scrape included) drops to `debug`; a failing one does not. The line is written when the response **settles** — its last byte written, or the client gone (`closedByClient: true`) — never between the handler returning and the headers going out, so its cost is off the time-to-headers path. `durationMs` is therefore the whole response; a streamed one also carries `streamed: true` and `timeToHeadersMs`. One line per scheduled task run; startup and config summary |
+| `info` | Exactly one transport line per client request: `request completed`, or `request failed` at the error handler's level for a request it rendered — never both. A successful request to a `LOG_QUIET_PATHS` path (the Prometheus scrape included) drops to `debug`; a failing one does not. The line is written when the response **settles** — its last byte written, or the client gone (`closedByClient: true`) — never between the handler returning and the headers going out, so its cost is off the time-to-headers path. A `HEAD` has no body to settle and is written at once. `durationMs` is therefore the whole response; a streamed one also carries `streamed: true` and `timeToHeadersMs`. One line per scheduled task run; startup and config summary |
 | `debug` | Selection decisions, candidate sets, translation event counts |
 | `trace` | **DEFERRED** |
 
@@ -1516,7 +1550,8 @@ upstream credentials or tokens, OAuth `code` / `state` / `code_verifier`, cookie
 `x-api-key`, and `x-goog-api-key` headers. The redactor also catches a credential that arrives under
 an honest-looking field name — JWTs, `postgres://user:pass@host` connection strings, a key in a
 query string, `Bearer` and `Basic` header values, the vendor key shapes (`sk-`, `AIza`, `ghp_`,
-`xai-`, `gsk_`), and a provider key-management URL's key hash (`…/keys/<32+ hex>`, OpenRouter's
+`xai-`, `gsk_`, `csk-`, `oc_sk_`, `nvapi-`, `tgp_v1_`), the bound values of a failed database
+statement, and a provider key-management URL's key hash (`…/keys/<32+ hex>`, OpenRouter's
 key-limit refusal quotes one; the hash names the credential, so it is credential material). Redaction is default-on and is a tested unit — see
 [07-security.md](07-security.md).
 
@@ -1590,7 +1625,8 @@ back for the same `accountId` is a balance still waiting on a top-up.
 A Claude subscription's login (its refresh token) dies roughly four weeks after the last
 interactive login, and only a re-login moves it. `login_lifetime_watch` writes **one line per
 subscription per day** while it is inside `CLAUDE_LOGIN_RENEWAL_WARN_DAYS` — the scheduler resumes
-the daily interval from the last recorded run, so restarts and a second replica do not repeat it.
+the daily interval from the last recorded run, and a second replica skips an interval already
+covered (`oncePerInterval`), so neither repeats it.
 Alert on this line; it is the operator's lead time to plan the browser logins.
 
 | Field | Meaning |
@@ -1647,7 +1683,8 @@ scrubbing, so `beforeSend` is the **same redactor**
 the structured log uses (`logging/redact.ts`), not a second one; one scrubbing set covers both
 surfaces. Unit tests (`test/unit/observability/sentry.test.ts`) preserve stack metadata while
 scrubbing credentials; an isolated real-SDK transport test (`test/integration/sentry-transport.test.ts`)
-also inspects serialized envelopes, including linked exceptions and explicit capture data. Its
+also inspects serialized envelopes, including linked exceptions and explicit capture data, and
+`test/integration/failed-query-values.test.ts` sends real failed statements through it. Its
 transport writes only to memory, and synthetic HTTP traffic stays on localhost. The redactor's
 known boundary carries over unchanged: a credential is caught by field name or by a recognisable
 value shape (`sk-`, `Bearer`, JWT, connection string, vendor prefixes), not by guessing at bare
@@ -1660,16 +1697,17 @@ Two properties hold the overhead budget ([06](06-protocol-translation.md), non-n
   automatic span-streaming integration setup. Trace propagation targets are empty.
   `enableRuntimeChannelInjection: false` prevents NodeClient's independent registration of
   runtime diagnostics-channel injection even when the integration defaults are disabled.
-- **Integrations are explicitly allowlisted**, with SDK defaults disabled. `@sentry/bun` is declared
-  as `^11.10.0` in `apps/api/package.json` and resolved to exactly **11.10.0** by `bun.lock`, and
-  the surviving allowlist is named — the transport test pins the same eight runtime names:
-  `EventFilters`, `FunctionToString`, `LinkedErrors`, `Dedupe`, `OnUncaughtException`,
-  `OnUnhandledRejection`, `Context` (machine context) and `Modules` (module versions). The SDK's
+- **Integrations are explicitly allowlisted**, with SDK defaults disabled. `bun.lock` holds
+  `@sentry/bun` to one exact version, and the surviving allowlist is named — the transport test pins the same six runtime names:
+  `EventFilters`, `FunctionToString`, `LinkedErrors`, `Dedupe`, `Context` (machine context) and
+  `Modules` (module versions). The SDK's crash integrations are not among them: the router's own
+  handlers log and capture an uncaught exception and an unhandled rejection, where the SDK's took
+  the error before a failed statement's values were dropped and printed a rejection raw. The SDK's
   own default set — request data, HTTP, `fetch` and `Bun.serve` instrumentation — is turned off
   with `defaultIntegrations: false`. The client copies the whole init object into its options, so
   the `false` the transport fixture reads back is the router's own option echoed back, not a value
   the SDK resolved on its own. The guard against an upstream default is the **installed**
-  integration set, read from the client's own registry and pinned to the same eight names, so an
+  integration set, read from the client's own registry and pinned to the same six names, so an
   upstream default that adds or renames a request-path integration fails by name — together with
   the fixture's proof that global `fetch` and `Bun.serve` stay unpatched and no
   `sentry-trace`/`baggage` header leaves the router.
@@ -1685,16 +1723,24 @@ establish support for a particular deployed GlitchTip version.
 
 ## Audit events
 
-Append-only. Admin-plane mutations only; the data plane produces usage records, not audit events.
+Append-only. Admin-plane events only; the data plane produces usage records, not audit events. The one
+exception is key vending, whose `lease.*` events are written under the presenting router key's name.
 
 | Event | Recorded |
 |---|---|
-| `account.added` / `.removed` / `.updated` / `.reauthorized` / `.rechecked` | account id, label, provider, actor, timestamp; reauth records the flow mode (redirect \| paste), recheck records the outcome |
-| `key.created` / `.revoked` / `.updated` | key id, name, pool binding, actor |
-| `key.viewed` | key id — retrievable keys mean retrieval is itself auditable |
-| `pool.created` / `.updated` / `.deleted`, `policy.changed` | pool id, membership change, old policy → new policy |
+| `account.created` / `account.updated` / `account.disabled` / `account.deleted` | account id, label, provider, actor, timestamp |
+| `account.connected` / `account.reauthorized` | a first login and a repaired one, with the flow mode (redirect \| paste) |
+| `account.rechecked` / `account.tested` | the outcome of an operator's press; a refused press writes nothing |
+| `account.models_discovered` / `account.supported_models_changed` | that a listing was asked for; the ids added and removed, and what changed them |
+| `account.egress_proxy_replaced` | old and new proxy address, never its userinfo |
+| `key.created` / `key.updated` / `key.revoked` / `key.deleted` | key id, name, pool binding, actor |
+| `key.revealed` | key id — retrievable keys mean retrieval is itself auditable |
+| `pool.created` / `pool.updated` / `pool.deleted`, `policy.changed` | pool id, membership change, old policy → new policy |
 | `settings.changed` | setting name, old → new (secret-valued settings record the name only) |
-| `admin.login` / `.login_failed` / `.logout` | source IP, timestamp |
+| `usage_report.delivered` | an operator's re-send of a weekly report, `sent` or `failed` |
+| `admin.login` / `admin.login_failed` / `admin.logout` | source IP, timestamp |
+| `admin.password_set` / `admin.password_removed` / `admin.sessions_revoked` | a `bin/admin` command that changed something, as `system` saying the command: whose sessions (`admin` for everyone's) and how many it signed out (`null` when the password changed but the sign-out failed), never the password or its hash |
+| `lease.issued` / `lease.reported` | pool, account and lease id, never the leased key; see [14-key-vending.md](14-key-vending.md) |
 
 Rules: append-only — no update, no delete outside the janitor's retention sweep. **Never contains
 credential material**: no key values, no tokens, no password hashes. Field-level diffs record names
@@ -1723,7 +1769,7 @@ emitter has to remember to.
 |---|---|
 | `actor` | the session's username (the SSO email, or `local-admin`), `admin-api-token`, `system`, `anonymous`, or `unknown` |
 | `actor_kind` | `session` \| `api_token` \| `system` \| `anonymous` \| `unattributed` |
-| `actor_says` | the `X-Admin-Actor` request header (trimmed, redacted, capped at 200 characters), or the scheduled task's name |
+| `actor_says` | the `X-Admin-Actor` request header (trimmed, redacted, capped at 200 characters), the scheduled task's name, or the `bin/admin` command |
 | `client_ip` | resolved under `TRUST_PROXY` / `TRUST_PROXY_HOPS` exactly as the login throttle resolves it; `unknown` with no peer |
 | `user_agent` | capped at 200 characters |
 | `request_id` | the request's `x-request-id`, joining the row to its log lines |
@@ -1733,6 +1779,10 @@ emitter has to remember to.
   in, and the IP and the token are what verify the claim. It goes through the log redactor before it
   is stored, so a credential pasted into it is written as `[REDACTED]`; an auth scheme (`Bearer …`,
   `Basic …`) is redacted whatever follows it, since a name never carries one.
+- **A console tab never acts under a later sign-in.** Tabs share one session cookie, so a second
+  operator signing in replaces the first one's session. As soon as the first tab reads that session
+  (on focus a minute after its last read, or when a change is refused) its console closes, open forms included, and sends no
+  change until it is reloaded as whoever is signed in then.
 - **Background work is `system`.** A scheduled task runs under `{ actor: "system", actor_says:
   <task name> }`, including a tick an operator started with "run now". The credential refresher arms
   its own timers outside the scheduler and runs every refresh flight as `system` /
@@ -1806,76 +1856,6 @@ An account `name` is its label. A name that no longer resolves is written as `nu
 The account rows are read outside any transaction (the accounts service has none), so a membership
 edit racing a disable can be missed by that row.
 
-### Who made the change
-
-Every row names its caller (multi-ai-router#453, migration 0049). The caller is captured once — per
-admin request by the guard, per scheduled task by the runner — and held in an `AsyncLocalStorage`
-(`apps/api/src/services/admin/audit-context.ts`). The recorder stamps it on every append, so no
-emitter has to remember to.
-
-| Column | Value |
-|---|---|
-| `actor` | the session's username (the SSO email, or `local-admin`), `admin-api-token`, `system`, `anonymous`, or `unknown` |
-| `actor_kind` | `session` \| `api_token` \| `system` \| `anonymous` \| `unattributed` |
-| `actor_says` | the `X-Admin-Actor` request header (trimmed, redacted, capped at 200 characters), or the scheduled task's name |
-| `client_ip` | resolved under `TRUST_PROXY` / `TRUST_PROXY_HOPS` exactly as the login throttle resolves it; `unknown` with no peer |
-| `user_agent` | capped at 200 characters |
-| `request_id` | the request's `x-request-id`, joining the row to its log lines |
-
-- **`X-Admin-Actor` is self-reported.** One `ADMIN_API_TOKEN` is shared by every script and agent,
-  so the caller names itself; the header is never read for authentication, a call without it is let
-  in, and the IP and the token are what verify the claim. It goes through the log redactor before it
-  is stored, so a credential pasted into it is written as `[REDACTED]`; an auth scheme (`Bearer …`,
-  `Basic …`) is redacted whatever follows it, since a name never carries one.
-- **Background work is `system`.** A scheduled task runs under `{ actor: "system", actor_says:
-  <task name> }`, including a tick an operator started with "run now". The credential refresher arms
-  its own timers outside the scheduler and runs every refresh flight as `system` /
-  `credential-refresher`: a timer inherits the context it was armed in, and without this a refresh
-  armed during an operator's request would fire days later stamped with that operator. The router's
-  recovery probe, which spends "Test now" when a permit's timer fires, runs as `system` /
-  `router-recovery` for the same reason.
-- **A sign-in attempt is `anonymous`.** The login routes run before any credential is accepted;
-  their rows (`admin.login`, `admin.login_failed`) record the resolved address and user agent, and
-  the detail names whom the login was for.
-- **`unattributed` is a bug report, not a state.** A write that reaches the recorder with no caller
-  is still written — bookkeeping never blocks an operator's change — as `actor_kind: unattributed`,
-  `actor: unknown`, and the router logs one `error` line, `audit event without a caller`, naming the
-  kind. `apps/api/test/integration/audit-emitters-attributed.test.ts` lists every emitter with the
-  entry point that attributes it and fails on a new one nobody classified.
-- **An account connect names who started it** (multi-ai-router#455, migration 0050). A connect
-  completes on a request that is not its start: the provider's redirect lands on the unguarded OAuth
-  callback, which carries no session, and a device-code attempt is finished by whichever console tab
-  or script polls it next. The guarded start stores its caller — all six fields above — in
-  `oauth_states.initiated_by`, and the completing `account.connected` / `account.reauthorized` write
-  runs under that caller (`apps/api/src/services/accounts/connect/oauth-initiator.ts`), in every
-  capture mode. The stored starter wins over a live caller on the completing request: the row answers
-  "who connected this account", and that is whoever began it, so a paste or a device poll by someone
-  else still names the starter (its `request_id` is the start's). A state with no starter — minted
-  before 0050, or one whose stored value does not parse — completes as before: under the completing
-  request's own caller, or, on the redirect callback, `unattributed`.
-- **Old rows stay null.** Nothing is backfilled; a row from before migration 0049 names no caller.
-- The data plane (`/v1/**`) sets no context and writes no audit row.
-
-### What changed
-
-Membership and key scope are written as whole sets, so a row that recorded only a count could not
-say what moved (on 2026-11-18 `pool.updated` said `memberCount: 0` and nothing about whom it
-removed). These rows name it, as ids with their names, never a key or credential value
-(multi-ai-router#454):
-
-| Event | Detail fields |
-|---|---|
-| `pool.created` | `members: [{ accountId, name }]`, the initial membership |
-| `pool.updated` (body sent `members`) | `membersAdded` and `membersRemoved`, each `[{ accountId, name }]`, diffed by `accountId` between the membership held before the write and the set after it; `memberCount` stays |
-| `pool.deleted` | `members: [{ accountId, name }]` the pool had, read before the delete's cascade; `keys: [{ keyId, name }]` whose scope named it — only revoked keys on the operator's delete, which refuses a pool a live key is scoped to. The reaper's delete adds `fate` to each key (`revoked`, `detached`, `already_revoked`) and keeps `revokedKeyIds` / `detachedKeyIds` |
-| `key.updated` (body sent `scope`) | `scopeBefore` (beside `scope`, so a `pools` → `all` widen does not read as a narrowing), `poolsAdded` / `poolsRemoved` as `[{ poolId, name }]`, `accountsAdded` / `accountsRemoved` as `[{ accountId, name }]` |
-| `account.disabled` / `account.deleted` | `pools: [{ poolId, name }]`, the pools the account was a member of at that moment (read before a delete's cascade) |
-| `account.egress_proxy_replaced` | `vendor`, `from`, `to` (`host:port`), `reason` (the check outcome), `failures`, `country`. Two `warn` alert lines go with the sweep: `egress proxy replaced` and `egress proxy has no replacement` (`accountId`, `label`, `vendor`, `from`, `to`, `reason`) |
-
-An account `name` is its label. A name that no longer resolves is written as `null`, keeping the id.
-The account rows are read outside any transaction (the accounts service has none), so a membership
-edit racing a disable can be missed by that row.
-
 ## Scheduled task visibility
 
 Background work runs as **in-process jittered interval timers coordinated by Postgres advisory
@@ -1895,20 +1875,25 @@ interval reads `stale`, which is what a wedged task looks like from the outside.
 
 | Task | Cadence |
 |---|---|
-| Janitor / retention sweeps | jittered interval |
-| Usage history adoption | `USAGE_ROLLUP_INTERVAL_MINUTES`; bounded receipt registration and restart-safe backfill |
+| Janitor / retention sweeps (`janitor_sweep`) | `JANITOR_INTERVAL_MINUTES` (hourly) |
+| Usage history adoption (`usage_rollup`) | `USAGE_ROLLUP_INTERVAL_MINUTES` (hourly); bounded receipt registration and restart-safe backfill |
 | Circuit-breaker half-open probes | scheduled per account when its reset passes — not a fixed interval |
-| Quota refresh for idle subscription accounts | slow floor only; active accounts refresh from `rate_limit_event` traffic |
-| Expired OAuth `state` / PKCE verifier purge | every few minutes |
-| Orphaned `CLAUDE_CONFIG_DIR` reap | every few hours; removes only unclaimed directories past `RETENTION_ORPHAN_CONFIG_DIR_HOURS` |
-| SDK transcript sweep (`projects/**/*.jsonl` per subscription account) | `SDK_TRANSCRIPT_SWEEP_INTERVAL_MINUTES`; removes only session transcripts idle past `RETENTION_SDK_TRANSCRIPT_HOURS`, never credentials or settings |
-| Idle account probe | daily; free logged-in check on every subscription account, one billed turn on accounts idle past `IDLE_ACCOUNT_AFTER_DAYS` |
+| Quota refresh for idle subscription accounts (`quota_floor_refresh`) | `QUOTA_FLOOR_INTERVAL_MINUTES`, a slow floor only; active accounts refresh from `rate_limit_event` traffic |
+| Expired OAuth `state` / PKCE verifier purge (`oauth_state_purge`) | `OAUTH_STATE_PURGE_INTERVAL_MINUTES` |
+| Expired console session purge (`admin_session_purge`) | `ADMIN_SESSION_PURGE_INTERVAL_MINUTES` |
+| Orphaned `CLAUDE_CONFIG_DIR` reap (`config_dir_reap`) | `CONFIG_DIR_REAP_INTERVAL_MINUTES`; removes only unclaimed directories past `RETENTION_ORPHAN_CONFIG_DIR_HOURS` |
+| SDK transcript sweep (`sdk_transcript_sweep`: `projects/**/*.jsonl` per subscription account) | `SDK_TRANSCRIPT_SWEEP_INTERVAL_MINUTES`; removes only session transcripts idle past `RETENTION_SDK_TRANSCRIPT_HOURS`, never credentials or settings |
+| Idle account probe (`idle_account_probe`) | `IDLE_ACCOUNT_PROBE_INTERVAL_MINUTES` (6 h); free logged-in check on every subscription account. A billed turn on accounts idle past `IDLE_ACCOUNT_AFTER_DAYS` only with `IDLE_ACCOUNT_PROBE_PAID_TURN=true` (off by default) |
+| Model catalog refresh (`model_catalog_refresh`) | `MODEL_CATALOG_REFRESH_INTERVAL_MINUTES` (hourly); a free listing per account |
 | Subscription credential keepalive (`credential_keepalive`) | `CLAUDE_SDK_CREDENTIAL_KEEPALIVE_INTERVAL_SECONDS` (3 min); one small turn per subscription whose access token the CLI would refresh now — see [11-anthropic-agent-sdk.md §3](11-anthropic-agent-sdk.md) |
 | Subscription login lifetime watch (`login_lifetime_watch`) | `LOGIN_LIFETIME_WATCH_INTERVAL_MINUTES` (daily); one `warn` per subscription inside the renewal window — see below |
 | Weekly usage report (`usage_weekly_report`) | `USAGE_REPORT_INTERVAL_MINUTES` (hourly check); one report per UTC week once its anchor has passed — see [Weekly usage report](#weekly-usage-report) |
 | Cooldown recheck (`cooldown_recheck`) | `COOLDOWN_RECHECK_INTERVAL_MINUTES` (hourly) |
 | Plan quota read (`plan_quota_read`) | `PLAN_QUOTA_READ_INTERVAL_MINUTES` (15) |
 | Balance read (`balance_read`) | `BALANCE_READ_INTERVAL_MINUTES` (30); `skipped` lines at info, a failed read at warn, never an alert |
+| Vend lease sweep (`lease_sweep`) | `LEASE_SWEEP_INTERVAL_MINUTES` (5); returns expired leases, deletes rows past `VEND_LEASE_RETENTION_DAYS` |
+| Vend refill (`vend_refill`) | `VEND_REFILL_INTERVAL_MINUTES` (15); reads the balance of each spent vend key, one `warn` line per account returned |
+| OpenRouter price refresh (`openrouter_price_refresh`) | `OPENROUTER_PRICE_REFRESH_HOURS` (12); built only with a price ceiling configured |
 | Empty pool reap (`pool_reap`) | `POOL_REAP_INTERVAL_MINUTES` (hourly); deletes Pools memberless past `RETENTION_EMPTY_POOL_DAYS`. Two `warn` alert lines: `empty pool reaped` (`poolId`, `poolName`, `emptySince`, `revokedKeyIds`, `detachedKeyIds`) per Pool, and `key revoked: every pool it was scoped to was reaped` (`keyId`, `poolId`) per revoked key — a client holding that key starts failing `401` |
 | Egress proxy check (`egress_proxy_check`) | `EGRESS_PROXY_CHECK_INTERVAL_MINUTES`; built only when the proxy sweep is wired. `itemsProcessed` is accounts checked; `partial` when the batch overflowed, a vendor was unavailable for an `on-failure` account, or shutdown interrupted it |
 | Roster drift check (`pool_roster_check`) | `POOL_ROSTER_CHECK_INTERVAL_MINUTES` (15); **constructed only when `POOL_ROSTER_PATH` is set**, read-only, never reconciles — see [Pool roster drift](#pool-roster-drift) |
@@ -2053,7 +2038,12 @@ errorClass client_cancelled, no health strike and uncertain recovery. Intentiona
 incompletion is upstream_error with upstream_incomplete, preserved partial counts and no account
 strike. Required completion markers are checked only for descriptors that declare them, and
 unavailable evidence cannot prove truncation. Clean completion followed by later abort remains
-success. Upstream/client statuses and response bytes are preserved after commitment.
+success, and completion is the upstream's own last event reaching the client (`message_stop`,
+`[DONE]`, `response.completed`), not the end of its connection: a caller that hangs up, an upstream
+that resets or goes idle, or a shutdown after it changes neither the row nor the account's health.
+`response.incomplete` is such a last event too: the row stays upstream_incomplete, and a break behind
+it sends the client no error event.
+Upstream/client statuses and response bytes are preserved after commitment.
 An upstream error status received before caller cancellation retains its provider verdict;
 an SDK deadline that fires first remains 504 after a later caller abort. Pre-relay cancellation
 retains any received upstream status, returns 499 and releases its request lease without awaiting
@@ -2066,9 +2056,12 @@ pre-start refusal retains null account/provider/pool facts. Internal request UUI
 caller request-id is only a trace label, and stable event UUID makes persistence retry idempotent.
 Idempotence does not use correlation UUID: separate failover/restart attempts remain separate rows.
 
-The bounded authenticated-request registry closes admission immediately at shutdown. Existing
+The bounded authenticated-request registry closes admission immediately at shutdown. A request
+leaves it when its answer ends, also when a later `free` model gives that answer. Existing
 HTTP drain runs first; the producer phase settles remaining accounting before aborting work and
-draining usage writers. Shutdown abandonment records router_error with router_shutdown, observed
+draining usage writers. A request abandoned between attempts (an overload pause, a recovery wait)
+has no attempt to record: only its terminal says router_shutdown. Shutdown abandonment records
+router_error with router_shutdown, observed
 partial counts, no account strike and uncertain recovery; it does not claim provider completion
 or persistence when the writer budget expires. No new whole-runtime shutdown deadline is implied.
 

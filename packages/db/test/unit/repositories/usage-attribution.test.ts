@@ -50,16 +50,5 @@ describe("owner and tool reads without a key attribution", () => {
         ),
       ).rejects.toThrow("requires a key attribution")
     })
-    test(`raw seriesByDimension(${dimension}) throws`, async () => {
-      const raw = createUsageReadRepository(db)
-      await expect(
-        (raw.seriesByDimension as (...args: unknown[]) => Promise<unknown>)(
-          window,
-          "day",
-          bypass(dimension),
-          {},
-        ),
-      ).rejects.toThrow("requires a key attribution")
-    })
   }
 })

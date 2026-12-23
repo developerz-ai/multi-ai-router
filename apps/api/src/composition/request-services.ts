@@ -12,11 +12,11 @@ import {
   createDispatcher,
   createRateLimiter,
   createRouterKeyVerifier,
+  repositoryCandidateLoader,
   sessionStoreFromEnv,
   stampLastUsed,
 } from "../services/dataplane"
 import { createActiveRequestRegistry } from "../services/dataplane/active-requests"
-import { repositoryCandidateLoader } from "../services/dataplane/auth/scope"
 import {
   type CatalogRefreshDeps,
   createSubscriptionModelRefresh,

@@ -14,6 +14,11 @@ export interface SdkTransportReport {
    * scrub ran and nothing matched; absent when it never ran (no system text was sent).
    */
   readonly scrubRules?: readonly ScrubRuleName[]
+  /**
+   * The client's JSON schema went out as `output_config.format`, so the answer comes back as text.
+   * Absent, it comes back as the structured-output tool's call and any text is a preamble.
+   */
+  readonly nativeOutput?: boolean
 }
 
 /**

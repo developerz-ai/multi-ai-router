@@ -61,16 +61,20 @@ export function readResponseUsage(
     !details
   )
     return { counts: previous, invalid: true }
+  // A null cache count is an upstream with no cache to report (Anthropic types it so): absent.
   const cache =
-    dialect === "anthropic"
+    (dialect === "anthropic"
       ? usage.cache_read_input_tokens
-      : // DeepSeek states its cache hit beside the details object rather than inside it.
+      : // DeepSeek, and some of Together's models, state the hit beside the details object.
         (details?.cached_tokens ??
-        (dialect === "openai-chat" ? usage.prompt_cache_hit_tokens : undefined))
+        (dialect === "openai-chat"
+          ? (usage.prompt_cache_hit_tokens ?? usage.cached_tokens)
+          : undefined))) ?? undefined
   // Only OpenRouter states an OpenAI-shaped cache write (an Anthropic model behind it); every other
   // OpenAI-shaped upstream bills no separate write, so its absence is a measured zero.
   const write =
-    dialect === "anthropic" ? usage.cache_creation_input_tokens : details?.cache_write_tokens
+    (dialect === "anthropic" ? usage.cache_creation_input_tokens : details?.cache_write_tokens) ??
+    undefined
   const values = [input, output, cache, write]
   if (values.some((value) => value !== undefined && !isCount(value)))
     return { counts: previous, invalid: true }
@@ -89,7 +93,11 @@ export function readResponseUsage(
     return {
       counts: {
         tokensIn: numericInput - cached,
-        tokensOut: numericOutput ?? 0,
+        tokensOut:
+          (numericOutput ?? 0) +
+          (dialect === "openai-chat" && isCount(usage.total_tokens)
+            ? outputOutsideCompletion(numericInput, numericOutput, usage.total_tokens as number)
+            : 0),
         cacheReadTokens: numericCache ?? 0,
         cacheWriteTokens: numericWrite ?? 0,
         ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
@@ -124,6 +132,21 @@ export function readResponseUsage(
     },
     invalid: false,
   }
+}
+
+/**
+ * Output an openai-chat upstream bills but leaves out of `completion_tokens`. xAI and Gemini count
+ * reasoning only in `total_tokens`; where the total is prompt plus completion, as OpenAI's is, this
+ * is zero. Read off the arithmetic, not the provider: an aggregator relays the same shape, and an
+ * answer that already includes its reasoning is never counted twice.
+ */
+export function outputOutsideCompletion(
+  prompt: number | null | undefined,
+  completion: number | null | undefined,
+  total: number | null | undefined,
+): number {
+  if (typeof prompt !== "number" || typeof total !== "number") return 0
+  return Math.max(0, total - prompt - (completion ?? 0))
 }
 
 /**

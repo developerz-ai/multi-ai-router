@@ -25,7 +25,6 @@ export interface AdminMutationScope {
     ApiKeyRepository,
     | "create"
     | "findById"
-    | "findByName"
     | "update"
     | "markRevoked"
     | "listPoolTargets"

@@ -193,6 +193,96 @@ test("DeepSeek's prompt_cache_hit_tokens counts as a cache read", () => {
   ).toEqual({ tokensIn: 36, tokensOut: 5, cacheReadTokens: 64, cacheWriteTokens: 0 })
 })
 
+test("Together's top-level cached_tokens counts as a cache read; the nested count wins", () => {
+  expect(
+    json(
+      "openai-chat",
+      '{"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"cached_tokens":64}}',
+    ).counts,
+  ).toEqual({ tokensIn: 36, tokensOut: 5, cacheReadTokens: 64, cacheWriteTokens: 0 })
+  expect(
+    json(
+      "openai-chat",
+      '{"usage":{"prompt_tokens":100,"completion_tokens":5,"cached_tokens":64,"prompt_tokens_details":{"cached_tokens":40}}}',
+    ).counts.cacheReadTokens,
+  ).toBe(40)
+})
+
+test("null cache counts are absent, not a malformed sample", () => {
+  // Anthropic types both as `integer | null`, and an upstream without a cache states null.
+  const none = '"cache_creation_input_tokens":null,"cache_read_input_tokens":null'
+  const whole = json("anthropic", `{"usage":{"input_tokens":1200,"output_tokens":30,${none}}}`)
+  expect(whole.usageInvalid).toBe(false)
+  expect(whole.counts).toEqual({
+    tokensIn: 1200,
+    tokensOut: 30,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  })
+  const chat = json(
+    "openai-chat",
+    '{"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":null,"cache_write_tokens":null}}}',
+  )
+  expect(chat.usageInvalid).toBe(false)
+  expect(chat.counts.tokensIn).toBe(100)
+
+  const observer = createResponseObserver({
+    dialect: "anthropic",
+    operation: "messages",
+    contentType: "text/event-stream",
+    maximumObservationBytes: 4096,
+  })
+  observer.observe(
+    encoder.encode(
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":1200,"output_tokens":1,"cache_read_input_tokens":80}}}\n\n' +
+        `data: {"type":"message_delta","usage":{"output_tokens":30,${none}}}\n\n`,
+    ),
+  )
+  // A null in the delta restates nothing, so the cache read the start reported stands.
+  expect(observer.finish()).toMatchObject({
+    usageInvalid: false,
+    counts: { tokensIn: 1200, tokensOut: 30, cacheReadTokens: 80 },
+  })
+})
+
+test("reasoning billed outside completion_tokens is output, and is never counted twice", () => {
+  // xAI's API reference example: 32 + 9 + 94 = 135.
+  expect(
+    json(
+      "openai-chat",
+      '{"usage":{"prompt_tokens":32,"completion_tokens":9,"total_tokens":135,"completion_tokens_details":{"reasoning_tokens":94}}}',
+    ).counts,
+  ).toMatchObject({ tokensIn: 32, tokensOut: 103, reasoningTokens: 94 })
+  // Gemini states the thinking only in the total.
+  expect(
+    json(
+      "openai-chat",
+      '{"usage":{"prompt_tokens":758,"completion_tokens":102,"total_tokens":1725}}',
+    ).counts,
+  ).toMatchObject({ tokensIn: 758, tokensOut: 967 })
+  // Thinking spent the whole answer: no completion count, only a total.
+  expect(
+    json("openai-chat", '{"usage":{"prompt_tokens":10,"total_tokens":74}}').counts.tokensOut,
+  ).toBe(64)
+  // The same answer with the thinking already inside completion_tokens, and OpenAI's own shape.
+  for (const details of ["", ',"completion_tokens_details":{"reasoning_tokens":865}'])
+    expect(
+      json(
+        "openai-chat",
+        `{"usage":{"prompt_tokens":758,"completion_tokens":967,"total_tokens":1725${details}}}`,
+      ).counts.tokensOut,
+    ).toBe(967)
+  // A total below its parts, or one that is no count, takes nothing away and invalidates nothing.
+  for (const total of ["100", '"1725"', "null", "-1"]) {
+    const facts = json(
+      "openai-chat",
+      `{"usage":{"prompt_tokens":758,"completion_tokens":102,"total_tokens":${total}}}`,
+    )
+    expect(facts.usageInvalid).toBe(false)
+    expect(facts.counts.tokensOut).toBe(102)
+  }
+})
+
 // 07.8: the TTL split is read beside the write total, never instead of it.
 test("an Anthropic cache write carries its stated 1-hour part, bounded by the write", () => {
   expect(

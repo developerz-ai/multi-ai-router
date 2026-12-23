@@ -15,6 +15,7 @@ import {
   createRouterKeyVerifier,
   type HealthStoreOptions,
   type RoutableAccount,
+  repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import type {
   OpenRouterPriceList,
@@ -69,6 +70,7 @@ export interface HarnessOptions {
     readonly overloadRetryBaseMs?: number
     readonly connectionRetries?: number
     readonly connectionRetryMs?: number
+    readonly gatewayRetryWithinMs?: number
     readonly modelThrottleWaitMs?: number
   }
   /** `CLAUDE_SDK_QUEUE_WAIT_MS`. Omitted, the shared Claude concurrency gate queues without a bound. */
@@ -150,14 +152,13 @@ export function harness(options: HarnessOptions) {
   }
 
   const verifier = createRouterKeyVerifier({
-    repository: keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: options.scope ?? "all" })]),
+    loadCandidates: repositoryCandidateLoader(
+      keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: options.scope ?? "all" })], {
+        poolIds: options.poolIds ?? [],
+        accountIds: options.accountIds ?? [],
+      }),
+    ),
     cipher: CRYPTOR,
-    loadScope: async (row) =>
-      row.scope === "all"
-        ? { kind: "all" }
-        : row.scope === "pools"
-          ? { kind: "pools", poolIds: [...(options.poolIds ?? [])] }
-          : { kind: "accounts", accountIds: [...(options.accountIds ?? [])] },
     now: testClock.now,
   })
 

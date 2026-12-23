@@ -25,8 +25,12 @@ export function createDatabaseProbe(options: DatabaseProbeOptions): () => Promis
     const query = options.handle.sql`select 1`
     try {
       // On the deadline the query is cancelled, not abandoned: a wedged database polled every
-      // second would otherwise queue one more statement per poll on the pool requests share.
-      await withTimeout(query, timeoutMs, () => query.cancel())
+      // second would otherwise queue one more statement per poll on the pool requests share. It
+      // ends only this query: the pool never puts two statements on one connection (`client.ts`).
+      await withTimeout(query, timeoutMs, () => {
+        // Refused when the database is down, which is what this poll is about to report.
+        query.cancel().catch(() => undefined)
+      })
       return true
     } catch (error) {
       // The connection string carries a password, so only the failure class is logged.

@@ -213,69 +213,6 @@ export function breakdownFor(
   }
 }
 
-/** Sums a set of rows. Pure, and the one place totals are derived from parts. */
-export function sumTotals(rows: readonly UsageBreakdownRow[]): UsageTotals {
-  return rows.reduce<UsageTotals>((acc, row) => addTotals(acc, row.totals), EMPTY_TOTALS)
-}
-
-export const EMPTY_TOTALS: UsageTotals = {
-  requests: 0,
-  attempts: 0,
-  errors: 0,
-  tokensIn: 0,
-  tokensOut: 0,
-  cacheReadTokens: 0,
-  cacheWriteTokens: 0,
-  costMetered: 0,
-  costNotional: 0,
-  // Null, not zero: an empty set has no percentile, and a zero here would sum into "0 ms" tiles
-  // that read as a measurement.
-  latencyP50Ms: null,
-  latencyP95Ms: null,
-  routerOverheadP95Ms: null,
-  ttfbP95Ms: null,
-  unpriced: { attempts: null, since: "infinity" },
-}
-
-/**
- * Percentiles are not additive, so the maximum is taken rather than a sum —
- * an aggregate p95 cannot be computed from per-row p95s, and the largest
- * component is the only honest summary available without the raw distribution.
- */
-function addTotals(a: UsageTotals, b: UsageTotals): UsageTotals {
-  return {
-    requests: a.requests + b.requests,
-    attempts: a.attempts + b.attempts,
-    errors: a.errors + b.errors,
-    tokensIn: a.tokensIn + b.tokensIn,
-    tokensOut: a.tokensOut + b.tokensOut,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
-    costMetered: a.costMetered + b.costMetered,
-    costNotional: a.costNotional + b.costNotional,
-    latencyP50Ms: maxReading(a.latencyP50Ms, b.latencyP50Ms),
-    latencyP95Ms: maxReading(a.latencyP95Ms, b.latencyP95Ms),
-    routerOverheadP95Ms: maxReading(a.routerOverheadP95Ms, b.routerOverheadP95Ms),
-    ttfbP95Ms: maxReading(a.ttfbP95Ms, b.ttfbP95Ms),
-    // Rows in one summary share a window and a `since`; null survives only while every row is
-    // unmeasured, the same rule the server applies across the window's slices.
-    unpriced: {
-      attempts:
-        a.unpriced.attempts === null && b.unpriced.attempts === null
-          ? null
-          : (a.unpriced.attempts ?? 0) + (b.unpriced.attempts ?? 0),
-      since: b.unpriced.since,
-    },
-  }
-}
-
-/** Max of two readings where null is "unmeasured", not zero — one reading wins over none. */
-function maxReading(a: number | null, b: number | null): number | null {
-  if (a === null) return b
-  if (b === null) return a
-  return Math.max(a, b)
-}
-
 export { fetchUsageSummary } from "./usage-wire"
 
 export interface UsageCoverage {

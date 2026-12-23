@@ -241,6 +241,85 @@ describe("the balance, as limit_source states it", () => {
   })
 })
 
+/**
+ * OpenRouter's own tables, read 2026-12-22. A dead key is always a `401`
+ * (`api_reference/authentication.md`, "Troubleshooting 401 errors"); a `403` says the key is valid and
+ * this request was declined (`api_reference/errors-and-debugging.md`, "Error codes"). Read as `auth`,
+ * one blocked prompt parked every OpenRouter key it was walked across.
+ */
+describe("a dead key is a 401; a 403 never is", () => {
+  test.each(["User not found.", "Invalid API key", "API key expired"])(
+    "401 %s leaves rotation",
+    (message) => {
+      expect(classify(401, message)?.kind).toBe("auth")
+    },
+  )
+
+  test("a guardrail is the account's own setting: the next account is asked, nothing is parked", () => {
+    const result = stated(403, "Request blocked: prompt injection patterns detected", {
+      patterns: ["ignore all previous instructions"],
+    })
+
+    expect(result?.kind).toBe("invalid-request")
+    expect(result?.signal).toBe("openrouter:forbidden")
+    expect(result?.accountScoped).toBe(true)
+  })
+
+  // The reason is the guardrail's own text, or the part of the prompt it matched.
+  test("a guardrail stays the request's whatever its reason names, and a stated wall still wins", () => {
+    for (const reason of [
+      "Key limit exceeded",
+      "key limit exceeded (daily limit)",
+      "add credits",
+    ]) {
+      const result = classify(403, `Request blocked: prompt mentions ${reason}`)
+      expect(result?.kind).toBe("invalid-request")
+      expect(result?.signal).toBe("openrouter:forbidden")
+      expect(result?.accountScoped).toBe(true)
+    }
+    const spent = stated(403, "Request blocked: workspace budget limit exceeded", {
+      limit_source: "openrouter_workspace_budget",
+      resets_at: null,
+    })
+    expect(spent?.kind).toBe("credits-exhausted")
+  })
+
+  test.each([403, 200])("a declined prompt is the request's, on a %d", (status) => {
+    for (const error_type of ["refusal", "content_policy_violation"]) {
+      const body = {
+        error: { code: 403, message: "Provider returned error", metadata: { error_type } },
+      }
+      const result = openrouter?.classifyFailure(response(status, { body }))
+
+      expect(result?.kind).toBe("invalid-request")
+      expect(result?.signal).toBe("openrouter:declined")
+      expect(result?.accountScoped).toBeUndefined()
+    }
+  })
+
+  test("a throttle inside a 200 is one model's, whatever its wording; on a 429 it is the key's", () => {
+    const body = { error: { code: 429, message: "Rate limit exceeded" } }
+    const met = openrouter?.classifyFailure(response(200, { body }))
+
+    expect(met?.kind).toBe("rate-limited")
+    expect(met?.modelScoped).toBe(true)
+    expect(openrouter?.classifyFailure(response(429, { body }))?.modelScoped).toBeUndefined()
+  })
+
+  // `error.message` "carries the provider's explanation when one is available", so it can repeat
+  // what the prompt was about. Read before the type, it parked every OpenRouter key in the chain.
+  test.each([
+    "I can't help get around a key limit exceeded error.",
+    "I can't explain how to dodge Key limit exceeded (daily limit).",
+    "I won't write the insufficient credits email.",
+  ])("a refusal is the prompt's whatever its explanation says: %s", (message) => {
+    const result = stated(403, message, { error_type: "refusal" })
+
+    expect(result?.kind).toBe("invalid-request")
+    expect(result?.signal).toBe("openrouter:declined")
+  })
+})
+
 // Live 2026-12-11, `max_price` {prompt: 1, completion: 5} against anthropic/claude-opus-5.5, both
 // wires: the operator's ceiling (or a client's tighter one) refused, never the account or the model.
 describe("the max price filter", () => {

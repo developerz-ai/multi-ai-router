@@ -194,8 +194,8 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
     expect((await harness.issue(key, { pool: pool.id })).accountId).toBe(drained.id)
     const dead = await harness.vendAccount([pool.id], "kubeez-dead", plainKey())
     const outside = await harness.vendAccount([elsewhere.id], "kubeez-outside", plainKey())
-    await harness.accounts.updateStatus(drained.id, "exhausted", new Date())
-    await harness.accounts.updateStatus(dead.id, "needs_reauth", new Date())
+    await harness.accounts.update(drained.id, { status: "exhausted" }, new Date())
+    await harness.accounts.update(dead.id, { status: "needs_reauth" }, new Date())
 
     const pinned = await harness.call("POST", "/v1/leases", key, {
       pool: pool.id,
@@ -225,7 +225,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
     const owner = await harness.routerKey("kv-fence-owner", "pools", [pool.id])
     const other = await harness.routerKey("kv-fence-other", "pools", [pool.id])
     expect((await harness.issue(owner, { pool: pool.id })).accountId).toBe(drained.id)
-    await harness.accounts.updateStatus(drained.id, "exhausted", new Date())
+    await harness.accounts.update(drained.id, { status: "exhausted" }, new Date())
 
     // Same scope, never leased it: no raw key of an account nobody may otherwise lease.
     const stranger = await harness.call("POST", "/v1/leases", other, {
@@ -312,7 +312,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
       harness.accounts.update(account.id, { authMaterial: crypt.encrypt(newKey) }, new Date())
     expect((await harness.issue(key, { pool: pool.id })).credential).toBe(newKey)
 
-    before = () => harness.accounts.updateStatus(account.id, "exhausted", new Date())
+    before = () => harness.accounts.update(account.id, { status: "exhausted" }, new Date())
     const walled = await harness.call("POST", "/v1/leases", key, { pool: pool.id })
     expect(walled.status).toBe(402)
   })
@@ -324,10 +324,10 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: leases", () => {
     const key = await harness.routerKey("kv-order", "pools", [pool.id])
     const lease = await harness.issue(key, { pool: pool.id })
     const order: string[] = []
-    const updateStatusWhen = harness.accounts.updateStatusWhen
-    harness.accounts.updateStatusWhen = async (...args) => {
+    const park = harness.vendAccounts.park
+    harness.vendAccounts.park = async (input) => {
       order.push("park")
-      return updateStatusWhen(...args)
+      return park(input)
     }
     const report = harness.leaseRepository.report
     harness.leaseRepository.report = async (...args) => {

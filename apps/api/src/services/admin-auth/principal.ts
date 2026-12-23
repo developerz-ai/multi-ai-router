@@ -1,4 +1,5 @@
 import type { LocalAdminCredentials } from "./localCredential"
+import { answered } from "./login-outcomes"
 
 /**
  * Whether a session's principal is still one this deployment admits — re-asked on every
@@ -33,8 +34,8 @@ export interface CachedLocalConfigured {
 }
 
 /**
- * `isConfigured()` is a row read. `/methods`, both OIDC routes and every session check ask it, so
- * uncached it was one unauthenticated query per hit. Bounded staleness instead: a `bin/admin`
+ * `isConfigured()` is a row read. `/methods` and every password-session check ask it, so uncached
+ * it was one unauthenticated query per hit. Bounded staleness instead: a `bin/admin`
  * verb takes effect within `ttlMs`.
  */
 export function createCachedLocalConfigured(
@@ -50,8 +51,7 @@ export function createCachedLocalConfigured(
       if (local == null) return false
       if (cached !== null && now() - cached.atMs < ttlMs) return cached.configured
       if (pending === null) {
-        pending = local
-          .isConfigured()
+        pending = answered(local.isConfigured())
           .then((configured) => {
             cached = { configured, atMs: now() }
             return configured

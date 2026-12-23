@@ -70,6 +70,26 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse((Path(self.tmp.name) / 'private-bodies.jsonl').exists())
 
+    def test_tool_input_keeps_names_but_no_values(self):
+        flow = self.flow()
+        flow.request.content = json.dumps({'model': 'claude-opus-5-5', 'max_tokens': 64, 'tools': [
+            {'name': 'x', 'input_schema': {'properties': {'type': {'type': ['string', 'null']}}}}], 'messages': [
+            {'role': 'assistant', 'content': [{'type': kind, 'id': 'private-id', 'name': 'x', 'input': {
+                'command': 'private-command', 'scope': 'private-scope', 'model': ['private-model'],
+                'todos': [{'status': 'private-status', 'pin': 90210417, 'done': True, 'note': None}]}}]}
+            for kind in ('tool_use', 'server_tool_use', 'mcp_tool_use')]}).encode()
+        self.module.request(flow)
+        body = flow.metadata['trace']['body']
+        text = json.dumps(body)
+        self.assertNotIn('private-', text)
+        self.assertNotIn('90210417', text)
+        self.assertEqual((body['model'], body['max_tokens']), ('claude-opus-5-5', 64))
+        for message in body['messages']:
+            self.assertEqual(message['content'][0]['input'], {'command': '<redacted: 15 chars>',
+                'scope': '<redacted: 13 chars>', 'model': ['<redacted: 13 chars>'],
+                'todos': [{'status': '<redacted: 14 chars>', 'pin': '<redacted>', 'done': '<redacted>',
+                           'note': None}]})
+
     def test_request_class_retains_only_known_enums(self):
         flow = self.flow()
         flow.request.headers['x-claude-code-request-class'] = 'main'

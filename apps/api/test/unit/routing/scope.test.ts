@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from "bun:test"
 import type { SelectionRequest } from "../../../src/services/routing"
-import { isInScope, resolveScope } from "../../../src/services/routing"
+import { resolveScope } from "../../../src/services/routing"
 import { account, pool, snapshot } from "./fixtures"
 
 const request = (keyScope: SelectionRequest["keyScope"]): SelectionRequest => ({
@@ -179,8 +179,6 @@ describe("overflow stays inside the intersection", () => {
     )
     const resolved = resolveScope(state, request({ kind: "accounts", accountIds: ["a"] }))
 
-    expect(isInScope(resolved, "paid")).toBe(false)
-    expect(isInScope(resolved, "a")).toBe(true)
     expect(resolved.groups).toHaveLength(1)
     expect(resolved.groups[0]?.overflow).toBeNull()
     expect(resolved.diagnostics.inScopeAccountIds).toEqual(["a"])
@@ -195,7 +193,7 @@ describe("overflow stays inside the intersection", () => {
     )
     const resolved = resolveScope(state, request({ kind: "pools", poolIds: ["team"] }))
 
-    expect(isInScope(resolved, "paid")).toBe(false)
+    expect(resolved.diagnostics.inScopeAccountIds).toEqual(["a"])
     expect(resolved.groups).toHaveLength(1)
     expect(resolved.groups[0]?.overflow).toBeNull()
   })

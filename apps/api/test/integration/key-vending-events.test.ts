@@ -41,7 +41,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: status, events and exits", 
     const pool = await harness.pools.create({ name: "kv-status" })
     const a = await harness.vendAccount([pool.id], "kubeez-s1", plainKey())
     const b = await harness.vendAccount([pool.id], "kubeez-s2", plainKey())
-    await harness.accounts.updateStatus(b.id, "exhausted", new Date())
+    await harness.accounts.update(b.id, { status: "exhausted" }, new Date())
     const key = await harness.routerKey("kv-status", "pools", [pool.id])
     await harness.call("POST", "/v1/leases", key, { pool: pool.id })
 
@@ -101,7 +101,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: status, events and exits", 
     const pool = await harness.pools.create({ name: "kv-refill" })
     const secret = plainKey()
     const account = await harness.vendAccount([pool.id], "kubeez-refill", secret)
-    await harness.accounts.updateStatus(account.id, "exhausted", new Date())
+    await harness.accounts.update(account.id, { status: "exhausted" }, new Date())
     const task = createVendRefillTask({
       ...harness.vend.vendRefill,
       intervalMs: 15 * 60_000,
@@ -134,7 +134,7 @@ describe.skipIf(ownDatabaseUrl === "")("key vending: status, events and exits", 
     const pool = await harness.pools.create({ name: "kv-retest" })
     const secret = plainKey()
     const account = await harness.vendAccount([pool.id], "kubeez-nobal", secret, false)
-    await harness.accounts.updateStatus(account.id, "exhausted", new Date())
+    await harness.accounts.update(account.id, { status: "exhausted" }, new Date())
     const task = createVendRefillTask({
       ...harness.vend.vendRefill,
       intervalMs: 15 * 60_000,

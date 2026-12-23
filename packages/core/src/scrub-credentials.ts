@@ -14,6 +14,12 @@ const SCRUBBED = "[REDACTED]"
 type ScrubPattern = { readonly pattern: RegExp; readonly replacement: string }
 
 const PATTERNS: readonly ScrubPattern[] = [
+  // The bound values of a failed statement, to the end of the text, as the server redactor drops
+  // them (`apps/api/src/logging/redact-patterns.ts`): a value may hold a newline.
+  {
+    pattern: /(Failed query: (?:(?!Failed query: )[\s\S])*?\nparams: )[\s\S]+/g,
+    replacement: `$1${SCRUBBED}`,
+  },
   // Ambiguous unencoded userinfo: `user:1234?key=1@host` is indistinguishable from
   // a host:port with an @-bearing query. Scrub the whole URL before query redaction
   // can erase the @ evidence. Keeping diagnostics here would expose numeric passwords

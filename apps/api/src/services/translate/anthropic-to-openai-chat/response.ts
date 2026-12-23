@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { startedArguments } from "../shared/anthropic-stream-events"
 import type { OpenAiChatToolCall } from "../shared/openai-chat"
 import type { TranslatedResponse } from "../shared/response"
-import { CONSERVATIVE_FINISH_REASON, toOpenAiFinishReason } from "../shared/stop-reason"
+import { CONSERVATIVE_FINISH_REASON, isCut, toOpenAiFinishReason } from "../shared/stop-reason"
 import { STRUCTURED_OUTPUT_TOOL } from "../shared/structured-output-anthropic"
+import { upstreamArguments } from "../shared/tools"
 import { parseAnthropicUsage, usageToOpenAiChat } from "../shared/usage"
 
 /**
@@ -60,12 +62,14 @@ export function anthropicToOpenAiChatResponse(
   const parsed = messageSchema.safeParse(body)
   const message = parsed.success ? parsed.data : null
 
+  const stop = toOpenAiFinishReason(message?.stop_reason)
+  const cut = isCut(stop.value)
   const texts: string[] = []
   const toolCalls: OpenAiChatToolCall[] = []
   let structured: string | null = null
   for (const block of message?.content ?? []) {
     if (block.type === "tool_use" && block.name === STRUCTURED_OUTPUT_TOOL) {
-      structured = JSON.stringify(block.input ?? {})
+      structured ??= upstreamArguments(startedArguments(block.input), cut)
       continue
     }
     if (block.type === "text") {
@@ -77,11 +81,13 @@ export function anthropicToOpenAiChatResponse(
     toolCalls.push({
       id: block.id ?? "",
       type: "function",
-      function: { name: block.name ?? "", arguments: JSON.stringify(block.input ?? {}) },
+      function: {
+        name: block.name ?? "",
+        arguments: upstreamArguments(startedArguments(block.input), cut),
+      },
     })
   }
 
-  const stop = toOpenAiFinishReason(message?.stop_reason)
   // A completion carrying a call is a `tool_calls` finish whatever the vendor wrote beside it: MiniMax
   // answers a forced tool with `end_turn` and the block present, and a client keyed on
   // `finish_reason` would read the call as the end of a plain answer.

@@ -1,4 +1,4 @@
-import { isCredentialRejected, needsOperator } from "../../lib/account-status"
+import { needsOperator } from "../../lib/account-status"
 import type { AccountView, PoolView, ProviderDescriptor } from "../../lib/api/types"
 import {
   credentialOf,
@@ -13,6 +13,14 @@ import type { UsageRowSummary } from "../../lib/usage-index"
 // table so the JSX file stays about layout while this stays about vocabulary.
 
 /**
+ * Whether the account has something to authenticate with: a Claude subscription's login, which only
+ * the CLI's directory holds, or the secret the router stores for everything else.
+ */
+function hasLoginOrSecret(account: AccountView): boolean {
+  return credentialOf(account)?.present ?? account.hasCredential
+}
+
+/**
  * "Missing", "not connected", and "not needed" are three problems with three different fixes — a
  * paste, a login, and nothing at all. The word decides which button the operator reaches for, and
  * the third one exists so a fully configured local endpoint is never dressed up as a broken account.
@@ -20,9 +28,12 @@ import type { UsageRowSummary } from "../../lib/usage-index"
 export function credentialLabel(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): string {
-  if (account.hasCredential && needsLogin(account, provider)) return "login lost"
-  if (account.hasCredential) return "stored"
+  if (hasLoginOrSecret(account)) {
+    if (loginEnded(account, provider, nowMs)) return "login lost"
+    return account.hasCredential ? "stored" : "logged in"
+  }
   if (provider?.authKind === "none") return "not needed"
   return (provider?.connectFlow ?? null) === null ? "missing" : "not connected"
 }
@@ -30,11 +41,16 @@ export function credentialLabel(
 export function credentialHint(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): string {
-  if (account.hasCredential && needsLogin(account, provider)) {
-    return "The stored login no longer renews, so this account serves nothing until Reconnect."
+  if (hasLoginOrSecret(account)) {
+    if (loginEnded(account, provider, nowMs)) {
+      return "The stored login no longer renews, so this account serves nothing until Reconnect."
+    }
+    return account.hasCredential
+      ? "A credential is stored, encrypted. No endpoint returns it."
+      : "The login lives in this account's own config directory. No endpoint returns it."
   }
-  if (account.hasCredential) return "A credential is stored, encrypted. No endpoint returns it."
   if (provider?.authKind === "none") {
     return "This upstream authenticates nobody, so none is stored. Add one only if something in front of it checks."
   }
@@ -48,34 +64,37 @@ export function credentialHint(
 export function credentialTone(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): "ok" | "neutral" | "warn" {
-  if (account.hasCredential) return needsLogin(account, provider) ? "warn" : "ok"
+  if (hasLoginOrSecret(account)) return loginEnded(account, provider, nowMs) ? "warn" : "ok"
   return provider?.authKind === "none" ? "neutral" : "warn"
 }
 
-/** Parked until a person signs in, on a provider that has a sign-in to offer. */
-export function needsLogin(
+/**
+ * The login on file is no good any more: parked on a sign-in the provider offers, or a subscription
+ * past its expiry, whether or not its tokens are still on disk.
+ */
+function loginEnded(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
+  nowMs: number,
 ): boolean {
-  return account.status === "needs_reauth" && (provider?.connectFlow ?? null) !== null
+  return (
+    (account.status === "needs_reauth" && (provider?.connectFlow ?? null) !== null) ||
+    (isSubscriptionLogin(account) && describeLoginExpiry(account, nowMs).kind === "expired")
+  )
 }
 
 /**
- * The login is gone and needs a person: parked on a sign-in, or a subscription whose login has run
- * out. The card, its list row and the detail pane all lead with this one answer.
+ * The login is gone and needs a person, which a disabled account does not. The card, its list row
+ * and the detail pane all lead with this one answer.
  */
 export function isLoginLost(
   account: AccountView,
   provider: ProviderDescriptor | undefined,
   nowMs: number,
 ): boolean {
-  return (
-    needsLogin(account, provider) ||
-    (isSubscriptionLogin(account) &&
-      account.status !== "disabled" &&
-      describeLoginExpiry(account, nowMs).kind === "expired")
-  )
+  return account.status !== "disabled" && loginEnded(account, provider, nowMs)
 }
 
 /**
@@ -84,21 +103,6 @@ export function isLoginLost(
  */
 export function showsNotional(account: AccountView, usage: UsageRowSummary): boolean {
   return account.billing === "subscription" || usage.costNotional > 0
-}
-
-/**
- * What the operator does next, for a state no clock fixes. Shown in the status cell because the
- * row's own buttons sit a dozen columns to the right, and a hover title reaches no keyboard user.
- * Re-check is what clears `exhausted`; nothing clears it on a timer.
- */
-export function statusNextAction(
-  account: AccountView,
-  provider: ProviderDescriptor | undefined,
-): string | null {
-  if (isCredentialRejected(account)) return "key rejected — rotate it in Edit"
-  if (account.status === "exhausted") return "top up at the provider, then press Top up"
-  if (account.status !== "needs_reauth" || provider === undefined) return null
-  return needsLogin(account, provider) ? "press Reconnect" : "rotate the key in Edit"
 }
 
 /**

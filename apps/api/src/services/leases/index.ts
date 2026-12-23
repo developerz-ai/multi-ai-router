@@ -6,6 +6,9 @@ export {
   type VendEventHub,
 } from "./events"
 export { createVendNotifier, type VendNotifier } from "./notify"
+export { withVendEdits } from "./operator-edits"
+export { createStreamOutbox } from "./outbox"
+export { holdsPool } from "./pool-access"
 export { inferenceAccounts, type VendRecheckDeps, withVendRecheck } from "./recheck"
 export { type BalanceProbe, probeVendBalance } from "./refill"
 export {
@@ -18,7 +21,7 @@ export {
   reportLeaseBody,
 } from "./schemas"
 export { createLeaseService, type LeaseService } from "./service"
-export { announceCooldownEnd, markReady } from "./transitions"
+export { createVendTransitions, type VendTransitions } from "./transitions"
 export type {
   LeaseGrant,
   LeaseServiceDeps,

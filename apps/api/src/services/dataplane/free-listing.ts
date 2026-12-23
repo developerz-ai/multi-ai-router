@@ -1,6 +1,7 @@
 import type { ProviderId } from "@multi-ai-router/core"
 import { type FreeModelRow, ownsFreeId } from "../models"
 import type { CatalogModel } from "./catalog-listing"
+import { smallest } from "./model-sizes"
 
 /**
  * `GET /v1/free-models`: the models the presenting key can reach **for nothing**, smartest first.
@@ -60,10 +61,4 @@ export function freeListing(
   return placed
     .sort((a, b) => a.order - b.order || a.entry.id.localeCompare(b.entry.id))
     .map(({ entry }) => entry)
-}
-
-/** The size every free source can take; unknown only when none states one. */
-function smallest(sizes: readonly (number | null)[]): number | null {
-  const known = sizes.filter((size): size is number => size !== null)
-  return known.length === 0 ? null : Math.min(...known)
 }

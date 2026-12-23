@@ -4,6 +4,7 @@ import { createResponseFraming } from "../usage/response-framing"
 import type { SilentHold } from "./silent-hold"
 import {
   classifyPayload,
+  errorBody,
   isPreamble,
   mediaType,
   NON_MODEL_PAGE,
@@ -86,6 +87,11 @@ export interface SuccessPeekInput {
   readonly driver: Pick<ProviderDriver, "classifyFailure" | "responseObservation">
   readonly maxBytes: number
   /**
+   * The driver declared this surface answers only as SSE (`ResponsesEgressRules.requireStream`), so a
+   * body with no `content-type` is read as one: Codex has sent exactly that (prod, 2026-10-04).
+   */
+  readonly streamOnly?: boolean
+  /**
    * The bound on preamble frames read past before the deciding event; they do not count toward
    * `maxBytes`. Absent: they do, as for a body with no preamble to read past.
    */
@@ -109,6 +115,8 @@ export interface SuccessPeekInput {
   }
 }
 
+const EVENT_STREAM = "text/event-stream"
+
 const HELD = Symbol("held")
 
 type Verdict =
@@ -129,16 +137,18 @@ export async function peekSuccess(
   const held: Uint8Array[] = []
   let verdict: Verdict | undefined
   let read = 0
-  const sse = mediaType(response.headers) === "text/event-stream"
+  const declared = response.headers.get("content-type")
+  const contentType = declared ?? (input.streamOnly === true ? EVENT_STREAM : null)
+  const sse = contentType === EVENT_STREAM || mediaType(response.headers) === EVENT_STREAM
   /** One pass over each read: frame boundaries, the preamble bound, keepalive comments. */
   const meter = sse ? createFrameMeter(input.dialect) : undefined
   const framing = createResponseFraming({
-    contentType: response.headers.get("content-type"),
+    contentType,
     maximumBytes: input.maxBytes,
     payload(payload, event) {
       if (verdict !== undefined) return
       const wall = classifyPayload(input, response.headers, payload, event)
-      if (wall !== null) verdict = { payload, wall }
+      if (wall !== null) verdict = { payload: errorBody(input.dialect, payload), wall }
       else if (!isPreamble(input.dialect, payload, event)) verdict = { commit: "event" }
     },
     done() {

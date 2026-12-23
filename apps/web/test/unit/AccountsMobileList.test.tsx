@@ -107,6 +107,14 @@ const button = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith(text))
 
 describe("AccountsMobileList", () => {
+  test("a leased key is not capacity: the runway leaves it out, as Overview does", () => {
+    const leased = fleetAccount({ id: "leased", provider: "generic-key", billing: "metered" })
+    mount(
+      (root) => expect(root.textContent).toContain("2 metered accounts left out of the runway"),
+      { fleet: [...FLEET, leased] },
+    )
+  })
+
   test("capacity left on top, then one lane per account in Soonest-back order", () => {
     mount((root) => {
       expect(root.textContent).toContain("Fleet runway")

@@ -1,6 +1,7 @@
 import { createHttpDriver } from "../driver"
 import { codeRule, messageRule } from "../failure/classify"
 import { readErrorFacts } from "../failure/error-body"
+import { wordingOf } from "../failure/wording"
 import { parseInstant } from "../rate-limit/duration"
 import { parseRateLimitHeaders } from "../rate-limit/parse"
 import type { ProviderDriver, RateLimitSignal, UpstreamResponse } from "../types"
@@ -90,7 +91,7 @@ const ZAI_UTC_OFFSET = "+08:00"
 
 /** The reset instant z.ai buries in its message, or `null` when it stated none. */
 export function parseZaiReset(body: unknown): Date | null {
-  const { message } = readErrorFacts(body)
+  const message = wordingOf(readErrorFacts(body).message)
   if (message === undefined) return null
   const match = RESET_AT.exec(message)
   if (!match?.[1] || !match[2]) return null

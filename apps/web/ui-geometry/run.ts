@@ -24,7 +24,10 @@ import {
 } from "./geometry"
 import { assertKeyScopeKeyboard } from "./keys-keyboard"
 import { assertListView } from "./list-view"
+import { assertMenuPress } from "./menu-press"
 import { assertPhoneRecheckLink, openPhoneCards } from "./phone"
+import { assertPoolForm } from "./pool-form"
+import { assertPriceTyping } from "./price-editor"
 import {
   assertAccountDetail,
   assertAccounts,
@@ -33,7 +36,7 @@ import {
   assertOneColumn,
   reportLine,
 } from "./rules"
-import { startStaticServer } from "./server"
+import { FONT_PIN_PATH, startStaticServer } from "./server"
 import { assertStress, type StressExpectation } from "./stress"
 
 /** The widths the gate holds: a phone, compact laptop, common default, roomy desktop. */
@@ -48,14 +51,6 @@ const ACCOUNT_COLUMNS: Readonly<Record<(typeof WIDTHS)[number], number>> = {
   1440: 3,
 }
 const HEIGHT = 900
-
-/** Both stacks exist in `fonts-dejavu-core`; the gate fails if either is missing. */
-const FONT_PIN = `
-  :root {
-    --font-sans: "DejaVu Sans", sans-serif !important;
-    --font-mono: "DejaVu Sans Mono", monospace !important;
-  }
-`
 
 /** One console surface to hold: its cards, its cost block, and what proves it rendered. */
 interface Surface {
@@ -192,7 +187,7 @@ async function main(): Promise<number> {
           )
           continue
         }
-        await page.addStyleTag({ content: FONT_PIN })
+        await page.addStyleTag({ url: FONT_PIN_PATH })
         await page.evaluate(async () => {
           await document.fonts.ready
         })
@@ -258,10 +253,15 @@ async function main(): Promise<number> {
         lines.push(reportLine(surface.name, width, report))
       }
 
-      if (width !== PHONE) await assertListView(page, checker, server.origin, width, FONT_PIN)
+      if (width !== PHONE) await assertListView(page, checker, server.origin, width)
+      if (width === 1280) {
+        await assertMenuPress(page, checker, server.origin)
+        await assertPriceTyping(page, checker, server.origin)
+      }
       if (width === PHONE) {
         await assertKeyScopeKeyboard(page, checker)
         await assertPhoneRecheckLink(page, checker, server.origin)
+        await assertPoolForm(page, checker, server.origin)
       }
 
       // Reported even when a surface failed to render: an unmocked call is often why.

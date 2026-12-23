@@ -68,6 +68,7 @@ function costlyTranslation(testClock: TestClock, ms: number): TranslatedRequestB
   return {
     includeUsage: () => false,
     clientStreams: () => false,
+    structuredOutput: () => false,
     promptCacheKey: () => undefined,
     surfaceDropped: () => [],
     bodyFor: () => {
@@ -227,6 +228,7 @@ describe("the upstream span opens when the transport is called, not when the att
       translated: {
         includeUsage: () => false,
         clientStreams: () => false,
+        structuredOutput: () => false,
         promptCacheKey: () => undefined,
         surfaceDropped: () => [],
         bodyFor: () => {
@@ -373,6 +375,7 @@ describe("leaving a bound account mid-chain is surfaced", () => {
         translated: {
           includeUsage: () => false,
           clientStreams: () => false,
+          structuredOutput: () => false,
           promptCacheKey: () => undefined,
           surfaceDropped: () => [],
           bodyFor: () => new TextEncoder().encode(BODY),

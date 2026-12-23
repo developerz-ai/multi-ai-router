@@ -15,7 +15,7 @@ import { createUsageDetailRetention } from "./usage-history-maintenance"
 export const PG_MAX_BIND_PARAMETERS = 65_535
 
 /**
- * Bind parameters one row of `insertMany` spends: one per column the writer sets.
+ * Bind parameters one attempt row of `insertBatch` spends: one per column the writer sets.
  * Includes the stable event ID and the final client-facing response status.
  *
  * Stated rather than derived from the table, because "how many columns does the
@@ -48,9 +48,8 @@ export type UsageRecordInsert = NewUsageRecordRow & { readonly id: string }
  * from a background flush, so a slow database degrades reporting and never
  * touches latency (docs/idea/01-architecture.md, performance budget).
  *
- * `insertBatch` admits attempts, terminal settlements and contribution receipts atomically;
- * `insertMany` delegates attempt-only batches. Immutable event facts are never rewritten:
- * replay checks identity before it can update history. Raw retention is age-bounded and
+ * `insertBatch` admits attempts, terminal settlements and contribution receipts atomically.
+ * Immutable event facts are never rewritten: replay checks identity before it can update history. Raw retention is age-bounded and
  * requires matching admitted evidence, rather than deleting unregistered facts by age alone.
  */
 export interface UsageRecordRepository {
@@ -64,7 +63,6 @@ export interface UsageRecordRepository {
    * are split within the same transaction, including rollback of earlier chunks on failure.
    */
   insertBatch(input: UsageBatchInsert): Promise<UsageBatchResult>
-  insertMany(rows: readonly UsageRecordInsert[]): Promise<number>
   /**
    * Deletes records created before `cutoff` in one bounded batch, oldest first,
    * and returns how many went. Exactly `limit` means there is more to do and the
@@ -86,14 +84,5 @@ export interface UsageRecordRepository {
 }
 
 export function createUsageRecordRepository(db: Database): UsageRecordRepository {
-  const insertBatch = createUsageBatchMutation(db)
-  return {
-    insertBatch,
-    insertMany: async (rows) => {
-      if (rows.length === 0) return 0
-      return (await insertBatch({ attempts: rows, terminals: [] })).insertedAttempts
-    },
-
-    ...createUsageDetailRetention(db),
-  }
+  return { insertBatch: createUsageBatchMutation(db), ...createUsageDetailRetention(db) }
 }

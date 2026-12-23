@@ -1,5 +1,5 @@
 import type { VendAccountState } from "@multi-ai-router/core"
-import type { PoolRepository } from "@multi-ai-router/db"
+import type { AccountRow, PoolRepository } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import { VEND_EVENT_NAMES, type VendEventHub } from "./events"
 
@@ -9,17 +9,21 @@ import { VEND_EVENT_NAMES, type VendEventHub } from "./events"
  * in the style of `scheduler/tasks/exhausted-retest.ts`). Never carries the key.
  */
 
-export interface VendTransition {
-  readonly accountId: string
-  readonly label: string
+export interface VendStateNow {
   readonly state: VendAccountState
   readonly resetAt?: Date
-  /** What moved it: `report`, `refill`, `retest`, `cooldown_expired`, `operator`. */
-  readonly cause: string
 }
 
 export interface VendNotifier {
-  announce(transition: VendTransition): Promise<void>
+  /**
+   * `cause`: what moved it, `report`, `refill`, `retest`, `cooldown_expired` or `operator`. Never
+   * rejects: the move is made by then, and must not be undone or left half done over its event.
+   */
+  announce(
+    account: Pick<AccountRow, "id" | "label">,
+    now: VendStateNow,
+    cause: string,
+  ): Promise<void>
 }
 
 export interface VendNotifierDeps {
@@ -31,31 +35,41 @@ export interface VendNotifierDeps {
 
 export function createVendNotifier(deps: VendNotifierDeps): VendNotifier {
   const log = deps.logger.child({ component: "key-vending" })
+  const poolsOf = async (accountId: string) => {
+    const memberships = await deps.pools.listMembershipsForAccount(accountId)
+    return deps.pools.findByIds(memberships.map((row) => row.poolId))
+  }
   return {
-    announce: async (transition) => {
-      const memberships = await deps.pools.listMembershipsForAccount(transition.accountId)
-      const pools = await deps.pools.findByIds(memberships.map((row) => row.poolId))
+    announce: async ({ id: accountId, label }, { state, resetAt: until }, cause) => {
+      const pools = await poolsOf(accountId).catch((error: unknown) => {
+        // The account has moved: whoever moved it finishes, and the operator still gets the alert.
+        log.error("vend account state change could not be sent to its pools", {
+          accountId,
+          error: String(error),
+        })
+        return []
+      })
       const at = deps.now().toISOString()
-      const resetAt = transition.resetAt?.toISOString()
+      const resetAt = until?.toISOString()
       log.warn("vend account state changed", {
-        accountId: transition.accountId,
-        label: transition.label,
+        accountId,
+        label,
         // Not `state`: the redactor scrubs that field name (an OAuth `state` is a credential).
-        vendState: transition.state,
-        cause: transition.cause,
+        vendState: state,
+        cause,
         pools: pools.map((pool) => pool.name),
         ...(resetAt === undefined ? {} : { resetAt }),
       })
-      if (transition.state === "disabled") return
-      const event = VEND_EVENT_NAMES[transition.state]
+      if (state === "disabled") return
+      const event = VEND_EVENT_NAMES[state]
       for (const pool of pools) {
         deps.hub.publish(pool.id, {
           event,
           data: {
-            accountId: transition.accountId,
-            label: transition.label,
+            accountId,
+            label,
             pool: pool.name,
-            state: transition.state,
+            state,
             ...(resetAt === undefined ? {} : { resetAt }),
             at,
           },

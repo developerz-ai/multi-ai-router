@@ -23,6 +23,13 @@ import {
 
 const NO_PRICES: Pick<PriceTable, "shipped" | "overrides"> = { shipped: [], overrides: [] }
 
+/** Everything unsaved at one moment. */
+interface PriceEdits {
+  readonly drafts: Readonly<Record<string, RateDraft>>
+  readonly extras: readonly PriceRow[]
+  readonly dropped: ReadonlySet<string>
+}
+
 /**
  * The unsaved edits over the stored price table. Every list here is a memo: the screen reads each
  * several times per keystroke, and the merge sorts the whole table.
@@ -131,6 +138,18 @@ export function createPriceState(prices: Accessor<PriceTable | undefined>) {
         return next
       })
       return null
+    },
+    /** What a save is about to send, for `settle` once it lands. */
+    edits: (): PriceEdits => ({ drafts: drafts(), extras: extras(), dropped: dropped() }),
+    /** Clears what a finished save sent. An edit made while it ran is a new object, so it stays. */
+    settle: (sent: PriceEdits) => {
+      setDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([id, draft]) => sent.drafts[id] !== draft),
+        ),
+      )
+      setExtras((current) => current.filter((row) => !sent.extras.includes(row)))
+      setDropped((current) => new Set([...current].filter((id) => !sent.dropped.has(id))))
     },
     discard: () => {
       setDrafts({})

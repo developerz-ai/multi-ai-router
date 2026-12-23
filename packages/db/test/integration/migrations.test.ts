@@ -9,7 +9,7 @@ import { createOauthStateRepository } from "../../src/repositories/oauth-state-r
 import { createPriceOverrideRepository } from "../../src/repositories/price-override-repository"
 import { createScheduledTaskRepository } from "../../src/repositories/scheduled-task-repository"
 import { createSessionRepository } from "../../src/repositories/session-repository"
-import { createUsageDailyRepository } from "../../src/repositories/usage-daily-repository"
+import { createUsageHistoryRepository } from "../../src/repositories/usage-history-repository"
 import { createUsageRecordRepository } from "../../src/repositories/usage-repository"
 import { usageHistoryFixture } from "./usage-history-fixture"
 
@@ -382,12 +382,10 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
     }
     const usage = createUsageRecordRepository(db)
     await usage.insertBatch({ attempts: [row], terminals: [terminal] })
-    const daily = createUsageDailyRepository(db)
-    expect(await daily.rollupDay(createdAt)).toBeGreaterThan(0)
-    const breakdown = await daily.breakdown(
-      { fromDay: "2026-07-24", toDay: "2026-07-25" },
-      "accountId",
-    )
+    const history = createUsageHistoryRepository(db)
+    expect(await history.rollupDay(createdAt)).toBeGreaterThan(0)
+    const window = { from: new Date("2026-07-24"), to: new Date("2026-07-25") }
+    const breakdown = await history.breakdown(window, "accountId", undefined, {})
     expect(breakdown.find((item) => item.id === account.id)).toMatchObject({
       requests: 1,
       attempts: 1,
@@ -395,13 +393,13 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
       tokensIn: 11,
       cacheReadTokens: 33,
     })
-    const before = await daily.totals({ fromDay: "2026-07-24", toDay: "2026-07-25" })
+    const before = await history.totals(window, {})
     expect(await usage.insertBatch({ attempts: [row], terminals: [terminal] })).toEqual({
       insertedAttempts: 0,
       insertedTerminals: 0,
     })
-    await daily.rollupDay(createdAt)
-    expect(await daily.totals({ fromDay: "2026-07-24", toDay: "2026-07-25" })).toEqual(before)
+    await history.rollupDay(createdAt)
+    expect(await history.totals(window, {})).toEqual(before)
   })
 
   test("0048 makes usage counts nullable with no default and adds reasoning_tokens", async () => {
@@ -490,11 +488,13 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
         [unread.id, { id: unread.id, tokens_in: null, reasoning_tokens: null }],
       ]),
     )
-    const daily = createUsageDailyRepository(db)
-    await daily.rollupDay(createdAt)
-    const breakdown = await daily.breakdown(
-      { fromDay: "2026-07-26", toDay: "2026-07-27" },
+    const history = createUsageHistoryRepository(db)
+    await history.rollupDay(createdAt)
+    const breakdown = await history.breakdown(
+      { from: new Date("2026-07-26"), to: new Date("2026-07-27") },
       "accountId",
+      undefined,
+      {},
     )
     expect(breakdown.find((item) => item.id === account.id)).toMatchObject({
       attempts: 2,

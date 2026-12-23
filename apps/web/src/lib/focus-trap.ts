@@ -1,8 +1,16 @@
 import { createEffect } from "solid-js"
 
-// Focus containment for the mobile navigation drawer. Small and specific: this
-// is not a dialog library, and it grows an option only when a second overlay
-// needs one.
+// Focus containment for every overlay: the mobile navigation drawer, `Modal`, and
+// the account detail sheet. Small and specific: this is not a dialog library, and
+// it grows an option only when a second overlay needs one.
+
+/** Traps open right now, the newest last. Only the newest answers the keyboard. */
+const openTraps: symbol[] = []
+
+/** Whether an overlay holds the keyboard, so a page's own shortcuts stand down. */
+export function isFocusTrapped(): boolean {
+  return openTraps.length > 0
+}
 
 const FOCUSABLE = [
   "a[href]",
@@ -34,7 +42,9 @@ export interface FocusTrapOptions {
 
 /**
  * Traps Tab within `container` while `active()`, closes on `Escape`, and puts
- * focus back where it came from on the way out.
+ * focus back where it came from on the way out. A trap opened over another (a
+ * confirm over a dialog) silences the one beneath until it closes, so one Escape
+ * closes one overlay.
  *
  * Cleanup is the whole point: Solid disposes the previous run before the next,
  * so the listener and the focus restore fire exactly once when `active()` flips
@@ -52,7 +62,11 @@ export function createFocusTrap(options: FocusTrapOptions): void {
       const field = items.find((item) => item.matches("form :is(input, select, textarea)"))
       ;(field ?? items[0])?.focus()
 
+      const trap = Symbol("focus-trap")
+      openTraps.push(trap)
+
       const onKeyDown = (event: KeyboardEvent) => {
+        if (openTraps.at(-1) !== trap) return
         if (event.key === "Escape") {
           event.preventDefault()
           options.onEscape()
@@ -81,6 +95,10 @@ export function createFocusTrap(options: FocusTrapOptions): void {
 
       return () => {
         document.removeEventListener("keydown", onKeyDown)
+        openTraps.splice(openTraps.indexOf(trap), 1)
+        // Already placed: by the caller, or by the overlay that opened as this one closed.
+        const active = document.activeElement
+        if (active !== null && active !== document.body && !container.contains(active)) return
         const restore = options.restoreTo?.() ?? previous
         // A confirmed delete removes the row whose button opened the dialog before the dialog
         // closes; focusing that detached node drops focus to `<body>`. The page's main landmark

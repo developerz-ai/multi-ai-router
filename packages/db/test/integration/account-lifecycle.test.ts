@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { eq, inArray } from "drizzle-orm"
 import { createDatabase, type DatabaseHandle } from "../../src/client"
 import { defaultMigrationsFolder, runMigrations } from "../../src/migrate"
+import { createRecoveryRepository } from "../../src/repositories/account-recovery-repository"
 import {
   type AccountRepository,
   createAccountRepository,
@@ -87,25 +88,23 @@ describe.skipIf(!url)("account lifecycle atomic observations", () => {
       }),
     ).toBeUndefined()
   })
-  test("recheck returns current authoritative row and preserves disabled/credentials/auth epoch", async () => {
-    const row = await seed("exhausted")
-    const first = await repo.recheckAccount({ id: row.id, now })
-    expect(first).toMatchObject({
-      clearedStatus: "exhausted",
-      account: {
-        status: "active",
-        lifecycleVersion: 1,
-        healthRecoveryVersion: 1,
-        authRecoveryVersion: 0,
-        authMaterial: "cipher-r1",
-      },
+  test("enabling a row that awaits its sign-in is judged on the credential it holds when written", async () => {
+    const enable = (id: string, signsIn: boolean) =>
+      repo.updateOperatorAccount({ id, patch: { status: "active" }, signsIn, now })
+    const empty = await seed("disabled", null)
+    expect((await enable(empty.id, true))?.status).toBe("needs_reauth")
+    // A credential that never comes from a sign-in: a local endpoint needs none.
+    expect((await enable(empty.id, false))?.status).toBe("active")
+
+    // The sign-in lands while the enable waits for its row.
+    const signingIn = await seed("disabled", null)
+    let enabled: ReturnType<typeof enable> | undefined
+    await database().db.transaction(async (tx) => {
+      await tx.update(accounts).set({ authMaterial: "fresh" }).where(eq(accounts.id, signingIn.id))
+      enabled = enable(signingIn.id, true)
+      expect(await Promise.race([enabled, Bun.sleep(200).then(() => "waiting")])).toBe("waiting")
     })
-    await repo.disable(row.id, now)
-    const second = await repo.recheckAccount({ id: row.id, now })
-    expect(second).toMatchObject({
-      clearedStatus: null,
-      account: { status: "disabled", lifecycleVersion: 3, healthRecoveryVersion: 2 },
-    })
+    expect((await enabled)?.status).toBe("active")
   })
   test("NULL credential Claude recovery fences late results and preserves H", async () => {
     const row = await seed("needs_reauth", null)
@@ -161,7 +160,12 @@ describe.skipIf(!url)("account lifecycle atomic observations", () => {
     for (const mutation of ["disable", "recheck", "credential", "rotation"] as const) {
       const original = await seed()
       if (mutation === "disable") await repo.disable(original.id, now)
-      if (mutation === "recheck") await repo.recheckAccount({ id: original.id, now })
+      if (mutation === "recheck")
+        await createRecoveryRepository(database().db).beginOperatorRecovery({
+          accountId: original.id,
+          generationCandidate: crypto.randomUUID(),
+          cooldownMs: 60_000,
+        })
       if (mutation === "credential")
         await repo.updateOperatorAccount({
           id: original.id,

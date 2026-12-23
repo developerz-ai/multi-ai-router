@@ -291,7 +291,7 @@ describe("KeyFormDialog editing", () => {
     })
   })
 
-  test("warns before saving a selection with no routable account, without widening scope", () => {
+  test("an edit whose accounts are all out warns and still saves, without widening scope", () => {
     let submitted: KeyFormValues | undefined
     const dead: AccountView = { ...ACCOUNT, status: "exhausted" }
     withMount(
@@ -308,13 +308,15 @@ describe("KeyFormDialog editing", () => {
       }),
       () => {
         expect(document.body.textContent).toContain("No account in this selection can serve")
+        typeInto(fieldByLabel("Name"), "renamed")
         submitForm()
-        expect(submitted).toBeUndefined()
+        expect(submitted?.name).toBe("renamed")
+        expect(submitted?.scope).toEqual({ kind: "pools", poolIds: [POOL.id] })
       },
     )
   })
 
-  test("blocks a selected empty pool", () => {
+  test("a key on a pool that has since been emptied can still be renamed", () => {
     let submitted = false
     withMount(
       base({
@@ -327,10 +329,36 @@ describe("KeyFormDialog editing", () => {
       () => {
         expect(document.body.textContent).toContain("No account in this selection can serve")
         submitForm()
-        expect(submitted).toBe(false)
+        expect(submitted).toBe(true)
       },
     )
   })
+
+  for (const [name, member, minted] of [
+    ["blocks a mint on an empty pool", false, false],
+    ["warns and mints on a pool that is only cooling down", true, true],
+  ] as const) {
+    test(name, () => {
+      let submitted = false
+      withMount(
+        base({
+          accounts: [{ ...ACCOUNT, status: "cooling_down" }],
+          pools: [{ ...POOL, members: member ? POOL.members : [] }],
+          onSubmit: () => {
+            submitted = true
+          },
+        }),
+        () => {
+          typeInto(fieldByLabel("Name"), "new-key")
+          selectOption(scopeSelect(), "pools")
+          targetTile("team").click()
+          expect(document.body.textContent).toContain("No account in this selection can serve")
+          submitForm()
+          expect(submitted).toBe(minted)
+        },
+      )
+    })
+  }
 
   test("saves the button an operator can act on, and titles the dialog with the key", () => {
     withMount(base({ apiKey: key() }), () => {
@@ -391,6 +419,24 @@ describe("KeyFormDialog editing", () => {
         typeInto(fieldByLabel("Expires at"), "")
         submitForm()
         expect(submitted?.expiresAt).toBeNull()
+      },
+    )
+  })
+
+  test("a half-retyped expiry does not empty the date the form holds", () => {
+    let submitted: KeyFormValues | undefined
+    withMount(
+      base({
+        apiKey: key({ expiresAt: "2026-12-31T09:30:00.000Z" }),
+        onSubmit: (values) => (submitted = values),
+      }),
+      () => {
+        // What a browser reports halfway: no value, and `badInput`, which also refuses the submit.
+        const box = fieldByLabel("Expires at")
+        Object.defineProperty(box, "validity", { value: { badInput: true }, configurable: true })
+        typeInto(box, "")
+        submitForm()
+        expect(submitted?.expiresAt).toBe("2026-12-31T09:30:00.000Z")
       },
     )
   })

@@ -1,9 +1,8 @@
 import type { RoutingPolicy } from "@multi-ai-router/core"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
-import { StatusDot } from "../../components/StatusDot"
 import { errorMessage } from "../../lib/api/errors"
 import type { CreatePoolInput, UpdatePoolInput } from "../../lib/api/pools"
 import type { AccountView, PoolView } from "../../lib/api/types"
@@ -11,7 +10,7 @@ import { readNumberInput } from "../../lib/number-input"
 import { isPoolRevisionConflict } from "../../lib/pool-actions"
 import { FreeTailField } from "./FreeTailField"
 import styles from "./PoolFormDialog.module.scss"
-import { TuningInput } from "./TuningInput"
+import { type MemberDraft, PoolMembersField } from "./PoolMembersField"
 
 /**
  * Presentation order for the policies, with the one line an operator needs
@@ -29,35 +28,13 @@ const POLICIES: readonly (readonly [RoutingPolicy, string])[] = [
   ["weighted", "weighted — biased by each member's weight"],
 ]
 
-/**
- * Which number the chosen policy actually reads. Two of the six are useless without one, and
- * before this the console offered them with nothing to set — so say plainly which box matters.
- */
-const TUNING_HINT: Readonly<Record<RoutingPolicy, string>> = {
-  sticky: "This policy reads neither number. Both are kept for when you switch policy.",
-  "round-robin": "This policy reads neither number. Both are kept for when you switch policy.",
-  "least-used": "This policy reads neither number. Both are kept for when you switch policy.",
-  "quota-aware": "This policy reads neither number. Both are kept for when you switch policy.",
-  weighted:
-    "weighted reads weight: a member at 300 gets roughly three times the share of one at 100.",
-  "priority-failover":
-    "priority-failover reads priority: the lowest number absorbs everything until it filters out, then the next.",
-  "cost-tier":
-    "cost-tier reads each account's billing, not these numbers: subscriptions until they filter out, then metered, then free.",
-}
-
-/** The membership as the form holds it — both numbers always stated, never left to a default. */
-interface MemberDraft {
-  readonly accountId: string
-  readonly weight: number
-  readonly priority: number
-}
-
 export interface PoolFormDialogProps {
   readonly open: boolean
   /** Absent means create; present means edit that pool. */
   readonly pool: PoolView | null
   readonly accounts: readonly AccountView[]
+  /** False while the accounts read is in flight or failed. Absent where the caller holds them. */
+  readonly accountsLoaded?: boolean
   readonly busy: boolean
   readonly error: unknown
   /** An edit carries the `revision` it was seeded from, so a stale save is refused (#580). */
@@ -173,9 +150,10 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
     <Modal
       size="lg"
       description="A pool turns a set of accounts into one addressable thing a key can point at. Saving replaces the membership as a whole set, and is refused if someone else changed the pool first."
+      dismissible={!props.busy}
       footer={
         <>
-          <Button onClick={() => props.onClose()} tone="ghost">
+          <Button disabled={props.busy} onClick={() => props.onClose()} tone="ghost">
             Cancel
           </Button>
           <Button busy={props.busy} form="pool-form" tone="primary" type="submit">
@@ -203,58 +181,14 @@ export function PoolFormDialog(props: PoolFormDialogProps) {
           value={policy()}
         />
 
-        <fieldset class={styles.members}>
-          <legend class={styles.legend}>Members ({members().length})</legend>
-          <Show
-            fallback={<p class={styles.empty}>No accounts exist yet — add one first.</p>}
-            when={props.accounts.length > 0}
-          >
-            <ul class={styles.list}>
-              <For each={props.accounts}>
-                {(account) => (
-                  <li class={styles.member}>
-                    <label class={styles.memberLabel}>
-                      <input
-                        checked={memberOf(account.id) !== undefined}
-                        class={styles.checkbox}
-                        onChange={() => toggle(account)}
-                        type="checkbox"
-                      />
-                      <span class={styles.memberName}>{account.label}</span>
-                      <span class={styles.memberProvider}>{account.provider}</span>
-                      <StatusDot compact status={account.status} />
-                    </label>
-                    {/* Only for a member: these are properties of the membership, and a number
-                        on a row that is not in the pool would be a setting that stores nothing. */}
-                    <Show when={memberOf(account.id)}>
-                      {(member) => (
-                        <div class={styles.tuning}>
-                          <TuningInput
-                            accountLabel={account.label}
-                            field="weight"
-                            highlighted={policy() === "weighted"}
-                            min={1}
-                            onInput={(raw) => tune(account.id, "weight", raw)}
-                            value={member().weight}
-                          />
-                          <TuningInput
-                            accountLabel={account.label}
-                            field="priority"
-                            highlighted={policy() === "priority-failover"}
-                            min={0}
-                            onInput={(raw) => tune(account.id, "priority", raw)}
-                            value={member().priority}
-                          />
-                        </div>
-                      )}
-                    </Show>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-          <p class={styles.hint}>{TUNING_HINT[policy()]}</p>
-        </fieldset>
+        <PoolMembersField
+          accounts={props.accounts}
+          accountsLoaded={props.accountsLoaded !== false}
+          members={members()}
+          onToggle={toggle}
+          onTune={tune}
+          policy={policy()}
+        />
 
         <FreeTailField onChange={setFreeTail} shown={policy() === "cost-tier"} value={freeTail()} />
 

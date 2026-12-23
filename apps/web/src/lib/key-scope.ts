@@ -1,5 +1,6 @@
 import { isRoutableNow } from "./account-status"
 import type { AccountView, KeyScopeView, PoolView } from "./api/types"
+import { credentialOf } from "./subscription-login"
 
 // Which accounts a router key can actually reach. Pure — a scope, the pools and the accounts in,
 // the reachable set out — and the mirror of the one rule the router enforces: candidates are
@@ -57,12 +58,11 @@ export function scopeReachCounts(
   let routable = 0
   for (const account of accounts) {
     if (!ids.has(account.id)) continue
-    if (
-      !account.hasCredential ||
-      !isRoutableNow(account.status, account.availability?.quotaWindows)
-    )
-      continue
-    routable += 1
+    // Not `hasCredential`: a subscription's login lives in the CLI's directory and a local endpoint
+    // needs no credential, so both read false while they serve. A provider that needs a key has one:
+    // the API refuses to store such an account without it (`credential_required`).
+    if (credentialOf(account)?.present === false) continue
+    if (isRoutableNow(account.status, account.availability?.quotaWindows)) routable += 1
   }
   return { total: ids.size, routable }
 }

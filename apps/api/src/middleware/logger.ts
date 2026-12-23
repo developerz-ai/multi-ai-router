@@ -157,8 +157,8 @@ function isStreamed(response: Response): boolean {
  * client gone — never between the handler returning and the headers going out (01.12): the
  * redaction and serialisation it costs are then off the time-to-headers path of every request.
  * Settling also makes `durationMs` honest for a stream, which used to report time-to-headers; a
- * streamed line carries both. A body nobody reads never settles, so it never logs — which is only
- * ever a test that did not consume its response.
+ * streamed line carries both. A body nobody reads never settles, so it never logs: a test that did
+ * not consume its response, and every `HEAD`, whose body Hono drops — that one is written here.
  */
 export function requestLogger(
   base: Logger,
@@ -216,7 +216,7 @@ export function requestLogger(
       })
     }
 
-    if (response.body === null) {
+    if (response.body === null || method === "HEAD") {
       emit()
       return
     }

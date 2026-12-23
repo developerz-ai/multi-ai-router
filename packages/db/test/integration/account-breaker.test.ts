@@ -250,15 +250,22 @@ describe.skipIf(!url)("durable account breaker", () => {
         })
       )?.probeHeldUntil,
     ).toEqual(far)
-    expect(
-      (
-        await repository.setProbeHold({
-          accountId: account.id,
-          expected: account,
-          probeHeldUntil: null,
-        })
-      )?.probeHeldUntil,
-    ).toBeNull()
+    // A release that names its holds clears the row only while it stores one of them.
+    const release = (releasedHolds?: readonly Date[]) =>
+      repository.setProbeHold({
+        accountId: account.id,
+        expected: account,
+        probeHeldUntil: null,
+        ...(releasedHolds === undefined ? {} : { releasedHolds }),
+      })
+    expect((await release([near]))?.probeHeldUntil).toEqual(far)
+    expect((await release([near, far]))?.probeHeldUntil).toBeNull()
+    await repository.setProbeHold({
+      accountId: account.id,
+      expected: account,
+      probeHeldUntil: far,
+    })
+    expect((await release())?.probeHeldUntil).toBeNull()
     // A superseded generation's hold is dropped, not honoured.
     await fixture
       .db()

@@ -12,21 +12,11 @@ export function resolve<T>(patched: T | null | undefined, current: T | null): T 
  * The field-wise patch an operator's `PATCH /:id` writes — every field the body names and nothing
  * else, with the credential sealed on the way in. `supportedModels` is not here: it moves only
  * through the list writer.
- *
- * One status the operator does not name: a **vend** account parked on its key (`needs_reauth`, or
- * `exhausted` by an app's report) is ready again the moment its key is replaced — that edit *is*
- * the exit the parked state names (docs/plans/2026/12/06/101-key-vending/overview.md).
  */
 export function operatorPatch(
-  current: AccountRow,
   body: UpdateAccountBody,
   cipher: Pick<CredentialCipher, "encrypt">,
 ): Parameters<AccountRepository["update"]>[1] {
-  const rekeyedVend =
-    body.credential !== undefined &&
-    body.status === undefined &&
-    providerIsVend(current.provider) &&
-    (current.status === "needs_reauth" || current.status === "exhausted")
   return {
     ...(body.label === undefined ? {} : { label: body.label }),
     ...(body.credential === undefined ? {} : { authMaterial: cipher.encrypt(body.credential) }),
@@ -43,6 +33,20 @@ export function operatorPatch(
     ...(body.priority === undefined ? {} : { priority: body.priority }),
     ...(body.billing === undefined ? {} : { billing: body.billing }),
     ...(body.status === undefined ? {} : { status: body.status }),
-    ...(rekeyedVend ? { status: "active" as const } : {}),
   }
+}
+
+/**
+ * One status the operator does not name: a **vend** account parked on its key (`needs_reauth`, or
+ * `exhausted` by an app's report) is ready again the moment its key is replaced — that edit *is*
+ * the exit the parked state names (docs/plans/2026/12/06/101-key-vending/overview.md). Which status
+ * it holds is the repository's to judge, on the row it writes.
+ */
+export function unparksVend(
+  account: Pick<AccountRow, "provider">,
+  body: Pick<UpdateAccountBody, "credential" | "status">,
+): boolean {
+  return (
+    body.credential !== undefined && body.status === undefined && providerIsVend(account.provider)
+  )
 }

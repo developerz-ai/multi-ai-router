@@ -1,0 +1,146 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import {
+  ownDatabaseFixture,
+  ownDatabaseUrl,
+} from "../../../../packages/db/test/integration/own-database-fixture"
+import { createRuntime, type Runtime } from "../../src/composition"
+import { parseEnv } from "../../src/config/env"
+import { createLogger } from "../../src/logging/logger"
+import type { LeaseGrant } from "../../src/services/leases"
+import { plainKey, vendHarness } from "./key-vending-harness"
+
+/**
+ * What an operator's edit does to a vend account's leases, cooldown and watchers: a verdict on the
+ * old key never outlives it. The edits go through the production composition root, so its wiring is
+ * under test; the apps' calls go through real Hono on the same runtime's vend plane.
+ */
+setDefaultTimeout(30_000)
+const fixture = ownDatabaseFixture("key_vending_rekey", 6)
+
+function harness() {
+  const logs: string[] = []
+  const database = fixture.get()
+  const runtime: Runtime = createRuntime({
+    env: parseEnv({
+      DATABASE_URL: fixture.url(),
+      ADMIN_OIDC_ISSUER_URL: "https://sso.test",
+      ADMIN_OIDC_CLIENT_ID: "multi-ai-router-test",
+      ADMIN_OIDC_REDIRECT_URI: "https://router.test/api/admin/auth/oidc/callback",
+      ADMIN_OIDC_ADMIN_EMAIL: "admin@test",
+      ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+    }),
+    database: database.db,
+    sql: database.sql,
+    dbPoolStats: database.poolStats,
+    logger: createLogger({ level: "warn", write: (line) => logs.push(line) }),
+  })
+  const apps = vendHarness(fixture.get, { plane: runtime.vend })
+  return {
+    ...apps,
+    runtime,
+    alerts: () => logs.filter((line) => line.includes("vend account state changed")),
+    statusOf: async (id: string) => (await apps.accounts.findById(id))?.status,
+    /** One pool, one account on `old`, and one router key per app. */
+    async pooled(name: string, appNames: readonly string[]) {
+      const pool = await apps.pools.create({ name })
+      const account = await apps.vendAccount([pool.id], `${name}-1`, plainKey(), false)
+      const keys: string[] = []
+      for (const app of appNames)
+        keys.push(await apps.routerKey(`${name}-${app}`, "pools", [pool.id]))
+      return { pool, account, keys }
+    },
+  }
+}
+
+describe.skipIf(ownDatabaseUrl === "")("key vending: an operator edits the account", () => {
+  for (const reported of ["invalid", "exhausted"] as const) {
+    test(`a late "${reported}" on the old key's lease is 410 and leaves the new key ready`, async () => {
+      const h = harness()
+      const { pool, account, keys } = await h.pooled(`rekey-${reported}`, ["a", "b"])
+      const [appA = "", appB = ""] = keys
+      const first = await h.issue(appA, { pool: pool.id })
+      const second = await h.issue(appB, { pool: pool.id })
+      await h.call("POST", `/v1/leases/${first.leaseId}/report`, appA, { state: reported })
+
+      const fresh = plainKey()
+      const edited = await h.runtime.admin.accounts.update(account.id, { credential: fresh })
+      expect(edited.ok && edited.value.status).toBe("active")
+
+      const late = await h.call("POST", `/v1/leases/${second.leaseId}/report`, appB, {
+        state: reported,
+      })
+      expect(late.status).toBe(410)
+      expect(await late.json()).toMatchObject({ error: { code: "lease_expired" } })
+      expect(await h.statusOf(account.id)).toBe("active")
+      expect((await h.call("POST", `/v1/leases/${second.leaseId}/renew`, appB, {})).status).toBe(
+        410,
+      )
+      const again = await h.read<LeaseGrant>(
+        await h.call("POST", "/v1/leases", appB, { pool: pool.id }),
+      )
+      expect(again.credential).toBe(fresh)
+    })
+  }
+
+  test("the old key's rate-limit cooldown goes with it, and watchers hear the new key", async () => {
+    const h = harness()
+    const { pool, account, keys } = await h.pooled("rekey-cooling", ["a"])
+    const [app = ""] = keys
+    const lease = await h.issue(app, { pool: pool.id })
+    await h.call("POST", `/v1/leases/${lease.leaseId}/report`, app, {
+      state: "rate_limited",
+      retryAfterSeconds: 604_800,
+    })
+    expect((await h.call("POST", "/v1/leases", app, { pool: pool.id })).status).toBe(429)
+    const heard: string[] = []
+    h.runtime.vend.events.subscribe(pool.id, (event) => heard.push(event.event))
+
+    await h.runtime.admin.accounts.update(account.id, { credential: plainKey() })
+
+    expect(heard).toEqual(["account.ready"])
+    expect((await h.call("POST", "/v1/leases", app, { pool: pool.id })).status).toBe(201)
+  })
+
+  test("Re-check now frees a cooling vend account and announces it", async () => {
+    const h = harness()
+    const { pool, account, keys } = await h.pooled("recheck-cooling", ["a"])
+    const [app = ""] = keys
+    const lease = await h.issue(app, { pool: pool.id })
+    await h.call("POST", `/v1/leases/${lease.leaseId}/report`, app, {
+      state: "rate_limited",
+      retryAfterSeconds: 604_800,
+    })
+    const heard: string[] = []
+    h.runtime.vend.events.subscribe(pool.id, (event) => heard.push(event.event))
+
+    const rechecked = await h.runtime.admin.recheck.recheck(account.id)
+
+    expect(rechecked.ok && rechecked.value.rechecked).toBe(true)
+    expect(rechecked.ok && rechecked.value.clearedStatus).toBeUndefined()
+    expect(heard).toEqual(["account.ready"])
+    expect((await h.call("POST", "/v1/leases", app, { pool: pool.id })).status).toBe(201)
+  })
+
+  test("re-keying a parked account and re-enabling one both announce account.ready", async () => {
+    const h = harness()
+    const { pool, account, keys } = await h.pooled("edit-events", ["a"])
+    const [app = ""] = keys
+    const heard: string[] = []
+    h.runtime.vend.events.subscribe(pool.id, (event) => heard.push(event.event))
+    const lease = await h.issue(app, { pool: pool.id })
+    await h.call("POST", `/v1/leases/${lease.leaseId}/report`, app, { state: "exhausted" })
+    await h.runtime.admin.accounts.update(account.id, { credential: plainKey() })
+    expect(heard).toEqual(["account.exhausted", "account.ready"])
+
+    await h.runtime.admin.accounts.disable(account.id)
+    // A new key for an account the operator holds disabled readies nothing.
+    await h.runtime.admin.accounts.update(account.id, { credential: plainKey() })
+    await h.runtime.admin.accounts.update(account.id, { label: "edit-events-renamed" })
+    expect(heard).toHaveLength(2)
+
+    await h.runtime.admin.accounts.update(account.id, { status: "active" })
+    expect(heard).toEqual(["account.exhausted", "account.ready", "account.ready"])
+    expect(h.alerts()).toHaveLength(3)
+    expect(h.alerts().at(-1)).toContain('"cause":"operator"')
+  })
+})

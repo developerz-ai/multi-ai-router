@@ -7,7 +7,13 @@ import { ownerMonotonicMilliseconds } from "../../../src/providers/claude-sdk/ow
 
 // The lease must outlive a cold guardian spawn plus fsync on a loaded CI runner. Tests assert
 // that bad renewals are refused, not that a 600 ms lease races process startup.
-export async function nativeGuardian(mode = "run-fenced", ttl = 5_000, previous?: string) {
+export async function nativeGuardian(
+  mode = "run-fenced",
+  ttl = 5_000,
+  previous?: string,
+  /** How long the guardian waits for each command. Its clock starts once it is registered. */
+  admissionMs = 3_000,
+) {
   const root = await mkdtemp(join(tmpdir(), "guardian-fence-"))
   const id = crypto.randomUUID()
   const marker = crypto.randomUUID()
@@ -30,7 +36,7 @@ export async function nativeGuardian(mode = "run-fenced", ttl = 5_000, previous?
       "30",
       "5",
       "16",
-      "3000",
+      String(admissionMs),
       owner,
       "2",
       String(deadline),

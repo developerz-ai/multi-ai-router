@@ -9,6 +9,8 @@ import { UsageFold } from "./UsageFold"
  */
 export function UsageCoverage(props: {
   readonly summary: Pick<UsageSummary, "coverage" | "bucket">
+  /** See `UsageFold`. */
+  readonly kept?: Set<string>
 }) {
   const coverage = () => props.summary.coverage
   return (
@@ -25,7 +27,7 @@ export function UsageCoverage(props: {
           Some history lacks evidence for this exact range. Missing evidence is not zero traffic.
         </p>
       </Show>
-      <UsageFold summary="How these figures are counted">
+      <UsageFold kept={props.kept} summary="How these figures are counted">
         <p>
           Event-time history · {coverage().bucketWidth} {props.summary.bucket}
           {coverage().bucketWidth === 1 ? "" : "s"} per chart point.

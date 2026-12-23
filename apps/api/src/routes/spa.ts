@@ -1,7 +1,9 @@
 import { serveStatic } from "@hono/bun"
+import { CONSOLE_POLICY } from "@multi-ai-router/core"
 import type { MiddlewareHandler } from "hono"
 import { Hono } from "hono"
 import type { AppEnv } from "../types"
+import { setPageHeaders } from "./page-headers"
 
 /**
  * The built admin SPA, served by the router process itself.
@@ -84,6 +86,7 @@ export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
     root: deps.root,
     onFound: (_path, c) => {
       c.header("Cache-Control", cacheControlFor(c.req.path))
+      setPageHeaders(c, CONSOLE_POLICY)
     },
   })
 
@@ -95,6 +98,7 @@ export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
     path: INDEX_DOCUMENT,
     onFound: (_path, c) => {
       c.header("Cache-Control", DOCUMENT_CACHE_CONTROL)
+      setPageHeaders(c, CONSOLE_POLICY)
     },
   })
 

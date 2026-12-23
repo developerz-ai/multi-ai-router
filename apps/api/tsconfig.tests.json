@@ -2,7 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "composite": false,
-    "noEmit": true
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/router/tsc/api-tests.tsbuildinfo"
   },
   "include": ["test/**/*.ts", "smoke/**/*.ts", "bench/**/*.ts", "advisory/**/*.ts"]
 }

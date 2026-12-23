@@ -45,27 +45,14 @@ export function buildAxis(
   const end = window.to.getTime()
 
   const points: string[] = []
-  for (let at = start; at <= end; at += step) {
+  // `to` is exclusive: a bucket opening exactly there holds nothing the window can count.
+  for (let at = start; at < end; at += step) {
     points.push(new Date(at).toISOString())
   }
   // A window shorter than one bucket still gets its bucket, or the chart would be empty for the
   // first hour of every deployment.
   if (points.length === 0) points.push(new Date(start).toISOString())
   return points
-}
-
-/**
- * Maps sparse `(bucket, count)` pairs onto the axis, zero-filling the rest.
- *
- * A bucket the query returned that is not on the axis is dropped rather than appended: it means
- * the row predates the window start after truncation, and appending would produce a series longer
- * than the axis every other row uses.
- */
-export function densify(
-  axis: readonly string[],
-  points: ReadonlyMap<string, number>,
-): readonly number[] {
-  return axis.map((at) => points.get(at) ?? 0)
 }
 
 function truncate(from: Date, bucket: UsageBucket, bucketWidth: number): number {

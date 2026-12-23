@@ -1,6 +1,10 @@
 import { createHttpDriver } from "../driver"
 import { messageRule, typeRule } from "../failure/classify"
-import type { ProviderDriver } from "../types"
+import { readErrorFacts } from "../failure/error-body"
+import { wordingOf } from "../failure/wording"
+import { parseInstant } from "../rate-limit/duration"
+import { parseRateLimitHeaders } from "../rate-limit/parse"
+import type { ProviderDriver, RateLimitSignal, UpstreamResponse } from "../types"
 
 /**
  * `anthropic-api` — a pay-as-you-go console key. Ordinary HTTP, and **unrelated to the Claude
@@ -36,10 +40,45 @@ const AUTOMATIC_CACHE = true
  */
 const CREDIT_BALANCE_TOO_LOW = /^your credit balance is too low/i
 
+/**
+ * Provenance: platform.claude.com/docs/en/api/rate-limits, "Spend limits", read 2026-12-22. A limit the
+ * operator set answers `400 invalid_request_error` "You have reached your specified [workspace] API
+ * usage limits"; the usage tier's own cap answers `429 rate_limit_error` "You have reached your API
+ * usage limits: …". Both end "You will regain access on 2026-09-01 at 00:00 UTC", the only place the
+ * reset is stated, so a clock reopens either. Blast radius: without it the `400` stops the chain at a
+ * key that stays selectable, and the `429` is asked again every few minutes until the month turns.
+ */
+const SPEND_LIMIT = /^you have reached your (?:specified )?(?:workspace )?api usage limits/i
+const SPEND_LIMIT_GUARD = {
+  statuses: [400, 429],
+  types: ["invalid_request_error", "rate_limit_error"],
+}
+const REGAIN_AT = /regain access on (\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2}) UTC/i
+
+/** The headers, then a spent limit's own reset, which only its message states. */
+function parseAnthropicRateLimit(response: UpstreamResponse): RateLimitSignal | null {
+  const fromHeaders = parseRateLimitHeaders(response)
+  const message = wordingOf(readErrorFacts(response.body).message) ?? ""
+  if (!SPEND_LIMIT_GUARD.statuses.includes(response.status) || !SPEND_LIMIT.test(message))
+    return fromHeaders
+  const stated = REGAIN_AT.exec(message)
+  const resetsAt = stated === null ? null : parseInstant(`${stated[1]}T${stated[2]}Z`)
+  if (resetsAt === null) return fromHeaders
+  return {
+    ...fromHeaders,
+    limited: true,
+    resetsAt,
+    resetSource: "provider-reported",
+    windows: fromHeaders?.windows ?? [],
+  }
+}
+
 const driver = createHttpDriver({
   id: "anthropic-api",
   surfaces: [{ dialect: "anthropic", baseUrl: BASE_URL, cacheControl: AUTOMATIC_CACHE }],
+  parseRateLimit: parseAnthropicRateLimit,
   rules: [
+    messageRule("rate-limited", "anthropic:spend-limit", SPEND_LIMIT, SPEND_LIMIT_GUARD),
     messageRule("credits-exhausted", "anthropic:credit-balance-too-low", CREDIT_BALANCE_TOO_LOW, {
       statuses: [400],
       types: ["invalid_request_error"],

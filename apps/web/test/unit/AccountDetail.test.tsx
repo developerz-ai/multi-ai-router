@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
+import { flush } from "solid-js"
 import { render } from "solid-js/web"
 import type { AccountView, ProviderDescriptor, QuotaWindowView } from "../../src/lib/api/types"
 import { NO_USAGE } from "../../src/lib/usage-index"
 import { AccountDetail, type AccountDetailProps } from "../../src/routes/accounts/AccountDetail"
+import { typeInto } from "../support/dom"
 import { DomEvent } from "../support/solid-plugin"
 
 const NOW = Date.parse("2026-07-26T00:00:00.000Z")
@@ -80,7 +82,6 @@ function mount(
     recheckingIds: new Set(),
     testingIds: new Set(),
     usage: { ...NO_USAGE, requests: 934, costMetered: 12.5, costNotional: 3.25 },
-    usageBucket: "day",
     usageLoading: false,
     ...overrides,
   }
@@ -118,6 +119,7 @@ describe("account detail pane", () => {
       expect(container.querySelector("[data-status-sentence]")?.textContent).toBeTruthy()
       expect(text).toContain("Metered spend")
       expect(text).toContain("Notional spend")
+      expect(text).toContain("934 / 7d")
       expect(text).toContain("$12.50")
       expect(text).toContain("$3.25")
       expect(text).toContain("Quota windows")
@@ -274,6 +276,52 @@ describe("account detail pane", () => {
     } finally {
       dispose()
       container.remove()
+    }
+  })
+
+  test("Escape in the subscription test's confirm closes the confirm, not the pane", () => {
+    let closed = 0
+    const { container, dispose } = mount(account({ provider: "anthropic-oauth" }), {
+      onClose: () => (closed += 1),
+      provider: { ...PROVIDER, id: "anthropic-oauth", transport: "agent-sdk" },
+    })
+    const confirm = () => document.body.querySelector('[role="dialog"] ul li')
+    const testNow = () =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Test now")
+    try {
+      flush()
+      typeInto(container.querySelector("input") as HTMLInputElement, "claude-opus-5-6")
+      flush()
+      testNow()?.click()
+      flush()
+      expect(confirm()).not.toBeNull()
+      const escapeKey = new DomEvent("keydown", { bubbles: true, cancelable: true })
+      Object.defineProperty(escapeKey, "key", { value: "Escape" })
+      document.dispatchEvent(escapeKey)
+      flush()
+      expect(confirm()).toBeNull()
+      expect(closed).toBe(0)
+      expect(container.querySelector("input")?.value).toBe("claude-opus-5-6")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
+  test("names the egress proxy, and says direct where the account has none", () => {
+    const proxied = mount(account({ egressProxy: "proxy.example:8080" }))
+    const direct = mount(account())
+    const egress = (root: HTMLElement) =>
+      [...root.querySelectorAll("dt")].find((dt) => dt.textContent === "Egress")?.nextElementSibling
+        ?.textContent
+    try {
+      expect(egress(proxied.container)).toBe("via proxy.example:8080")
+      expect(egress(direct.container)).toBe("direct")
+    } finally {
+      for (const mounted of [proxied, direct]) {
+        mounted.dispose()
+        mounted.container.remove()
+      }
     }
   })
 

@@ -18,7 +18,10 @@ export interface PumpHandlers {
   failed(error: unknown): void
   /** The client's side was cancelled, with the error that describes it. */
   cancelled(error: Error): void
-  /** Bytes that end a broken stream instead of erroring it, when there is anyone to tell. */
+  /**
+   * Bytes that end a broken stream instead of erroring it, when there is anyone to tell. Empty when
+   * the answer was already whole: the stream just closes.
+   */
   lastWords?(error: unknown): Uint8Array | undefined
 }
 
@@ -50,7 +53,7 @@ export function pumpBody(
       controller.error(error)
       return
     }
-    controller.enqueue(last)
+    if (last.byteLength > 0) controller.enqueue(last)
     controller.close()
   }
   return new ReadableStream<Uint8Array>(

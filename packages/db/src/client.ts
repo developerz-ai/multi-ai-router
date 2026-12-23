@@ -53,9 +53,9 @@ export interface DatabaseOptions {
   readonly closeTimeoutSeconds?: number
   /**
    * Milliseconds any one statement may run before Postgres cancels it (`statement_timeout`,
-   * SQLSTATE `57014`). Nothing else cancels a query: postgres.js has no per-query deadline and no
-   * repository takes a signal, so a statement whose HTTP caller is long gone otherwise runs — and
-   * holds its pooled connection — to completion. Lock waits count toward it. `0` disables it.
+   * SQLSTATE `57014`). No repository takes a signal, so a statement whose HTTP caller is long gone
+   * otherwise runs — and holds its pooled connection — to completion. Lock waits count toward it.
+   * The driver gives up on its own clock {@link UNANSWERED_MARGIN_SECONDS} later. `0` disables both.
    */
   readonly statementTimeoutMs?: number
   /**
@@ -116,6 +116,14 @@ export const DATABASE_POOL_DEFAULTS = {
 } as const
 
 /**
+ * How long past `statement_timeout` a statement may go unanswered before the driver cancels it
+ * (`QUERY_TIMEOUT`), counted from when it was issued. By then a live server has answered, so what
+ * this ends is a statement on a connection that died without closing — a database host that
+ * vanished — whose caller would otherwise wait for TCP to give up, a quarter of an hour on.
+ */
+const UNANSWERED_MARGIN_SECONDS = 5
+
+/**
  * Builds a connection pool and the Drizzle instance over it.
  *
  * A factory, not a singleton: this module has no side effects at import time,
@@ -134,6 +142,7 @@ export function createDatabase(options: DatabaseOptions): DatabaseHandle {
   // Unique per handle (and so per replica and per pool), so `openConnections` counts this pool's
   // sessions and nobody else's. 45 characters, inside Postgres' 63-byte NAMEDATALEN.
   const applicationName = `mar-pool-${crypto.randomUUID()}`
+  const statementTimeoutMs = options.statementTimeoutMs ?? DATABASE_POOL_DEFAULTS.statementTimeoutMs
   const raw = postgres(options.url, {
     max: maxConnections,
     idle_timeout: options.idleTimeoutSeconds ?? DATABASE_POOL_DEFAULTS.idleTimeoutSeconds,
@@ -143,12 +152,18 @@ export function createDatabase(options: DatabaseOptions): DatabaseHandle {
     // (Timestamps are `with time zone` throughout the schema and come back as `Date`; that is
     // the column type's doing, not this option's.)
     prepare: true,
+    // One statement per connection; the rest wait in the driver's queue. Pipelined behind another,
+    // a statement waits out a slow one while other connections come free, and a cancel (the
+    // readiness probe's, or the deadline below) reaches whichever of them the server is running.
+    max_pipeline: 1,
+    query_timeout:
+      statementTimeoutMs === 0 ? 0 : statementTimeoutMs / 1_000 + UNANSWERED_MARGIN_SECONDS,
     onnotice: () => undefined,
     // Startup parameters, so they hold on every connection the pool ever opens — including one
     // reopened after `max_lifetime` — and a `set local` inside a transaction can still narrow them.
     connection: {
       application_name: applicationName,
-      statement_timeout: options.statementTimeoutMs ?? DATABASE_POOL_DEFAULTS.statementTimeoutMs,
+      statement_timeout: statementTimeoutMs,
       lock_timeout: options.lockTimeoutMs ?? DATABASE_POOL_DEFAULTS.lockTimeoutMs,
       idle_in_transaction_session_timeout:
         options.idleInTransactionTimeoutMs ?? DATABASE_POOL_DEFAULTS.idleInTransactionTimeoutMs,

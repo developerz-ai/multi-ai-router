@@ -2,7 +2,7 @@ import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { openAiChatAnswerText, openAiChatCompletionSchema } from "../shared/openai-chat-wire"
 import type { TranslatedResponse } from "../shared/response"
 import type { ResponsesOutputItem } from "../shared/responses-body"
-import { responsesBodyJson, responsesItemId } from "../shared/responses-body"
+import { interleavedItemCut, responsesBodyJson, responsesItemId } from "../shared/responses-body"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
 import { openAiChatUsageToResponses, parseOpenAiChatUsage } from "../shared/usage"
 
@@ -50,6 +50,7 @@ export function openAiChatToOpenAiResponsesResponse(
   // first; an upstream that answered with more anyway has its extras dropped, never interleaved.
   const choice = (completion?.choices ?? []).find((entry) => (entry.index ?? 0) === 0)
 
+  const finish = readOpenAiFinishReason(choice?.finish_reason)
   const items: ResponsesOutputItem[] = []
   // First, as the streaming half emits it and as a native Responses body orders it: a model that
   // thought out loud had finished doing so before it began answering. Carried as a *summary* item —
@@ -74,7 +75,6 @@ export function openAiChatToOpenAiResponsesResponse(
     })
   }
 
-  const finish = readOpenAiFinishReason(choice?.finish_reason)
   const completed = toResponsesCompletion(finish.value)
   const usage = parseOpenAiChatUsage(completion?.usage)
 
@@ -86,6 +86,10 @@ export function openAiChatToOpenAiResponsesResponse(
       status: completed.status,
       incompleteReason: completed.incompleteReason,
       items,
+      cut:
+        completed.status === "incomplete"
+          ? new Set(items.filter((item, at) => interleavedItemCut(item, at === items.length - 1)))
+          : undefined,
       // Null rather than a block of zeroes when the upstream counted nothing: a response whose cost
       // nobody measured must not report as free.
       usage: usage === null ? null : openAiChatUsageToResponses(usage),

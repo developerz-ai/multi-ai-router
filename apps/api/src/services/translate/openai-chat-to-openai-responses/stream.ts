@@ -1,7 +1,8 @@
 import { readOpenAiChatReasoning } from "../shared/openai-chat-reasoning"
 import { createOpenAiChatToolCallReader } from "../shared/openai-chat-tool-calls"
 import { createOpenAiChatAnswerReader, openAiChatChunkSchema } from "../shared/openai-chat-wire"
-import { carriesOpenAiChatError } from "../shared/response-error"
+import { openAiChatFailure } from "../shared/response-error"
+import { interleavedItemCut } from "../shared/responses-body"
 import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import { createResponsesStreamEmitter } from "../shared/responses-stream"
 import { readOpenAiFinishReason, toResponsesCompletion } from "../shared/stop-reason"
@@ -53,10 +54,9 @@ const DONE_SENTINEL = "[DONE]"
 export function openAiChatToOpenAiResponsesStream(
   options: OpenAiChatToOpenAiResponsesStreamOptions,
 ): StreamTranslator {
-  const emitter = createResponsesStreamEmitter(options)
+  const emitter = createResponsesStreamEmitter(options, interleavedItemCut)
   const toolCalls = createOpenAiChatToolCallReader()
   const answer = createOpenAiChatAnswerReader()
-  let hasToolCalls = false
   let finishReason: string | null = null
   let usage: OpenAiChatUsage | null = null
   let unrecognized: string | null = null
@@ -80,8 +80,9 @@ export function openAiChatToOpenAiResponsesStream(
 
     const payload = frameJson(frame)
     if (payload === null || typeof payload !== "object") return NO_EVENTS
-    if (carriesOpenAiChatError(payload as Record<string, unknown>)) {
-      emitter.fail(out, payload)
+    const failed = openAiChatFailure(payload as Record<string, unknown>)
+    if (failed !== null) {
+      emitter.fail(out, failed)
       return out
     }
 
@@ -102,16 +103,11 @@ export function openAiChatToOpenAiResponsesStream(
     emitter.reasoning(out, readOpenAiChatReasoning(choice.delta))
     emitter.text(out, answer(choice.delta))
     for (const call of choice.delta?.tool_calls ?? []) {
-      hasToolCalls = true
       const key = toolCalls.key(call)
       emitter.toolStart(out, key, { id: call.id, name: call.function?.name })
       emitter.toolArgs(out, key, call.function?.arguments ?? "")
     }
-    if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
-      finishReason = choice.finish_reason
-      // Keep tool items addressable until termination; text-only items can close promptly.
-      if (!hasToolCalls) emitter.closeItem(out)
-    }
+    finishReason = choice.finish_reason ?? finishReason
     return out
   }
 

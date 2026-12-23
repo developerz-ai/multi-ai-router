@@ -1,19 +1,24 @@
-import { AdminAuthError, isRouterError } from "@multi-ai-router/core"
+import { AdminAuthError, type Dialect, isRouterError } from "@multi-ai-router/core"
 import type { Context, ErrorHandler, NotFoundHandler } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
+import { adminAuthUnavailableResponse } from "../errors/admin-auth-unavailable"
 import {
   dialectForPath,
   type ErrorResponse,
+  isModelListingPath,
   notFoundResponse,
   toErrorResponse,
 } from "../errors/render"
 import { retryAfterHeaderSeconds } from "../errors/router-object"
 import type { LogFields, Logger } from "../logging/logger"
+import { dropQueryParams } from "../logging/query-error"
 import { captureException } from "../observability"
+import { AdminAuthUnavailableError } from "../services/admin-auth"
 import {
   RequestAdmissionUnavailableError,
   RouterShutdownError,
 } from "../services/dataplane/active-requests"
+import { credentialStyle } from "../services/dataplane/auth/presented"
 import { ROUTER_ATTEMPTS_HEADER, reconnectHeaders } from "../services/dataplane/router-headers"
 import type { AppEnv } from "../types"
 import { deferFailureLine, failureContext } from "./logger"
@@ -31,12 +36,14 @@ export function errorHandler(
   consoleUrl: string | null = null,
 ): ErrorHandler<AppEnv> {
   return (err, c) => {
-    const response = toErrorResponse(
-      err,
-      dialectForPath(c.req.path),
-      c.get("requestId") ?? null,
-      consoleUrl,
-    )
+    // First: the stack below and the capture both read the error, and a failed statement's message
+    // quotes the values it was given.
+    dropQueryParams(err)
+    const requestId = c.get("requestId") ?? null
+    const response =
+      err instanceof AdminAuthUnavailableError
+        ? adminAuthUnavailableResponse(requestId)
+        : toErrorResponse(err, dialectOf(c), requestId, consoleUrl)
     const log = c.get("log") ?? fallbackLog
     // One transport line per request: the failure folds into the logger's completion line, and is
     // written here only when no request logger is tracking this request (10.15).
@@ -77,6 +84,9 @@ export function errorHandler(
       // Expected while the process drains: the request was turned away on purpose, so it is
       // neither a defect nor worth a stack — `info`, and kept out of GlitchTip below.
       emit("info", { ...fields, errorClass: err.name })
+    } else if (err instanceof AdminAuthUnavailableError) {
+      // The cause is the whole diagnosis: the store's own complaint, behind one fixed sentence.
+      emit("error", { ...fields, errorClass: err.name, error: err })
     } else {
       // The message and stack are for the operator only — they never reach the response body.
       emit("error", { ...fields, errorClass: err.name, stack: err.stack })
@@ -106,8 +116,13 @@ function isShutdownRefusal(error: Error): boolean {
 }
 
 export function notFoundHandler(): NotFoundHandler<AppEnv> {
-  return (c) =>
-    send(c, notFoundResponse(dialectForPath(c.req.path), c.get("requestId") ?? null, c.req.path))
+  return (c) => send(c, notFoundResponse(dialectOf(c), c.get("requestId") ?? null, c.req.path))
+}
+
+/** The caller's dialect: the path's own, or on the model listing the one its answers are chosen by. */
+function dialectOf(c: Context<AppEnv>): Dialect | null {
+  if (!isModelListingPath(c.req.path)) return dialectForPath(c.req.path)
+  return credentialStyle(c.req.header("x-api-key")) === "anthropic" ? "anthropic" : null
 }
 
 function send(c: Context<AppEnv>, response: ErrorResponse): Response {

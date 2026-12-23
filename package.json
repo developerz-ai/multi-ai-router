@@ -21,7 +21,7 @@
     "lint": "biome check --error-on-warnings . && bin/lib/lint-shell",
     "setup": "bin/setup",
     "test": "bin/test",
-    "typecheck": "tsc --build && tsc --project apps/api/tsconfig.tests.json && tsc --project packages/core/tsconfig.tests.json && tsc --project packages/db/tsconfig.tests.json && tsc --project apps/web/tsconfig.tests.json && tsc --project tsconfig.tools.json"
+    "typecheck": "bin/typecheck"
   },
   "devDependencies": {
     "@biomejs/biome": "~2.6.10",
@@ -30,20 +30,8 @@
     "typescript": "^7.0.2"
   },
   "overrides": {
-    "@babel/core>semver": ">=6.3.2 <7",
-    "@babel/helper-compilation-targets>semver": ">=6.3.2 <7",
     "@esbuild-kit/core-utils>esbuild": "0.25.12",
     "@modelcontextprotocol/sdk>hono": "4.13.26",
-    "body-parser": "2.4.0",
-    "cross-spawn": "7.1.1",
-    "fast-uri": "3.1.9",
-    "glob": "14.0.6",
-    "happy-dom": "21.0.4",
-    "ip-address": "10.7.6",
-    "minimatch": "11.0.10",
-    "parse5": "8.1.1",
-    "qs": "6.17.1",
-    "semver": "6.3.2",
-    "seroval": "1.8.1"
+    "parse5": "8.1.1"
   }
 }

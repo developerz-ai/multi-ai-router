@@ -49,6 +49,7 @@ export function readRoutingEnv(raw: ParsedEnv): {
       overloadRetryBaseMs: raw.ROUTING_OVERLOAD_RETRY_BASE_MS ?? 1_000,
       connectionRetries: raw.ROUTING_CONNECTION_RETRIES ?? 1,
       connectionRetryMs: raw.ROUTING_CONNECTION_RETRY_MS ?? 250,
+      gatewayRetryWithinMs: raw.ROUTING_GATEWAY_RETRY_WITHIN_MS ?? 3_000,
       modelThrottleWaitMs: raw.ROUTING_MODEL_THROTTLE_WAIT_MS ?? 30_000,
       modelThrottleSuccessesPerStep: raw.ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP ?? 3,
       failureThreshold: raw.ROUTING_FAILURE_THRESHOLD ?? 3,

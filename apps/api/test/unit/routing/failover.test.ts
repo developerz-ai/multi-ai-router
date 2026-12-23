@@ -1,6 +1,6 @@
 /**
- * Bounded failover, and the rule that dominates it: once bytes are on the wire, nothing is
- * retried.
+ * Bounded failover. The rule that dominates it, nothing is retried once bytes are on the wire, is the
+ * chain's own shape and is tested there (`dataplane/bytes-on-wire.test.ts`).
  */
 
 import { describe, expect, test } from "bun:test"
@@ -10,7 +10,6 @@ import {
   type FailoverProgress,
   type FailureKind,
   isRetryable,
-  markStreamed,
   maxAttempts,
   NO_ATTEMPTS,
   planNextAttempt,
@@ -184,30 +183,6 @@ describe("what is not retried", () => {
     expect(decision).toMatchObject({ action: "attempt", attempt: 2 })
     expect(decision.action === "attempt" && decision.candidate.account.id).toBe("b")
   })
-
-  test("once bytes have been streamed the request fails honestly", () => {
-    const streamed = markStreamed(after("a"))
-    expect(planNextAttempt(chain, streamed, failure("server-error"))).toEqual({
-      action: "stop",
-      reason: "bytes-streamed",
-    })
-  })
-
-  test("the streaming rule outranks every retryable cause", () => {
-    const streamed = markStreamed(after("a"))
-    for (const kind of [
-      "rate-limited",
-      "credits-exhausted",
-      "connection",
-      "timeout",
-      "auth",
-    ] as const) {
-      expect(planNextAttempt(chain, streamed, failure(kind))).toEqual({
-        action: "stop",
-        reason: "bytes-streamed",
-      })
-    }
-  })
 })
 
 describe("the SDK path is not the HTTP path", () => {
@@ -275,6 +250,6 @@ test("progress is immutable — nothing here mutates its input", () => {
   const first = recordAttempt(NO_ATTEMPTS, "a")
   expect(NO_ATTEMPTS.attemptedAccountIds).toEqual([])
   expect(first.attemptedAccountIds).toEqual(["a"])
-  expect(markStreamed(first).bytesStreamed).toBe(true)
-  expect(first.bytesStreamed).toBe(false)
+  recordAttempt(first, "b")
+  expect(first.attemptedAccountIds).toEqual(["a"])
 })

@@ -18,7 +18,7 @@ export {
   systemAuditContext,
 } from "./audit-context"
 export type { CoherenceHooks } from "./coherence"
-export { keyMutationCommitted, withCatalogRefresh } from "./coherence"
+export { keyMutationCommitted } from "./coherence"
 export { NO_NUL, noNul, readJsonBody, validate, validateId } from "./parse"
 export type { AdminFailure, AdminFailureStatus, AdminResult } from "./result"
 export { conflict, failureBody, invalid, notFound, ok, unavailable } from "./result"

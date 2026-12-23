@@ -188,6 +188,22 @@ describe("one transport line per request", () => {
     return { hono, lines }
   }
 
+  test("a HEAD request writes its line: the body it would settle on is never sent", async () => {
+    const { hono, lines } = harness()
+
+    const served = await hono.request("/v1/stream", { method: "HEAD" })
+    expect(served.status).toBe(200)
+    expect(served.body).toBeNull()
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      msg: "request completed",
+      method: "HEAD",
+      path: "/v1/stream",
+      status: 200,
+    })
+  })
+
   test("a rejected request writes exactly one line, carrying the failure and the timing", async () => {
     const { hono, lines } = harness()
 

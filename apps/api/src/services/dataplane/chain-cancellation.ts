@@ -1,3 +1,4 @@
+import type { RecoveryOutcome } from "../recovery"
 import type { AttemptOutcome } from "./attempt"
 import type { AttemptClock } from "./chain-relay"
 import type { ServableCandidate } from "./plan"
@@ -14,12 +15,14 @@ export function isCancelledOutcome(outcome: AttemptOutcome): boolean {
   )
 }
 
-export function assertUnstartedCancellation(
-  outcome: AttemptOutcome,
-  started: boolean,
-  signal: AbortSignal,
-): void {
-  if (!started && isCancelledOutcome(outcome)) signal.throwIfAborted()
+/** For an attempt that never started, once it has given back everything it held. */
+export function assertUnstartedCancellation(outcome: AttemptOutcome, signal: AbortSignal): void {
+  if (isCancelledOutcome(outcome)) signal.throwIfAborted()
+}
+
+/** How a designated attempt that ended without a verdict settles: whose doing the ending was. */
+export function unprovenRecovery(signal: AbortSignal): RecoveryOutcome["state"] {
+  return signal.aborted ? "abandoned" : "uncertain"
 }
 
 /** A caller cancellation before relay still retains any upstream status already received. */

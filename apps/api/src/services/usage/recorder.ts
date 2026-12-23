@@ -257,22 +257,3 @@ export function createUsageRecorder(
     }),
   }
 }
-
-/** A recorder that keeps nothing. For boot before the writer exists, and for unit tests. */
-export function createNullUsageRecorder(): UsageRecorder {
-  return {
-    record: () => undefined,
-    recordTerminal: () => undefined,
-    flush: () => Promise.resolve(),
-    start: () => undefined,
-    stop: () => Promise.resolve(),
-    stats: () => ({
-      rejectedAfterStop: 0,
-      depth: 0,
-      dropped: 0,
-      written: 0,
-      writeFailures: 0,
-      writeDiscarded: 0,
-    }),
-  }
-}

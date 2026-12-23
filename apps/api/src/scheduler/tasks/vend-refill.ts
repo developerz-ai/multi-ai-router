@@ -29,8 +29,11 @@ export interface VendRefillPorts {
   readonly probe: (row: AccountRow, signal: AbortSignal) => Promise<BalanceProbe>
   /** Each account's last stored balance reading (`account_balances.fetched_at`). */
   readonly lastReadAt: () => Promise<ReadonlyMap<string, Date>>
-  /** `exhausted` → `active`, announced. `false`: nothing moved (an operator got there first). */
-  readonly markReady: (accountId: string, cause: "refill" | "retest") => Promise<boolean>
+  /**
+   * `exhausted` → `active`, announced, while the account still holds the key `row` was read with.
+   * `false`: nothing moved (an operator got there first).
+   */
+  readonly markReady: (row: AccountRow, cause: "refill" | "retest") => Promise<boolean>
 }
 
 export interface VendRefillDeps extends VendRefillPorts {
@@ -82,7 +85,7 @@ export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
           if (step.watch === undefined) watches.delete(row.id)
           else watches.set(row.id, step.watch)
           if (!step.retest || step.watch === undefined) continue
-          if (await deps.markReady(row.id, "retest")) {
+          if (await deps.markReady(row, "retest")) {
             tally.retested += 1
             logger.warn("exhausted vend account re-tested", {
               accountId: row.id,
@@ -107,7 +110,7 @@ export function createVendRefillTask(deps: VendRefillDeps): ScheduledTask {
           tally.low += 1
           continue
         }
-        if (await deps.markReady(row.id, "refill")) {
+        if (await deps.markReady(row, "refill")) {
           tally.refilled += 1
           logger.warn("exhausted vend account refilled", {
             accountId: row.id,

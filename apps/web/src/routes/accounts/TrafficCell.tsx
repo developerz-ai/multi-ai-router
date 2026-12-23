@@ -1,6 +1,7 @@
 import { Show } from "solid-js"
 import { Sparkline } from "../../components/Sparkline"
 import { formatCost, formatCount } from "../../lib/format"
+import { TABLE_USAGE_WINDOW } from "../../lib/queries/table-usage"
 import type { UsageRowSummary } from "../../lib/usage-index"
 import styles from "./TrafficCell.module.scss"
 
@@ -8,7 +9,6 @@ export interface TrafficCellProps {
   readonly usage: UsageRowSummary
   /** Names the trend for assistive tech — "Requests per day for account claude-max-1". */
   readonly label: string
-  readonly bucket: "hour" | "day"
   /** True while the usage query is still in flight. Renders a dash, never a zero. */
   readonly loading?: boolean
   /**
@@ -46,7 +46,7 @@ export function TrafficCell(props: TrafficCellProps) {
           <div class={styles.figures}>
             <span class={styles.requests}>
               {formatCount(props.usage.requests)}
-              <span class={styles.unit}> req / {props.bucket}</span>
+              <span class={styles.unit}> req / {TABLE_USAGE_WINDOW}</span>
             </span>
             <span class={styles.spend}>
               {/* Solid swatch for real money, hatched for attributed: the two never read as one. */}

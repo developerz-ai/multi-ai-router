@@ -48,6 +48,16 @@ describe("dispatchOptionsFromEnv", () => {
     ).toBe(1234)
   })
 
+  test("the dropped-connection retry reaches the chain, its gateway bound included", () => {
+    expect(dispatchOptionsFromEnv(parseEnv(base)).failover).toMatchObject({
+      connectionRetries: 1,
+      connectionRetryMs: 250,
+      gatewayRetryWithinMs: 3_000,
+    })
+    const off = parseEnv({ ...base, ROUTING_GATEWAY_RETRY_WITHIN_MS: "0" })
+    expect(dispatchOptionsFromEnv(off).failover?.gatewayRetryWithinMs).toBe(0)
+  })
+
   test("ROUTING_BOUND_ACCOUNT_COOLING_DOWN=rebind reaches selection", () => {
     const options = dispatchOptionsFromEnv(
       parseEnv({ ...base, ROUTING_BOUND_ACCOUNT_COOLING_DOWN: "rebind" }),

@@ -169,6 +169,50 @@ test("Anthropic caller serial tool policy survives both OpenAI dialects", () => 
   expect(anthropicToOpenAiChatRequest(body)).toMatchObject({ parallel_tool_calls: false })
   expect(anthropicToOpenAiResponsesRequest(body)).toMatchObject({ parallel_tool_calls: false })
 })
+test("Anthropic tool policy goes with a tool list that translated to nothing", () => {
+  const body = {
+    model: "m",
+    max_tokens: 100,
+    messages: [{ role: "user", content: "hello" }],
+    tools: [{ type: "web_search_20250305", name: "web_search" }],
+    tool_choice: { type: "auto", disable_parallel_tool_use: true },
+  }
+  for (const request of [anthropicToOpenAiChatRequest, anthropicToOpenAiResponsesRequest]) {
+    const sent = JSON.parse(JSON.stringify(request(body)))
+    expect(sent).not.toHaveProperty("tools")
+    expect(sent).not.toHaveProperty("parallel_tool_calls")
+  }
+})
+test("a null OpenAI's own types allow is read as absent, never refused", () => {
+  const tool = { type: "function", name: "now", strict: null }
+  const request = (fields: object) => ({ model: "m", input: "hi", tools: [{ ...tool, ...fields }] })
+  const schema = { type: "object", properties: {} }
+  for (const egress of ["openai-chat", "anthropic"] as const) {
+    const pair = translationPair("openai-responses", egress)
+    const convert = (fields: object) =>
+      JSON.stringify(pair?.request(request(fields), { created: 1, model: "m", fallbackId: "id" }))
+    expect(convert({ parameters: null })).toBe(convert({}))
+    expect(convert({ parameters: schema, description: null })).toBe(convert({ parameters: schema }))
+  }
+  for (const egress of ["openai-responses", "anthropic"] as const) {
+    const pair = translationPair("openai-chat", egress)
+    const convert = (turn: object) =>
+      JSON.stringify(
+        pair?.request(
+          {
+            model: "m",
+            messages: [
+              { role: "user", content: "a" },
+              { role: "assistant", content: "b", ...turn },
+              { role: "user", content: "c" },
+            ],
+          },
+          { created: 1, model: "m", fallbackId: "id" },
+        ),
+      )
+    expect(convert({ tool_calls: null })).toBe(convert({}))
+  }
+})
 test("OpenAI parallel policy does not synthesize Anthropic choice without tools", () => {
   for (const tools of [undefined, []]) {
     for (const parallel_tool_calls of [false, true]) {
@@ -249,13 +293,14 @@ test("Chat usage-only frames require explicit caller opt in for both upstream di
   for (const includeUsage of [undefined, false, true]) {
     const anthropic = anthropicToOpenAiChatStream({ created: 1, includeUsage })
     const responses = openAiResponsesToOpenAiChatStream({ created: 1, includeUsage })
-    const a = anthropic.push(
+    anthropic.push(
       frame({
         type: "message_delta",
         delta: { stop_reason: "end_turn" },
         usage: { input_tokens: 2, output_tokens: 3 },
       }),
     )
+    const a = anthropic.push(frame({ type: "message_stop" }))
     const r = responses.push(
       frame({
         type: "response.completed",

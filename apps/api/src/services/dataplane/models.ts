@@ -16,6 +16,7 @@ import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
 import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing"
 import { servingResolution } from "./model-resolution"
+import { smallest } from "./model-sizes"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -135,8 +136,8 @@ export function reachableModels(
         ...(reasoning === undefined ? {} : { reasoning }),
         owner: current?.owner ?? account.driver.provider,
         resolvedModel: mergeResolution(current?.resolvedModel ?? null, model.resolvedModel),
-        contextTokens: smallest(current?.contextTokens, model.contextTokens),
-        maxOutputTokens: smallest(current?.maxOutputTokens, model.maxOutputTokens),
+        contextTokens: smallest([current?.contextTokens, model.contextTokens]),
+        maxOutputTokens: smallest([current?.maxOutputTokens, model.maxOutputTokens]),
         billingClass: classOf(cheapest),
         billingClasses: spendOrdered(seen),
       })
@@ -180,11 +181,4 @@ function servesNow(account: AccountSnapshot, model: string, now: Date): boolean 
     order: 0,
   }
   return evaluateCandidate(member, model, now).ok
-}
-
-/** The smaller of two sizes, where an unknown (`null`) never wins over a known one. */
-function smallest(current: number | null | undefined, next: number | null): number | null {
-  if (current === undefined || current === null) return next
-  if (next === null) return current
-  return Math.min(current, next)
 }

@@ -21,14 +21,9 @@ export { createTtlCache, type TtlCache, type TtlCacheOptions } from "./auth/cach
 export { stampLastUsed } from "./auth/last-used"
 export { bearerToken, credentialStyle, presentedRouterKey } from "./auth/presented"
 export {
-  createScopeLoader,
-  type KeyScopeLoader,
   type KeyScopeTargets,
-  type KeyTargetSource,
   keyScopeSnapshot,
-  NO_TARGETS,
-  repositoryScopeLoader,
-  unscopedLoader,
+  repositoryCandidateLoader,
 } from "./auth/scope"
 export {
   createRouterKeyVerifier,
@@ -204,6 +199,5 @@ export {
 export {
   type UnservableInput,
   type UnservableOutcome,
-  unservableError,
   unservableOutcome,
 } from "./unservable"

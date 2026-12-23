@@ -17,7 +17,7 @@ import {
   sessionCookieWouldBeDiscarded,
   sessionExpiryMs,
 } from "../../services/admin-auth"
-import { callbackPage, callbackPageSignedIn } from "./auth-callback-page"
+import { callbackPage, callbackPageSignedIn, sendCallbackPage } from "./auth-callback-page"
 import {
   idpErrorCode,
   isSignInOutage,
@@ -137,7 +137,7 @@ export function adminAuthRoutes(deps: AdminAuthRoutesDeps): Hono<AdminAuthEnv> {
   })
 
   routes.get("/oidc/start", async (c) => {
-    if (!(await deps.service.methods()).oidc) return oidcNotConfigured(c)
+    if (!deps.service.oidcConfigured) return oidcNotConfigured(c)
     try {
       const { authorizeUrl } = await deps.service.startLogin(requestClientIp(c, trustedHops))
       return c.redirect(authorizeUrl, 302)
@@ -152,7 +152,7 @@ export function adminAuthRoutes(deps: AdminAuthRoutesDeps): Hono<AdminAuthEnv> {
   })
 
   routes.get("/oidc/callback", async (c) => {
-    if (!(await deps.service.methods()).oidc) return oidcNotConfigured(c)
+    if (!deps.service.oidcConfigured) return oidcNotConfigured(c)
     const code = c.req.query("code")
     const state = c.req.query("state")
     const error = c.req.query("error")
@@ -160,7 +160,7 @@ export function adminAuthRoutes(deps: AdminAuthRoutesDeps): Hono<AdminAuthEnv> {
     // callback and its state proved to be ours.
     const answer = error ? { idpError: idpErrorCode(error) } : code ? { code } : null
     if (answer === null || state === undefined || state === "") {
-      return c.html(callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 400)
+      return sendCallbackPage(c, callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 400)
     }
 
     try {
@@ -176,15 +176,15 @@ export function adminAuthRoutes(deps: AdminAuthRoutesDeps): Hono<AdminAuthEnv> {
         sessionCookieOptions(result.cookieMaxAgeSeconds, deps.sessionCookieInsecure),
       )
       warnIfCookieUndeliverable(c, deps.sessionCookieInsecure)
-      return c.html(callbackPageSignedIn(), 200)
+      return sendCallbackPage(c, callbackPageSignedIn())
     } catch (err) {
       if (err instanceof AdminLoginThrottledError) {
         c.header("Retry-After", String(err.retryAfterSeconds))
-        return c.html(callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 429)
+        return sendCallbackPage(c, callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 429)
       }
       if (isSignInOutage(err)) {
         logSignInOutage(c, "oidc-callback", err)
-        return c.html(callbackPage("Sign-in failed", CALLBACK_UNAVAILABLE), 503)
+        return sendCallbackPage(c, callbackPage("Sign-in failed", CALLBACK_UNAVAILABLE), 503)
       }
       // This route renders HTML, so it answers the failure itself rather than rethrowing into the
       // error handler — which means it owes the operator the line that handler would have written.
@@ -198,7 +198,7 @@ export function adminAuthRoutes(deps: AdminAuthRoutesDeps): Hono<AdminAuthEnv> {
         reason: err instanceof AdminAuthError ? err.reason : undefined,
         remedy: "docs/idea/13-admin-oidc.md#troubleshooting maps the kind to what to check",
       })
-      return c.html(callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 401)
+      return sendCallbackPage(c, callbackPage("Sign-in failed", ADMIN_LOGIN_FAILED_MESSAGE), 401)
     }
   })
 

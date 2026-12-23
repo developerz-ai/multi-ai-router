@@ -43,16 +43,18 @@ export const messageDeltaSchema = z.looseObject({
 })
 
 /**
- * The arguments a `tool_use` block that streams no `input_json_delta` closes with.
+ * The arguments a `tool_use` block's own `input` states, or `""` when it states none: absent, `""` or
+ * `{}`. Any other value, `false` and `0` included, is forwarded as it came: a call its upstream
+ * malformed is not a call with no arguments.
  *
- * Anthropic itself always starts a call with `input: {}` and streams the arguments as deltas, so
- * `"{}"` is right for it. A compatible upstream may instead state the whole call on
- * `content_block_start`; replacing that with `"{}"` hands the client a call with no arguments. So
- * a non-empty object stated on the start is the call's arguments.
+ * Anthropic itself always starts a call with `input: {}` and streams the arguments as deltas. A
+ * compatible upstream may instead state the whole call on `content_block_start`, so a non-empty
+ * object there is the call's arguments. An empty one is either a call with no arguments or a call
+ * cut before its first one, and only the end of the message tells which (`upstreamArguments`).
  */
 export function startedArguments(input: unknown): string {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) return "{}"
-  return Object.keys(input).length === 0 ? "{}" : JSON.stringify(input)
+  const stated = JSON.stringify(input ?? {})
+  return stated === "{}" || stated === '""' ? "" : stated
 }
 
 export function eventType(name: string | null, payload: unknown): string | null {

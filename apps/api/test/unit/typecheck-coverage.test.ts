@@ -127,15 +127,19 @@ export function unused(parameter: string) { const local = 1; return 0 }
     const manifest: { scripts: { typecheck: string } } = JSON.parse(
       readFileSync(join(root, "package.json"), "utf8"),
     )
-    expect(manifest.scripts.typecheck.split(/\s*&&\s*/)).toEqual([
-      "tsc --build",
-      "tsc --project apps/api/tsconfig.tests.json",
-      "tsc --project packages/core/tsconfig.tests.json",
-      "tsc --project packages/db/tsconfig.tests.json",
-      "tsc --project apps/web/tsconfig.tests.json",
-      "tsc --project tsconfig.tools.json",
-    ])
-    for (const path of ["bin/check", "bin/lint"]) {
+    expect(manifest.scripts.typecheck).toBe("bin/typecheck")
+    const script = readFileSync(join(root, "bin/typecheck"), "utf8")
+    // Every no-emit project in the tree, found rather than listed: a new one that nobody runs
+    // would be a set of files nothing checks.
+    const projects = ["tsconfig.*.json", "{apps,packages}/*/tsconfig.*.json"]
+      .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync(root)])
+      .filter((path) => /tsconfig\.(tests|tools)\.json$/.test(path))
+    expect(projects).toHaveLength(5)
+    expect(/projects="([^"]*)"/.exec(script)?.[1]?.trim().split(/\s+/).sort()).toEqual(
+      projects.sort(),
+    )
+    expect(script.indexOf('"$tsc" --build')).toBeLessThan(script.indexOf('"$tsc" --project'))
+    for (const path of ["bin/check", "bin/lint", "bin/typecheck"]) {
       expect(commands(path)).toContain("set -eu")
     }
     // bin/check runs the two halves of bin/lint as stages of its own — Biome first, tsc beside the

@@ -41,7 +41,7 @@ leftmost one that applies.
 | `POST /v1/responses` | OpenAI Responses (`openai-responses`) | inference |
 | `POST /v1/embeddings` | OpenAI, dialect-neutral (`openai-chat` for the error shape) | embed — below |
 | `GET /v1/models` | union of models reachable by the presenting key — [04-api-keys-and-access.md](04-api-keys-and-access.md) | — |
-| `GET /v1/models/:id` | one model; `404` if the presenting key cannot reach it | — |
+| `GET /v1/models/:id` | one model; `404` if the presenting key cannot reach it. An id with a slash (`liquid/lfm-3-1.7b:free`) works encoded or as it is | — |
 | `GET /v1/free-models` | the reachable models that cost nothing, smartest first ([03](03-providers.md#free-models)) | — |
 | `GET /v1/catalog` | the same models, with context window, price, and pooling depth — this router's own shape | — |
 | `GET /v1/providers` | the upstreams the presenting key can reach, how many accounts of each can serve now, and each one's live status counts | — |
@@ -54,7 +54,8 @@ costs, how many accounts stand behind the name, and where a size came from.
 
 **`/v1/models` does say how big each model is**, because both ecosystems have a place for it and
 clients read it. Served from the warm model catalog, never a query on the request path; per field,
-the first in-scope account that states a number wins over one that does not. Anthropic shape:
+the smallest number any in-scope account behind the name states, on the listing and on
+`GET /v1/models/:id` alike, because a request may land on any of them. Anthropic shape:
 `max_input_tokens` and `max_tokens` — Anthropic's own `ModelInfo` fields, always present, `null`
 when unknown. OpenAI shape: OpenAI's `Model` has no size field, so the OpenAI-compatible convention —
 `context_length` (OpenRouter, Together) and `max_completion_tokens` — **absent when unknown**,
@@ -192,7 +193,8 @@ while every free account is only cooling: nothing would be sent now), and its cl
 route (through 2.94.0 a passthrough metered account answered it `200`, `billing_class: metered`).
 
 Both shapes are served on the one path, chosen by the credential style the client presented
-(`x-api-key` → Anthropic, bearer → OpenAI); `GET /v1/models/:id` resolves the same way. **Resolution
+(`x-api-key` → Anthropic, bearer → OpenAI); `GET /v1/models/:id` resolves the same way, and so does
+a refusal on either (`401`, `404`, `503`). **Resolution
 is information, never a rename**: the request path sends the client's own string upstream unchanged
 ([Model names](#model-names)).
 
@@ -542,6 +544,7 @@ ordinary user/tool boundaries still end that group.
 | Clean | Name, description, JSON Schema parameters (on a surface with `stripLookaroundPatterns`, lookaround `pattern`s excepted — see below), call ids, parallel calls (Anthropic emits several `tool_use` blocks; OpenAI emits several `tool_calls` entries). Ids and parallel call order are preserved; result messages retain their own call IDs. |
 | Lossy | `is_error`, `strict` (toward Anthropic), `defer_loading`, `eager_input_streaming`, `cache_control` on a tool. `parallel_tool_calls` is carried between the OpenAI dialects and mapped to the inverse Anthropic `tool_choice.disable_parallel_tool_use` on `auto` / `any` / `tool` only — `none` states no parallel policy in Anthropic's dialect and travels bare. An explicit policy without a tool choice creates `type: "auto"`; an absent policy stays absent. Both OpenAI ingress dialects share one rule (`anthropicToolPolicy`, `shared/tool-choice.ts`): a choice that forces a call also states `thinking: {type: "disabled"}` |
 | Dropped and **reported** | Anthropic **server-side and built-in** tool types toward OpenAI — a declaration with a `type` and no `input_schema`: `web_search_*`, `tool_search_tool_*`, `code_execution_*`, `bash_*`, `text_editor_*`, `computer_*`, `memory_*`. A capability of Anthropic's own inference, or a tool whose schema Anthropic supplies, that no other upstream can act on. Left out by name; the client's own tools go through. A `tool_choice` naming a dropped tool goes with it, and a toolkit that translated to nothing is omitted rather than sent as `tools: []` (several compatible upstreams refuse the empty list). A `defer_loading: true` tool is sent up front — a target with no tool search gets every tool, which is the faithful reading of "deferred". On a surface with `stripLookaroundPatterns` (the Codex subscription), a JSON-Schema `pattern` containing a regex lookaround is removed from the translated schema and reported by tool name and schema path |
+| Read as absent | A `null` OpenAI's own types allow: a Responses tool's `parameters` and `description`, an assistant message's `tool_calls` |
 | Rejected | A tool with no name, or whose schema is not a valid JSON Schema object type — not a valid Anthropic declaration |
 
 Responses `function_call_output` images remain native text/image blocks toward Anthropic.
@@ -558,7 +561,24 @@ turn, and Codex replays one on every request), together with `include:
 
 Tool streams with no argument fragments emit `{}` once for a no-argument call — or, when a compatible
 Anthropic-dialect upstream stated the whole call as a non-empty `input` on `content_block_start`, that
-object (`startedArguments`, `shared/anthropic-stream-events.ts`). Repeated
+object (`startedArguments`, `shared/anthropic-stream-events.ts`). The same holds in every direction,
+streamed or not: an OpenAI client is handed `"{}"`, never `""`, which is not JSON. **Unless the answer
+was cut** (`length`, `content_filter`, `incomplete`): a call with no arguments yet looks the same as
+one that takes none, and a client given `{}` would run it without them, so its `arguments` stay `""`
+(`upstreamArguments`, `shared/tools.ts`). Chat has no field for which call was cut, so every blank one
+in such an answer stays blank. Responses has one: an item the cut left unfinished is `status:
+"incomplete"`, with the arguments or text it got to and no `response.function_call_arguments.done`.
+Every other item is `completed`. A reasoning item states a status only when it was cut: the field is
+optional there, and some upstreams refuse it on an item a client replays. Which items are unfinished
+depends on the source. Anthropic's blocks come one at a time, so it is the last block, streamed or not,
+whatever its arguments look like: in a non-streamed body the API has already parsed what it could of a
+cut `input`. A block with another after it was whole, even when Responses drops the later one because
+it is empty. Chat may go back to an earlier call, so there every call is judged by its own arguments
+(`interleavedItemCut`, `shared/responses-body.ts`): whole once they are a closed JSON object or array,
+unfinished while blank or partial. Chat text is unfinished when it came last. A Responses client runs a
+call when its item is done, so toward it an Anthropic block's item closes when the next block starts or
+the message ends, never at its own `content_block_stop`, which a cut block sends too. An `input` other
+than `""` and `{}` is forwarded as it came, `false` and `0` included, never turned into `{}`. Repeated
 indexless fragments with the same call ID extend one call. Toward Anthropic, argument blocks remain
 open until the Chat sentinel or stream end so late argument fragments cannot target a closed block.
 A completed tool call with raw Chat `stop` or an absent finish reason maps to `tool_use`; known
@@ -577,9 +597,9 @@ page never gets this far (05 § *A wall inside a 2xx*).
 body that ended cleanly is judged from what the usage observer already holds, never a second parse
 and never a changed byte (`dataplane/relay-clean-end.ts`): a JSON body cut at a clean EOF is
 `upstream_error` / `upstream_incomplete`; a `text/plain` body that is no JSON answer, and a
-same-dialect JSON body without its answer container, are `upstream_error` /
-`upstream_protocol_error`. Neither is a breaker failure nor proof of health. Through 2.94.0 each
-read `success` (#742). A `text/plain` body that parses as an answer is one: a compatible server may
+same-dialect JSON body without its answer container, and a body with no bytes at all, are
+`upstream_error` / `upstream_protocol_error`. None is a breaker failure or proof of health. Through
+2.94.0 each read `success` (#742). A `text/plain` body that parses as an answer is one: a compatible server may
 label its JSON so.
 
 **Undecodable upstream arguments fail honestly.** A non-streamed openai-chat or Responses answer whose
@@ -588,15 +608,29 @@ is a call the client would run with arguments the model never wrote. The respons
 `translationFailure` (`translation_protocol_error`, naming the call's position, never its arguments)
 and the relay answers with that error in the ingress dialect instead of the body; nothing is on the
 wire yet. Absent or blank `arguments` is a no-argument call and stays `{}`. Streamed, the raw
-fragments are forwarded as they arrive, so the client's own parse fails visibly. An openai-chat chunk
-carrying `"error": null` is content, not a failure: only an `error` object or string ends a stream
-(`carriesOpenAiChatError`).
+fragments are forwarded as they arrive, so the client's own parse fails visibly. `arguments` stated as
+a JSON object, which Mistral's schema allows, are written out as the string the dialect asks for.
+
+**An integer past 2^53 keeps every digit.** Reading `arguments` into `input` parses them, and a 64-bit
+id written as a number would come back rounded, naming somebody else, whether as plain digits or with
+a fraction or an exponent (`9.007199254740993e15`). `parseExactJson`
+(`shared/exact-json.ts`) keeps such an integer as its source text on an answer and on a replayed
+request, tool schemas included, in every direction. A body with no 16 digits in a row, a decimal point
+among them or not, costs one native scan more than `JSON.parse`.
+
+**A failure stated on the choice is a failure.** An openai-chat chunk carrying `"error": null` is
+content: only an `error` object or string ends a stream. It is read at the top level and on a choice
+(`openAiChatFailure`), because OpenRouter states a provider that broke off as
+`choices[].error` beside `finish_reason: "error"`, inside a `200`. Before the first byte that fails
+over like any wall inside a `2xx`; after it, the client gets the error and never a finish.
 
 ### Streaming SSE event mapping
 
 The Anthropic side is the verified event order, and translating *toward* Anthropic must emit exactly
-it. Note that `stop_reason` and `usage.output_tokens` arrive on **`message_delta`** — a translator
-that waits for them on `message_stop` emits a finish with no reason and no token count.
+it. Note that `stop_reason` and `usage.output_tokens` arrive on **`message_delta`**, not on
+`message_stop`. Anthropic may send several, and a count may follow the reason, so they are merged and
+the OpenAI ending leaves once, at `message_stop` or a clean end of the stream: the first reason stated
+(the conservative one if none was) and the last count.
 
 ```
 message_start → content_block_start → content_block_delta* → content_block_stop
@@ -611,9 +645,9 @@ message_start → content_block_start → content_block_delta* → content_block
 | `content_block_start` (`tool_use`) | `delta.tool_calls[].{index,id,function.name}` | `response.output_item.added` (function call) |
 | `content_block_delta` / `input_json_delta` | `delta.tool_calls[].function.arguments` | `response.function_call_arguments.delta` |
 | `content_block_delta` / `thinking_delta` (router-signed block, see below) | `delta.reasoning_content` / `delta.reasoning` — **read, never written**; see below | `response.reasoning_summary_text.delta` |
-| `content_block_stop` | — (implied) | `response.content_part.done` / `response.output_item.done` |
-| `message_delta` (stop reason, usage) | final chunk `finish_reason` + optional usage chunk | `response.completed` (carries usage) |
-| `message_stop` | `data: [DONE]` | `response.completed` |
+| `content_block_stop` | — (implied) | `response.content_part.done` / `response.output_item.done`, sent with the next block or the message's end |
+| `message_delta` (stop reason, usage) | — (read, stated at `message_stop`) | — (read, stated at `message_stop`) |
+| `message_stop` | final chunk `finish_reason` + optional usage chunk + `data: [DONE]` | `response.completed`, or `response.incomplete` for a cut answer (carries usage) |
 | `ping` | — (dropped) | — (dropped) |
 | `error` | error chunk, then stream close | `response.failed` / `error` |
 
@@ -860,9 +894,9 @@ Anthropic reports exactly four fields: `input_tokens`, `output_tokens`, `cache_c
 | Anthropic | OpenAI Chat | Responses |
 |---|---|---|
 | `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens` | `prompt_tokens` | `input_tokens` |
-| `output_tokens` | `completion_tokens` | `output_tokens` |
+| `output_tokens` | `completion_tokens`, plus what `total_tokens` counts beyond prompt and completion (xAI and Gemini state reasoning only there) | `output_tokens` |
 | (sum) | `total_tokens` | `total_tokens` |
-| `cache_read_input_tokens` | `prompt_tokens_details.cached_tokens` (DeepSeek: top-level `prompt_cache_hit_tokens`) | `input_tokens_details.cached_tokens` |
+| `cache_read_input_tokens` | `prompt_tokens_details.cached_tokens` (DeepSeek: top-level `prompt_cache_hit_tokens`; Together: top-level `cached_tokens`) | `input_tokens_details.cached_tokens` |
 | `cache_creation_input_tokens` | folded into `prompt_tokens` and stated as OpenRouter's `prompt_tokens_details.cache_write_tokens` (a subset, like `cached_tokens`); read back from the same field | folded into `input_tokens` |
 | no counterpart (kept on the `UsageRecord` as `reasoningTokens`) | `completion_tokens_details.reasoning_tokens` | `output_tokens_details.reasoning_tokens` |
 
@@ -1001,7 +1035,8 @@ model rows and the `502` rows.
 **A stream that broke after its first byte** (an upstream reset, its idle deadline, the router
 shutting down) cannot fail over, so it ends with one router event and a clean close
 (`services/dataplane/relay-stream-end.ts`), opened by a blank line so a fragment the upstream left
-half-written cannot swallow it:
+half-written cannot swallow it. A break behind the answer's own last event adds none: the client has
+the whole answer, and its stream just closes. The event:
 
 | Ingress | Event |
 |---|---|
@@ -1011,8 +1046,8 @@ half-written cannot swallow it:
 
 `router` there is `wall: capacity`, `retryable: true`, `scope: account` (`router` on shutdown),
 `signal` one of `upstream_error` / `upstream_timeout` / `router_shutdown`, `accounts` the one
-account that served (`state` = the signal), `attempts` the attempt that served, `request_id` the
-request id. The message: `the upstream stream failed after the response began (<signal>); not
+account that served (`state` = the signal), `attempts` the number of the attempt that served,
+`request_id` the request id. The message: `the upstream stream failed after the response began (<signal>); not
 retried, bytes were already sent`, or `the router shut down after the response began; not retried,
 bytes were already sent`.
 
@@ -1046,7 +1081,7 @@ On every data-plane answer — success or failure, stream or body (`dataplane/ro
 |---|---|---|
 | `x-router-request-id` | the request id (also `x-request-id`) | every answer, both planes |
 | `x-router-attempts` | upstream attempts this request made, every usage row an account wrote — a stale-session replay counts twice, success or failure; `0` for none | every `/v1` inference answer and every rendered error (`0` for one refused before the dispatcher) |
-| `x-router-served-model` | the model the upstream was asked for, after the account's alias map | an account answered, including its own relayed error |
+| `x-router-served-model` | the model the upstream was asked for, after the account's alias map; characters outside printable ASCII are percent-encoded as UTF-8 (`通义` → `%E9%80%9A%E4%B9%89`) and a literal `%` as `%25`, so a plain name reads as it is and `decodeURIComponent` gives the name back (an unpaired surrogate, which is not valid Unicode, comes back as U+FFFD) | an account answered, including its own relayed error |
 | `x-router-provider` | that account's provider id | same |
 | `x-router-account` | that account, opaque (as in `error.router.accounts`) | same |
 | `x-router-reconnect-needed` | the labels of in-scope accounts selection dropped as `needs_reauth`, each URI-component-encoded, `, `-joined | at least one was dropped — on a success too ([below](#reconnect-needed)) |
@@ -1100,21 +1135,24 @@ sends a developer hunting a bad field in a body that was merely long.
 
 The refusals the router makes **before a body has named a model** are separate from translation and
 say which they are. None is `translation_failed` — nothing was translated — and each is decided from
-what is already in hand (a header, a byte count), never by parsing or decompressing the body:
+what is already in hand (a header, a byte count, what the byte scanner saw as the body streamed in),
+never by parsing or decompressing the body:
 
 | Request | Status | `code` | Message says |
 |---|---|---|---|
 | `Content-Encoding` present (anything but `identity`) | `415` | `unsupported_content_encoding` | compressed request bodies are not supported; names the encoding |
 | Zero-length body | `400` | `invalid_request` | the request body is empty |
-| Bytes, but no top-level string `model` (not JSON, a top-level array, a non-string model) | `400` | `invalid_request` | the request body must name a model |
+| Not one complete JSON object: malformed JSON, a top-level array, nesting past `MAX_REQUEST_JSON_DEPTH`, a repeated `model` or message `role`, a `model` that is not a string | `400` | `invalid_request` | the request body must be one structurally complete JSON object with a unique top-level model |
+| A JSON object with no top-level `model`, or an empty one | `400` | `invalid_request` | the request body must name a model |
+| A `model` holding a control character (`\u0000`, a newline) | `400` | `invalid_request` | the model name holds a control character |
 | A `model` longer than the name ceiling | `400` | `invalid_request` | the model name is longer than the ceiling |
 
 The router does not decode request bodies: routing reads the model name out of the raw bytes and a
 same-dialect body goes upstream untouched, so a compressed body is refused before it is read rather
 than answered "must name a model" — true of the bytes, useless to a caller whose body named one. In
-the Anthropic shape all four render as `invalid_request_error` (the type follows the status, below);
-the OpenAI shape carries the `code`. None writes a `UsageRecord` — there is no model to put on the
-row — and all count on `router_requests_total{outcome="client_error"}`.
+the Anthropic shape they all render as `invalid_request_error` (the type follows the status, below);
+the OpenAI shape carries the `code`. Each writes one `UsageRecord` with no model and no account, and
+counts on `router_requests_total{outcome="client_error"}`.
 
 The rendered `type` is derived from the **HTTP status**, not copied from the upstream body. The
 vocabularies are per-dialect — `invalid_request_error` is spelled the same in both, `overloaded_error`
@@ -1158,7 +1196,7 @@ Be suspicious of any cell not listed here — if it is not documented, it is not
 | Forced `tool_choice` (`any` / `tool`), anthropic → anthropic passthrough | vendors with `thinkingOnByDefault` (minimax, zai, kimi, anthropic-compatible) | **the one passthrough edit besides the model name and the Gemini signature edit that parses the body** (`services/dataplane/body/forced-tool-thinking.ts`), only when the bytes contain `tool_choice`: `thinking` absent, `enabled` or `adaptive` → `thinking: {type: "disabled"}` stated, because these vendors think by default and ignore the force (MiniMax: `end_turn` prose, 2026-10-15; the AI SDK's `generateObject` sends exactly this). The force is the caller's contract and thinking is a dial, so the dial yields rather than the router refusing a request the vendor can serve — the earlier `400` on `enabled` / `adaptive` cost 538 router-made failures in a day (v2.37.3, prod 2026-10-15..16) and is gone; a forced tool answered in prose is coerced downstream (`dataplane/forced-tool-coercion.ts`). A `thinking` the caller already set to `disabled` is left untouched. `anthropic-api` is never touched. The translated path states the same `thinking: disabled` (`openai-chat-to-anthropic/request.ts`) |
 | `thinking: {type: "disabled"}` toward a model that requires thinking | anthropic egress (passthrough or translated) to a model a driver lists in `thinkingRequiredModels` (minimax: the `MiniMax-M3.1-Flash` family; opencode-go: `minimax-m3.1-flash` on its anthropic surface) | **becomes `thinking: {type: "adaptive"}` at the lowest effort**, whoever wrote the `disabled` — the client, the forced-tool edit above, a structured output or `reasoning_effort: none` (`keepThinkingForRequiredModel`, logged `thinking kept on`). An `output_config.effort` already in the body that the vendor names (`low`, `medium`, `high`, `xhigh`, `max`) is the client's and is kept; anything else becomes `low`, the nearest the model comes to off. Absent thinking is left absent (the vendor's default stands, as the client chose). The model refuses `disabled`: `400` `model "MiniMax-M3.1-Flash" requires adaptive thinking; thinking.type="disabled" (including reasoning.effort=none) is not allowed (2013)`. Through 2.51.0 the field was only removed, so every forced-tool call ran at MiniMax's default `max`. Driven live 2026-11-06 through OpenCode Go: `adaptive` + `low`, bare `low`, bare `max` and no thinking each answer `200` with the forced tool. The forced `tool_choice` is kept, not degraded to `auto`; a forced tool answered in prose is coerced downstream (row below) |
 | Forced tool answered in text | anthropic response from a `thinkingOnByDefault` vendor, any ingress | **coerced** (`translate/shared/forced-tool-coercion.ts`, `dataplane/forced-tool-coercion.ts`): when the upstream body forces a tool (`tool_choice` `tool` naming X, or `any` with exactly one tool) and the answer carries no `tool_use`, text that is a single JSON object (bare or in one json fence) becomes X's `tool_use` (`toolu_` id, `stop_reason: tool_use`, other text dropped, usage kept, schema not checked). Prose, arrays, `max_tokens`, `any` over several tools: unchanged. A non-streamed response is read whole. A stream is held only until its first `content_block_start`: a `tool_use` block means the vendor obeyed, so the held prefix is replayed and the rest relayed as it arrives (ruling on plan 101, 02.4); a `text` or `thinking` block is read to the end, coerced, and re-emitted as valid SSE. While a stream is held, each upstream chunk arriving after 5 s of client silence writes an SSE comment (`:`), the translated relay's keepalive cadence, so a think-by-default vendor's long thinking phase is never a byte-silent socket (developerz.ai plan 101 slice 09, R2). Either read stops at `UPSTREAM_BUFFERED_BODY_MAX_BYTES`: past it a stream is relayed as it came, uncoerced, and a non-streamed body fails `translation_protocol_error`. Logs `forced_tool_coerced` without content. Runs before the back-translation, so openai-chat clients get `tool_calls` / JSON `content` |
-| `response_format` (structured output / JSON mode) | `openai-chat` → `anthropic` | **carried** as a forced tool call (`shared/structured-output-anthropic.ts`): `text` / absent → no constraint; `json_schema: {schema, description?}` → one tool `router_structured_output` whose `input_schema` is the schema, `json_object` → the same tool with `{type: "object"}`; `tool_choice: {type: "tool", name}` and `thinking: {type: "disabled"}` are stated, because a forced tool and thinking cannot share a request. The response half is a pure function of the upstream body: a `tool_use` of that name becomes `message.content` (its `input` as a JSON string, text beside it dropped), `finish_reason: "stop"` for `tool_use`, no `tool_calls`; streaming emits its `input_json_delta`s as `delta.content`. Refused `400`: `tools` beside `response_format` (the forced call leaves no room for the caller's tools), a schema root that is not `type: "object"`, a missing `json_schema` / `schema`, an unknown `type`, and any client tool named `router_structured_output` (reserved, whether or not `response_format` is set). `name` and `strict` are not carried. An upstream that ignores the forced tool answers in prose, and that prose reaches the caller unchanged. **Exception: a Claude subscription (`anthropic-oauth`) on the fast transport** (2.55.0, #370). Anthropic refuses a forced tool there for `claude-opus-5-5` and `claude-sonnet-5-5`, so `claude-fast/tool-choice.ts` sends the constraint as native `output_config.format` `{type: "json_schema", schema: <the tool's input_schema>}` instead, when every object node of that schema states `additionalProperties: false` (`claude-fast/native-schema.ts`). Anthropic refuses any other schema natively (`output_config.format.schema: For 'object' type, 'additionalProperties' must be explicitly set to false`), so `json_object` and an open json_schema stay the router tool, sent with `tool_choice: auto`, and come back as `message.content` exactly as above. It is merged into any `output_config` already present, so an `effort` survives, and the body carries `tools: []` and no `tool_choice` or `thinking: disabled`. The answer is an ordinary text block, so it returns as `message.content` with `finish_reason: "stop"`, and as `delta.content` when streaming. The fast transport makes this choice, not the translator: translation runs before the invoker picks direct HTTP or its SDK fallback, and the SDK path still sends the forced tool ([claude-fast-mode.md](claude-fast-mode.md#forced-tool-choice)). Anthropic's native constrained output compiles a JSON Schema **subset** (`type`, `description`, `title`, `enum`, `const`, `anyOf`, `allOf`, `$ref`, `$defs` / `definitions`, `properties`, `required`, `additionalProperties`, one-schema `items`, `minItems` 0 or 1, and ten string `format`s) and refuses the rest — prod 2026-11-09…10 relayed 13 × `For 'array' type, property 'maxItems' is not supported`. `anthropicOutputSchema` (`translate/shared/anthropic-output-schema.ts`) is the pure reduction for that path: each other keyword is removed and restated as text in the node's `description` (as Anthropic's own SDK does), a constraint is reported by schema path, annotations (`$schema`, `default`, `examples`, …) go silently, `oneOf` is carried as `anyOf` and reported, an open object is left open (so `nativeStructuredSchema` still keeps it off the native path), and a schema past 64 levels or 10 000 subschemas yields null. It also returns size counts (`nodes`, `optionalProperties`, `unions`) for a complexity gate: a schema can pass the subset and still be refused as "too complex" after a ~180 s compile, which only the fast transport can bound |
+| `response_format` (structured output / JSON mode) | `openai-chat` → `anthropic` | **carried** as a forced tool call (`shared/structured-output-anthropic.ts`): `text` / absent → no constraint; `json_schema: {schema, description?}` → one tool `router_structured_output` whose `input_schema` is the schema, `json_object` → the same tool with `{type: "object"}`; `tool_choice: {type: "tool", name}` and `thinking: {type: "disabled"}` are stated, because a forced tool and thinking cannot share a request. The response half is a pure function of the upstream body: a `tool_use` of that name becomes `message.content` (its `input` as a JSON string, text beside it dropped), `finish_reason: "stop"` for `tool_use`, no `tool_calls`; streaming emits its `input_json_delta`s as `delta.content` and drops the text beside it too (`anthropic-to-openai-chat/structured-content.ts`): when the answer is due from this tool, leading text waits, JSON or not, bounded by `MAX_TRANSLATION_PENDING_BYTES`, and is dropped when the call opens or sent when the message ends without one. Text past that bound is sent as it is, and a call opening behind it ends the stream in a `translation_pending_overflow` error, because the two together parse as neither. Native structured output (the exception below) and every other request's text stream as they arrive: the fast transport reports which form it sent (`SdkTransportReport.nativeOutput`). Refused `400`: `tools` beside `response_format` (the forced call leaves no room for the caller's tools), a schema root that is not `type: "object"`, a missing `json_schema` / `schema`, an unknown `type`, and any client tool named `router_structured_output` (reserved, whether or not `response_format` is set). `name` and `strict` are not carried. An upstream that ignores the forced tool answers in prose, and that prose reaches the caller unchanged. **Exception: a Claude subscription (`anthropic-oauth`) on the fast transport** (2.55.0, #370). Anthropic refuses a forced tool there for `claude-opus-5-5` and `claude-sonnet-5-5`, so `claude-fast/tool-choice.ts` sends the constraint as native `output_config.format` `{type: "json_schema", schema: <the tool's input_schema>}` instead, when every object node of that schema states `additionalProperties: false` (`claude-fast/native-schema.ts`). Anthropic refuses any other schema natively (`output_config.format.schema: For 'object' type, 'additionalProperties' must be explicitly set to false`), so `json_object` and an open json_schema stay the router tool, sent with `tool_choice: auto`, and come back as `message.content` exactly as above. It is merged into any `output_config` already present, so an `effort` survives, and the body carries `tools: []` and no `tool_choice` or `thinking: disabled`. The answer is an ordinary text block, so it returns as `message.content` with `finish_reason: "stop"`, and as `delta.content` when streaming. The fast transport makes this choice, not the translator: translation runs before the invoker picks direct HTTP or its SDK fallback, and the SDK path still sends the forced tool ([claude-fast-mode.md](claude-fast-mode.md#forced-tool-choice)). Anthropic's native constrained output compiles a JSON Schema **subset** (`type`, `description`, `title`, `enum`, `const`, `anyOf`, `allOf`, `$ref`, `$defs` / `definitions`, `properties`, `required`, `additionalProperties`, one-schema `items`, `minItems` 0 or 1, and ten string `format`s) and refuses the rest — prod 2026-11-09…10 relayed 13 × `For 'array' type, property 'maxItems' is not supported`. `anthropicOutputSchema` (`translate/shared/anthropic-output-schema.ts`) is the pure reduction for that path: each other keyword is removed and restated as text in the node's `description` (as Anthropic's own SDK does), a constraint is reported by schema path, annotations (`$schema`, `default`, `examples`, …) go silently, `oneOf` is carried as `anyOf` and reported, an open object is left open (so `nativeStructuredSchema` still keeps it off the native path), and a schema past 64 levels or 10 000 subschemas yields null. It also returns size counts (`nodes`, `optionalProperties`, `unions`) for a complexity gate: a schema can pass the subset and still be refused as "too complex" after a ~180 s compile, which only the fast transport can bound |
 | `response_format` (structured output / JSON mode) | `openai-chat` → `openai-responses` | **carried** as `text.format` (`shared/structured-output.ts`): `text` / absent → no constraint; `json_object` → `{type: "json_object"}`; `json_schema: {name, schema, strict?, description?}` → `{type: "json_schema", name, schema, strict?, description?}`, every value verbatim (the schema is the caller's own object). `name` is validated as OpenAI does (`^[a-zA-Z0-9_-]{1,64}$`) and defaults to `"response"` when omitted, since Responses requires one; a missing `schema`, a non-boolean `strict`, a non-string `description`, a non-object `json_schema`, or any other `type` is a `400` naming the field. The answer is ordinary `output_text`, so it returns as `message.content` unchanged; a refusal returns as `message.refusal` / `delta.refusal`. A schema the upstream itself rejects (e.g. Codex's `invalid_json_schema`) is the upstream's `400`, classified `client_error`. Lookaround `pattern`s are **not** stripped from this schema (only from tool schemas): dropping a constraint the caller will validate against is a different contract |
 | Anthropic `output_config.format` / `output_format` (structured output / JSON Schema) | `anthropic` → `openai-chat`, `anthropic` → `openai-responses` | **refused** `400`, before any upstream call, naming the field the caller wrote — `output_format` or `output_config.format` (`assertNoAnthropicStructuredOutput`, `shared/reject.ts`). Anthropic's Messages API states the constraint as `output_config.format` (`{type: "json_schema", schema: {...}}`); `output_format` is its **deprecated** spelling, the one Anthropic's own `messages.parse(output_format=…)` helper takes and sends as `output_config.format` — the [wire record](../research/anthropic-structured-output.md). **No carrier exists for a constraint that starts in the `anthropic` dialect**: both carriers in this build run the other way (openai-chat → openai-responses as `text.format`, openai-chat → anthropic as a forced tool), so without the refusal the constraint would be dropped rather than degraded — the upstream would answer in prose and the caller's `JSON.parse` would fail naming nothing. The Agent-SDK column is not a translation hop; it is listed under [Agent-SDK egress](#agent-sdk-egress-claude-subscriptions). Absent and `null` state nothing and pass; an `output_config` without a `format` is the reasoning dial, which is carried. A **same-dialect** anthropic body on the **HTTP passthrough** (an `anthropic-api` account) is relayed untouched, the field intact — Anthropic enforces the constraint itself. A Claude subscription is nominally same-dialect but is a **re-synthesis**, not a passthrough: fast mode relays the field natively, and the Agent-SDK fallback refuses it, typed and retryable ([Agent-SDK egress](#agent-sdk-egress-claude-subscriptions)) |
 | Anthropic `temperature` / `top_p` | → `openai-responses`, **with reasoning on** | **carried** on `openai-api` (`anthropicToOpenAiResponsesRequest` forwards both verbatim), and the Responses API rejects them when a `reasoning` block is present, so that rejection is the upstream's, not the router's. On the Codex subscription path `CODEX_RESPONSES_EGRESS` drops `temperature`, `top_p` and `max_output_tokens` from every body the router translates, reasoning on or off, and names each one in `x-router-dropped-params` on the answer; a same-dialect `/v1/responses` body is relayed untouched. Structured output is a separate rule: `text.format` and `response_format` other than plain text are refused `400` on every cross-dialect (translated) hop except openai-chat → openai-responses, which carries `response_format` as `text.format` (the rows above); a same-dialect body is relayed untouched |
@@ -1178,7 +1216,7 @@ Be suspicious of any cell not listed here — if it is not documented, it is not
 | `reasoning.effort` / `reasoning_effort` | `openai-responses` / `openai-chat` → `anthropic` | **carried** as `output_config.effort` — the same dial under Anthropic's name. Clamped only where Anthropic has no such word: `minimal` → `low`; `none` → `thinking: {type: "disabled"}`. A word in neither table is dropped and **reported**; the upstream default applies. A clamp moves a dial, never the model (non-negotiable 4) |
 | `prompt_cache_key` | `openai-chat` → `openai-responses` | **carried**, verbatim — both OpenAI dialects spell the field identically, and the first-party Codex CLI sends it on every request. Absent, `null` or `""` states none: toward a cache-keyed surface (`cacheKeyHeader`, Codex; or `bodyCacheKey`, `openai-api` and `openrouter`) the router then sends a key derived from the session key (`sessionCacheKey`, `dataplane/egress/cache-key-header.ts`), which every Anthropic-ingress request needs since that dialect has no such field (prod 2026-10-17: 17.4% cache-read share on Codex vs 91–96% on passthrough vendors); toward any other upstream none is sent. Toward a keyed surface the caller's own key wins even from a conversion that has no field to carry it (`openai-responses` → `openai-chat`, `translate-body.ts`). A surface that also states `bodySessionId` (`openrouter`) gets the same key as a body `session_id` (at most 256 characters, OpenRouter's limit; a longer caller key travels in `prompt_cache_key` alone), so provider stickiness starts on the first turn rather than at the first observed cache hit. A same-dialect body is never touched: it keeps whatever key the client wrote. Toward `anthropic` dropped: Anthropic caches by `cache_control` breakpoints and states no key. Dropping it made every step of a conversation a cold prefill on Codex (prod 2026-10-16: 16–22% of input read from cache against 98.5% for the same turns via OpenRouter) |
 | `reasoning.summary` | `openai-responses` → any | dropped. It asks the *provider* to write a summary of its own reasoning, and no other dialect states the request |
-| `parallel_tool_calls` / `tool_choice.disable_parallel_tool_use` | all dialect pairs | **carried** between OpenAI dialects; inverse boolean toward/from Anthropic, attached to `auto` / `any` / `tool` only — `tool_choice: "none"` travels as bare `{type: "none"}`. An absent field stays absent; with nonempty tools, an explicit OpenAI policy without a tool choice maps to Anthropic `type: "auto"`. When tools are absent or empty, the policy alone does not synthesize a choice; an explicit caller choice is preserved |
+| `parallel_tool_calls` / `tool_choice.disable_parallel_tool_use` | all dialect pairs | **carried** between OpenAI dialects; inverse boolean toward/from Anthropic, attached to `auto` / `any` / `tool` only — `tool_choice: "none"` travels as bare `{type: "none"}`. An absent field stays absent; with nonempty tools, an explicit OpenAI policy without a tool choice maps to Anthropic `type: "auto"`. When tools are absent or empty, the policy alone does not synthesize a choice; an explicit caller choice is preserved. Toward OpenAI the policy is omitted with a tool list that translated to nothing |
 | Legacy `functions` / `function_call` | `openai-chat` → any | **rejected** `400` by name (`assertNoLegacyFunctions`): a contract like `tools`, and silently stripping it answered a tool-using caller with a turn that never knew its functions existed. Resend as `tools` / `tool_choice` |
 | Function-tool `strict` | `openai-chat` ⇄ `openai-responses` | **carried** when stated; toward `openai-responses` an unstated one is written `false` (from Anthropic too), so the upstream never normalizes a best-effort schema into strict mode; not carried toward Anthropic |
 | Trailing assistant turn (prefill) | `anthropic` → OpenAI | sent as a finished assistant message; the OpenAI dialects have no "continue this turn", so the model answers after it rather than continuing it |
@@ -1305,8 +1343,9 @@ header, the relay forwarded the raw Responses frames to a streaming Anthropic cl
 events) and the same raw SSE to its non-streaming retry. So for a translated candidate whose rules
 force a stream, the request sends `Accept: text/event-stream` (as codex-rs does) in place of the
 client's own `Accept`, the relay and the usage observer treat the body as SSE whatever its
-`content-type`, and the client's response states its own `content-type` — `text/event-stream` when
-forwarded, `application/json` when collected. The admin **Test now** probe follows the same rules,
+`content-type`, the success peek reads one that states none as SSE too, so a wall in its first
+events still fails over (05 § *A wall inside a 2xx*), and the client's response states its own
+`content-type` — `text/event-stream` when forwarded, `application/json` when collected. The admin **Test now** probe follows the same rules,
 and sends `input` as a list of message items: the Codex backend refuses the string shorthand with
 `400 Input must be a list`.
 

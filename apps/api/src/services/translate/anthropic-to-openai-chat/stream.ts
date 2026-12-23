@@ -7,12 +7,13 @@ import {
   messageDeltaSchema,
   messageStartSchema,
   readBlockIndex,
-  startedArguments,
 } from "../shared/anthropic-stream-events"
 import { type ChunkDelta, chatStreamChunk, type ToolCallDelta } from "../shared/chat-stream-chunk"
 import { parseUpstreamError } from "../shared/errors"
+import type { ResponsesRecoveryOptions } from "../shared/responses-snapshot-recovery"
 import type { OpenAiFinishReason } from "../shared/stop-reason"
-import { CONSERVATIVE_FINISH_REASON, toOpenAiFinishReason } from "../shared/stop-reason"
+import { CONSERVATIVE_FINISH_REASON, isCut, toOpenAiFinishReason } from "../shared/stop-reason"
+import { TranslationStreamError } from "../shared/stream-error"
 import { createTruncationWatch } from "../shared/stream-truncated"
 import { STRUCTURED_OUTPUT_TOOL } from "../shared/structured-output-anthropic"
 import type { AnthropicUsage } from "../shared/usage"
@@ -20,6 +21,8 @@ import { parseAnthropicUsage, usageToOpenAiChat } from "../shared/usage"
 import type { SseEvent, StreamTranslator } from "../sse/emit"
 import { DONE, NO_EVENTS } from "../sse/emit"
 import { frameJson, type SseFrame } from "../sse/parse"
+import { createStructuredContent } from "./structured-content"
+import { createToolBlocks } from "./tool-blocks"
 
 /**
  * An Anthropic SSE stream → `chat.completion.chunk` events.
@@ -32,20 +35,20 @@ import { frameJson, type SseFrame } from "../sse/parse"
  *               → message_delta (stop_reason + usage.output_tokens) → message_stop
  * ```
  *
- * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`.** A
- * translator that waits for them on `message_stop` emits a finish with no reason and no token
- * count, which is the single most likely way to get this direction wrong.
+ * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`**, and
+ * several may arrive. So they are read there and stated once, at `message_stop`: a finish sent with
+ * the first of them would miss a count that follows it.
  *
  * openai-chat has no block concept, so `content_block_start` / `content_block_stop` for text are
  * *implied* and emit nothing: a text delta simply becomes `delta.content`. Tool blocks are the
  * exception — their `start` carries the id and name that openai-chat puts on the first
- * `delta.tool_calls[]` entry, keyed by a call ordinal this module assigns, because Anthropic's
- * block index counts text blocks too and openai's `index` counts only calls.
+ * `delta.tool_calls[]` entry (`tool-blocks.ts`).
  *
  * **The router's structured-output tool streams as `delta.content`.** A `tool_use` block named
  * `STRUCTURED_OUTPUT_TOOL` carries a `response_format` answer (`shared/structured-output-anthropic.ts`):
  * its `input_json_delta` fragments are the JSON text the client parses, so each leaves as a content
- * delta as it arrives, no `tool_calls` entry is opened, and the `tool_use` stop reads `stop`.
+ * delta as it arrives, no `tool_calls` entry is opened, and the `tool_use` stop reads `stop`. What
+ * becomes of text beside it is `structured-content.ts`'s.
  *
  * Dropped, as documented: `thinking` / `redacted_thinking` deltas (no counterpart) and `ping`.
  *
@@ -74,7 +77,7 @@ import { frameJson, type SseFrame } from "../sse/parse"
  */
 
 /** `created` is a caller-supplied value, never `Date.now()`: a translator holds no clock. */
-export interface AnthropicToOpenAiChatStreamOptions {
+export interface AnthropicToOpenAiChatStreamOptions extends ResponsesRecoveryOptions {
   /** Unix **seconds**, stamped on every chunk. */
   readonly created: number
   /** Caller explicitly requested the final usage-only Chat chunk. */
@@ -85,6 +88,8 @@ export interface AnthropicToOpenAiChatStreamOptions {
   readonly model?: string | undefined
   /** The request id an error event this translator authors carries (`shared/stream-truncated.ts`). */
   readonly requestId?: string | undefined
+  /** The answer is due from the router's structured-output tool (`structured-content.ts`). */
+  readonly structuredOutput?: boolean | undefined
 }
 
 export function anthropicToOpenAiChatStream(
@@ -92,23 +97,30 @@ export function anthropicToOpenAiChatStream(
 ): StreamTranslator {
   let id = options.id ?? ""
   let model = options.model ?? ""
-  let startUsage: AnthropicUsage | null = null
+  let usage: AnthropicUsage | null = null
+  let stopReason: string | null | undefined
   let unrecognized: string | null = null
-  let nextToolCall = 0
-  let finished = false
+  let failure: TranslationStreamError | null = null
+  /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
+  let ending = false
   let closed = false
   const watch = createTruncationWatch("openai-chat", options.requestId)
-  /** Anthropic block index → openai call ordinal, for the blocks whose deltas have somewhere to go. */
-  const toolCalls = new Map<number, number>()
-  const argumentBlocks = new Set<number>()
-  /** Arguments a block stated on its start (`startedArguments`), sent if no delta follows. */
-  const startedInputs = new Map<number, string>()
-  /** Blocks of the structured-output tool: their JSON fragments are the message content. */
-  const structuredBlocks = new Set<number>()
-  let structuredSeen = false
+  const tools = createToolBlocks()
+  const structured = createStructuredContent({
+    expected: options.structuredOutput,
+    maximumPendingBytes: options.maximumPendingBytes,
+  })
 
   function chunk(delta: ChunkDelta, finishReason: OpenAiFinishReason | null): SseEvent {
     return chatStreamChunk({ id, model, created: options.created }, delta, finishReason)
+  }
+
+  function toolCall(call: ToolCallDelta | null): readonly SseEvent[] {
+    return call === null ? NO_EVENTS : [chunk({ tool_calls: [call] }, null)]
+  }
+
+  function content(text: string): readonly SseEvent[] {
+    return text.length === 0 ? NO_EVENTS : [chunk({ content: text }, null)]
   }
 
   function onMessageStart(payload: unknown): readonly SseEvent[] {
@@ -118,7 +130,7 @@ export function anthropicToOpenAiChatStream(
     // the router's own view and the client's view of the same completion disagree.
     id = message?.id ?? id
     model = message?.model ?? model
-    startUsage = parseAnthropicUsage(message?.usage)
+    usage = parseAnthropicUsage(message?.usage)
     return [chunk({ role: "assistant", content: "" }, null)]
   }
 
@@ -128,28 +140,18 @@ export function anthropicToOpenAiChatStream(
     const { index, content_block: block } = parsed.data
 
     if (block.type === "tool_use" && block.name === STRUCTURED_OUTPUT_TOOL) {
-      structuredBlocks.add(index)
-      structuredSeen = true
-      return NO_EVENTS
+      if (structured.open(index, block.input)) return NO_EVENTS
+      failure = new TranslationStreamError(
+        "translation_pending_overflow",
+        "The text before the structured answer exceeds the configured limit",
+      )
+      return onError({ error: { type: failure.errorClass, message: failure.message } })
     }
-    if (block.type === "tool_use") {
-      const ordinal = nextToolCall
-      nextToolCall += 1
-      toolCalls.set(index, ordinal)
-      startedInputs.set(index, startedArguments(block.input))
-      const call: ToolCallDelta = {
-        index: ordinal,
-        id: block.id ?? "",
-        type: "function",
-        function: { name: block.name ?? "", arguments: "" },
-      }
-      return [chunk({ tool_calls: [call] }, null)]
-    }
+    if (block.type === "tool_use") return toolCall(tools.start(index, block))
 
     // A text block's `start` is implied on the openai side, but it may already carry text; a
     // `thinking` block, or anything a future model adds, has no counterpart and emits nothing.
-    const text = block.type === "text" ? (block.text ?? "") : ""
-    return text.length === 0 ? NO_EVENTS : [chunk({ content: text }, null)]
+    return block.type === "text" ? content(structured.text(block.text ?? "")) : NO_EVENTS
   }
 
   function onBlockDelta(payload: unknown): readonly SseEvent[] {
@@ -157,24 +159,21 @@ export function anthropicToOpenAiChatStream(
     if (!parsed.success) return NO_EVENTS
     const { index, delta } = parsed.data
 
-    if (delta.type === "text_delta") {
-      const text = delta.text ?? ""
-      return text.length === 0 ? NO_EVENTS : [chunk({ content: text }, null)]
-    }
+    if (delta.type === "text_delta") return content(structured.text(delta.text ?? ""))
     if (delta.type !== "input_json_delta") return NO_EVENTS
 
-    if (structuredBlocks.has(index)) {
-      const json = delta.partial_json ?? ""
-      return json.length === 0 ? NO_EVENTS : [chunk({ content: json }, null)]
-    }
-    const ordinal = toolCalls.get(index)
-    if (ordinal === undefined) return NO_EVENTS
-    if ((delta.partial_json ?? "").length > 0) argumentBlocks.add(index)
-    const call: ToolCallDelta = {
-      index: ordinal,
-      function: { arguments: delta.partial_json ?? "" },
-    }
-    return [chunk({ tool_calls: [call] }, null)]
+    if (structured.owns(index)) return content(structured.json(index, delta.partial_json ?? ""))
+    return toolCall(tools.fragment(index, delta.partial_json ?? ""))
+  }
+
+  /** Anthropic sends "one or more" of these, cumulative: the message's end states what they add up to. */
+  function onMessageDelta(payload: unknown): readonly SseEvent[] {
+    const parsed = messageDeltaSchema.safeParse(payload)
+    if (!parsed.success) return NO_EVENTS
+    ending = true
+    stopReason ??= parsed.data.delta?.stop_reason
+    usage = mergeUsage(usage, parseAnthropicUsage(parsed.data.usage))
+    return NO_EVENTS
   }
 
   /**
@@ -183,28 +182,28 @@ export function anthropicToOpenAiChatStream(
    * The caller must explicitly opt in with `stream_options.include_usage`. Upstream token
    * accounting is independent of these client frames. Missing counts stay null rather than zero.
    */
-  function onMessageDelta(payload: unknown): readonly SseEvent[] {
-    const parsed = messageDeltaSchema.safeParse(payload)
-    if (!parsed.success) return NO_EVENTS
-    finished = true
-
-    const stopReason = parsed.data.delta?.stop_reason
+  function terminal(): readonly SseEvent[] {
     const base = toOpenAiFinishReason(stopReason)
     // See the response half: a call in the message makes the finish `tool_calls` even when the
     // vendor wrote `end_turn` beside it.
     const mapped =
-      structuredSeen && stopReason === "tool_use"
+      structured.seen() && stopReason === "tool_use"
         ? { value: "stop" as const, unrecognized: null }
-        : nextToolCall > 0 && (base.value === null || base.value === "stop")
+        : tools.count() > 0 && (base.value === null || base.value === "stop")
           ? { value: "tool_calls" as const, unrecognized: base.unrecognized }
           : base
-    unrecognized = mapped.unrecognized ?? unrecognized
+    unrecognized = mapped.unrecognized
     // This chunk *is* the last one, so an absent reason cannot travel as absence: see the module
     // note. The upstream ended the message without naming why — a turn whose stream stopped
     // mid-block is the common shape — and "the model stopped talking" is the safe blind claim.
-    const events: SseEvent[] = [chunk({}, mapped.value ?? CONSERVATIVE_FINISH_REASON)]
-
-    const usage = mergeUsage(startUsage, parseAnthropicUsage(parsed.data.usage))
+    const finish = chunk({}, mapped.value ?? CONSERVATIVE_FINISH_REASON)
+    const cut = isCut(mapped.value)
+    const silent = tools.end(cut)
+    const events = [
+      ...content(structured.end(cut)),
+      ...(silent.length === 0 ? [] : [chunk({ tool_calls: silent }, null)]),
+      finish,
+    ]
     if (options.includeUsage === true && usage !== null) {
       events.push({
         data: JSON.stringify({
@@ -225,7 +224,7 @@ export function anthropicToOpenAiChatStream(
    *
    * The order is the point. The error goes first so a client that surfaces errors sees why the
    * answer stopped, and nothing that follows can mask it. Then the stream is terminated the way
-   * every other ending is — a terminal chunk if none has gone out, and `[DONE]` — because a reader
+   * every other ending is — a terminal chunk and `[DONE]` — because a reader
    * that has been handed an error still has to be able to *finish reading*. Emitting the error and
    * stopping dead left it waiting at EOF, which surfaced as a parse failure with the real cause
    * nowhere in sight.
@@ -233,15 +232,17 @@ export function anthropicToOpenAiChatStream(
   function onError(payload: unknown): readonly SseEvent[] {
     const detail = parseUpstreamError(payload, 500)
     const body = renderErrorBody("openai-chat", 500, detail.message, detail.code ?? detail.type)
-    const events: SseEvent[] = [{ data: JSON.stringify(body) }]
-    // Only when the completion had not already stated its own ending: a `message_delta` that
-    // arrived before the error is the upstream's own finish, and restating it would be a second
-    // terminal chunk in one stream.
-    if (!finished) events.push(chunk({}, CONSERVATIVE_FINISH_REASON))
-    events.push(DONE)
     closed = true
-    finished = true
-    return events
+    return [{ data: JSON.stringify(body) }, chunk({}, CONSERVATIVE_FINISH_REASON), DONE]
+  }
+
+  /**
+   * The message is over. `[DONE]` only after a `message_delta`: without one the answer was cut, and
+   * is told so (`shared/stream-truncated.ts`), never handed a synthesized ending.
+   */
+  function end(): readonly SseEvent[] {
+    closed = true
+    return ending ? [...terminal(), DONE] : watch.end()
   }
 
   function translate(frame: SseFrame): readonly SseEvent[] {
@@ -257,23 +258,15 @@ export function anthropicToOpenAiChatStream(
         return onBlockDelta(payload)
       case "content_block_stop": {
         const index = readBlockIndex(payload)
-        if (typeof index !== "number") return NO_EVENTS
-        const ordinal = toolCalls.get(index)
-        if (ordinal === undefined) return NO_EVENTS
-        toolCalls.delete(index)
-        const hadArguments = argumentBlocks.delete(index)
-        const stated = startedInputs.get(index) ?? "{}"
-        startedInputs.delete(index)
-        return hadArguments
-          ? NO_EVENTS
-          : [chunk({ tool_calls: [{ index: ordinal, function: { arguments: stated } }] }, null)]
+        if (index === undefined) return NO_EVENTS
+        return structured.owns(index)
+          ? content(structured.close(index))
+          : toolCall(tools.stop(index))
       }
       case "message_delta":
         return onMessageDelta(payload)
       case "message_stop":
-        closed = true
-        // Only after a stated finish: with no `message_delta`, `[DONE]` would close a cut answer.
-        return finished ? [DONE] : watch.end()
+        return end()
       case "error":
         return onError(payload)
       default:
@@ -285,16 +278,11 @@ export function anthropicToOpenAiChatStream(
   return {
     push: (frame) => (closed ? NO_EVENTS : watch.saw(translate(frame))),
 
-    flush() {
-      if (closed) return NO_EVENTS
-      closed = true
-      // `message_delta` arrived and `message_stop` did not: the completion is whole and only its
-      // terminator is missing, so the sentinel is owed. A stream that never finished is told it
-      // was truncated (`shared/stream-truncated.ts`), never handed a synthesized ending.
-      return finished ? [DONE] : watch.end()
-    },
+    // `message_delta` arrived and `message_stop` did not: the completion is whole, and owed its end.
+    flush: () => (closed ? NO_EVENTS : end()),
 
     truncated: watch.truncated,
     unrecognizedStopReason: () => unrecognized,
+    translationFailure: () => failure,
   }
 }

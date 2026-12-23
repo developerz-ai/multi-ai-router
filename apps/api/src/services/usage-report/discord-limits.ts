@@ -18,8 +18,6 @@ export const EMBED_DESCRIPTION_MAX_CHARS = 4096
 export const EMBED_FIELDS_MAX = 25
 export const EMBED_FIELD_NAME_MAX_CHARS = 256
 export const EMBED_FIELD_VALUE_MAX_CHARS = 1024
-/** Top-level message `content`; the renderer keeps it empty and puts everything in the embed. */
-export const MESSAGE_CONTENT_MAX_CHARS = 2000
 /**
  * Incoming-webhook attachment ceiling (25 MiB on a plain webhook). The report CSV is text measured
  * in kilobytes, so this is a sanity bound, not a working limit.

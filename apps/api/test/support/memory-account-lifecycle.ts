@@ -14,7 +14,6 @@ type Methods = Pick<
   | "releaseAuthRefresh"
   | "transitionObservedStatus"
   | "updateOperatorAccount"
-  | "recheckAccount"
   | "recoverObservedAuthentication"
   | "confirmAccountAuthorization"
   | "beginAccountAuthorization"
@@ -23,13 +22,21 @@ type Methods = Pick<
 >
 type Observation = AccountObservation
 
+/** What `RecoveryRepository.beginOperatorRecovery` writes to the account row itself. */
+export interface MemoryOperatorRecheck {
+  recheckAccount(input: {
+    id: string
+    now: Date
+  }): Promise<{ account: AccountRow; clearedStatus: "exhausted" | null } | undefined>
+}
+
 /** Compare and replace synchronously: these tests must model the database CAS, not read/write races. */
 export function memoryAccountLifecycle(
   rows: AccountRow[],
   states: OauthStateRow[],
   recoveries: ReadonlyMap<string, { readonly generation: string }> = new Map(),
   persistQuota?: AccountRepository["upsertQuotaWindow"],
-): Methods {
+): Methods & MemoryOperatorRecheck {
   const find = (id: string) => rows.find((row) => row.id === id)
   const matches = (row: AccountRow | undefined, expected: Observation): row is AccountRow =>
     row !== undefined &&
@@ -138,7 +145,7 @@ export function memoryAccountLifecycle(
       }
       return write(row, { status }, now)
     },
-    updateOperatorAccount: async ({ id, patch, now }) => {
+    updateOperatorAccount: async ({ id, patch, unpark = false, signsIn = false, now }) => {
       const row = find(id)
       if (row === undefined) return undefined
       const credential = patch.authMaterial !== undefined
@@ -147,6 +154,12 @@ export function memoryAccountLifecycle(
         row,
         {
           ...patch,
+          ...(unpark && (row.status === "needs_reauth" || row.status === "exhausted")
+            ? { status: "active" as const }
+            : {}),
+          ...(signsIn && patch.status === "active" && !credential && row.authMaterial === null
+            ? { status: "needs_reauth" as const }
+            : {}),
           ...(credential
             ? {
                 tokenExpiresAt: patch.tokenExpiresAt ?? null,

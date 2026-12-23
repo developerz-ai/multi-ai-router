@@ -226,6 +226,25 @@ describe("resolving what the SDK launch does with the turn", () => {
     expect(plan.sdkSessionId).toBe("sess_1")
   })
 
+  test("an undo owes the session everything after its rewind point, not only the last message", () => {
+    const kept = [
+      { role: "user", text: "one" },
+      { role: "assistant", text: "two" },
+      { role: "user", text: "the question" },
+      { role: "user", text: "a reminder" },
+    ] as const
+    const long = view(messagesBody([...kept, { role: "assistant", text: "answer" }]))
+
+    const plan = resolveLineage({
+      session: stored(hashMessages(long.messages), ["", "uuid-two"]),
+      conversation: view(messagesBody(kept)),
+      keySource: "header",
+    })
+
+    // The fork rewinds to "two", so the transcript no longer holds the question asked after it.
+    expect(plan).toMatchObject({ kind: "fork", resumeSessionAt: "uuid-two", deltaFrom: 2 })
+  })
+
   test("an undo with no uuid to name starts fresh rather than guessing a rollback point", () => {
     const long = view(
       messagesBody([

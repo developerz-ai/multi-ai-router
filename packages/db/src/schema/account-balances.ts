@@ -12,7 +12,7 @@ import { accounts } from "./accounts"
 
 /**
  * The prepaid balance a provider last stated for one account, one row per currency it holds,
- * written only by `balance_read` (docs/idea/03-providers.md#balance-read). A display fact: nothing
+ * written only by `balance_read` (docs/idea/03-providers.md#prepaid-balance-read-off-the-request-path). A display fact: nothing
  * on the data plane reads it, and a failed read leaves the last snapshot to age rather than erasing
  * it — `fetched_at` is what tells the console it is stale.
  *

@@ -20,6 +20,14 @@ const BASE_URL = "https://api.openai.com/v1"
 const CREDIT_CODES = ["insufficient_quota", "billing_hard_limit_reached", "account_deactivated"]
 
 /**
+ * Provenance: `403` "Project `proj_…` does not have access to model `…`" and `404` "The model `…` does
+ * not exist or you do not have access to it", both with this code (community.openai.com/t/1255093,
+ * read 2026-12-22). Blast radius: on its status the `403` reads as a rejected key, so one client's
+ * model name took every other model on that key out of rotation.
+ */
+const MODEL_CODES = ["model_not_found"]
+
+/**
  * Provenance: OpenAI's published OpenAPI marks `max_tokens` `deprecated: true` — "This value is now
  * deprecated in favor of `max_completion_tokens`, and is not compatible with o-series models" — and
  * declares `max_completion_tokens` as an ungated property of the request, accepted by every chat
@@ -64,6 +72,7 @@ const driver = createHttpDriver({
     codeRule("credits-exhausted", "openai:insufficient_quota", CREDIT_CODES),
     typeRule("credits-exhausted", "openai:insufficient_quota", CREDIT_CODES),
     codeRule("rate-limited", "openai:rate_limit_exceeded", ["rate_limit_exceeded"]),
+    codeRule("model-unsupported", "openai:model_not_found", MODEL_CODES),
     codeRule("auth", "openai:invalid_api_key", ["invalid_api_key", "invalid_organization"]),
   ],
 })

@@ -73,8 +73,10 @@ export interface ResponsesStreamEmitter {
   fail(out: SseEvent[], payload: unknown): void
 }
 
+/** @param isCut whether an item still open when the answer is cut is unfinished; the source knows. */
 export function createResponsesStreamEmitter(
   options: ResponsesStreamEmitterOptions,
+  isCut: (item: ResponsesOutputItem, last: boolean) => boolean,
 ): ResponsesStreamEmitter {
   let id = options.id ?? ""
   let model = options.model ?? ""
@@ -84,6 +86,7 @@ export function createResponsesStreamEmitter(
   let sequence = 0
   let open: ResponsesItemDraft | null = null
   const items: ResponsesOutputItem[] = []
+  const cutItems = new Set<ResponsesOutputItem>()
   /** The source's call key → the item index it opened. Never reused, never reset. */
   const toolItems = new Map<string | number, number>()
   const pending = createPendingStreamBlocks(options.maximumPendingBytes)
@@ -102,6 +105,7 @@ export function createResponsesStreamEmitter(
       status,
       incompleteReason: end?.incompleteReason ?? null,
       items: status === "in_progress" ? [] : items,
+      cut: cutItems,
       usage: end?.usage ?? null,
     })
   }
@@ -178,36 +182,32 @@ export function createResponsesStreamEmitter(
    * item, or the first call's, is not evidence that a *later* call's arguments have all arrived, and
    * flushing one there would `done` a call the upstream was still streaming.
    */
-  function closeOpen(out: SseEvent[]): void {
+  function closeOpen(out: SseEvent[], cut = false, last = false): void {
     const draft = open
     if (draft === null) return
     open = null
+    const partial = cut && isCut(responsesDraftItem(draft), last)
+    // The `{}` its item states (`responsesItemJson`), for a client that reads the deltas.
+    if (!partial && draft.kind === "function_call" && !draft.text.trim()) callArgs(out, draft, "{}")
     const item = responsesDraftItem(draft)
-    for (const done of responsesDoneEvents(item, draft.index))
-      out.push(event(done.type, done.payload))
-
     items.push(item)
-    out.push(
-      event("response.output_item.done", {
-        output_index: draft.index,
-        item: responsesItemJson(item, "completed"),
-      }),
-    )
+    if (partial) cutItems.add(item)
+    for (const done of responsesDoneEvents(item, draft.index, partial ? "incomplete" : "completed"))
+      out.push(event(done.type, done.payload))
   }
 
-  function closeItem(out: SseEvent[]): void {
-    closeOpen(out)
-    // Whatever waited for an item gets one now, in the order the upstream introduced the calls.
-    // Their arguments are already whole, so each item opens, states them once, and closes.
-    for (const call of pending.drain()) {
-      if ("text" in call) {
-        streamText(out, call.kind, call.text)
-        closeOpen(out)
-        continue
+  function closeItem(out: SseEvent[], cut = false): void {
+    // Whatever waited for an item gets one now, in the order the upstream introduced them: each
+    // opens, states what it holds once, and closes.
+    const held = pending.drain()
+    closeOpen(out, cut, held.length === 0)
+    for (const [at, next] of held.entries()) {
+      if ("text" in next) streamText(out, next.kind, next.text)
+      else {
+        const draft = openCall(out, next.key, next)
+        if (next.args.length > 0) callArgs(out, draft, next.args)
       }
-      const draft = openCall(out, call.key, call)
-      if (call.args.length > 0) callArgs(out, draft, call.args)
-      closeOpen(out)
+      closeOpen(out, cut, at === held.length - 1)
     }
   }
 
@@ -268,7 +268,7 @@ export function createResponsesStreamEmitter(
       if (!pending.append(key, partialJson)) overflow(out)
     },
 
-    closeItem,
+    closeItem: (out) => closeItem(out),
 
     /**
      * `response.incomplete` rather than `response.completed` when the model stopped early — the
@@ -279,7 +279,7 @@ export function createResponsesStreamEmitter(
       if (terminated) return
       terminated = true
       start(out)
-      closeItem(out)
+      closeItem(out, end.status === "incomplete")
       const type = end.status === "incomplete" ? "response.incomplete" : "response.completed"
       out.push(event(type, { response: body(end.status, end) }))
     },

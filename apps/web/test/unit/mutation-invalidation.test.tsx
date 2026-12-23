@@ -1,10 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { render } from "solid-js/web"
+import { fetchSession } from "../../src/lib/api/auth"
 import { clearSession } from "../../src/lib/api/session"
-import type { ApiKeyView, PoolView } from "../../src/lib/api/types"
-import { useCreateAccount } from "../../src/lib/queries/accounts"
-import { useCreatePool, useDeletePool, usePools, useUpdatePool } from "../../src/lib/queries/pools"
+import type { ApiKeyView, PoolView, SessionView } from "../../src/lib/api/types"
+import {
+  useAllAccounts,
+  useCreateAccount,
+  useDeleteAccount,
+  useDisableAccount,
+  useUpdateAccount,
+} from "../../src/lib/queries/accounts"
+import {
+  useCreatePool,
+  useDeletePool,
+  usePools,
+  useRemovePoolMember,
+  useUpdatePool,
+} from "../../src/lib/queries/pools"
 import { queryKeys } from "../../src/lib/queries/query-keys"
 import {
   useCreateKey,
@@ -19,7 +32,7 @@ import { useAuditLog, useSavePriceOverrides } from "../../src/lib/queries/settin
 
 /**
  * Mutations here never touch the DOM — what they own is the query cache. A
- * mutation whose `onSuccess` forgets to invalidate is invisible in a component
+ * mutation whose `onSettled` forgets to invalidate is invisible in a component
  * test that only checks *this* render's props; the list query underneath goes
  * stale and nothing in the render tree points at why. This is the class of bug
  * that shipped once already (pool `weight`/`priority` silently discarded on
@@ -379,6 +392,58 @@ describe("router key mutations invalidate the keys cache", () => {
   }
 })
 
+/**
+ * A refusal says the list on screen is wrong (the key was already deleted, the pool changed), and a
+ * lost response may still have been written. Keys are never polled, so nothing else corrects them.
+ */
+describe("a refused write refetches its list too", () => {
+  const refused: Readonly<Record<string, () => { readonly mutate: (input: never) => unknown }>> = {
+    "keys: create": useCreateKey,
+    "keys: update": useUpdateKey,
+    "keys: revoke": useRevokeKey,
+    "keys: delete": useDeleteKey,
+    "pools: create": useCreatePool,
+    "pools: update": useUpdatePool,
+    "pools: remove member": useRemovePoolMember,
+    "pools: delete": useDeletePool,
+    "accounts: create": useCreateAccount,
+    "accounts: update": useUpdateAccount,
+    "accounts: disable": useDisableAccount,
+    "accounts: delete": useDeleteAccount,
+  }
+  const input = { id: "x", poolId: "x", accountId: "x", patch: {}, name: "x" } as never
+  for (const [name, useMutationUnderTest] of Object.entries(refused)) {
+    test(name, async () => {
+      const list = `GET /api/admin/${name.split(":")[0]}`
+      const calls: string[] = []
+      globalThis.fetch = (async (target: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET"
+        calls.push(`${method} ${String(target)}`)
+        if (method === "GET") return Response.json([])
+        return Response.json({ error: { message: "no such row" } }, { status: 404 })
+      }) as typeof fetch
+      let mutation: { readonly mutate: (input: never) => unknown } | undefined
+      const { dispose } = mountHarness(newClient(), () => {
+        usePools()
+        useKeys()
+        useAllAccounts()
+        mutation = useMutationUnderTest()
+        return null
+      })
+      try {
+        await settle()
+        const reads = () => calls.filter((call) => call.startsWith(list)).length
+        const before = reads()
+        await expect(Promise.resolve(mutation?.mutate(input))).rejects.toThrow("no such row")
+        await settle()
+        expect(reads()).toBeGreaterThan(before)
+      } finally {
+        dispose()
+      }
+    })
+  }
+})
+
 describe("audited mutations invalidate the audit log", () => {
   // The audit table sits on the same settings screen as the price editor. An operator who saves
   // an override and watches the log not move reads it as "my write was not recorded" — the exact
@@ -526,6 +591,37 @@ describe("mutations whose variables hold a secret leave nothing in the mutation 
     } finally {
       harness.dispose()
       client.clear()
+    }
+  })
+
+  test("local login: a session read still under way does not name the operator before", async () => {
+    let land = () => {}
+    const held = new Promise<void>((resolve) => {
+      land = resolve
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/auth/login"))
+        return Response.json({ username: "bob", csrfToken: "b" })
+      await held
+      return Response.json({ username: "alice", csrfToken: "a" })
+    }) as typeof fetch
+    const client = newClient()
+    let login: ReturnType<typeof useLocalLogin> | undefined
+    const harness = mountHarness(client, () => {
+      login = useLocalLogin()
+      return null
+    })
+    try {
+      const read = client.fetchQuery({ queryKey: queryKeys.session(), queryFn: fetchSession })
+      read.catch(() => {})
+      await login?.mutate("pw")
+      land()
+      await settle()
+      expect(client.getQueryData<SessionView>(queryKeys.session())?.username).toBe("bob")
+    } finally {
+      harness.dispose()
+      client.clear()
+      clearSession()
     }
   })
 

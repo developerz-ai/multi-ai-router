@@ -14,6 +14,7 @@ import {
   createHealthStore,
   createRateLimiter,
   createRouterKeyVerifier,
+  repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import { sdkQueryStream, sdkTurn } from "../unit/claude-sdk/fixtures"
 import {
@@ -351,9 +352,10 @@ describe("a subscription request through the real composition root, not a hand-w
     }
 
     const verifier = createRouterKeyVerifier({
-      repository: keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+      loadCandidates: repositoryCandidateLoader(
+        keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: "all" })]),
+      ),
       cipher: CRYPTOR,
-      loadScope: async () => ({ kind: "all" }),
       now: testClock.now,
     })
 

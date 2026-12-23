@@ -17,10 +17,14 @@ import { dlopen, FFIType } from "bun:ffi"
 /** How long a member may take to leave after the signal before it is killed. */
 const GRACE_MS = 3_000
 
-/** Asked of the system: `ps` prints a session differently on each, and on macOS as an address. */
+/** Asked of the system: on macOS `ps` prints a session as an address. musl answers to glibc's name. */
 const { getsid } = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
   getsid: { args: [FFIType.i32], returns: FFIType.i32 },
 }).symbols
+
+// Before the command starts: a signal in between would end this and leave the command running.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => stop(signal))
 
 const child = Bun.spawn(process.argv.slice(2), {
   detached: true,
@@ -60,8 +64,6 @@ function stop(signal: NodeJS.Signals): void {
   }
   signalAll(signal)
 }
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-  process.on(signal, () => stop(signal))
 
 // 128 and the signal, as a shell has it, when the command died of one.
 const status = await child.exited

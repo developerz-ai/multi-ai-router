@@ -3,6 +3,7 @@ import type { AccountStatus, QuotaWindowState } from "@multi-ai-router/core"
 import { type AccountBreakerRow, credentialFingerprint } from "@multi-ai-router/db"
 import type { RateLimitSignal } from "../../../src/providers"
 import { buildSnapshot, createHealthStore, overlayHealth } from "../../../src/services/dataplane"
+import type { BreakerState } from "../../../src/services/routing"
 import { account, catalog, NOW } from "./fixtures"
 
 /**
@@ -150,6 +151,67 @@ describe("health store", () => {
     expect(restart.stateOf("a").breaker.cooldownUntil).toEqual(cooldownUntil)
     restart.reconcile("a", { ...facts, status: "exhausted", breaker: row })
     expect(restart.stateOf("a").breaker.status).toBe("exhausted")
+  })
+
+  // The flush acknowledges a revision the catalog only reads at its next refresh, 30 s later. Until
+  // then every verdict was dropped as stale: 55 requests went to an account already answering `402`.
+  test("a verdict still lands between a flush's acknowledgment and the next catalog refresh", () => {
+    const facts = {
+      lifecycleVersion: 0,
+      healthRecoveryVersion: 0,
+      authRecoveryVersion: 0,
+      authMaterial: null,
+      status: "active" as const,
+    }
+    const written: { breaker: BreakerState; observedRevision: number }[] = []
+    const store = createHealthStore({
+      jitter: () => 0,
+      onBreaker: (_id, breaker, observation) => {
+        written.push({ breaker, observedRevision: observation.breaker?.revision ?? 0 })
+      },
+    })
+    const fail = (kind: "server-error" | "credits-exhausted") =>
+      store.recordFailure("a", { kind, message: kind }, NOW, {}, store.captureAttempt("a", facts))
+    const acknowledge = (revision: number) => {
+      const breaker = written.at(-1)?.breaker
+      if (breaker === undefined) throw new Error("nothing was published")
+      store.acknowledgeBreaker("a", breaker, {
+        accountId: "a",
+        revision,
+        ...facts,
+        credentialFingerprint: credentialFingerprint(null),
+        cooldownUntil: null,
+        cooldownSource: "unknown",
+        cooldownReason: null,
+        consecutiveFailures: breaker.consecutiveFailures,
+        probeHeldUntil: null,
+        capturedGeneration: null,
+      })
+    }
+
+    fail("server-error")
+    acknowledge(1)
+    store.recordSuccess("a", store.captureAttempt("a", facts))
+    expect(store.stateOf("a").breaker.consecutiveFailures).toBe(0)
+    // The write is fenced on the revision this store holds, not the one the catalog still shows.
+    expect(written.at(-1)?.observedRevision).toBe(1)
+    acknowledge(2)
+    fail("credits-exhausted")
+    expect(store.stateOf("a").breaker.status).toBe("exhausted")
+  })
+
+  test("a success on a healthy account changes nothing, so it writes nothing", () => {
+    let writes = 0
+    const store = createHealthStore({ onBreaker: () => void writes++ })
+    const facts = {
+      lifecycleVersion: 0,
+      healthRecoveryVersion: 0,
+      authRecoveryVersion: 0,
+      authMaterial: null,
+      status: "active" as const,
+    }
+    for (let i = 0; i < 3; i++) store.recordSuccess("a", store.captureAttempt("a", facts))
+    expect(writes).toBe(0)
   })
 
   test("limiter-derived cooldown is announced for off-path persistence", () => {
@@ -406,8 +468,20 @@ describe("the breaker's configured numbers reach it", () => {
     cool(store, 1)
     expect(store.stateOf("a").breaker.cooldownUntil).toEqual(new Date(NOW.getTime() + 7_000))
 
-    cool(store, 1)
-    expect(store.stateOf("a").breaker.cooldownUntil).toEqual(new Date(NOW.getTime() + 9_000))
+    const retested = new Date(NOW.getTime() + 7_000)
+    store.recordFailure("a", { kind: "server-error", message: "500" }, retested)
+    expect(store.stateOf("a").breaker.cooldownUntil).toEqual(new Date(retested.getTime() + 9_000))
+  })
+
+  test("a refusal and the limiter reading it carried are one step, not two", () => {
+    const store = createHealthStore({ baseBackoffMs: 7_000, jitter: () => 0 })
+    store.recordFailure("a", { kind: "rate-limited", message: "429" }, NOW)
+    store.applyRateLimit("a", signal({ limited: true }), NOW)
+
+    expect(store.stateOf("a").breaker).toMatchObject({
+      consecutiveFailures: 1,
+      cooldownUntil: new Date(NOW.getTime() + 7_000),
+    })
   })
 
   test("a caller's authKind still wins — it is the only fact the store does not have", () => {
@@ -607,6 +681,26 @@ describe("the half-open probe gate", () => {
     expect(store.admitProbe("a", recovered).admitted).toBe(true)
   })
 
+  test("a hold released here does not come back from a row read before the release was stored", () => {
+    const store = createHealthStore({ probeHoldMs: 15_000, jitter: () => 0 })
+    store.reconcile("a", { ...factsFor, breaker: holding(null) })
+    const admission = store.admitProbe("a", recovered)
+    if (!admission.held) throw new Error("fixture took no hold")
+    const stored = holding(new Date(recovered.getTime() + 15_000))
+    store.reconcile("a", { ...factsFor, breaker: stored })
+    store.releaseProbe("a", admission.token)
+
+    // The recovery outcome commits first and the catalog re-reads, still showing the old hold.
+    store.reconcile("a", { ...factsFor, recoveryGeneration: "next", breaker: stored })
+    expect(store.stateOf("a").probeHeldUntil).toBeNull()
+
+    // Any other deadline is another replica's own probe, and is honoured.
+    const theirs = new Date(recovered.getTime() + 16_000)
+    store.reconcile("a", { ...factsFor, recoveryGeneration: "next", breaker: holding(theirs) })
+    expect(store.stateOf("a").probeHeldUntil).toEqual(theirs)
+    expect(store.admitProbe("a", recovered)).toEqual({ admitted: false, held: false })
+  })
+
   test("a probe in flight here is not clobbered by a snapshot that predates it", () => {
     // The local hold is newer than the row another replica last wrote; adopting the older row would
     // hand the gate to a second request mid-probe.
@@ -618,21 +712,75 @@ describe("the half-open probe gate", () => {
     expect(store.admitProbe("a", recovered)).toEqual({ admitted: false, held: false })
   })
 
-  test("taking a hold publishes it; releasing publishes the release", () => {
-    const published: (Date | null)[] = []
+  test("taking a hold publishes it; releasing publishes the release of that hold", () => {
+    const published: [Date | null, readonly Date[] | undefined][] = []
     const store = createHealthStore({
       probeHoldMs: 15_000,
       jitter: () => 0,
-      onProbeHold: (_id, heldUntil) => published.push(heldUntil),
+      onProbeHold: (_id, heldUntil, _facts, released) => published.push([heldUntil, released]),
     })
     store.reconcile("a", { ...factsFor, breaker: holding(null) })
     store.admitProbe("a", recovered)
     store.releaseProbe("a")
 
-    expect(published.map((at) => at?.getTime() ?? null)).toEqual([
-      recovered.getTime() + 15_000,
-      null,
+    const held = new Date(recovered.getTime() + 15_000)
+    expect(published).toEqual([
+      [held, undefined],
+      [null, [held]],
     ])
+  })
+
+  test("a release leaves a later hold another replica took while this probe was in flight", () => {
+    const published: [Date | null, readonly Date[] | undefined][] = []
+    const store = createHealthStore({
+      probeHoldMs: 15_000,
+      jitter: () => 0,
+      onProbeHold: (_id, heldUntil, _facts, released) => published.push([heldUntil, released]),
+    })
+    store.reconcile("a", { ...factsFor, breaker: holding(null) })
+    const mine = store.admitProbe("a", recovered)
+    // The other replica had not read this hold yet, so it admitted its own probe two seconds later.
+    const theirs = new Date(recovered.getTime() + 17_000)
+    store.reconcile("a", { ...factsFor, breaker: holding(theirs) })
+    store.releaseProbe("a", mine.token)
+
+    expect(store.stateOf("a").probeHeldUntil).toEqual(theirs)
+    expect(published.at(-1)).toEqual([null, [new Date(recovered.getTime() + 15_000)]])
+  })
+
+  test("another replica's release does not end the probe in flight here", () => {
+    const store = createHealthStore({ probeHoldMs: 15_000, jitter: () => 0 })
+    store.reconcile("a", { ...factsFor, breaker: holding(null) })
+    store.admitProbe("a", recovered)
+    store.reconcile("a", {
+      ...factsFor,
+      breaker: holding(new Date(recovered.getTime() + 17_000)),
+    })
+    store.reconcile("a", { ...factsFor, breaker: holding(null) })
+
+    expect(store.stateOf("a").probeHeldUntil).toEqual(new Date(recovered.getTime() + 15_000))
+  })
+
+  test("a release names every hold taken here that has not lapsed, so a lost one is made good", () => {
+    // The writer keeps one entry per account: the second hold, taken and dropped before its flush,
+    // overwrites the first one's release while Postgres still stores that first hold.
+    const published: [Date | null, readonly Date[] | undefined][] = []
+    const store = createHealthStore({
+      probeHoldMs: 15_000,
+      jitter: () => 0,
+      onProbeHold: (_id, heldUntil, _facts, released) => published.push([heldUntil, released]),
+    })
+    const at = (ms: number) => new Date(recovered.getTime() + ms)
+    store.reconcile("a", { ...factsFor, breaker: holding(null) })
+    store.releaseProbe("a", store.admitProbe("a", recovered).token)
+    store.releaseProbe("a", store.admitProbe("a", at(200)).token)
+    expect(published.at(-1)).toEqual([null, [at(15_000), at(15_200)]])
+
+    store.reconcile("a", { ...factsFor, breaker: holding(at(15_000)) })
+    expect(store.stateOf("a").probeHeldUntil).toBeNull()
+
+    store.releaseProbe("a", store.admitProbe("a", at(15_100)).token)
+    expect(published.at(-1)).toEqual([null, [at(15_200), at(30_100)]])
   })
 })
 

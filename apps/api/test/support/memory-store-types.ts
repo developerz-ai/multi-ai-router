@@ -15,6 +15,7 @@ import type {
   PoolRow,
   RecoveryRow,
 } from "@multi-ai-router/db"
+import type { MemoryOperatorRecheck } from "./memory-account-lifecycle"
 
 export type MemoryAccounts = Pick<
   AccountRepository,
@@ -28,7 +29,6 @@ export type MemoryAccounts = Pick<
   | "releaseAuthRefresh"
   | "transitionObservedStatus"
   | "updateOperatorAccount"
-  | "recheckAccount"
   | "recoverObservedAuthentication"
   | "confirmAccountAuthorization"
   | "beginAccountAuthorization"
@@ -42,11 +42,11 @@ export type MemoryAccounts = Pick<
   | "findByIds"
   | "update"
   | "editSupportedModels"
-  | "updateStatus"
   | "updateStatusWhen"
   | "disable"
   | "delete"
->
+> &
+  MemoryOperatorRecheck
 
 export type MemoryKeys = Pick<
   ApiKeyRepository,
@@ -55,7 +55,6 @@ export type MemoryKeys = Pick<
   | "listSummaries"
   | "findUsableWithTargetsByPrefix"
   | "findById"
-  | "findByName"
   | "update"
   | "markRevoked"
   | "listPoolTargets"

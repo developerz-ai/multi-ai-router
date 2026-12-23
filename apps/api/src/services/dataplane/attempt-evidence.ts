@@ -13,6 +13,8 @@ export interface AttemptEvidence {
   readonly model?: string
   /** Claude only: the scrub rules that changed the system prompt sent. */
   readonly scrubRules?: readonly string[]
+  /** Fast transport only, not logged: a JSON answer arrives as text (`SdkTransportReport`). */
+  readonly nativeOutput?: boolean
   /** The upstream's own response headers, where the transport still holds them. */
   readonly headers?: Headers
 }

@@ -207,12 +207,13 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
   })
 })
 
-describe("openai — developers.openai.com pricing, read 2026-11-03", () => {
+describe("openai — developers.openai.com pricing, read 2026-11-03, re-read 2026-12-22", () => {
   test("the GPT-5.6 family", () => {
-    expectTieredCard("openai-api", "gpt-5.6-sol", [4, 20, 0.4, 5], 272_000, [8, 30, 0.8, 10])
+    // The $4 / $20 promotion ended 2026-11-30.
+    expectTieredCard("openai-api", "gpt-5.6-sol", [5, 30, 0.5, 6.25], 272_000, [10, 45, 1, 12.5])
     // `gpt-5.6` is the published alias of `gpt-5.6-sol`, so it carries that model's card under
     // its own name — both of them, not only the standard one.
-    expectTieredCard("openai-api", "gpt-5.6", [4, 20, 0.4, 5], 272_000, [8, 30, 0.8, 10])
+    expectTieredCard("openai-api", "gpt-5.6", [5, 30, 0.5, 6.25], 272_000, [10, 45, 1, 12.5])
     expectTieredCard("openai-api", "gpt-5.6-terra", [2, 12, 0.2, 2.5], 272_000, [4, 18, 0.4, 5])
     expectTieredCard(
       "openai-api",
@@ -249,9 +250,9 @@ describe("openai — developers.openai.com pricing, read 2026-11-03", () => {
 
   test("the GPT-5 family", () => {
     expectTieredCard("openai-api", "gpt-5.5", [5, 30, 0.5, 0], 272_000, [10, 45, 1, 0])
-    expectCard("openai-api", "gpt-5.5-pro", [30, 180, 30, 0])
+    expectTieredCard("openai-api", "gpt-5.5-pro", [30, 180, 30, 0], 272_000, [60, 270, 60, 0])
     expectTieredCard("openai-api", "gpt-5.4", [2.5, 15, 0.25, 0], 272_000, [5, 22.5, 0.5, 0])
-    expectCard("openai-api", "gpt-5.4-pro", [30, 180, 30, 0])
+    expectTieredCard("openai-api", "gpt-5.4-pro", [30, 180, 30, 0], 272_000, [60, 270, 60, 0])
     expectCard("openai-api", "gpt-5.4-mini", [0.75, 4.5, 0.075, 0])
     expectCard("openai-api", "gpt-5.4-nano", [0.2, 1.25, 0.02, 0])
     expectCard("openai-api", "gpt-5.3-codex", [1.75, 14, 0.175, 0])
@@ -262,10 +263,7 @@ describe("openai — developers.openai.com pricing, read 2026-11-03", () => {
     expectCard("openai-api", "gpt-5-mini", [0.25, 2, 0.025, 0])
     expectCard("openai-api", "gpt-5-nano", [0.05, 0.4, 0.005, 0])
     expectCard("openai-api", "gpt-5-pro", [15, 120, 15, 0])
-    // The `pro` models publish no long-context rate, and the mini and nano tiers publish none
-    // either — one price, whatever the prompt.
-    expectNoTier("openai-api", "gpt-5.5-pro")
-    expectNoTier("openai-api", "gpt-5.4-pro")
+    // The mini and nano tiers publish no long-context rate: one price, whatever the prompt.
     expectNoTier("openai-api", "gpt-5.4-mini")
     expectNoTier("openai-api", "gpt-5.4-nano")
   })
@@ -288,12 +286,12 @@ describe("openai — developers.openai.com pricing, read 2026-11-03", () => {
   })
 
   test("the subscription surface prices identically to the metered one", () => {
-    expectTieredCard("openai-oauth", "gpt-5.6-sol", [4, 20, 0.4, 5], 272_000, [8, 30, 0.8, 10])
+    expectTieredCard("openai-oauth", "gpt-5.6-sol", [5, 30, 0.5, 6.25], 272_000, [10, 45, 1, 12.5])
     expectTieredCard("openai-oauth", "gpt-6-sol", [2, 10, 0.2, 2.5], 272_000, [4, 15, 0.4, 5])
   })
 })
 
-describe("google — ai.google.dev pricing, read 2026-11-03", () => {
+describe("google — ai.google.dev pricing, read 2026-11-03, re-read 2026-12-22", () => {
   test("the Pro line is the only tiered one", () => {
     expectTieredCard("gemini", "gemini-3.1-pro-preview", [2, 12, 0.2, 0], 200_000, [4, 18, 0.4, 0])
     expectTieredCard("gemini", "gemini-2.5-pro", [1.25, 10, 0.125, 0], 200_000, [2.5, 15, 0.25, 0])
@@ -474,7 +472,7 @@ describe("together — docs.together.ai serverless prices, read 2026-11-03", () 
   })
 })
 
-describe("xai — docs.x.ai pricing, read 2026-11-03", () => {
+describe("xai — docs.x.ai pricing, read 2026-11-03, re-read 2026-12-22", () => {
   test("the current lineup, with its 200k long-context bands", () => {
     expectTieredCard("xai", "grok-4.7", [2, 6, 0.5, 0], 200_000, [4, 12, 1, 0])
     expectTieredCard("xai", "grok-4.6", [2, 6, 0.5, 0], 200_000, [4, 12, 1, 0])

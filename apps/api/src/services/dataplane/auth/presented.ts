@@ -16,7 +16,8 @@ import { KeyRevokedError } from "@multi-ai-router/core"
 
 const BEARER = /^Bearer\s+/i
 
-const NO_KEY = "No router API key presented. Send Authorization: Bearer mar_live_… or x-api-key"
+// `<key>`, not a sample key: anything key-shaped after `Bearer` is redacted out of the answer.
+const NO_KEY = "No router API key presented. Send Authorization: Bearer <key> or x-api-key: <key>"
 const DISAGREE =
   "Authorization and x-api-key carry different router keys. Send one, or send the same one twice"
 

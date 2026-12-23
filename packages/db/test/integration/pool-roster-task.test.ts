@@ -60,7 +60,6 @@ async function roundTrip(handle: DatabaseHandle): Promise<void> {
       })
       if (outcome === "success") success = row
       expect(await repository.lastRun(task)).toEqual(row)
-      expect(await repository.lastSuccess(task)).toEqual(success)
       const latest = await repository.latestPerTask()
       expect(latest.lastRun.get(task)).toEqual(row)
       expect(latest.lastSuccess.get(task)).toEqual(success)
@@ -93,7 +92,6 @@ describe.skipIf(ownDatabaseUrl === "")("pool roster task persistence", () => {
       values (${earlier}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
     await handle.sql`insert into scheduled_task_runs (id, task, started_at, finished_at, outcome)
       values (${later}, 'pool_roster_check', ${startedAt.toISOString()}, ${startedAt.toISOString()}, 'success')`
-    expect((await repository.lastSuccess("pool_roster_check"))?.id).toBe(later)
     expect((await repository.latestPerTask()).lastSuccess.get("pool_roster_check")?.id).toBe(later)
     await handle.sql`delete from scheduled_task_runs where id in (${earlier}, ${later})`
   })

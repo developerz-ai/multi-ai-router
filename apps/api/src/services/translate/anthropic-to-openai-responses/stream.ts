@@ -29,13 +29,12 @@ import { frameJson } from "../sse/parse"
  *               → message_delta (stop_reason + usage.output_tokens) → message_stop
  * ```
  *
- * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`.** A
- * translator that waits for them on `message_stop` emits a terminal object with no status and no
- * token counts, which is the single most likely way to get this direction wrong.
+ * **`stop_reason` and `usage.output_tokens` arrive on `message_delta`, not `message_stop`**, and
+ * several may arrive. So they are read there and stated once, at `message_stop`: a terminal object
+ * sent with the first of them would miss a count that follows it.
  *
- * This is the seam where the two dialects agree most: **both stream in blocks**, so
- * `content_block_stop` is forwarded as the item boundary rather than reconstructed — Anthropic
- * states exactly the fact a Responses item needs to be closed. `shared/responses-stream.ts` owns the
+ * This is the seam where the two dialects agree most: **both stream in blocks**, so an item's
+ * boundary is Anthropic's own rather than reconstructed. `shared/responses-stream.ts` owns the
  * event vocabulary on the far side, as it does for every dialect translated into Responses, and what
  * lives here is only the Anthropic half of the reading. `thinking_delta` finally has somewhere to
  * go: the spec's table maps it to `response.reasoning_summary_text.delta`, where translating toward
@@ -57,10 +56,16 @@ export interface AnthropicToOpenAiResponsesStreamOptions extends ResponsesRecove
 export function anthropicToOpenAiResponsesStream(
   options: AnthropicToOpenAiResponsesStreamOptions,
 ): StreamTranslator {
-  const emitter = createResponsesStreamEmitter(options)
+  // Blocks come one at a time, so the last is the one that was cut, whatever its arguments look like.
+  const emitter = createResponsesStreamEmitter(options, (_item, last) => last)
   /** Tool blocks with no argument delta yet → the arguments their start stated (`startedArguments`). */
   const emptyTools = new Map<number, string>()
-  let startUsage: AnthropicUsage | null = null
+  /** The open item's block stopped. A block the token limit cut stops too, so the item stays open. */
+  let stopped = false
+  let usage: AnthropicUsage | null = null
+  let stopReason: string | null | undefined
+  /** A `message_delta` arrived: the upstream is ending the message, not cutting it. */
+  let ending = false
   let unrecognized: string | null = null
   const watch = createTruncationWatch("openai-responses", options.requestId)
 
@@ -71,13 +76,16 @@ export function anthropicToOpenAiResponsesStream(
     // minted one would make the router's view and the client's view of one response disagree.
     emitter.identify(message?.id, message?.model)
     emitter.start(out)
-    startUsage = parseAnthropicUsage(message?.usage)
+    usage = parseAnthropicUsage(message?.usage)
   }
 
   function onBlockStart(out: SseEvent[], payload: unknown): void {
     const parsed = blockStartSchema.safeParse(payload)
     if (!parsed.success) return
     const { index, content_block: block } = parsed.data
+    // Something follows it, so the stopped block was whole.
+    if (stopped) emitter.closeItem(out)
+    stopped = false
 
     if (block.type === "tool_use") {
       // Keyed by Anthropic's own block index, which every delta for this call repeats.
@@ -104,42 +112,53 @@ export function anthropicToOpenAiResponsesStream(
       return
     }
     if (delta.type === "input_json_delta") {
-      if ((delta.partial_json ?? "").length > 0) emptyTools.delete(index)
+      if ((delta.partial_json ?? "").trim().length > 0) emptyTools.delete(index)
       emitter.toolArgs(out, index, delta.partial_json ?? "")
     }
   }
 
-  /** A tool block that streamed no arguments closes with the ones its start stated, or `{}`. */
+  /**
+   * A tool block that streamed no arguments takes the ones its start stated. Its item closes with the
+   * next block, or at the end of the message: `done` is what a client runs a call on.
+   */
   function onBlockStop(out: SseEvent[], payload: unknown): void {
+    stopped = true
     const index = readBlockIndex(payload)
     if (index === undefined) return
-    const stated = emptyTools.get(index)
-    if (stated === undefined) return
+    emitter.toolArgs(out, index, emptyTools.get(index) ?? "")
     emptyTools.delete(index)
-    emitter.toolArgs(out, index, stated)
+  }
+
+  /** Anthropic sends "one or more" of these, cumulative: the message's end states what they add up to. */
+  function onMessageDelta(payload: unknown): void {
+    const parsed = messageDeltaSchema.safeParse(payload)
+    if (!parsed.success) return
+    ending = true
+    stopReason ??= parsed.data.delta?.stop_reason
+    usage = mergeUsage(usage, parseAnthropicUsage(parsed.data.usage))
   }
 
   /**
-   * The terminal object: the status, the incompleteness reason, and the token counts.
+   * The message is over: the terminal object, or for one with no `message_delta` the news that it was
+   * cut (`shared/stream-truncated.ts`), never a completion.
    *
+   * The object states the status, the incompleteness reason, and the token counts.
    * A count the upstream never sent stays null rather than becoming a zero
    * (`06-protocol-translation.md#usage-and-token-fields`), and the counts go through the openai-chat
    * shape so the Anthropic prompt arithmetic is stated in exactly one place.
    */
-  function onMessageDelta(out: SseEvent[], payload: unknown): void {
-    const parsed = messageDeltaSchema.safeParse(payload)
-    if (!parsed.success) return
-
-    const mapped = toOpenAiFinishReason(parsed.data.delta?.stop_reason)
-    unrecognized = mapped.unrecognized ?? unrecognized
+  function end(): readonly SseEvent[] {
+    if (!ending) return watch.end()
+    const out: SseEvent[] = []
+    const mapped = toOpenAiFinishReason(stopReason)
+    unrecognized = mapped.unrecognized
     const completion = toResponsesCompletion(mapped.value)
-    const usage = mergeUsage(startUsage, parseAnthropicUsage(parsed.data.usage))
-
     emitter.complete(out, {
       status: completion.status,
       incompleteReason: completion.incompleteReason,
       usage: usage === null ? null : openAiChatUsageToResponses(usageToOpenAiChat(usage)),
     })
+    return out
   }
 
   return {
@@ -159,20 +178,14 @@ export function anthropicToOpenAiResponsesStream(
           onBlockDelta(out, payload)
           break
         case "content_block_stop":
-          // Forwarded, not reconstructed: Anthropic states the boundary, and a Responses item needs
-          // exactly that to close with its `done` events before the next one opens.
           onBlockStop(out, payload)
-          emitter.closeItem(out)
           break
         case "message_delta":
-          onMessageDelta(out, payload)
+          onMessageDelta(payload)
           break
         case "message_stop":
-          // Nothing is owed. `response.completed` went out on `message_delta`, which is where
-          // Anthropic states the stop reason and the token counts a Responses client reads off it.
-          // A `message_stop` with no `message_delta` before it means the stream was truncated, and
-          // that gets no synthesized ending.
-          break
+          // The upstream may keep the connection, or drop it: the client hears now, not at its end.
+          return end()
         case "error":
           emitter.fail(out, payload)
           break
@@ -183,10 +196,8 @@ export function anthropicToOpenAiResponsesStream(
       return watch.saw(out)
     },
 
-    // Never a terminator: the Responses one *is* `response.completed`, already emitted the moment
-    // the finish reason landed. A stream that ended before stating one was truncated, and is told
-    // so (`shared/stream-truncated.ts`) rather than handed a completion that never happened.
-    flush: () => (emitter.isTerminated() ? NO_EVENTS : watch.end()),
+    // `message_delta` arrived and `message_stop` did not: the response is whole, and owed its end.
+    flush: () => (emitter.isTerminated() ? NO_EVENTS : end()),
 
     truncated: watch.truncated,
     unrecognizedStopReason: () => unrecognized,

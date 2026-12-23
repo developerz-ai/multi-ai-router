@@ -35,11 +35,18 @@ export interface VendEventHub {
   /** Returns the unsubscribe. */
   subscribe(poolId: string, listener: VendEventListener): () => void
   publish(poolId: string, event: VendEvent): void
+  /** Aborted by {@link close}. A stream has no end of its own, so each one ends on this. */
+  readonly closed: AbortSignal
+  /** Shutdown: ends every open stream, before the HTTP drain would wait for them. */
+  close(): void
 }
 
 export function createVendEventHub(onListenerError: (error: unknown) => void): VendEventHub {
   const listeners = new Map<string, Set<VendEventListener>>()
+  const closing = new AbortController()
   return {
+    closed: closing.signal,
+    close: () => closing.abort(),
     subscribe: (poolId, listener) => {
       const set = listeners.get(poolId) ?? new Set()
       set.add(listener)

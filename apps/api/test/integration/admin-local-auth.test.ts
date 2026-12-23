@@ -14,7 +14,10 @@ import {
   LOCAL_ADMIN_USERNAME,
   sessionCookieFullName,
 } from "../../src/services/admin-auth"
-import { createLocalAdminCredentials } from "../../src/services/admin-auth/localCredential"
+import {
+  createLocalAdminCredentials,
+  type LocalAdminCredentials,
+} from "../../src/services/admin-auth/localCredential"
 import type { OIDCFlow } from "../../src/services/admin-auth/oidc/flow"
 import { createAdminAuthService } from "../../src/services/admin-auth/service"
 import { createMemorySessionStore } from "../../src/services/admin-auth/sessionStore"
@@ -35,6 +38,15 @@ import type { AppEnv } from "../../src/types"
 
 const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64")
 const PASSWORD = "correct horse battery staple"
+/**
+ * The stored credential for tests about the door, not the hash: real argon2id at its cheapest,
+ * because a verify costs what the stored hash says. `Harness.local` mints at production cost.
+ */
+const CHEAP_HASH = await Bun.password.hash(PASSWORD, {
+  algorithm: "argon2id",
+  memoryCost: 8,
+  timeCost: 1,
+})
 const LOGIN = `${ADMIN_AUTH_BASE_PATH}/login`
 const METHODS = `${ADMIN_AUTH_BASE_PATH}/methods`
 const SESSION = `${ADMIN_AUTH_BASE_PATH}/session`
@@ -51,10 +63,13 @@ interface Harness {
   clock: { nowMs: number }
   logs: LogLine[]
   store: AdminCredentialRepository & { stored: () => string | null }
+  local: LocalAdminCredentials
 }
 
-function memoryCredentials(): AdminCredentialRepository & { stored: () => string | null } {
-  let hash: string | null = null
+function memoryCredentials(
+  initial: string | null,
+): AdminCredentialRepository & { stored: () => string | null } {
+  let hash = initial
   const row = (): AdminCredentialRow | undefined =>
     hash === null
       ? undefined
@@ -91,16 +106,15 @@ function fakeOidc(): OIDCFlow {
 
 interface HarnessOptions {
   readonly oidc?: boolean
-  /** Pre-set the credential. Absent means the door is off. */
-  readonly password?: string
+  /** Whether {@link PASSWORD} is already stored. Absent means the door is off. */
+  readonly configured?: boolean
   readonly config?: Partial<AdminAuthConfig>
 }
 
-async function harness(options: HarnessOptions = {}): Promise<Harness> {
+function harness(options: HarnessOptions = {}): Harness {
   const clock = { nowMs: 1_700_000_000_000 }
-  const store = memoryCredentials()
+  const store = memoryCredentials(options.configured === true ? CHEAP_HASH : null)
   const local = createLocalAdminCredentials({ repository: store })
-  if (options.password !== undefined) await local.set(options.password)
 
   const service = createAdminAuthService({
     env: {
@@ -144,7 +158,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
   keys.get("/", (c) => c.json({ username: c.get("adminSession").username }))
   keys.post("/", (c) => c.json({ minted: true }, 201))
   app.route(KEYS, keys)
-  return { app, clock, logs, store }
+  return { app, clock, logs, store, local }
 }
 
 function get(app: Hono<AppEnv>, path: string, headers: Record<string, string> = {}) {
@@ -175,23 +189,24 @@ async function login(h: Harness, password = PASSWORD): Promise<{ cookie: string;
 
 describe("GET /api/admin/auth/methods", () => {
   test("reports each door that exists, unauthenticated", async () => {
-    const neither = await harness({ oidc: false })
+    const neither = harness({ oidc: false })
     expect(await (await get(neither.app, METHODS)).json()).toEqual({ oidc: false, local: false })
 
-    const oidcOnly = await harness()
+    const oidcOnly = harness()
     expect(await (await get(oidcOnly.app, METHODS)).json()).toEqual({ oidc: true, local: false })
 
-    const localOnly = await harness({ oidc: false, password: PASSWORD })
+    const localOnly = harness({ oidc: false, configured: true })
     expect(await (await get(localOnly.app, METHODS)).json()).toEqual({ oidc: false, local: true })
 
-    const both = await harness({ password: PASSWORD })
+    const both = harness({ configured: true })
     expect(await (await get(both.app, METHODS)).json()).toEqual({ oidc: true, local: true })
   })
 })
 
 describe("POST /api/admin/auth/login", () => {
   test("the right password mints the same session the OIDC callback issues", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD })
+    const h = harness({ oidc: false })
+    await h.local.set(PASSWORD)
     const { cookie, csrf } = await login(h)
 
     // The cookie authorizes an admin read...
@@ -217,7 +232,7 @@ describe("POST /api/admin/auth/login", () => {
   })
 
   test("a wrong password is a 401 with the OIDC-identical wording, and sets no cookie", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD })
+    const h = harness({ oidc: false, configured: true })
     const res = await postJson(h.app, LOGIN, { password: "wrong" })
 
     expect(res.status).toBe(401)
@@ -232,7 +247,7 @@ describe("POST /api/admin/auth/login", () => {
   })
 
   test("an unconfigured door answers exactly like a wrong password", async () => {
-    const h = await harness({ oidc: false })
+    const h = harness({ oidc: false })
     const res = await postJson(h.app, LOGIN, { password: PASSWORD })
 
     expect(res.status).toBe(401)
@@ -242,7 +257,7 @@ describe("POST /api/admin/auth/login", () => {
   })
 
   test("a malformed body is a 400 that says nothing about the verdict", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD })
+    const h = harness({ oidc: false, configured: true })
     const empty = await postJson(h.app, LOGIN, {})
     expect(empty.status).toBe(400)
     expect(await empty.json()).toMatchObject({
@@ -256,7 +271,7 @@ describe("POST /api/admin/auth/login", () => {
   })
 
   test("OIDC-only deployments: the endpoint exists but the door is closed", async () => {
-    const h = await harness()
+    const h = harness()
     const res = await postJson(h.app, LOGIN, { password: PASSWORD })
     expect(res.status).toBe(401)
     // And the OIDC door is the one that works — start still redirects.
@@ -267,11 +282,8 @@ describe("POST /api/admin/auth/login", () => {
 describe("the per-IP throttle", () => {
   const fast = { maxFailedAttempts: 3, lockoutSeconds: 60 } as const
 
-  // Every sign-in attempt spends one argon2id pass (Bun's 64 MiB default) and
-  // the harness spends one more to mint the credential, so each test below runs
-  // five or six of them — more than bun's 5 s default allows on a busy box.
   test("locks after the configured failures, with Retry-After, then recovers", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD, config: fast })
+    const h = harness({ oidc: false, configured: true, config: fast })
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       expect((await postJson(h.app, LOGIN, { password: "wrong" })).status).toBe(401)
@@ -296,10 +308,10 @@ describe("the per-IP throttle", () => {
     h.clock.nowMs += 61_000
     const after = await postJson(h.app, LOGIN, { password: PASSWORD })
     expect(after.status).toBe(200)
-  }, 30_000)
+  })
 
   test("a success inside the window resets the failure count", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD, config: fast })
+    const h = harness({ oidc: false, configured: true, config: fast })
 
     expect((await postJson(h.app, LOGIN, { password: "wrong" })).status).toBe(401)
     expect((await postJson(h.app, LOGIN, { password: "wrong" })).status).toBe(401)
@@ -309,12 +321,12 @@ describe("the per-IP throttle", () => {
     expect((await postJson(h.app, LOGIN, { password: "wrong" })).status).toBe(401)
     expect((await postJson(h.app, LOGIN, { password: "wrong" })).status).toBe(401)
     expect((await postJson(h.app, LOGIN, { password: PASSWORD })).status).toBe(200)
-  }, 30_000)
+  })
 })
 
 describe("OIDC routes when OIDC is not configured", () => {
   test("start and callback are 404, and the local door works", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD })
+    const h = harness({ oidc: false, configured: true })
 
     expect((await get(h.app, OIDC_START)).status).toBe(404)
     expect((await get(h.app, `${OIDC_CALLBACK}?code=x&state=y`)).status).toBe(404)
@@ -324,7 +336,8 @@ describe("OIDC routes when OIDC is not configured", () => {
 
 describe("redaction", () => {
   test("no password and no hash reach a log line or a response body, ever", async () => {
-    const h = await harness({ oidc: false, password: PASSWORD })
+    const h = harness({ oidc: false })
+    await h.local.set(PASSWORD)
 
     // Exercise every path that touches the credential: wrong, right, session.
     const wrong = await postJson(h.app, LOGIN, { password: "wrong" })

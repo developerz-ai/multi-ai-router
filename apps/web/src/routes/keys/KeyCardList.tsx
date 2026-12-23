@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js"
 import type { AccountView, ApiKeyView, PoolView } from "../../lib/api/types"
 import { scopeReachCounts } from "../../lib/key-scope"
 import { groupKeysByState, KEY_STATES, type KeyState } from "../../lib/key-state"
+import { usageUnknown } from "../../lib/queries/table-usage"
 import type { Accessor } from "../../lib/solid-compat"
 import { type UsageRowSummary, usageFor } from "../../lib/usage-index"
 import { KeyCard, type KeyCardActions } from "./KeyCard"
@@ -17,6 +18,7 @@ export interface KeyCardListProps extends KeyCardActions {
   readonly usage: ReadonlyMap<string, UsageRowSummary>
   readonly usageBucket: "hour" | "day"
   readonly usageLoading: boolean
+  readonly usageTruncated: boolean
   /** The key whose snippet dialog is being revealed into, if any. */
   readonly snippetKeyId: string | null
 }
@@ -98,7 +100,7 @@ export function KeyCardList(props: KeyCardListProps) {
                         snippetBusy={props.snippetKeyId === id}
                         usage={usageFor(props.usage, id)}
                         usageBucket={props.usageBucket}
-                        usageLoading={props.usageLoading}
+                        usageLoading={usageUnknown(props, id)}
                       />
                     )
                   }}

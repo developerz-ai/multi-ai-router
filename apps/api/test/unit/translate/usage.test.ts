@@ -234,6 +234,40 @@ describe("cache writes and cache hits an openai-chat upstream reports", () => {
     expect(parsed === null ? null : usageToAnthropic(parsed).input_tokens).toBe(36)
   })
 
+  test("Together's top-level cached_tokens is a cache read", () => {
+    const parsed = parseOpenAiChatUsage({
+      prompt_tokens: 100,
+      completion_tokens: 5,
+      cached_tokens: 64,
+    })
+    expect(parsed?.prompt_tokens_details?.cached_tokens).toBe(64)
+    expect(parsed === null ? null : usageToAnthropic(parsed).input_tokens).toBe(36)
+  })
+
+  test("reasoning billed outside completion_tokens is stated as output, once", () => {
+    const output = (usage: object) => {
+      const counts = anthropicUsageCounts(parseOpenAiChatUsage(usage))
+      return [counts.output_tokens, counts.output_tokens_details]
+    }
+    const reasoning = { completion_tokens_details: { reasoning_tokens: 94 } }
+    // xAI's documented example, then the same answer from a vendor that already includes it.
+    expect(
+      output({ prompt_tokens: 32, completion_tokens: 9, total_tokens: 135, ...reasoning }),
+    ).toEqual([103, { thinking_tokens: 94 }])
+    expect(
+      output({ prompt_tokens: 32, completion_tokens: 103, total_tokens: 135, ...reasoning }),
+    ).toEqual([103, { thinking_tokens: 94 }])
+    // Gemini names no reasoning count; the total alone carries it.
+    expect(output({ prompt_tokens: 758, completion_tokens: 102, total_tokens: 1725 })).toEqual([
+      967,
+      undefined,
+    ])
+    expect(output({ prompt_tokens: 758, completion_tokens: 102, total_tokens: 100 })).toEqual([
+      102,
+      undefined,
+    ])
+  })
+
   test("an unreported write stays absent on the Anthropic wire", () => {
     expect(
       anthropicUsageCounts({

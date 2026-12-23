@@ -1,10 +1,12 @@
 import { type RouteSectionProps, useLinkState, useLocation, useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { Button } from "../components/Button"
+import { ErrorState } from "../components/ErrorState"
 import { Icon } from "../components/Icon"
 import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
 import { ThemeToggle } from "../components/ThemeToggle"
-import { sessionLost } from "../lib/api/session"
+import { OperatorChangedError } from "../lib/api/errors"
+import { sessionLost, takenOverBy } from "../lib/api/session"
 import { cx } from "../lib/cx"
 import { createFocusTrap } from "../lib/focus-trap"
 import { initials } from "../lib/initials"
@@ -58,11 +60,33 @@ function NavLink(props: { route: ConsoleRoute; count: number | undefined }) {
  * Chrome for every authenticated surface. `/login` renders outside it — a login
  * screen with a nav to pages you cannot reach is a bug, not a shell.
  *
+ * An operator who signs in on another tab replaces the session under this one.
+ * The console closes over that, forms and dialogs included, and only a reload
+ * opens it again, as whoever is signed in by then.
+ */
+export default function AppLayout(props: RouteSectionProps) {
+  return (
+    <Show fallback={<Console {...props} />} when={takenOverBy()}>
+      {(operator) => (
+        <main class={styles.main}>
+          <ErrorState
+            error={new OperatorChangedError(operator())}
+            onRetry={() => window.location.reload()}
+            retryLabel={`Continue as ${operator()}`}
+            title="Another operator signed in"
+          />
+        </main>
+      )}
+    </Show>
+  )
+}
+
+/**
  * One nav element serves both layouts. Below `SIDEBAR_QUERY` it is a modal
  * off-canvas drawer; at and above it, a permanent full-height sidebar. Nothing
  * is duplicated, so a link cannot exist in one and not the other.
  */
-export default function AppLayout(props: RouteSectionProps) {
+function Console(props: RouteSectionProps) {
   const isSidebar = createMediaQuery(SIDEBAR_QUERY)
   const [drawerOpen, setDrawerOpen] = createSignal(false)
   const location = useLocation()

@@ -7,7 +7,6 @@ import {
   LOGIN_WARN_MS,
   listNames,
   subscriptionBadge,
-  summarizeSubscriptions,
 } from "../../src/lib/subscription-login"
 
 const NOW = Date.parse("2026-09-05T12:00:00.000Z")
@@ -148,7 +147,6 @@ describe("login lifetime from the API", () => {
     expect(isLoginExpiringSoon(login(4, true), NOW)).toBe(true)
     expect(isLoginExpiringSoon(login(6, false), NOW)).toBe(false)
     expect(isLoginExpiringSoon({ ...login(4, true), status: "disabled" }, NOW)).toBe(false)
-    expect(summarizeSubscriptions([login(4, true)], NOW).warnDays).toBe(5)
   })
 
   test("the danger tone alone does not make a login expiring: the server's flag decides", () => {
@@ -162,7 +160,6 @@ describe("login lifetime from the API", () => {
     })
     expect(describeLoginExpiry(account, NOW).tone).toBe("danger")
     expect(isLoginExpiringSoon(account, NOW)).toBe(false)
-    expect(summarizeSubscriptions([account], NOW).expiringSoon).toHaveLength(0)
   })
 
   test("with no server flag, the console's own week is the window", () => {
@@ -201,25 +198,6 @@ describe("subscriptionBadge", () => {
       }),
     ).toBeNull()
     expect(subscriptionBadge(null)).toBeNull()
-  })
-})
-
-describe("summarizeSubscriptions", () => {
-  test("splits expired from expiring, skips disabled rows and other providers", () => {
-    const soon = new Date(NOW + 3 * 24 * HOUR).toISOString()
-    const later = new Date(NOW + 25 * 24 * HOUR).toISOString()
-    const health = summarizeSubscriptions(
-      [
-        sub({ id: "dead", status: "needs_reauth" }),
-        sub({ id: "soon", credential: credential(soon) }),
-        sub({ id: "fine", credential: credential(later) }),
-        sub({ id: "off", status: "disabled", credential: credential(soon) }),
-        sub({ id: "api", provider: "zai", status: "needs_reauth" }),
-      ],
-      NOW,
-    )
-    expect(health.needsReconnect.map((a) => a.id)).toEqual(["dead"])
-    expect(health.expiringSoon.map((a) => a.id)).toEqual(["soon"])
   })
 })
 

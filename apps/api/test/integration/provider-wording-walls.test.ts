@@ -117,3 +117,119 @@ describe("10.7 — an opencode-go key the plan does not cover is never answered 
     expect(health.stateOf("go1").breaker.status).toBe("exhausted")
   })
 })
+
+describe("a wall worded under another refusal's status, end to end", () => {
+  const chat = (model: string) =>
+    post(JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }), bearer())
+  const completion = () =>
+    Response.json({
+      id: "chatcmpl_1",
+      object: "chat.completion",
+      created: 1,
+      model: "m",
+      choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    })
+
+  test("an Anthropic key at its own spend limit hands the request to its sibling", async () => {
+    const limited = () =>
+      Response.json(
+        {
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message:
+              "You have reached your specified API usage limits. You will regain access on 2026-01-05 at 00:00 UTC.",
+          },
+        },
+        { status: 400 },
+      )
+    const served = () =>
+      Response.json({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5",
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      })
+    const { app, health, upstream } = harness({
+      accounts: [account("a1", { cipher: CRYPTOR }), account("a2", { cipher: CRYPTOR })],
+      responses: [limited, served],
+    })
+
+    const res = await app.request("/v1/messages", post(undefined, bearer()))
+    await res.text()
+    await settle()
+
+    expect(res.status).toBe(200)
+    expect(upstream.calls).toHaveLength(2)
+    const states = ["a1", "a2"].map((id) => health.stateOf(id).breaker)
+    expect(states.map(({ status }) => status).sort()).toEqual(["active", "cooling_down"])
+    expect(states.find(({ status }) => status === "cooling_down")?.cooldownUntil).toEqual(
+      new Date("2026-01-05T00:00:00.000Z"),
+    )
+  })
+
+  test.each([402, 429])("Gemini's depleted prepay balance on a %d is a 402", async (status) => {
+    const depleted = () =>
+      Response.json(
+        [
+          {
+            error: {
+              code: status,
+              message: "Your prepayment credits are depleted.",
+              status: "RESOURCE_EXHAUSTED",
+            },
+          },
+        ],
+        { status },
+      )
+    const { app, health } = harness({
+      accounts: [account("g", { provider: "gemini", cipher: CRYPTOR })],
+      responses: [depleted],
+    })
+
+    const res = await app.request("/v1/chat/completions", chat("gemini-3.8-flash"))
+    await res.text()
+    await settle()
+
+    expect(res.status).toBe(402)
+    expect(res.headers.get("retry-after")).toBeNull()
+    expect(health.stateOf("g").breaker.status).toBe("exhausted")
+  })
+
+  test("a model an OpenAI project may not use parks no key in the pool", async () => {
+    const gated = () =>
+      Response.json(
+        {
+          error: {
+            message: "Project `proj_test` does not have access to model `gpt-6-pro`",
+            type: "invalid_request_error",
+            param: null,
+            code: "model_not_found",
+          },
+        },
+        { status: 403 },
+      )
+    const ids = ["o1", "o2"]
+    const { app, health } = harness({
+      accounts: ids.map((id) =>
+        account(id, { provider: "openai-api", dialect: "openai-chat", cipher: CRYPTOR }),
+      ),
+      responses: [gated, gated, completion],
+    })
+
+    const refused = await app.request("/v1/chat/completions", chat("gpt-6-pro"))
+    expect(refused.status).toBe(403)
+    await refused.text()
+    await settle()
+    for (const id of ids) expect(health.stateOf(id).breaker.status).toBe("active")
+
+    const next = await app.request("/v1/chat/completions", chat("gpt-5"))
+    expect(next.status).toBe(200)
+    await next.text()
+  })
+})

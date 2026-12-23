@@ -7,7 +7,7 @@ import { createApiKeyRepository } from "../../src/repositories/api-key-repositor
 import { createApiKeyTombstoneRepository } from "../../src/repositories/api-key-tombstone-repository"
 import { createAuditRepository } from "../../src/repositories/audit-repository"
 import { createScheduledTaskRepository } from "../../src/repositories/scheduled-task-repository"
-import { createUsageDailyRepository } from "../../src/repositories/usage-daily-repository"
+import { createUsageHistoryRepository } from "../../src/repositories/usage-history-repository"
 import { createUsageRecordRepository } from "../../src/repositories/usage-repository"
 import { accounts } from "../../src/schema/accounts"
 import { apiKeyTombstones } from "../../src/schema/api-key-tombstones"
@@ -77,24 +77,28 @@ describe.skipIf(!runnable)("bounded retention deletes against a live database", 
   test("usage records: the batch stops at the limit and the count is what went", async () => {
     const repository = createUsageRecordRepository(db)
     const correlationId = "44444444-4444-4444-4444-444444444444"
-    await repository.insertMany(
-      Array.from({ length: 5 }, () => ({
+    await repository.insertBatch({
+      attempts: Array.from({ length: 5 }, () => ({
         id: crypto.randomUUID(),
         correlationId,
         model: "test-retention-model",
         outcome: "success" as const,
         createdAt: ANCIENT,
       })),
-    )
+      terminals: [],
+    })
     // One row inside the retention window, to prove the cutoff is a cutoff.
-    await repository.insertMany([
-      {
-        id: crypto.randomUUID(),
-        correlationId,
-        model: "test-retention-model",
-        outcome: "success" as const,
-      },
-    ])
+    await repository.insertBatch({
+      attempts: [
+        {
+          id: crypto.randomUUID(),
+          correlationId,
+          model: "test-retention-model",
+          outcome: "success" as const,
+        },
+      ],
+      terminals: [],
+    })
 
     // A filled batch: five are old, three may go.
     expect(await repository.deleteOlderThan(CUTOFF, 3)).toBe(3)
@@ -169,7 +173,7 @@ describe.skipIf(!runnable)("bounded retention deletes against a live database", 
   })
 
   test("daily usage: aggregates go by day, and the cutoff's own day stays", async () => {
-    const repository = createUsageDailyRepository(db)
+    const repository = createUsageHistoryRepository(db)
     const accountId = "55555555-5555-5555-5555-555555555555"
     const apiKeyId = "66666666-6666-6666-6666-666666666666"
     // No foreign key on either column — a lifetime total outlives the key that earned it — so

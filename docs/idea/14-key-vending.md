@@ -42,11 +42,11 @@ name or id.
 | Route | Body → result |
 |---|---|
 | `POST /v1/leases` | `{ pool, ttlSeconds?, accountId? }` → `201 { leaseId, pool, accountId, accountLabel, service, baseUrl, credential, authHeader, authScheme, issuedAt, expiresAt }` |
-| `POST /v1/leases/:id/renew` | `{ ttlSeconds? }`, `{}` or empty → `200 { leaseId, expiresAt }`; expired or released → `410 lease_expired` |
+| `POST /v1/leases/:id/renew` | `{ ttlSeconds? }`, `{}` or no body → `200 { leaseId, expiresAt }`; expired, released or ended by a re-key → `410 lease_expired`; a body that is not JSON → `400` |
 | `POST /v1/leases/:id/release` | `{}` or empty → `204`, idempotent |
-| `POST /v1/leases/:id/report` | `{ state: "exhausted" \| "rate_limited" \| "invalid", retryAfterSeconds? (1–604800), detail? (≤ 500 chars) }` → `200 { leaseId, accountId, label, state, resetAt? }`; releases the lease. **Only on an active lease**: released or expired → `410 lease_expired` |
+| `POST /v1/leases/:id/report` | `{ state: "exhausted" \| "rate_limited" \| "invalid", retryAfterSeconds? (1–604800), detail? (≤ 500 chars) }` → `200 { leaseId, accountId, label, state, resetAt? }`; releases the lease. **Only on an active lease**: released, expired or ended by a re-key → `410 lease_expired`, and the account is untouched |
 | `GET /v1/pools/:pool/status` | `{ pool, accounts: [{ accountId, label, state, resetAt?, activeLeases, balance? }], ready }` — `state` is `ready` \| `cooling_down` \| `exhausted` \| `needs_reauth` \| `disabled` |
-| `GET /v1/pools/:pool/events` | SSE: `account.exhausted`, `account.ready`, `account.cooling_down`, `account.needs_reauth`, each `data: { accountId, label, pool, state, resetAt?, at }`; a `: ping` comment every `VEND_EVENTS_KEEPALIVE_SECONDS` |
+| `GET /v1/pools/:pool/events` | SSE: `account.exhausted`, `account.ready`, `account.cooling_down`, `account.needs_reauth`, each `data: { accountId, label, pool, state, resetAt?, at }`; a `: ping` comment every `VEND_EVENTS_KEEPALIVE_SECONDS`. The router ends the stream when it shuts down, and when the key is revoked, expired, no longer scoped to the pool or cannot be verified (checked before each event and ping); an app reconnects. A reader that falls behind is owed each account's latest event, not every one between. `HEAD` answers the headers only |
 
 `ttlSeconds` (1 to 31536000) defaults to `VEND_LEASE_DEFAULT_TTL_SECONDS` and is **clamped** to
 `VEND_LEASE_MAX_TTL_SECONDS`, never refused, so an app need not know the operator's ceiling. A lease
@@ -63,7 +63,7 @@ job to the key. So `POST /v1/leases` takes an optional `accountId`: the lease go
 instead of the rotation. A pin on a `ready` account is always allowed. A pin on a `cooling_down` or `exhausted` account (a
 poll usually spends nothing) is allowed only if the same router key held a lease on that account
 within `VEND_LEASE_RETENTION_DAYS` — the job it polls must be one it started — else
-`409 lease_account_unavailable`; `needs_reauth` or `disabled` → `409 lease_account_unavailable`; an
+`403 scope_violation`; `needs_reauth` or `disabled` → `409 lease_account_unavailable`; an
 account that is not a vend account of that pool → `403 scope_violation`. The `201` body is the same.
 
 ### Selection and errors
@@ -84,7 +84,7 @@ answer with the pool's state, however many keys are spent:
 | Pinned account `needs_reauth` / `disabled` | `409 lease_account_unavailable` |
 | Pinned account non-ready (`cooling_down` / `exhausted`) with no lease by this key within `VEND_LEASE_RETENTION_DAYS` | `403 scope_violation` |
 | Unknown lease, another key's lease, non-uuid id | `404 lease_not_found` |
-| Renew or report on an expired or released lease | `410 lease_expired` |
+| Renew or report on a lease that expired, was released, or was ended by a re-key | `410 lease_expired` |
 
 Each is a `RouterError` subclass with one stable code, as everywhere else.
 
@@ -92,18 +92,29 @@ Each is a `RouterError` subclass with one stable code, as everywhere else.
 
 A report moves the **account**, not just the lease — the next app to lease sees it at once. Every
 transition emits a pool event and writes the operator alert line
-`msg: "vend account state changed"` with `accountId, label, vendState, cause, pools, resetAt?`.
+`msg: "vend account state changed"` with `accountId, label, vendState, cause, pools, resetAt?`. The
+event goes to the pools the account is in when they are looked up, right after the change. If that
+lookup fails, the change stands, the alert line names no pool, and an error line says nobody was told.
+
+One account's transitions run one at a time, each from its first read to its event
+(`services/leases/transitions.ts`), so apps hear them in the order they took effect. An operator's
+edit or disable is one of them, from before its commit until its event, and so is whatever ends a
+lease: a report that waited behind a release or a re-key finds its lease ended, answers `410` and
+moves nothing. The queue is in process, which is
+enough because one replica vends. Issuing a lease never waits on it, and a refill reads the balance
+before it takes its turn.
 
 | Report / signal | Account becomes | Exit |
 |---|---|---|
 | `exhausted` | `exhausted` — durable | With a balance profile: `vend_refill` probes it (below). Without one: the bounded re-test ladder (below). Either way, **Re-check now** or re-keying |
-| `rate_limited` | `cooling_down` until `now + (retryAfterSeconds ?? VEND_RATE_LIMIT_COOLDOWN_SECONDS)` — in process | The clock: the expiry timer emits `account.ready` |
+| `rate_limited` | `cooling_down` until `now + (retryAfterSeconds ?? VEND_RATE_LIMIT_COOLDOWN_SECONDS)` — in process | The clock: the expiry timer emits `account.ready`. Sooner: **Re-check now** or re-keying |
 | `invalid` | `needs_reauth` — durable | Re-keying |
 | Operator disables | `disabled` | The operator re-enables |
 
-The durable writes (`exhausted`, `needs_reauth`) are synchronous and go through the guarded
-`accounts.updateStatusWhen`, which never overwrites `disabled` — not through the batched inference
-status writer, which is fenced on inference observations.
+The durable writes (`exhausted`, `needs_reauth`) are synchronous and guarded
+(`vendAccounts.park`): they never overwrite `disabled`, and they land only while the account still
+holds the key the lease handed out. They do not go through the batched inference status writer,
+which is fenced on inference observations.
 
 **Exits, every one named:**
 
@@ -117,11 +128,21 @@ status writer, which is fenced on inference observations.
   prunes for accounts outside the routing catalog. A step has nothing to probe, so it returns the
   account to ready; an app that still hits the wall reports it again and the ladder doubles. A
   restart starts the ladder over at the first, shortest wait.
-- **Re-check now** on a vend account never takes the inference path: it clears `exhausted` →
-  ready (announced) and leaves `needs_reauth` alone. It writes no `account.rechecked` audit row.
+- **Re-check now** on a vend account never takes the inference path: it clears `exhausted` or a
+  running cooldown → ready (announced) and leaves `needs_reauth` alone. It writes no
+  `account.rechecked` audit row.
 - **Re-keying.** `PATCH /api/admin/accounts/:id` with a new `credential` on a vend account in
-  `needs_reauth` or `exhausted` sets it `active` — the exit both states name. Moving `baseUrl` to
-  another origin without a new `credential` is refused, as for any provider.
+  `needs_reauth` or `exhausted` sets it `active` — the exit both states name; one an operator
+  disabled stays `disabled`. What was known about the old key goes with it: in the same transaction
+  every open lease on the account ends, so an app still holding the old key gets `410` on its next
+  report or renew and leases the new one. A cooldown belongs to the key that hit the limit, so the
+  new key can be leased as soon as it is stored, and a late report on the old key changes nothing and
+  is not announced. `account.ready` is announced whenever the account ends up ready, also when the
+  old key was healthy. Moving `baseUrl` to another origin without a new `credential` is refused, as
+  for any provider.
+
+- **Re-enabling** a disabled account announces `account.ready`. Disabling one is the operator's own
+  act and is not announced.
 
 `invalid` is the one way an API-key account reaches `needs_reauth`: an LLM key's refusal is
 classified by its driver; a vend account has none, so the app is the classifier.
@@ -183,6 +204,7 @@ polling an async job           → POST /v1/leases { pool, accountId: <the job's
 before expiresAt               → POST /v1/leases/:id/renew, or release and lease again
 done                           → POST /v1/leases/:id/release
 
+router 410 → the lease ended (or its key was replaced): lease again
 router 429 → wait Retry-After · router 402 → every key spent: back off and watch
 GET /v1/pools/:pool/events for account.ready · router 503 → an operator must act
 ```

@@ -60,7 +60,6 @@ export {
 export {
   type InPlaceReason,
   inPlaceReason,
-  markStreamed,
   noteGateFull,
   noteModelThrottle,
   noteOverload,
@@ -125,7 +124,6 @@ export {
 export {
   continuousHeadroom,
   DEFAULT_QUOTA_SPENT_THRESHOLD,
-  earliestReset,
   findSpentWindow,
   isWindowSpent,
   mergeQuotaWindows,
@@ -147,7 +145,7 @@ export type {
   SelectionSuccess,
 } from "./result"
 export { isRecoverableFilterReason, RECOVERABLE_FILTER_REASONS } from "./result"
-export { isInScope, resolveScope, type ScopeResolution } from "./scope"
+export { resolveScope, type ScopeResolution } from "./scope"
 export { selectAccounts } from "./select"
 export type {
   AccountHealth,

@@ -124,7 +124,7 @@ describe.skipIf(!historyUrl)("conservative resumable legacy history", () => {
       .values(rows.map((row) => ({ ...row, ingestedAt: null })))
     const first = rows[0]
     if (!first) throw new Error("fixture absent")
-    await fixture.usage().insertMany([first])
+    await fixture.usage().insertBatch({ attempts: [first], terminals: [] })
     const [held] = await fixture
       .db()
       .select()
@@ -253,7 +253,7 @@ describe.skipIf(!historyUrl)("conservative resumable legacy history", () => {
       .db()
       .insert(usageRecords)
       .values({ ...late, ingestedAt: null })
-    await fixture.usage().insertMany([late])
+    await fixture.usage().insertBatch({ attempts: [late], terminals: [] })
     expect(await maintenance.backfill({ limit: 1 })).toEqual({ processed: 0, remaining: false })
     expect(await maintenance.backfill({ limit: 1 })).toEqual({ processed: 1, remaining: true })
     expect(await maintenance.backfill({ limit: 1 })).toEqual({ processed: 0, remaining: false })

@@ -14,9 +14,9 @@ import type { UnreadableMetadataHandler } from "./credential-unownable"
  * One structured `warn` line per subscription per day while its **login** is inside the renewal
  * warn window — the alertable twin of the console banner.
  *
- * Idempotent by cadence: the interval is a day (`LOGIN_LIFETIME_WATCH_INTERVAL_MINUTES`) and the
- * scheduler resumes it from the persisted last run, so neither a restart nor a second replica
- * (which loses the advisory lock) logs the line twice. Reads only: credential timestamps through the
+ * Idempotent by cadence: the interval is a day (`LOGIN_LIFETIME_WATCH_INTERVAL_MINUTES`), resumed
+ * from the persisted last run and run by one replica (`oncePerInterval`), so neither a restart nor
+ * a second replica logs the line twice. Reads only: credential timestamps through the
  * metadata reader, last interactive logins through one audit query. Never a token, never a write.
  *
  * Accounts already `needs_reauth` or `disabled` are not warned about — the first has its own louder
@@ -38,6 +38,7 @@ export function createLoginLifetimeWatchTask(deps: LoginLifetimeWatchDeps): Sche
   return {
     name: "login_lifetime_watch",
     intervalMs: deps.intervalMs,
+    oncePerInterval: true,
 
     run: async ({ now, logger, signal }): Promise<TaskOutcome> => {
       try {

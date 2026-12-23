@@ -1,15 +1,10 @@
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import { createResponseObserver, USAGE_SUCCESS, usageUnread } from "../usage"
 import { RouterShutdownError } from "./active-requests"
-import {
-  logIncomplete,
-  logStreamFailure,
-  logUnrecognizedStopReason,
-  logUsageUnread,
-} from "./attempt-log"
+import { logUnrecognizedStopReason } from "./attempt-log"
 import { reasoningSealFor } from "./chain-body"
+import { logRelaySettled } from "./chain-relay-log"
 import type { AttemptRelay, SuccessClock } from "./chain-relay-types"
-import { DEFAULT_LOG_REASON_MAX_CHARS } from "./dispatcher-config"
 import { coerceForcedToolResponse } from "./forced-tool-coercion"
 import { observingModelOutput } from "./model-output"
 import { forcesUpstreamStream, type ServableCandidate } from "./plan"
@@ -21,7 +16,7 @@ import { type CostReport, usageCostFields } from "./relay-cost"
 import { costRequested, restampingPair } from "./relay-cost-optin"
 import { createRelayHealth } from "./relay-health"
 import { routerErrorEnding } from "./relay-stream-end"
-import { createRelayTerminal, UPSTREAM_INCOMPLETE } from "./relay-terminal"
+import { createRelayTerminal, UPSTREAM_INCOMPLETE, UpstreamTruncatedError } from "./relay-terminal"
 import { relayTranslatedResponse } from "./relay-translate"
 import { refusedStatus } from "./relay-translate-held"
 import { streamCapSignal } from "./stream-cap"
@@ -53,6 +48,7 @@ export function relaySuccess(
           undefined,
           ctx.runtime.bufferedBodyMaxBytes,
         )
+  const attribution = ctx.runtime.attribution(attempt, servable)
   const upstreamStreams = forcesUpstreamStream(servable)
   // Whether the body is SSE whatever its `content-type` says: the driver declares a surface that
   // answers only as a stream (Codex sends one with no `content-type` at all), translated or not.
@@ -86,6 +82,10 @@ export function relaySuccess(
       minMs: ctx.runtime.streamCapMinMs,
     })
   const clientStreams = ctx.translated?.clientStreams() === true
+  /** The client has the upstream's own last event: nothing that ends the body after it is a fault. */
+  const answered = () =>
+    relayedBytes > 0 &&
+    (observation.terminal === "completed" || observation.terminal === "explicit_incomplete")
   let firstByteAt: number | undefined
   let relayedBytes = 0
   let settled = false
@@ -101,7 +101,11 @@ export function relaySuccess(
     if (settled) return
     settled = true
     at.onSettled?.()
-    if (error !== undefined) terminal.error(error, modelOutput, capSignal(error))
+    // What the translator made of the answer still counts; how the wire closed behind it does not.
+    const unconverted =
+      error instanceof TranslationStreamError || error instanceof UpstreamTruncatedError
+    if (error !== undefined && (unconverted || !answered()))
+      terminal.error(error, modelOutput, capSignal(error))
     const facts =
       eof || error instanceof TranslationStreamError ? observation.finish() : observation.snapshot()
     const verdict = terminal.finish(facts)
@@ -115,10 +119,14 @@ export function relaySuccess(
     ctx.runtime.health.endAttempt(servable.account.id, counts.tokensOut)
     try {
       accountHealth.settle(verdict)
+      // What the router's own probe asks next time: a chat model that answered here, on the evidence
+      // that settles a recovery, never one whose stream only opened.
+      if (priced && verdict.recovery === "succeeded" && verdict.failure === null)
+        ctx.runtime.health.completionAnswered(servable.account.id, servable.upstreamModel)
       const upstreamMs = at.upstreamMs + (ctx.runtime.clock.elapsed() - at.upstreamStarted)
       ;(ctx.runtime.recordTerminal ?? ctx.runtime.record)(
         attemptRecord({
-          ...ctx.runtime.attribution(attempt, servable),
+          ...attribution,
           // Counts are recorded only when the upstream stated a sample: on any outcome, an
           // unread response measured nothing, and its row says null rather than zero.
           tokens: facts.usageStated ? counts : undefined,
@@ -139,50 +147,13 @@ export function relaySuccess(
         }),
       )
       // Last, so a logging fault cannot cost the breaker update or the usage row above.
-      if (unread !== null || facts.usageRecovered === true)
-        logUsageUnread(
-          ctx.log,
-          servable.account.id,
-          unread,
-          facts.terminal,
-          descriptor.eventTypes?.(),
-          facts.unavailableReason,
-          facts.unavailableSalvage,
-          facts.unavailableDiagnostics,
-        )
-      if (verdict.errorClass === UPSTREAM_INCOMPLETE)
-        logIncomplete(
-          ctx.log,
-          servable.account.id,
-          facts.incompleteReason,
-          descriptor.eventTypes?.(),
-          facts.upstreamIncompleteReason,
-          facts.diagnostics,
-        )
-      if (verdict.failure !== null) {
-        logStreamFailure(
-          ctx.log,
-          servable.account.id,
-          verdict.errorClass,
-          facts.provider?.message,
-          ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
-          error instanceof TranslationStreamError ? undefined : error,
-          descriptor.eventTypes?.(),
-          facts.terminal === "explicit_error" ? facts.diagnostics : facts.unavailableDiagnostics,
-          facts.terminal === "explicit_error" ? null : facts.unavailableSalvage,
-        )
-      } else if (error instanceof TranslationStreamError && facts.unavailableDiagnostics?.malformed)
-        logStreamFailure(
-          ctx.log,
-          servable.account.id,
-          verdict.errorClass,
-          undefined,
-          ctx.reasonMaxChars ?? DEFAULT_LOG_REASON_MAX_CHARS,
-          undefined,
-          descriptor.eventTypes?.(),
-          facts.unavailableDiagnostics,
-          facts.unavailableSalvage,
-        )
+      logRelaySettled(ctx, servable.account.id, {
+        verdict,
+        unread,
+        facts,
+        error,
+        eventTypes: descriptor.eventTypes?.(),
+      })
     } finally {
       try {
         at.releaseProbe?.()
@@ -230,12 +201,18 @@ export function relaySuccess(
     servable.translation === null &&
     priced &&
     (servable.kind === "sdk" || (ctx.request !== undefined && costRequested(ctx.request.headers)))
-  // A client stream that breaks after its first byte ends with the router's error event.
-  const lastWords = routerErrorEnding(
+  // A client stream that breaks after its first byte ends with the router's error event, unless the
+  // answer was already whole: an error behind `message_stop` would fail a turn that succeeded.
+  const brokenEnding = routerErrorEnding(
     ctx.runtime.ingressDialect,
-    { requestId: ctx.runtime.requestId ?? null, attempt, accountId: servable.account.id },
+    {
+      requestId: ctx.runtime.requestId ?? null,
+      attempt: attribution.attempt,
+      accountId: servable.account.id,
+    },
     ctx.request?.signal,
   )
+  const lastWords = (error: unknown) => (answered() ? new Uint8Array() : brokenEnding(error))
   if (servable.translation === null && !restamp)
     return relayResponse(
       response,
@@ -250,7 +227,6 @@ export function relaySuccess(
     fields: (whole) => {
       // A JSON body's usage reads only at its end, and `whole` says the end has been observed.
       const facts = whole ? observation.finish() : observation.snapshot()
-      const attribution = ctx.runtime.attribution(attempt, servable)
       const reportedCost = facts.reportedCost ?? null
       return usageCostFields(
         facts,
@@ -265,13 +241,17 @@ export function relaySuccess(
       ingress: ctx.runtime.ingressDialect,
       requestId: ctx.runtime.requestId ?? null,
       accountId: servable.account.id,
-      attempt,
+      attempt: attribution.attempt,
     },
     pair: servable.translation ?? restampingPair(servable.dialect),
     // The same account's seal the request was converted under, so reasoning this upstream issues
     // is sealed to it and only it.
     context: withReasoningSeal(
-      { ...ctx.translation, includeUsage: ctx.translated?.includeUsage() === true },
+      {
+        ...ctx.translation,
+        includeUsage: ctx.translated?.includeUsage() === true,
+        structuredOutput: ctx.translated?.structuredOutput() === true && at.nativeOutput !== true,
+      },
       reasoningSealFor(ctx, servable),
     ),
     // Only for a client that did not ask to stream; one that did is forwarded event by event. A

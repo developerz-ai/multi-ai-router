@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { inArray } from "drizzle-orm"
 import { createDatabase, type DatabaseHandle } from "../../src/client"
 import { defaultMigrationsFolder, runMigrations } from "../../src/migrate"
+import { createRecoveryRepository } from "../../src/repositories/account-recovery-repository"
 import {
   type AccountRepository,
   createAccountRepository,
@@ -133,12 +134,18 @@ describe.skipIf(!url)("durable account authorization identity", () => {
     })
   })
   test("operator disable and recheck each fence a browser callback", async () => {
+    if (!handle) throw new Error("fixture missing")
     for (const mutation of ["disable", "recheck"] as const) {
       const row = await seed()
       const pending = await begin(row.id)
       if (!pending) throw new Error("fixture missing")
       if (mutation === "disable") await repo.disable(row.id, now)
-      else await repo.recheckAccount({ id: row.id, now })
+      else
+        await createRecoveryRepository(handle.db).beginOperatorRecovery({
+          accountId: row.id,
+          generationCandidate: crypto.randomUUID(),
+          cooldownMs: 60_000,
+        })
       expect(
         await repo.commitAuthorization({
           id: row.id,

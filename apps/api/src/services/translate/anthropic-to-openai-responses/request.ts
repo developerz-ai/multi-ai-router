@@ -133,6 +133,7 @@ export function anthropicToOpenAiResponsesRequestFromParsed(
   // second path would be a second copy of the JSON-Schema validation that could disagree with it.
   const chatTools =
     request.tools === undefined ? undefined : toolsToOpenAiChat(request.tools, onDrop)
+  const emptied = chatTools?.length === 0
   const toolChoice = toolChoiceForOpenAiChat(request.tool_choice, chatTools, onDrop)
 
   // `undefined` members are dropped by `JSON.stringify` on the way out, so an absent field stays
@@ -145,12 +146,10 @@ export function anthropicToOpenAiResponsesRequestFromParsed(
     temperature: request.temperature,
     top_p: request.top_p,
     stream: request.stream,
-    tools:
-      chatTools === undefined || chatTools.length === 0
-        ? undefined
-        : toolsToOpenAiResponses(chatTools),
+    tools: chatTools === undefined || emptied ? undefined : toolsToOpenAiResponses(chatTools),
+    // OpenAI refuses a parallel policy beside no tools, so it goes with the list it governed.
     parallel_tool_calls:
-      request.tool_choice?.disable_parallel_tool_use === undefined
+      emptied || request.tool_choice?.disable_parallel_tool_use === undefined
         ? undefined
         : !request.tool_choice.disable_parallel_tool_use,
     tool_choice: toolChoice === undefined ? undefined : toolChoiceToOpenAiResponses(toolChoice),

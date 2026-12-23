@@ -3,6 +3,7 @@ import { type ErrorBody, refusalBody } from "../../errors/render"
 import type { RouterVerdict } from "../../errors/router-object"
 import { encodeSseEvent } from "../translate"
 import { RouterShutdownError } from "./active-requests"
+import { ClientCancelledError, relayCancellationError } from "./relay-cancellation"
 
 /**
  * A client stream that breaks **after** its first byte ends with one router error event, never a
@@ -35,11 +36,11 @@ export type LastWords = (error: unknown) => Uint8Array | undefined
 export function routerErrorEnding(
   ingress: Dialect,
   facts: StreamEndFacts,
-  /** The client's own signal: once it has gone, nothing is written. */
-  client: AbortSignal | undefined,
+  /** The request's signal: a client that aborted it has gone; a shutdown aborts it with one there. */
+  request: AbortSignal | undefined,
 ): LastWords {
   return (error) =>
-    client?.aborted === true
+    request?.aborted === true && relayCancellationError(request) instanceof ClientCancelledError
       ? undefined
       : new TextEncoder().encode(streamEndEvent(ingress, error, facts))
 }

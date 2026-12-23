@@ -115,7 +115,7 @@ const ARMS = {
 const REAL_BUN = JSON.stringify(process.execPath)
 const fakeBun = (...arms: string[]): string =>
   `case "$1" in
---no-env-file) exec ${REAL_BUN} "$@" ;;
+--no-env-file | --env-file=*) exec ${REAL_BUN} "$@" ;;
 ${arms.join("\n")}
 esac
 exit 0`
@@ -350,9 +350,14 @@ test("hangs", async () => {
   // The suites empty the database they are given, so it has to be the one that was asked about. A
   // plain `bun` reads `.env` where `bun test` reads `.env.test`, and what it read would win.
   test.each([
-    ["a pattern", ["seen"], "3"],
-    ["one worker", [], "1"],
-  ])("with %s, the suite reads what `bun test` alone would", (_, args, workers) => {
+    ["a pattern", ["seen"], "3", "postgres://dotenv/test test"],
+    ["one worker", [], "1", "postgres://dotenv/test test"],
+    ["`--env-file`", ["--env-file=.env", "seen"], "3", "postgres://dotenv/plain plain"],
+    ["a space in it", ["--env-file=my own.env", "seen"], "3", "postgres://dotenv/own own"],
+    // Somebody who opts out of the files must not be handed the database they name, nor refused
+    // because it is down.
+    ["`--no-env-file`", ["--no-env-file", "seen"], "3", "undefined undefined"],
+  ])("with %s, the suite reads what `bun test` alone would", (_, args, workers, seen) => {
     const { dir, env } = tree(
       ["test"],
       fakeBun(
@@ -365,6 +370,7 @@ test("hangs", async () => {
     for (const [file, mode] of [
       [".env", "plain"],
       [".env.test", "test"],
+      ["my own.env", "own"],
     ] as const)
       writeFileSync(
         join(dir, file),
@@ -386,8 +392,11 @@ test("seen", () => writeFileSync("seen", process.env.DATABASE_URL + " " + proces
     })
 
     expect(run.exitCode).toBe(0)
-    expect(readFileSync(join(dir, "asked"), "utf8").trim()).toBe("postgres://dotenv/test")
-    expect(readFileSync(join(dir, "seen"), "utf8")).toBe("postgres://dotenv/test test")
+    const asked = join(dir, "asked")
+    expect(existsSync(asked) ? readFileSync(asked, "utf8").trim() : "undefined").toBe(
+      seen.split(" ")[0] ?? "",
+    )
+    expect(readFileSync(join(dir, "seen"), "utf8")).toBe(seen)
   })
 })
 
@@ -491,6 +500,36 @@ describe("bin/check", () => {
       run.kill("SIGTERM")
       expect(await run.exited).toBe(130)
       expect(alive(pidIn(file))).toBe(false)
+    } finally {
+      run.kill("SIGKILL")
+    }
+  })
+
+  test("a signal after typecheck has finished still waits for the suite", async () => {
+    const { dir, env } = tree(["check"], fakeBun())
+    script(
+      join(dir, "bin", "test"),
+      `sleep 60 & trap 'kill $!; sleep 1; touch "$OUT/cleaned"; exit 130' TERM; touch "$OUT/started"; wait`,
+    )
+    const run = Bun.spawn(["sh", "bin/check", "--verbose"], {
+      cwd: dir,
+      env,
+      stdout: "pipe",
+      stderr: "ignore",
+    })
+    try {
+      let printed = ""
+      const decoder = new TextDecoder()
+      for await (const chunk of run.stdout) {
+        printed += decoder.decode(chunk, { stream: true })
+        if (printed.includes("typecheck — exit 0")) break
+      }
+      await until(() => existsSync(join(dir, "started")), "the suite")
+      // The subshell that printed the verdict has to be gone too, for its pid to be a stale one.
+      await Bun.sleep(200)
+      run.kill("SIGTERM")
+      expect(await run.exited).toBe(130)
+      expect(existsSync(join(dir, "cleaned"))).toBe(true)
     } finally {
       run.kill("SIGKILL")
     }

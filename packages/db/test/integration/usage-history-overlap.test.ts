@@ -141,7 +141,7 @@ describe.skipIf(!historyUrl)("rolling legacy writer protection", () => {
   test("batch admission of an existing overlapping raw fact keeps stored evidence and unknown requests", async () => {
     const row = historyAttempt({ createdAt: new Date("1984-01-08") })
     await fixture.db().insert(usageRecords).values(row)
-    await fixture.usage().insertMany([{ ...row, tokensIn: 999 }])
+    await fixture.usage().insertBatch({ attempts: [{ ...row, tokensIn: 999 }], terminals: [] })
     const [receipt] = await fixture
       .db()
       .select()

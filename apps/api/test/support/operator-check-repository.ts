@@ -4,11 +4,11 @@ import type { OperatorRecoveryRepository } from "../../src/services/accounts/rec
 export function operatorCheckRepository(input: {
   begin: OperatorRecoveryRepository["beginOperatorRecovery"]
   find: (id: string) => AccountRow | undefined
-  read?: OperatorRecoveryRepository["readOperatorCooldown"]
+  /** The recovery whose cooldown still runs, if any: the reservation is refused with it. */
+  read?: (accountId: string) => ReturnType<OperatorRecoveryRepository["beginOperatorRecovery"]>
 }): OperatorRecoveryRepository {
   return {
     beginOperatorRecovery: input.begin,
-    readOperatorCooldown: input.read ?? (async () => undefined),
     reserveOperatorCheck: async ({ accountId, claimToken, leaseMs }) => {
       const held = await input.read?.(accountId)
       if (held !== undefined)

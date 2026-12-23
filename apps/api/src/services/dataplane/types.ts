@@ -126,7 +126,7 @@ export interface RequestSample {
    */
   readonly durationMs: number
   readonly streamed: boolean
-  /** Whether the model resolved against the routing catalog; absent before selection ran. */
+  /** Whether this deployment serves the model (`served-models.ts`); absent when none was read. */
   readonly modelKnown?: boolean
 }
 

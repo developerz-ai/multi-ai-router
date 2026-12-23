@@ -315,14 +315,14 @@ describe("a long-context tier replaces the standard card, it does not top it up"
   // Every vendor publishing one of these bills the *whole* request at the higher rate once the
   // prompt crosses the line. Charging only the excess would understate a long request by about half.
   test("a prompt one token under the threshold bills at the standard rate", () => {
-    // Standard card: $4/Mtok input (gpt-5.6-sol's published standard rate).
+    // Standard card: $5/Mtok input (gpt-5.6-sol's published standard rate).
     expect(
       estimateCost({
         provider: "openai-api",
         model: "gpt-5.6-sol",
         tokens: tokens({ tokensIn: 271_999 }),
       }).costEstimate,
-    ).toBe(((271_999 * 4) / 1_000_000).toFixed(6))
+    ).toBe(((271_999 * 5) / 1_000_000).toFixed(6))
   })
 
   test("a prompt at the threshold bills the entire request at the long-context rate", () => {
@@ -331,8 +331,8 @@ describe("a long-context tier replaces the standard card, it does not top it up"
       model: "gpt-5.6-sol",
       tokens: tokens({ tokensIn: 272_000 }),
     })
-    // $8/Mtok across all 272k, not $4 on the first 272k plus $8 on nothing.
-    expect(long.costEstimate).toBe((272_000 * (8 / 1_000_000)).toFixed(6))
+    // $10/Mtok across all 272k, not $5 on the first 272k plus $10 on nothing.
+    expect(long.costEstimate).toBe((272_000 * (10 / 1_000_000)).toFixed(6))
   })
 
   test("the threshold is measured against the whole prompt, cached tokens included", () => {
@@ -343,8 +343,8 @@ describe("a long-context tier replaces the standard card, it does not top it up"
       model: "gpt-5.6-sol",
       tokens: tokens({ tokensIn: 100_000, cacheReadTokens: 172_000 }),
     })
-    // Long-context card: $8 input, $0.80 cached read.
-    expect(split.costEstimate).toBe(((100_000 * 8 + 172_000 * 0.8) / 1_000_000).toFixed(6))
+    // Long-context card: $10 input, $1 cached read.
+    expect(split.costEstimate).toBe(((100_000 * 10 + 172_000 * 1) / 1_000_000).toFixed(6))
   })
 
   test("a model with no published tier is one price whatever the prompt", () => {

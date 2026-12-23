@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
+import { parseExactJson } from "../../services/translate/shared/exact-json"
 
 export const CLAUDE_FAST_CLI_VERSION = "2.1.354"
 const SEEDS: Readonly<Record<string, bigint>> = {
@@ -77,7 +78,7 @@ const PROJECTION_DROPS: ReadonlySet<string> = new Set([
 ])
 
 export function inspectIntegrity(bodyText: string) {
-  const body = record.parse(JSON.parse(bodyText))
+  const body = record.parse(parseExactJson(bodyText))
   const blocks = z.array(record).parse(body.system)
   const block = blocks.find(
     (entry) => typeof entry.text === "string" && entry.text.startsWith(BILLING),

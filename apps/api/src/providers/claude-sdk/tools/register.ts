@@ -58,6 +58,14 @@ const declaredToolSchema = z.looseObject({
   defer_loading: z.boolean().nullish(),
 })
 
+/**
+ * The SDK keeps its registered tools in a plain object, so a tool named `constructor` or `toString`
+ * reads as registered twice and its own throw names no cause a client could act on. Fast mode and
+ * API-key accounts carry such a tool, so this is the transport's limit, not a bad request.
+ */
+export const TOOL_NAME_UNCARRIED =
+  "is taken inside the Claude Agent SDK, so this transport cannot carry the tool"
+
 const toolsSchema = z.looseObject({ tools: z.array(declaredToolSchema).nullish() })
 
 export type DeclaredTool = z.infer<typeof declaredToolSchema>
@@ -87,6 +95,8 @@ export interface PassthroughInput {
   readonly tools: readonly DeclaredTool[]
   /** Terminates the subprocess, for an early stop. */
   readonly abort?: () => void
+  /** See `EarlyStopInput.onAnswerEnd`. */
+  readonly onAnswerEnd?: () => void
   /**
    * The client's `tool_choice`. Absent or `"auto"` registers every declared tool, unchanged. `"none"`
    * returns `null` — the same "no passthrough at all" a client with no tools gets, which is the one
@@ -126,6 +136,9 @@ export function createPassthrough(input: PassthroughInput): Passthrough | null {
     }
     ordered = forced
   }
+  const uncarried = ordered.find((tool) => tool.name in Object.prototype)
+  if (uncarried !== undefined)
+    throw new Error(`the tool name "${uncarried.name}" ${TOOL_NAME_UNCARRIED}`)
   if (ordered.length === 0) {
     // `"any"` with nothing declared has nothing to require a call from — Anthropic's own API rejects
     // this shape, and returning null would silently downgrade the turn to a plain chat, the exact
@@ -155,6 +168,7 @@ export function createPassthrough(input: PassthroughInput): Passthrough | null {
   const earlyStop = createEarlyStop({
     rewriter: createToolRewriter(schemas),
     ...(input.abort === undefined ? {} : { abort: input.abort }),
+    ...(input.onAnswerEnd === undefined ? {} : { onAnswerEnd: input.onAnswerEnd }),
     ...(input.holdTimeoutSeconds === undefined
       ? {}
       : { holdTimeoutSeconds: input.holdTimeoutSeconds }),

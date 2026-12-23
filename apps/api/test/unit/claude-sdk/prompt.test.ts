@@ -355,6 +355,32 @@ describe("blocks with no user-message equivalent", () => {
     ])
   })
 
+  test.each([
+    ["document", { type: "document", source: { type: "file", file_id: "file_1" } }, "file"],
+    [
+      "image",
+      { type: "image", source: { type: "base64", media_type: "image/bmp", data: "Qk0=" } },
+      "image/bmp",
+    ],
+  ])("a tool_result's %s that cannot be forwarded is named in the line", (kind, block, source) => {
+    const omitted = `[${kind} omitted: unsupported source type ${source}]`
+    const line = (content: readonly Record<string, unknown>[]) =>
+      buildSdkPrompt({
+        messages: [user([{ type: "tool_result", tool_use_id: "toolu_1", content }])],
+        plan: FRESH,
+      })
+
+    expect(line([{ type: "text", text: "Here is the file." }, block])).toEqual([
+      {
+        type: "text",
+        text: `[the client ran the requested tool and it returned: Here is the file.\n${omitted}]`,
+      },
+    ])
+    expect(line([block])).toEqual([
+      { type: "text", text: `[the client ran the requested tool and it returned: ${omitted}]` },
+    ])
+  })
+
   test("a tool_result with neither text nor images still reads as no textual output", () => {
     const blocks = buildSdkPrompt({
       messages: [user([{ type: "tool_result", tool_use_id: "toolu_1", content: [] }])],

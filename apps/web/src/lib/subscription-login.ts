@@ -18,8 +18,6 @@ const DAY_MS = 86_400_000
  * sends `renewalRequiredSoon` against `CLAUDE_LOGIN_RENEWAL_WARN_DAYS`, and that wins.
  */
 export const LOGIN_WARN_MS = 7 * DAY_MS
-/** The banner's "within N days" when the API does not say. */
-export const DEFAULT_WARN_DAYS = 7
 /** Danger from two days out: the next quiet moment may be after the expiry. */
 export const LOGIN_DANGER_MS = 2 * DAY_MS
 
@@ -133,15 +131,6 @@ export function subscriptionBadge(credential: SubscriptionCredentialView | null)
   return multiplier === null ? name : `${name} ${multiplier}×`
 }
 
-export interface SubscriptionHealth {
-  /** Expired or observed dead — each needs one browser login. */
-  readonly needsReconnect: readonly AccountView[]
-  /** Still valid, but inside the warn threshold. Disjoint from `needsReconnect`. */
-  readonly expiringSoon: readonly AccountView[]
-  /** The server's configured warn window. Absent → seven. */
-  readonly warnDays?: number
-}
-
 /**
  * A subscription login that still works but is inside the server's warn window: the account that
  * should be reconnected before it dies. Disabled accounts are never asked.
@@ -155,29 +144,6 @@ export function isLoginExpiringSoon(account: AccountView, nowMs: number): boolea
   const login = describeLoginExpiry(account, nowMs)
   if (login.kind !== "valid" || login.expiresAtMs === null) return false
   return credentialOf(account)?.renewalRequiredSoon ?? login.expiresAtMs - nowMs <= LOGIN_WARN_MS
-}
-
-/**
- * The two lists: logins that are gone, and logins about to go. Disabled accounts are left out of both: an operator
- * who switched a subscription off is not asked to log it back in.
- */
-export function summarizeSubscriptions(
-  accounts: readonly AccountView[],
-  nowMs: number,
-): SubscriptionHealth {
-  const needsReconnect: AccountView[] = []
-  const expiringSoon: AccountView[] = []
-  let warnDays: number | undefined
-  for (const account of accounts) {
-    if (!isSubscriptionLogin(account) || account.status === "disabled") continue
-    warnDays ??= credentialOf(account)?.renewalWarnDays
-    const login = describeLoginExpiry(account, nowMs)
-    if (login.kind === "expired") needsReconnect.push(account)
-    else if (isLoginExpiringSoon(account, nowMs)) expiringSoon.push(account)
-  }
-  return warnDays === undefined
-    ? { needsReconnect, expiringSoon }
-    : { needsReconnect, expiringSoon, warnDays }
 }
 
 /** How many labels a sentence spells out before "and N more". Three reads; eleven is a wall. */

@@ -8,6 +8,7 @@ import {
   type ExhaustedWatch,
   stepExhaustedWatch,
 } from "../../services/routing/exhausted-retest"
+import { recoveryIsGated } from "../../services/routing/recovery-filter"
 
 /**
  * The `exhausted` half of `cooldown_recheck`: the bounded re-test rule 7 now requires
@@ -100,7 +101,10 @@ export function createExhaustedRetest(
     let retested = 0
     for (const account of known) {
       if (signal.aborted) break
-      const exhausted = snapshot(account.id)?.status === "exhausted"
+      const live = snapshot(account.id)
+      const exhausted = live?.status === "exhausted"
+      // The last re-test has no verdict yet: that is no healthy look, so the wait it set stands.
+      if (!exhausted && live !== undefined && recoveryIsGated(live)) continue
       const prior = watches.get(account.id)
       const step = stepExhaustedWatch(prior, exhausted, nowMs, ports.schedule)
       if (!step.retest || step.watch === undefined) {

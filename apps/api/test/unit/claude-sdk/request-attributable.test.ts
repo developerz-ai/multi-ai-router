@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { classifySdkFailure } from "../../../src/providers/claude-sdk/errors"
 import { SDK_FAILURE_RULES } from "../../../src/providers/claude-sdk/failure-rules"
+import { createPassthrough } from "../../../src/providers/claude-sdk/tools/register"
 
 /**
  * 101 finding 05.14: "Extra Usage gated" is provoked by the request (a client harness fingerprint,
@@ -32,10 +33,11 @@ describe("a request-attributable refusal", () => {
       (rule) => rule.signal,
     )
     // structured-output-unsupported: R1, `structured-output-refusal.test.ts`;
-    // server-tool-unsupported: `server-tool-refusal.test.ts`.
+    // server-tool-unsupported: `server-tool-refusal.test.ts`; tool-name-unsupported: below.
     expect(flagged).toEqual([
       "claude-sdk:structured-output-unsupported",
       "claude-sdk:server-tool-unsupported",
+      "claude-sdk:tool-name-unsupported",
       "claude-sdk:extra-usage-gated",
       "claude-sdk:extra-usage-gated",
     ])
@@ -50,6 +52,23 @@ describe("a request-attributable refusal", () => {
         "requestAttributable",
       )
     }
+  })
+})
+
+test("a tool name this transport cannot hold is the request's 400, tried elsewhere first", () => {
+  let failure: unknown
+  try {
+    createPassthrough({ tools: [{ name: "constructor" }] })
+  } catch (error) {
+    failure = error
+  }
+  const { classification } = classifySdkFailure(failure)
+  expect(classification).toMatchObject({
+    signal: "claude-sdk:tool-name-unsupported",
+    status: 400,
+    retryable: true,
+    requestAttributable: true,
+    permanentForRequest: true,
   })
 })
 

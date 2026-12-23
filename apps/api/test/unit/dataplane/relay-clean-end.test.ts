@@ -73,6 +73,12 @@ describe("cleanEndFault", () => {
     expect(cleanEndFault(observer.finish(), SSE)).toBe("truncated")
   })
 
+  test("a body with no bytes at all answered nothing, whatever it said it was", () => {
+    expect(cleanEndFault(ended("anthropic", JSON_TYPE, ""), JSON_TYPE)).toBe("non-answer")
+    expect(cleanEndFault(ended("openai-chat", "text/plain", ""), "text/plain")).toBe("non-answer")
+    expect(cleanEndFault(ended("anthropic", SSE, ""), SSE)).toBe("truncated")
+  })
+
   test("a frame lost mid-stream may have been the ending: nothing is told", () => {
     const big = `data: {"type":"message_delta","pad":"${"x".repeat(200)}"\n\n`
     expect(cleanEndFault(ended("anthropic", SSE, delta + big, 64), SSE)).toBeNull()

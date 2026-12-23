@@ -3,6 +3,7 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { UsageRange } from "../../src/lib/api/usage"
 import { UsageCustomRange } from "../../src/routes/usage/UsageCustomRange"
+import { fire } from "../support/dom"
 
 /**
  * The custom-range form's inputs follow the range in the URL (#228). What they must not do is
@@ -70,6 +71,20 @@ describe("UsageCustomRange", () => {
       // The clear is a resync, not a disable: the inputs follow the URL in both directions.
       expect(inputs().every((input) => input.value.length > 0)).toBe(true)
       expect(container.textContent).toContain("Showing a custom range")
+    })
+  })
+
+  test("half a date is left in its box: writing it back would empty the rest", () => {
+    withMount(CUSTOM, (_setRange, inputs) => {
+      const from = inputs()[0]
+      if (from === undefined) throw new Error("no From box")
+      // What a browser reports halfway from 31 October to 28 February: no value, a bad input.
+      // happy-dom models neither, so both are stated here, and any write to the box is recorded.
+      const writes: string[] = []
+      Object.defineProperty(from, "validity", { value: { badInput: true } })
+      Object.defineProperty(from, "value", { get: () => "", set: (value) => writes.push(value) })
+      fire(from, "input")
+      expect(writes).toEqual([])
     })
   })
 })

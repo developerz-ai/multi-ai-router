@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { EMPTY_TOTALS, type UsageBreakdownRow, type UsageTotals } from "../../src/lib/api/usage"
+import type { UsageBreakdownRow, UsageTotals } from "../../src/lib/api/usage"
 import {
   indexUsage,
   NO_USAGE,
@@ -10,6 +10,7 @@ import {
   topNMeasureValue,
   usageFor,
 } from "../../src/lib/usage-index"
+import { EMPTY_TOTALS } from "../support/usage-totals"
 
 /**
  * The join and the ranking, pinned.

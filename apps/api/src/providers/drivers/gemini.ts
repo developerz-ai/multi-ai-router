@@ -1,6 +1,12 @@
 import { z } from "zod"
 import { createHttpDriver } from "../driver"
-import { messageRule, providerScoped, typeRule } from "../failure/classify"
+import {
+  messageRule,
+  onStatus,
+  providerScoped,
+  typeRule,
+  withResetEstimate,
+} from "../failure/classify"
 import { readErrorFacts } from "../failure/error-body"
 import { parseDurationSeconds } from "../rate-limit/duration"
 import { parseRateLimitHeaders } from "../rate-limit/parse"
@@ -43,8 +49,10 @@ const BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 /**
  * Provenance: `RESOURCE_EXHAUSTED` (HTTP 429) is what Gemini returns for **both** a per-minute
  * request/token limit and a spent free-tier daily allowance. Both refill on a clock, so both are
- * `cooling_down` — never `exhausted`. Blast radius: reading this as a dead balance would park a
- * healthy key at `402`, which no clock would ever undo (CLAUDE.md non-negotiable 7).
+ * `cooling_down` — never `exhausted`. A depleted prepaid balance wears the same name, on a `402` or
+ * under its own sentence, and is read first ({@link BILLING_STOPPED}). Blast radius: reading this as
+ * a dead balance would park a healthy key at `402`, which no clock would ever undo (CLAUDE.md
+ * non-negotiable 7).
  */
 const RATE_LIMIT_STATUSES = ["RESOURCE_EXHAUSTED"]
 
@@ -95,8 +103,10 @@ const WIRE_STATUSES = [400]
 
 /**
  * Provenance: the only Gemini refusals **no clock can fix** — billing never enabled on the project,
- * a billing account that no longer resolves, or a suspended project. They arrive as
- * `FAILED_PRECONDITION` (400) or `PERMISSION_DENIED` (403); Google never answers `402`.
+ * a billing account that no longer resolves, a suspended project, or a spent prepaid balance. The
+ * first three arrive as `FAILED_PRECONDITION` (400) or `PERMISSION_DENIED` (403). The balance is
+ * `402` by aistudio.google.com/docs/billing (read 2026-12-22) and `429` in the field
+ * (discuss.ai.google.dev/t/169541), `RESOURCE_EXHAUSTED` on both.
  *
  * Deliberately narrow. Gemini's own *rate-limit* message says "check your plan and billing
  * details", so keying on the word "billing" alone would flip every throttled request to `exhausted`
@@ -104,7 +114,16 @@ const WIRE_STATUSES = [400]
  * which is why this matches only phrasing a billing stop uses and a throttle never does.
  */
 const BILLING_STOPPED =
-  /enable billing|requires billing|billing account [^.]{0,64}not found|has been suspended/i
+  /enable billing|requires billing|billing account [^.]{0,64}not found|has been suspended|prepayment credits are depleted/i
+const PAYMENT_REQUIRED = [402]
+
+/**
+ * Provenance: `429 RESOURCE_EXHAUSTED` "Your project has exceeded its monthly spending cap."
+ * (discuss.ai.google.dev/t/180351, read 2026-12-22). The month turning lifts it, so it cools; no reset
+ * is stated, so ours is an hourly re-test. Blast radius: how soon a raised cap is noticed.
+ */
+const MONTHLY_CAP = /exceeded its monthly spending cap/i
+const MONTHLY_CAP_RETEST_SECONDS = 60 * 60
 
 /**
  * Provenance: Google answers a rejected key on this surface with `UNAUTHENTICATED` (401), while the
@@ -209,6 +228,14 @@ const driver = createHttpDriver({
     messageRule("credits-exhausted", "gemini:billing-stopped", BILLING_STOPPED, {
       statuses: BILLING_STATUSES,
     }),
+    onStatus(
+      PAYMENT_REQUIRED,
+      typeRule("credits-exhausted", "gemini:payment-required", RATE_LIMIT_STATUSES),
+    ),
+    withResetEstimate(
+      messageRule("rate-limited", "gemini:monthly-cap", MONTHLY_CAP, { statuses: [429] }),
+      MONTHLY_CAP_RETEST_SECONDS,
+    ),
     typeRule("rate-limited", "gemini:RESOURCE_EXHAUSTED", RATE_LIMIT_STATUSES),
     typeRule("auth", "gemini:auth-status", AUTH_STATUSES),
     messageRule("auth", "gemini:api-key-invalid", BAD_API_KEY, { statuses: BAD_KEY_STATUSES }),

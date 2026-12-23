@@ -109,6 +109,17 @@ describe("toRate", () => {
     expect(toRate("-1")).toBeNull()
   })
 
+  test("a decimal comma is refused, never read as the digits before it", () => {
+    expect(toRate("1,25")).toBeNull()
+    expect(toRate("3 dollars")).toBeNull()
+    expect(toRate("1.2.5")).toBeNull()
+  })
+
+  test("a half-typed decimal is the number so far", () => {
+    expect(toRate("0.")).toBe(0)
+    expect(toRate(".5")).toBe(0.5)
+  })
+
   test("empty and non-numeric text are rejected, not coerced to zero", () => {
     expect(toRate("")).toBeNull()
     expect(toRate("free")).toBeNull()

@@ -16,6 +16,7 @@ SAFE_HEADERS = {'accept', 'content-type', 'user-agent', 'anthropic-version',
                 'x-claude-code-sandy-plover'}
 SAFE_VALUES = {'type', 'role', 'model', 'stop_reason', 'stop_sequence', 'ttl', 'scope',
                'effort', 'display', 'keep', 'service_tier', 'speed', 'status', 'clear_at'}
+TOOL_CALLS = ('tool_use', 'server_tool_use', 'mcp_tool_use')  # A schema's `type` can be a list.
 LIMIT = 2 * 1024 * 1024
 IDENTITIES = {}
 
@@ -41,9 +42,22 @@ def billing(text):
         for key, value in re.findall(r'([a-z_]+)=([^;]+);', text))
 
 
+def redact(value):
+    # A tool's arguments: names show the shape, and no key makes a value safe to keep.
+    if isinstance(value, dict):
+        return {name: redact(nested) for name, nested in value.items()}
+    if isinstance(value, list):
+        return [redact(nested) for nested in value]
+    if isinstance(value, str):
+        return f'<redacted: {len(value)} chars>'
+    return None if value is None else '<redacted>'
+
+
 def shape(value, key=''):
     if isinstance(value, dict):
-        return {name: shape(nested, name) for name, nested in value.items()}
+        tool_call = value.get('type') in TOOL_CALLS
+        return {name: redact(nested) if tool_call and name == 'input' else shape(nested, name)
+                for name, nested in value.items()}
     if isinstance(value, list):
         return [shape(nested, key) for nested in value]
     if isinstance(value, str):

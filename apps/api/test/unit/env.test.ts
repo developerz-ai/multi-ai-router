@@ -337,6 +337,26 @@ describe("parseEnv", () => {
       expect(error.message).toContain("docs/idea/13-admin-oidc.md")
     })
 
+    for (const [name, value] of [
+      ["ADMIN_OIDC_CLIENT_SECRET", "shh"],
+      ["ADMIN_OIDC_ADMIN_SUBJECT", "subject-123"],
+      ["ADMIN_OIDC_SCOPES", "openid"],
+      ["ADMIN_OIDC_CLOCK_SKEW_SECONDS", "30"],
+      ["ADMIN_OIDC_JWKS_TTL_SECONDS", "60"],
+    ] as const) {
+      const core = { DATABASE_URL: base.DATABASE_URL, ENCRYPTION_KEY }
+
+      test(`${name} alone is a partial block, not "OIDC off"`, () => {
+        const error = expectEnvError({ ...core, [name]: value })
+        expect(error.variables).toContain("ADMIN_OIDC_ISSUER_URL")
+        expect(error.message).not.toContain("shh")
+      })
+
+      test(`an empty ${name}, as compose passes an unset one, is still "OIDC off"`, () => {
+        expect(parseEnv({ ...core, [name]: "" }).adminOidc).toBeNull()
+      })
+    }
+
     test("ADMIN_OIDC_ADMIN_EMAIL is a comma-separated allowlist, normalized and deduplicated", () => {
       const env = parseEnv({
         ...base,
@@ -586,6 +606,7 @@ describe("parseEnv", () => {
         overloadRetryBaseMs: 1_000,
         connectionRetries: 1,
         connectionRetryMs: 250,
+        gatewayRetryWithinMs: 3_000,
         modelThrottleWaitMs: 30_000,
         modelThrottleSuccessesPerStep: 3,
         failureThreshold: 3,

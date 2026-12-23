@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { fetchSession, logout } from "../../src/lib/api/auth"
 import { buildInit, buildPath, CSRF_HEADER, isMutating, request } from "../../src/lib/api/client"
-import { clearSession } from "../../src/lib/api/session"
+import { clearSession, sessionLost, startSession, takenOverBy } from "../../src/lib/api/session"
+import type { SessionView } from "../../src/lib/api/types"
 
 // Transport rules, asserted without a network. The load-bearing one is the CSRF
 // header: the admin guard rejects a mutation that arrives without it, so a
@@ -130,4 +132,228 @@ describe("request before the session read has landed", () => {
       clearSession()
     }
   })
+})
+
+describe("a mutation refused for a stale CSRF token", () => {
+  /** Whose session the shared cookie names. */
+  let signedInNow = "admin"
+
+  /** A router whose session was re-minted elsewhere: only `current` passes the guard. */
+  async function refusedOnce(
+    current: string,
+    code: string,
+    run: (calls: string[]) => Promise<void>,
+    cookieOf = "admin",
+  ): Promise<void> {
+    signedInNow = cookieOf
+    const originalFetch = globalThis.fetch
+    const calls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const token = new Headers(init?.headers).get(CSRF_HEADER)
+      calls.push(`${init?.method} ${String(input).replace("/api/admin", "")} ${token}`)
+      if (String(input).endsWith("/auth/session")) {
+        return Response.json({ username: signedInNow, csrfToken: current })
+      }
+      return token === "fresh"
+        ? Response.json({ ok: true })
+        : Response.json({ error: { message: "refused", type: "t", code } }, { status: 403 })
+    }) as typeof fetch
+    startSession({ username: "admin", csrfToken: "stale" } as SessionView)
+    try {
+      await run(calls)
+    } finally {
+      globalThis.fetch = originalFetch
+      clearSession()
+    }
+  }
+  const recheck = () => request({ method: "POST", path: "/accounts/recheck" })
+
+  test("re-reads the session and is sent again under the fresh token", async () => {
+    await refusedOnce("fresh", "csrf_token_invalid", async (calls) => {
+      expect(await recheck()).toEqual({ ok: true })
+      expect(calls).toEqual([
+        "POST /accounts/recheck stale",
+        "GET /auth/session null",
+        "POST /accounts/recheck fresh",
+      ])
+    })
+  })
+
+  test("two at once share one session read", async () => {
+    await refusedOnce("fresh", "csrf_token_invalid", async (calls) => {
+      await Promise.all([recheck(), recheck()])
+      expect(calls.filter((call) => call.startsWith("GET"))).toHaveLength(1)
+      expect(calls.filter((call) => call.endsWith("fresh"))).toHaveLength(2)
+    })
+  })
+
+  test("is sent at most twice, however the second one is answered", async () => {
+    await refusedOnce("also-refused", "csrf_token_invalid", async (calls) => {
+      await expect(recheck()).rejects.toThrow("refused")
+      expect(calls.filter((call) => call.startsWith("POST"))).toHaveLength(2)
+    })
+  })
+
+  test("is not resent as somebody else: another operator signed in behind this tab", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        const changes = () => calls.filter((call) => call.startsWith("POST"))
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls).toEqual(["POST /accounts/recheck stale", "GET /auth/session null"])
+        // The view is still the first operator's: nothing it reads or presses next may adopt the
+        // other session, not even the shell's own session read.
+        await request({ method: "GET", path: "/pools" }).catch(() => {})
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect((await fetchSession()).username).toBe("second.operator")
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(changes()).toEqual(["POST /accounts/recheck stale"])
+      },
+      "second.operator",
+    )
+  })
+
+  test("a session read alone finds the other operator, before any change is pressed", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        await fetchSession()
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls.filter((call) => call.startsWith("POST"))).toEqual([])
+      },
+      "second.operator",
+    )
+  })
+
+  test("a refused sign out does not forget whose tab it is", async () => {
+    await refusedOnce(
+      "fresh",
+      "csrf_token_invalid",
+      async (calls) => {
+        await expect(logout()).rejects.toThrow("now signed in as second.operator")
+        await expect(recheck()).rejects.toThrow("now signed in as second.operator")
+        expect(calls.filter((call) => call.startsWith("POST"))).toEqual(["POST /auth/logout stale"])
+      },
+      "second.operator",
+    )
+  })
+
+  test("the first operator signing in again lifts it; so does a sign-in on this tab", async () => {
+    const other = "second.operator"
+    await refusedOnce("fresh", "csrf_token_invalid", async () => {
+      signedInNow = other
+      await expect(recheck()).rejects.toThrow(`now signed in as ${other}`)
+      signedInNow = "admin"
+      expect(await recheck()).toEqual({ ok: true })
+    })
+    await refusedOnce("fresh", "csrf_token_invalid", async () => {
+      signedInNow = other
+      await expect(recheck()).rejects.toThrow(`now signed in as ${other}`)
+      startSession({ username: other, csrfToken: "fresh" } as SessionView)
+      expect(await recheck()).toEqual({ ok: true })
+    })
+  })
+
+  test("any other 403 is final: only this code proves the write did not run", async () => {
+    await refusedOnce("fresh", "scope_violation", async (calls) => {
+      await expect(recheck()).rejects.toThrow("refused")
+      expect(calls).toEqual(["POST /accounts/recheck stale"])
+    })
+  })
+})
+
+describe("an answer asked for before somebody signed out and in on this tab", () => {
+  const ALICE = { username: "alice", csrfToken: "alices" } as SessionView
+  const BOB = { username: "bob", csrfToken: "bobs" } as SessionView
+
+  /** Alice asks, she signs out and Bob signs in here, and only then does her answer arrive. */
+  async function answeredLate(
+    ask: () => Promise<unknown>,
+    answer: () => Response,
+    then: (calls: string[], asked: Promise<unknown>) => Promise<void>,
+  ): Promise<void> {
+    const originalFetch = globalThis.fetch
+    const calls: string[] = []
+    let land = () => {}
+    const held = new Promise<void>((resolve) => {
+      land = resolve
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const token = new Headers(init?.headers).get(CSRF_HEADER)
+      calls.push(`${init?.method} ${String(input).replace("/api/admin", "")} ${token}`)
+      if (calls.length > 1) {
+        return Response.json(String(input).endsWith("/auth/session") ? BOB : { ok: true })
+      }
+      await held
+      return answer()
+    }) as typeof fetch
+    startSession(ALICE)
+    try {
+      const asked = ask()
+      asked.catch(() => {})
+      await Promise.resolve()
+      clearSession()
+      startSession(BOB)
+      land()
+      await then(calls, asked)
+    } finally {
+      globalThis.fetch = originalFetch
+      clearSession()
+    }
+  }
+  const write = () => request({ method: "POST", path: "/accounts/recheck" })
+  const refusal = (status: number, code: string) => () =>
+    Response.json({ error: { message: "refused", type: "t", code } }, { status })
+
+  test("a refused change is not resent under the new session", () =>
+    answeredLate(write, refusal(403, "csrf_token_invalid"), async (calls, asked) => {
+      await expect(asked).rejects.toThrow("so it was not made")
+      expect(calls).toEqual(["POST /accounts/recheck alices"])
+      expect(await write()).toEqual({ ok: true })
+      expect(calls.at(-1)).toBe("POST /accounts/recheck bobs")
+    }))
+
+  test("a change pressed just before the sign-in is not sent with the new token", async () => {
+    const originalFetch = globalThis.fetch
+    let sent = 0
+    globalThis.fetch = (async () => {
+      sent += 1
+      return Response.json({ ok: true })
+    }) as unknown as typeof fetch
+    startSession(ALICE)
+    try {
+      const asked = write()
+      startSession(BOB)
+      await expect(asked).rejects.toThrow("so it was not made")
+      expect(sent).toBe(0)
+    } finally {
+      globalThis.fetch = originalFetch
+      clearSession()
+    }
+  })
+
+  test("a session read neither closes the new console nor takes its token", () =>
+    answeredLate(
+      fetchSession,
+      () => Response.json(ALICE),
+      async (calls, asked) => {
+        await asked
+        expect(takenOverBy()).toBeNull()
+        expect(await write()).toEqual({ ok: true })
+        expect(calls).toEqual(["GET /auth/session null", "POST /accounts/recheck bobs"])
+      },
+    ))
+
+  test("a 401 does not sign the new operator out", () =>
+    answeredLate(
+      () => request({ method: "GET", path: "/pools" }),
+      refusal(401, "unauthorized"),
+      async (_calls, asked) => {
+        await expect(asked).rejects.toThrow("refused")
+        await Promise.resolve()
+        expect(sessionLost()).toBe(false)
+      },
+    ))
 })
