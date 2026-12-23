@@ -4,7 +4,7 @@ import type { AttemptFailure, FailureKind } from "../routing"
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import type { ResponseObservationFacts } from "../usage/response-observer-types"
 import { RouterShutdownError } from "./active-requests"
-import { failoverKind } from "./attempt"
+import { failoverKind, UPSTREAM_INCOMPLETE } from "./attempt-failure"
 import { failureOutcome } from "./records"
 import { ClientCancelledError } from "./relay-cancellation"
 import { cleanEndFault } from "./relay-clean-end"
@@ -29,9 +29,6 @@ const success: RelayVerdict = {
  * signal from a closed list, as both current hooks do.
  */
 export const HOOK_SIGNAL = /^[a-z0-9-]+:[a-z0-9_:-]{1,64}$/
-
-/** A response that stopped short: the upstream said so, or it ended with no ending at all. */
-export const UPSTREAM_INCOMPLETE = "upstream_incomplete"
 
 /** The protocol-default `error_class` for an upstream that broke its dialect's contract. */
 const UPSTREAM_PROTOCOL_ERROR = "upstream_protocol_error"

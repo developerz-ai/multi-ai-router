@@ -150,7 +150,23 @@ export function clientRecipes(
         { label: "Shell environment", text: `export MULTI_AI_ROUTER_KEY="${keyValue}"` },
       ],
       caveat:
-        'wire_api = "responses" targets POST /v1/responses. Set it to "chat" to go through /v1/chat/completions instead — the router serves both.',
+        'wire_api = "responses" targets POST /v1/responses, the only one Codex speaks. The router translates it for an account on another dialect.',
+      warning: null,
+    },
+    {
+      id: "lol",
+      label: "lol",
+      lead: "Two settings, a URL and a key. lol init writes them to ~/.lol/config.toml and checks them live.",
+      steps: [
+        "Run lol init and choose other (any URL).",
+        "Paste the two values below. The URL carries no /v1 suffix: lol adds it, and speaks both dialects.",
+      ],
+      snippets: [
+        { label: "url", text: origin },
+        { label: "key", text: keyValue },
+      ],
+      caveat:
+        "Behind one URL, lol picks a model from what this key can list. An account that takes any model name lists none until Discover fills its models in.",
       warning: null,
     },
     {

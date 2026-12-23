@@ -32,7 +32,7 @@ import type { AccountSnapshot } from "./types"
 
 /**
  * One model held off one account until `until`: `unsupported` (the provider does not serve the name)
- * or `rate-limited` (`strikes`, `pace`, `servedAt` outlive `until`; `dataplane/health-model-holds.ts`).
+ * or `rate-limited` (`strikes` and the pace fields outlive `until`; `dataplane/health-model-holds.ts`).
  */
 export interface ModelRefusal {
   readonly until: Date
@@ -40,6 +40,7 @@ export interface ModelRefusal {
   readonly resetSource?: ResetSource
   readonly strikes?: number
   readonly served?: number // successes in a row; a full run steps `strikes` down one
+  readonly countedFrom?: number // when recording `servedAt` began (`dataplane/model-pace.ts`)
   readonly servedAt?: readonly number[]
   readonly pace?: number
 }

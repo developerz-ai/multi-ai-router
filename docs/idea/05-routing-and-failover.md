@@ -200,17 +200,20 @@ incident and steps nothing unless it names a reset of its own, and an estimated 
 (2.83.0's first hour in prod: holds of two to five minutes, 241 of 756 requests refused on them).
 
 **A throttled model is paced to the requests a minute its vendor takes** (`dataplane/model-pace.ts`).
-While a pair holds a throttle entry it records its successes in the trailing minute. A `429` that
-follows `n` of them teaches a pace of `n` (never above a pace already learned); a `429` on a minute
-with no success teaches nothing, since a soft throttle refuses some requests on an idle minute and a
-pace of zero would refuse everything. Once the minute holds `pace` successes (counted at the `429`
+While a pair holds a throttle entry it records its successes in the trailing minute, counted from the
+instant the entry was made. Once that count spans a whole minute, a `429` that follows `n` successes
+in it teaches a pace of `n` (never above a pace already learned). Until then the count is a part of
+what the vendor took and teaches nothing; the backoff hold alone paces the pair (#772: about 85
+requests served in a minute, then two `429`s 1.3 s apart, read as a pace of one and refused the model
+for 60 s). A `429` on a minute with no success teaches nothing either, since a soft throttle refuses
+some requests on an idle minute and a pace of zero would refuse everything. Once the minute holds `pace` successes (counted at the `429`
 that learns the pace too), the pair is held, labeled `estimated`, until the oldest leaves it. That
 deadline is not cut to `ROUTING_MODEL_THROTTLE_WAIT_MS`: a pair reopened early draws the same vendor
 `429`, so a request that cannot wait for room hears the `429` with its `Retry-After` instead. That
 `Retry-After` is the hold's own instant (`estimated`) whenever the vendor's `429` named no reset, not
 the generic unknown-reset wait, so the client comes back when the model serves again. A throttle
-entry is remembered for at least one pace window past its hold even under a shorter
-`ROUTING_MAX_BACKOFF_MS`, or the minute's successes would be gone before the `429` they explain.
+entry is remembered for at least two minutes past its hold even under a shorter
+`ROUTING_MAX_BACKOFF_MS`, or the count would be gone before it spans the minute a `429` learns from.
 Each step down of the hold (a run of `ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP` successes) lifts the
 pace one, so a vendor that raised its limit is found again, and the pace lapses with the strikes. A
 served reply whose rate-limit headers read that model's own limiter spent (`remaining: 0`) and name
@@ -1659,8 +1662,9 @@ Some upstreams answer a wall with a success status: MiniMax a drained balance as
 - **An upstream stream** is read to its first event that is not a preamble (`message_start`, `ping`, `response.created`, `response.in_progress`, and since 2.77.0 Codex's `response.metadata` / `codex.response.metadata`, which arrive before its `error`; Codex answers a spent plan as `response.created` then `response.failed`). An error there is a wall; anything else (content, a completed keepalive comment) commits. A keepalive comment (`: OPENROUTER PROCESSING`) commits only when its frame closes and contains no event or data fields: an overload completing in the next read is still classified before a `200` is committed. Bytes of an in-flight frame whose `event:` name is still pending are charged to neither bound, so an error frame starting just below `UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES` is read and classified as a wall instead of being committed as `preamble-cap`. Unresolved bytes are themselves limited to the sum of the preamble and error budgets, with at most one read of overshoot, so an unclosed frame cannot grow the peek indefinitely.
 - **A JSON body** is read whole, because an envelope is only an envelope once complete.
 - **An HTML page** (`content-type: text/html`) is a wall before a byte is read: a gateway's error page, a captive proxy or a maintenance banner answered no model request in any dialect. It is a retryable `server-error` (`protocol:non-model-body`); the page is never relayed. Through 2.92.0 it reached the client as a `200` `text/html`, recorded `success`, with the sibling never asked (slice 17 stream sweep). Keyed on the declared type only: a missing `content-type` is not a page, since a real event stream has come without one (prod 2026-10-04). An HTML `403` on `openai-oauth` is the same thing outside a `2xx`: Cloudflare refused the call before the backend read the token, so it is a transient `server-error` (`openai-oauth:edge-forbidden`), never `needs_reauth`.
+- **A body that ends with no answer in it** — no byte at all, a stream that closed after its preamble, or a bare `[DONE]` — answered nothing, so it is a failed attempt like the reset it stands for (`connection`: the next account is asked, a lone account once more, and with nobody left the client hears `503` with `Retry-After`). Its row keeps the upstream's own `2xx` with `errorClass` `upstream_incomplete`. Through 2.97.0 only a reset there failed over; a clean close was committed, and the client got an empty `200` with a healthy account standing by. After any content, or a commit at the hold, the relay's own ending applies.
 - Either read stops at `UPSTREAM_ERROR_MAX_BYTES` and commits, and the upstream's own clocks (first-byte, idle, `UPSTREAM_TIMEOUT_MS`) bound the wait. Preamble frames read past do **not** count toward that bound: Codex echoes the request's instructions and tools in `response.created` and `response.in_progress`, so for a large agent the two outgrew 64 KiB before the `error` behind them arrived, and the peek committed every Codex overload as a `200` (prod v2.83.1: 130 of 130 `server_is_overloaded`, 49 `cyber_policy` refusals; no `success_wall` row for Codex since 2.58.0). The preamble is bounded apart, by `UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES` (2 MiB), so a stream of preamble alone still commits. Genuine exhaustion of either bound (a deciding event over `UPSTREAM_ERROR_MAX_BYTES`, or preamble over `UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES` with its frame resolved) still commits as `cap` / `preamble-cap`.
-- Every commit logs why and how many bytes the peek read (`success peek committed`, `trigger` + `bytes`): `debug` for a deciding event or the body's end, `info` for a byte bound (`cap`, `preamble-cap`), the hold, a keepalive `comment`, or an `unreadable` frame — the commits a wall could hide behind.
+- Every commit logs why and how many bytes the peek read (`success peek committed`, `trigger` + `bytes`): `debug` for a deciding event, `info` for a byte bound (`cap`, `preamble-cap`), the hold, a keepalive `comment`, or an `unreadable` frame — the commits a wall could hide behind.
 - The driver's own success hook decides first (MiniMax `base_resp`, Codex stream codes), then the dialect's explicit error shape worded into a kind by the driver's rules; an explicit error no rule names is a retryable `server-error`.
 - A wall is the failure it names: the breaker settles it, the chain walks on, and with nobody left the client hears `429` (clock), `402` (human), `503` (capacity) — never a `2xx`.
 - Its usage row records the upstream's own `2xx` with `errorClass` `success_wall` (2.58.0), so the rate is countable in prod: `router_upstream_errors_total{error_class="success_wall"}`, or `usage_records` where `error_class = 'success_wall'`.

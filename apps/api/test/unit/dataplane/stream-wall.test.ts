@@ -477,7 +477,7 @@ describe("preamble read past is bounded apart from the deciding event", () => {
         preambleMaxBytes: 4096,
       },
     )
-    if (peek.kind !== "wall") throw new Error(`committed as ${peek.commit.trigger}`)
+    if (peek.kind !== "wall") throw new Error(`not a wall: ${peek.kind}`)
     expect(peek.classification.kind).toBe("overloaded")
   })
 
@@ -560,7 +560,7 @@ describe("a keepalive comment split across reads", () => {
       new Response(body, { headers: { "content-type": "text/event-stream" } }),
       base,
     )
-    if (result.kind !== "wall") throw new Error(`committed as ${result.commit.trigger}`)
+    if (result.kind !== "wall") throw new Error(`not a wall: ${result.kind}`)
     expect(result.classification.kind).toBe("overloaded")
   })
 
@@ -580,7 +580,7 @@ describe("a keepalive comment split across reads", () => {
       new Response(body, { headers: { "content-type": "text/event-stream" } }),
       base,
     )
-    if (result.kind !== "wall") throw new Error(`committed as ${result.commit.trigger}`)
+    if (result.kind !== "wall") throw new Error(`not a wall: ${result.kind}`)
     expect(result.classification.kind).toBe("overloaded")
   })
 })

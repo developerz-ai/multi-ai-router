@@ -46,6 +46,7 @@ describe("KeyConnectSnippets", () => {
         "Claude Code",
         "Cursor",
         "Codex CLI",
+        "lol",
         "Aider",
         "OpenAI SDK",
         "curl",
@@ -88,7 +89,7 @@ describe("KeyConnectSnippets", () => {
 
   test("every block has its own copy control", () => {
     withMount((root) => {
-      tabs(root)[5]?.click()
+      tabs(root)[6]?.click()
 
       const outputs = root.querySelectorAll('[role="tabpanel"] output')
       const copies = Array.from(root.querySelectorAll('[role="tabpanel"] button')).filter(
@@ -124,7 +125,7 @@ describe("KeyConnectSnippets", () => {
 
   test("keyboard focus enters the tablist once — only the selected tab is tabbable", () => {
     withMount((root) => {
-      tabs(root)[3]?.click()
+      tabs(root)[4]?.click()
 
       const tabbable = tabs(root).filter((tab) => tab.getAttribute("tabindex") === "0")
       expect(tabbable).toHaveLength(1)
@@ -134,7 +135,7 @@ describe("KeyConnectSnippets", () => {
 
   test("the panel is labelled by the tab that opened it", () => {
     withMount((root) => {
-      tabs(root)[4]?.click()
+      tabs(root)[5]?.click()
 
       const panel = root.querySelector('[role="tabpanel"]')
       const tab = selectedTab(root)

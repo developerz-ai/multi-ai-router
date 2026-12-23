@@ -112,31 +112,54 @@ describe("a served reply whose model limiter reads spent", () => {
 
 describe("a learned pace longer than the wait budget, failure case first", () => {
   test("the learning 429 is answered with the pace's Retry-After and no upstream retry", async () => {
-    // 429, then two successes, then a 429: the vendor took two in the minute. The backoff step for
-    // that second strike (40 ms) fits the 5 s budget; the learned hold (the minute's first success
-    // leaving it, ~60 s) does not, so the chain must not retry on the shorter backoff.
-    const { app, upstream, health, clock } = setup([throttle, ok, ok, throttle, ok], 5_000)
+    // A 429 starts the count; a minute later the vendor refuses again after two successes in the
+    // trailing minute. The backoff step for that second strike (40 ms) fits the 5 s budget; the
+    // learned hold (the older of the two leaving the minute, ~25 s) does not, so the chain must not
+    // retry on the shorter backoff.
+    const { app, upstream, health, clock } = setup([throttle, ok, ok, ok, throttle, ok], 5_000)
     const send = async () => {
       const answer = await app.request("/v1/chat/completions", post(chat(), bearer()))
       await answer.clone().text()
       return answer
     }
-    // The first 429's 20 ms hold is waited out inside the budget: one success.
+    // The first 429's 20 ms hold is waited out inside the budget: a success that has left the minute
+    // by the second 429.
     expect((await send()).status).toBe(200)
-    const firstSuccess = clock.now().getTime()
-    clock.advance(1_000)
+    clock.advance(30_000)
     expect((await send()).status).toBe(200)
-    clock.advance(1_000)
+    const oldestInMinute = clock.now().getTime()
+    clock.advance(10_000)
+    expect((await send()).status).toBe(200)
+    clock.advance(25_000)
     const refused = await send()
     expect(refused.status).toBe(429)
-    // No retry on the 40 ms backoff: the fifth answer was never asked for.
-    expect(upstream.calls).toHaveLength(4)
+    // No retry on the 40 ms backoff: the sixth answer was never asked for.
+    expect(upstream.calls).toHaveLength(5)
     const held = health.stateOf("nv").refusedModels?.get(MODEL)
     expect(held?.pace).toBe(2)
-    expect(held?.until.getTime()).toBe(firstSuccess + 60_000)
+    expect(held?.until.getTime()).toBe(oldestInMinute + 60_000)
     const retryAfter = Number(refused.headers.get("retry-after"))
-    // The learned deadline, ~58 s out, not the 40 ms backoff step.
-    expect(retryAfter).toBeGreaterThanOrEqual(57)
-    expect(retryAfter).toBeLessThanOrEqual(59)
+    // The learned deadline, ~25 s out, not the 40 ms backoff step.
+    expect(retryAfter).toBeGreaterThanOrEqual(24)
+    expect(retryAfter).toBeLessThanOrEqual(26)
+  })
+
+  test("two quick 429s after a busy minute refuse nobody: the second is waited out too (#772)", async () => {
+    const busy = Array.from({ length: 20 }, () => ok)
+    const { app, upstream, clock } = setup([...busy, throttle, ok, throttle, ok], 5_000)
+    const send = async () => {
+      const answer = await app.request("/v1/chat/completions", post(chat(), bearer()))
+      await answer.text()
+      return answer.status
+    }
+    for (const _ of busy) {
+      expect(await send()).toBe(200)
+      clock.advance(2_500)
+    }
+    // Each draws a 429, waits its backoff step out and is served by the same account.
+    expect(await send()).toBe(200)
+    clock.advance(1_000)
+    expect(await send()).toBe(200)
+    expect(upstream.calls).toHaveLength(24)
   })
 })

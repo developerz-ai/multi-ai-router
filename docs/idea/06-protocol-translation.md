@@ -184,6 +184,20 @@ token once the subscription cools (claudes 0.5.0); a client shows the user that 
 Accounts under a standing block (`disabled`, `exhausted`, `needs_reauth`) are not counted, as they are
 not listed. On `GET /v1/models/:id` it is the request's candidates plus every in-scope account that
 lists the id and is only cooling. Always present, never empty, on both shapes.
+**A row carries `preferred_dialect`**: `anthropic` | `openai-chat` | `openai-responses`, the ingress
+whose request loses least on the way to the accounts serving the model, so a client that speaks
+several need not guess the vendor from the name (`services/dataplane/model-dialect.ts`). The accounts
+are the ones that list the model in the key's scope; the class spent first decides (`billing_classes`'
+order), then the first account added, on what the account speaks: its own dialect, except
+`openai-responses`, which answers `anthropic`. That ingress carries encrypted reasoning sealed to the
+account that issued it and leaves it out for any other
+([below](#streaming-sse-event-mapping)); a same-dialect Responses body is never opened, so after a
+failover it still holds a reasoning item the next account refuses. It costs what the
+anthropic → openai-responses rows of [Known lossy edges](#known-lossy-edges) say: a stated
+`stop_sequences` or `output_config.format` is a `400`. Read from configuration, never from live
+health: a cooldown that moved it would change a client's wire in the middle of a conversation. An
+id no account lists is answered on `GET /v1/models/:id` from the accounts that would serve it. Absent
+when no account's dialect is known; no account answers `openai-responses` today. It names a dialect and no account, provider or label.
 **`GET /v1/models/:id` answers what a request for the id would meet.** An id whose every serving
 account is only waiting on a clock (cooling, a probe in flight, a spent window) is still reachable:
 the listing keeps it and a request for it is a `429` with its reset, so the probe answers the row,
@@ -597,9 +611,10 @@ page never gets this far (05 § *A wall inside a 2xx*).
 body that ended cleanly is judged from what the usage observer already holds, never a second parse
 and never a changed byte (`dataplane/relay-clean-end.ts`): a JSON body cut at a clean EOF is
 `upstream_error` / `upstream_incomplete`; a `text/plain` body that is no JSON answer, and a
-same-dialect JSON body without its answer container, and a body with no bytes at all, are
+same-dialect JSON body without its answer container, are
 `upstream_error` / `upstream_protocol_error`. None is a breaker failure or proof of health. Through
-2.94.0 each read `success` (#742). A `text/plain` body that parses as an answer is one: a compatible server may
+2.94.0 each read `success` (#742). A body with no bytes at all never reaches the client: it is a
+failed attempt, and the chain is still open (05 § *A wall inside a 2xx*). A `text/plain` body that parses as an answer is one: a compatible server may
 label its JSON so.
 
 **Undecodable upstream arguments fail honestly.** A non-streamed openai-chat or Responses answer whose

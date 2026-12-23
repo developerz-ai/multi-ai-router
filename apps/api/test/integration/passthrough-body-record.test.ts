@@ -252,25 +252,19 @@ describe("a non-streamed JSON body cut at a clean EOF", () => {
   })
 })
 
+/** Nothing to relay byte for byte, so it is a failed attempt: `empty-answer-failover.test.ts`. */
 describe("a 200 with no bytes at all", () => {
   for (const [name, dialect, ingress] of [
     ["passthrough", "anthropic", "anthropic"],
     ["translated", "openai-chat", "anthropic"],
   ] as const)
-    test(`${name}: the row is upstream_protocol_error, never a success`, async () => {
-      const { response, text, rows, health } = await relay(
-        dialect,
-        false,
-        reply("", "application/json"),
-        ingress,
-      )
+    test(`${name}: the row is upstream_incomplete, and the client never gets the empty 200`, async () => {
+      const { response, rows } = await relay(dialect, false, reply("", "application/json"), ingress)
 
-      expect(response.status).toBe(200)
-      expect(text).toBe("")
-      expect(rows.map((row) => [row.outcome, row.errorClass])).toEqual([
-        ["upstream_error", "upstream_protocol_error"],
+      expect(response.status).toBe(503)
+      expect(rows.map((row) => [row.outcome, row.errorClass, row.httpStatus])).toEqual([
+        ["upstream_error", "upstream_incomplete", 200],
       ])
-      expect(health.stateOf("up").breaker.consecutiveFailures).toBe(0)
     })
 })
 

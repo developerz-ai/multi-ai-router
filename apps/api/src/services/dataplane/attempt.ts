@@ -10,6 +10,7 @@ import {
   redactClassification,
   toAttemptFailure,
   transportFailure,
+  unansweredFailure,
 } from "./attempt-failure"
 import type { AttemptInput, UpstreamError } from "./attempt-types"
 import { accountCredential } from "./egress/credential"
@@ -224,6 +225,7 @@ async function decideAnswer(
       return { kind: "success", response: peeked.response, rateLimit }
     }
     deadline?.release()
+    if (peeked.kind === "unanswered") return unansweredFailure(response.status, rateLimit)
     const classification = redactClassification(peeked.classification, secrets)
     return {
       kind: "failure",

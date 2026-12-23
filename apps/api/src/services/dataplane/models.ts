@@ -1,5 +1,6 @@
 import {
   type AccountBilling,
+  type Dialect,
   isStandingBlock,
   type ModelReasoning,
   type ProviderId,
@@ -15,6 +16,7 @@ import {
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
 import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing"
+import { type DialectPreference, foldDialect } from "./model-dialect"
 import { servingResolution } from "./model-resolution"
 import { smallest } from "./model-sizes"
 import { buildSnapshot } from "./snapshot"
@@ -83,6 +85,11 @@ export interface ReachableModel {
    * subscription (claudes 0.5.0); this is what tells a user a request could be billed per token.
    */
   readonly billingClasses: readonly AccountBilling[]
+  /**
+   * The dialect to ask for the model in: the one whose request loses least on the way to the
+   * accounts serving it (`model-dialect.ts`). Absent when no account's wire is known.
+   */
+  readonly preferredDialect?: Dialect
 }
 
 /** The warm model catalog, or nothing: a runtime built without one lists routing's view alone. */
@@ -109,6 +116,7 @@ export function reachableModels(
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
   const merged = new Map<string, Omit<ReachableModel, "id">>()
   const classes = new Map<string, Cheapest>()
+  const dialects = new Map<string, DialectPreference | undefined>()
   // What each account says a name resolves to; a name any of them aliases is settled below.
   const words = new Map<string, Map<string, string | null>>()
 
@@ -126,6 +134,8 @@ export function reachableModels(
       const seen = every.get(model.id) ?? new Set<AccountBilling>()
       every.set(model.id, seen.add(account.billing))
       const current = merged.get(model.id)
+      const wire = foldDialect(dialects.get(model.id), account)
+      dialects.set(model.id, wire)
       // Sizes fold to the smallest known, as `/v1/catalog` does (`catalog-listing.ts` `fold`): a
       // request may land on any account serving the name, so only the minimum is safe to plan by
       // (13.15). A known number beats an unknown one.
@@ -140,6 +150,7 @@ export function reachableModels(
         maxOutputTokens: smallest([current?.maxOutputTokens, model.maxOutputTokens]),
         billingClass: classOf(cheapest),
         billingClasses: spendOrdered(seen),
+        ...(wire === undefined ? {} : { preferredDialect: wire.dialect }),
       })
     }
   }

@@ -276,24 +276,22 @@ memberships and writes no pool, membership or Account. See
 `docker compose up -d` brings up **two services**: the router and a PostgreSQL 19 container, with a
 named volume for the Postgres data directory and a health check gating the router's start. The
 compose file supplies `DATABASE_URL` itself. The operator fills `ENCRYPTION_KEY` in `.env` and picks
-a sign-in method: the `ADMIN_OIDC_*` relying-party settings, or a local admin password written after
-the stack is up (it lives as an argon2id hash in Postgres, never in `.env`). The password is not an
-`exec`: with no sign-in method configured the router refuses to boot, so under
-`restart: unless-stopped` the container crash-loops and `exec` never has a running container to
-attach to. Run the admin verb as a one-off container instead — `--entrypoint bun` overrides the
-image's own entrypoint (`tini -- bun run dist/api/index.js`), which would otherwise boot the server
-rather than the admin verb, and `--no-deps` leaves the already-running Postgres alone — then restart
-the router, because the sign-in method list is read at boot and the boot that refuses is the only
-evaluation:
+a sign-in method: the `ADMIN_OIDC_*` relying-party settings, or a local admin password (it lives as
+an argon2id hash in Postgres, never in `.env`). Write the password **before** the first `up`: with no
+sign-in method configured the router refuses to boot, so under `restart: unless-stopped` the container
+crash-loops and `docker compose exec` never has a running container to attach to. A one-off container
+starts Postgres, applies the migrations and writes the hash — `--entrypoint bun` overrides the image's
+own entrypoint (`tini -- bun run dist/api/index.js`), which would otherwise boot the server rather
+than the admin verb:
 
 ```bash
-docker compose run --rm --no-deps --entrypoint bun router run dist/api/admin.js set-password
-docker compose restart router
+docker compose run --rm --entrypoint bun router run dist/api/admin.js set-password
+docker compose up -d
 ```
 
-(A password set against an already-running router takes effect without a restart, within
-`ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`; this one needs one only because the router never got past
-boot.) See [13-admin-oidc.md](13-admin-oidc.md) for both.
+If the stack is already up and crash-looping, run the same first command, then
+`docker compose restart router`: the sign-in method list is read at boot. (A password set against a
+running router takes effect without a restart, within `ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`.) See [13-admin-oidc.md](13-admin-oidc.md) for both.
 
 ```yaml
 # docker-compose.yml — abridged; the shipped file carries the full comments

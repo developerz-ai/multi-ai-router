@@ -40,6 +40,7 @@ interface ListedRow {
   readonly max_completion_tokens?: number
   readonly billing_class: string
   readonly billing_classes: readonly string[]
+  readonly preferred_dialect?: string
 }
 
 const POOL_ID = "subs"
@@ -102,6 +103,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
       max_completion_tokens: 128_000,
       billing_class: "subscription",
       billing_classes: ["subscription"],
+      preferred_dialect: "anthropic",
     })
     expect(body.data.find((row) => row.id === "fable")?.resolved_model).toBe("claude-fable-5-2")
     expect(body.data.find((row) => row.id === "claude-opus-5")).not.toHaveProperty("resolved_model")

@@ -1842,6 +1842,7 @@ describe("GET /v1/models/:id", () => {
       max_input_tokens: number | null
       billing_class: string
       billing_classes: string[]
+      preferred_dialect?: string
       max_tokens: number | null
     }
 
@@ -1856,6 +1857,7 @@ describe("GET /v1/models/:id", () => {
       max_tokens: 128_000,
       billing_class: "metered",
       billing_classes: ["metered"],
+      preferred_dialect: "anthropic",
     })
   })
 

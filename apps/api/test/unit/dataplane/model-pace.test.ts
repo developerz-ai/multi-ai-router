@@ -29,12 +29,58 @@ function hold(health: ReturnType<typeof store>) {
   return health.stateOf("a").refusedModels?.get(MODEL)
 }
 
-/** A 429, four successes, then a 429: the vendor took four in the minute. */
+/** A `429` a whole minute before the times a test names: every success since has been counted. */
+function countedFromAMinuteAgo(health: ReturnType<typeof store>) {
+  health.throttleModel("a", MODEL, THROTTLE, at(-60))
+}
+
+/** Four successes in a counted minute, then a 429: the vendor took four in it. */
 function learnFour(health: ReturnType<typeof store>) {
-  health.throttleModel("a", MODEL, THROTTLE, at(0))
+  countedFromAMinuteAgo(health)
   for (const second of [2, 4, 6, 8]) health.modelServed("a", MODEL, at(second))
   health.throttleModel("a", MODEL, THROTTLE, at(10))
 }
+
+/**
+ * Prod, 2.97.0 (#772): one NVIDIA key had served about 85 requests in the minute when two `429`s came
+ * 1.3 s apart, and the router then refused 13 requests in 25 s itself. The successes are recorded only
+ * while the pair holds a throttle entry, so the second `429` read a minute of which 1.3 s had been
+ * counted: a pace of one, held for a minute.
+ */
+describe("a pace is learned only from a minute counted in full, failure case first", () => {
+  test("two quick 429s after a busy minute hold the pair no longer than the backoff", () => {
+    const health = store(30_000)
+    for (let i = 0; i < 90; i++) health.modelServed("a", MODEL, at((i * 60) / 90))
+    health.throttleModel("a", MODEL, THROTTLE, at(60))
+    expect(hold(health)?.until).toEqual(at(61))
+    health.modelServed("a", MODEL, at(60.002))
+    health.throttleModel("a", MODEL, THROTTLE, at(61.33))
+
+    expect(hold(health)?.pace).toBeUndefined()
+    // The second strike's own step of the backoff, not a minute from the one success counted.
+    expect(hold(health)?.until).toEqual(at(63.33))
+  })
+
+  test("the first 429 with a whole counted minute behind it does learn", () => {
+    const health = store()
+    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    for (const second of [10, 20, 59]) health.modelServed("a", MODEL, at(second))
+    health.throttleModel("a", MODEL, THROTTLE, at(59.9))
+    expect(hold(health)?.pace).toBeUndefined()
+    health.throttleModel("a", MODEL, THROTTLE, at(65))
+    expect(hold(health)?.pace).toBe(3)
+  })
+
+  test("a hold opened by a spent-limiter reading starts the count too", () => {
+    const health = store()
+    health.modelDepleted("a", MODEL, { limited: true, retryAfterSeconds: 1 }, at(0))
+    health.modelServed("a", MODEL, at(2))
+    health.throttleModel("a", MODEL, THROTTLE, at(3))
+    expect(hold(health)?.pace).toBeUndefined()
+    health.throttleModel("a", MODEL, THROTTLE, at(60))
+    expect(hold(health)?.pace).toBe(1)
+  })
+})
 
 describe("a model's requests-per-minute, learned from its 429s, failure case first", () => {
   test("a 429 after four successes in the minute paces the pair to four", () => {
@@ -55,7 +101,7 @@ describe("a model's requests-per-minute, learned from its 429s, failure case fir
 
   test("a success that fills the minute holds the pair until its oldest success leaves it", () => {
     const health = store()
-    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    countedFromAMinuteAgo(health)
     for (const second of [2, 4]) health.modelServed("a", MODEL, at(second))
     health.throttleModel("a", MODEL, THROTTLE, at(10))
     expect(hold(health)?.pace).toBe(2)
@@ -72,7 +118,7 @@ describe("a model's requests-per-minute, learned from its 429s, failure case fir
     // A request that cannot wait past the budget hears the 429 and its Retry-After; the pair stays
     // held until the minute has room, or the next attempt draws the same vendor 429.
     const health = store(30_000)
-    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    countedFromAMinuteAgo(health)
     health.modelServed("a", MODEL, at(2))
     health.throttleModel("a", MODEL, THROTTLE, at(10))
     expect(hold(health)?.pace).toBe(1)
@@ -83,7 +129,7 @@ describe("a model's requests-per-minute, learned from its 429s, failure case fir
 
   test("a 429 on an idle minute teaches nothing: a soft throttle is not a zero pace", () => {
     const health = store()
-    health.throttleModel("a", MODEL, THROTTLE, at(0))
+    countedFromAMinuteAgo(health)
     health.throttleModel("a", MODEL, THROTTLE, at(10))
     expect(hold(health)?.pace).toBeUndefined()
   })
@@ -110,6 +156,7 @@ describe("the pace math, pure", () => {
   const prior = (fields: Partial<ModelRefusal>): ModelRefusal => ({
     until: T0,
     reason: "rate-limited",
+    countedFrom: at(-60).getTime(),
     ...fields,
   })
   const ms = (seconds: number) => at(seconds).getTime()
