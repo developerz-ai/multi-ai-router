@@ -298,7 +298,7 @@ running router takes effect without a restart, within `ADMIN_CREDENTIAL_METADATA
 services:
   router:
     image: ghcr.io/developerz-ai/multi-ai-router:latest
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]   # this machine only
     env_file: [.env]                 # OIDC settings + ENCRYPTION_KEY
     environment:
       DATABASE_URL: postgres://router:router@postgres:5432/router
