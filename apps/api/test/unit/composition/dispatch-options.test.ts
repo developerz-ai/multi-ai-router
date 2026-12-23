@@ -48,6 +48,12 @@ describe("dispatchOptionsFromEnv", () => {
     ).toBe(1234)
   })
 
+  test("the reported-reset ceiling reaches what a client is told, not only the hold", () => {
+    expect(dispatchOptionsFromEnv(parseEnv(base)).maxReportedResetSeconds).toBe(691_200)
+    const env = parseEnv({ ...base, ROUTING_MAX_REPORTED_RESET_SECONDS: "3600" })
+    expect(dispatchOptionsFromEnv(env).maxReportedResetSeconds).toBe(3_600)
+  })
+
   test("the dropped-connection retry reaches the chain, its gateway bound included", () => {
     expect(dispatchOptionsFromEnv(parseEnv(base)).failover).toMatchObject({
       connectionRetries: 1,

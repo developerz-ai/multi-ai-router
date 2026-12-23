@@ -8,6 +8,7 @@ import {
   noteProviderScoped,
   noteRequestAttributable,
 } from "../routing"
+import { boundedReportedReset } from "../routing/backoff"
 import type { UsageRecord } from "../usage"
 import type { AttemptOutcome, UpstreamError } from "./attempt"
 import { logAttemptFailure } from "./attempt-log"
@@ -83,18 +84,17 @@ export function finishFailedAttempt(
   // nothing only from a fully spent one (`routing/plan-reset.ts`, `keyCapResetFor`). Read once;
   // absent evidence yields null and leaves the client's credits-exhausted answer untouched.
   const keyCapResetsAt = runtime.health.keyCapResetAt(servable.account.id, now, outcome.failure)
-  // The classification's own reading outranks the attempt's in `toRouterError`; both get the hold.
-  const hold = heldReading(ctx, servable, outcome, now)
+  // The classification's own reading outranks the attempt's in `toRouterError`; both get the one
+  // the router itself acts on.
+  const reading = heldReading(ctx, servable, outcome, now)
   const classification =
-    outcome.classification === null || hold === null
-      ? outcome.classification
-      : { ...outcome.classification, rateLimit: hold }
+    outcome.classification === null ? null : { ...outcome.classification, rateLimit: reading }
   const failure = answeredFailure(
     classification,
     outcome.upstream,
     servable.translation === null ? null : runtime.ingressDialect,
     {
-      rateLimit: hold ?? outcome.rateLimit,
+      rateLimit: reading,
       now,
       ...(keyCapResetsAt === undefined || keyCapResetsAt === null ? {} : { keyCapResetsAt }),
       ...(runtime.unknownResetRetryAfterSeconds === undefined
@@ -115,11 +115,12 @@ export function finishFailedAttempt(
 }
 
 /**
- * The reading a model throttle's client `Retry-After` is derived from, or `null` to keep the
- * attempt's own. One that named no reset took a hold the router knows (its backoff step, or a
- * learned pace's full minute, `model-pace.ts`): that instant is when the model serves again, labeled
- * `estimated`. Without it the client heard the generic unknown-reset wait (30 s) and came back while
- * the pair was still held, drawing the router's own `429`.
+ * The reading the client's `Retry-After` is derived from: the wait the router itself takes. A reset
+ * past `ROUTING_MAX_REPORTED_RESET_SECONDS` is cut to it, as the hold is (`routing/backoff.ts`), and a
+ * model throttle that named no reset took a hold the router knows (its backoff step, or a learned
+ * pace's full minute, `model-pace.ts`): that instant is when the model serves again. Both are ours,
+ * so `estimated`. Without the second the client heard the generic unknown-reset wait (30 s) and came
+ * back while the pair was still held, drawing the router's own `429`.
  */
 function heldReading(
   ctx: ChainContext,
@@ -127,12 +128,20 @@ function heldReading(
   outcome: Extract<AttemptOutcome, { kind: "failure" }>,
   now: Date,
 ): RateLimitSignal | null {
-  if (!modelThrottle(servable, outcome.failure)) return null
   const reading = outcome.classification?.rateLimit ?? outcome.rateLimit
-  if (reading?.resetsAt !== undefined || reading?.retryAfterSeconds !== undefined) return null
+  const reported = boundedReportedReset(reading ?? {}, now, ctx.runtime.maxReportedResetSeconds)
+  if (reading !== null && reported?.clamped === true)
+    return {
+      ...reading,
+      resetsAt: reported.at,
+      retryAfterSeconds: (reported.at.getTime() - now.getTime()) / 1000,
+      resetSource: "estimated",
+    }
+  if (!modelThrottle(servable, outcome.failure)) return reading
+  if (reading?.resetsAt !== undefined || reading?.retryAfterSeconds !== undefined) return reading
   const held = ctx.runtime.health.stateOf(servable.account.id).refusedModels
   const until = held?.get(servable.upstreamModel)?.until
-  if (until === undefined || until.getTime() <= now.getTime()) return null
+  if (until === undefined || until.getTime() <= now.getTime()) return reading
   return {
     ...(reading ?? { limited: true, windows: [] }),
     resetsAt: until,

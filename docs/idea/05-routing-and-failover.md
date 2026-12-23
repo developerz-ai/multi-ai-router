@@ -940,7 +940,9 @@ widens an *estimated* step; a provider-reported reset is the truth and is never 
 to `ROUTING_MAX_REPORTED_RESET_SECONDS` (default 691200, eight days: the longest documented window
 is weekly). A reported reset past that ceiling cools the account to the ceiling and is labeled
 `estimated`, because the instant is then ours: a misread or ten-year `Retry-After` must not park an
-account for as long as it says (`routing/backoff.ts`).
+account for as long as it says (`routing/backoff.ts`). The client whose request drew the refusal is told
+the same instant, so its `Retry-After` is the wait the router takes, never the raw one
+(`dataplane/chain-failed-attempt.ts`).
 
 ### Durable account breaker clocks and precedence
 
