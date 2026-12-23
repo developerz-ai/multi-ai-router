@@ -58,8 +58,9 @@ import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
  */
 
 /**
- * Why a peek committed, for the operator's line: a deciding `event`, a keepalive `comment`, a frame the framing could not read (`unreadable`), the `hold` expiring, the
- * deciding event outgrowing `maxBytes` (`cap`), or the preamble outgrowing its own bound (`preamble-cap`).
+ * Why a peek committed, for the operator's line: a deciding `event`, a keepalive `comment`, a frame
+ * the framing could not read (`unreadable`), the `hold` expiring, the deciding event outgrowing
+ * `maxBytes` (`cap`), or the preamble outgrowing its own bound (`preamble-cap`).
  */
 export type PeekCommit = "event" | "comment" | "unreadable" | "hold" | "cap" | "preamble-cap"
 
