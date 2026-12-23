@@ -12,10 +12,11 @@ import type { VerifiedKey } from "./auth/verifier"
 import { isFreeRequest, selectFree } from "./free-select"
 import type { HealthStore } from "./health"
 import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
+import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { smallest } from "./model-sizes"
 import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
 import { buildSnapshot } from "./snapshot"
-import type { RoutingCatalog } from "./types"
+import { accountLookup, type RoutableAccount, type RoutingCatalog } from "./types"
 
 /**
  * `GET /v1/models/:id` — the single-model probe the listing above exists to answer without
@@ -77,9 +78,18 @@ export function reachableModel(
         billingClass: cheapestOf(servers.map(billingOf)),
         // Those plus every listing account that is only cooling: it will take one again.
         billingClasses: spendOrdered(
-          new Set([...servers.map(billingOf), ...listing.map((entry) => entry.billing)]),
+          new Set([...servers.map(billingOf), ...listing.map((entry) => entry.account.billing)]),
         ),
       }
+  // The listing's own answer, so the two never disagree; an id nobody lists has only its servers.
+  const lookup = accountLookup(catalog)
+  const wire =
+    listing.length > 0
+      ? preferenceOf(listing.map((entry) => entry.account))
+      : preferenceOf(
+          servers.flatMap((server) => lookup(server.account.id) ?? []),
+          free ? "free" : undefined,
+        )
   return {
     ...(reasoning === undefined ? {} : { reasoning }),
     id,
@@ -88,7 +98,19 @@ export function reachableModel(
     contextTokens: smallest(sizes.map((model) => model?.contextTokens)),
     maxOutputTokens: smallest(sizes.map((model) => model?.maxOutputTokens)),
     ...billing,
+    ...(wire === undefined ? {} : { preferredDialect: wire.dialect }),
   }
+}
+
+/** `billing` where it is not the accounts' own: `free` is given away in the selection's order. */
+function preferenceOf(
+  accounts: readonly RoutableAccount[],
+  billing?: AccountBilling,
+): DialectPreference | undefined {
+  return accounts.reduce<DialectPreference | undefined>(
+    (current, account) => foldDialect(current, dialectOffered(account, billing)),
+    undefined,
+  )
 }
 
 /** An account that would serve the id, and the name it would send upstream. */
@@ -135,7 +157,7 @@ function waitingOn(
 }
 
 /**
- * The billing and the row of each in-scope account that lists `id` and is not under a standing
+ * The row of each in-scope account that lists `id` and is not under a standing
  * block — the same accounts {@link reachableModels} folds for that id, cooling ones included.
  */
 function listingAccounts(
@@ -144,7 +166,7 @@ function listingAccounts(
   key: VerifiedKey,
   id: string,
   models: ReachableModelsCatalog,
-): { readonly billing: AccountBilling; readonly model: ListedModel }[] {
+): { readonly account: RoutableAccount; readonly model: ListedModel }[] {
   const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
   const inScope = namedServers(groups)
   const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
@@ -154,6 +176,6 @@ function listingAccounts(
     const model = listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).find(
       (row) => row.id === id,
     )
-    return model === undefined ? [] : [{ billing: account.billing, model }]
+    return model === undefined ? [] : [{ account, model }]
   })
 }

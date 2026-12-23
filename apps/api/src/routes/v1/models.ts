@@ -1,4 +1,4 @@
-import type { AccountBilling, ModelReasoning } from "@multi-ai-router/core"
+import type { AccountBilling, Dialect, ModelReasoning } from "@multi-ai-router/core"
 import type { Context } from "hono"
 import type { RouterKeyEnv } from "../../middleware/routerKeyAuth"
 import { credentialStyle, type ReachableModel } from "../../services/dataplane"
@@ -40,6 +40,10 @@ import { credentialStyle, type ReachableModel } from "../../services/dataplane"
  * that orders its own fallbacks by cost. Beside it, `billing_classes`, always: every class among the
  * in-scope accounts that may serve the model, available or cooling, in spend order
  * (`ReachableModel.billingClasses`) — so a metered fallback behind a subscription is visible.
+ *
+ * Both carry `preferred_dialect`: `anthropic` | `openai-chat`, the dialect to ask for the model in
+ * (`ReachableModel.preferredDialect`), so a client that speaks several need not guess from the name.
+ * Absent when unknown.
  */
 interface AnthropicModel {
   readonly type: "model"
@@ -51,6 +55,7 @@ interface AnthropicModel {
   readonly reasoning?: ModelReasoning
   readonly billing_class: AccountBilling
   readonly billing_classes: readonly AccountBilling[]
+  readonly preferred_dialect?: Dialect
 }
 
 interface OpenAiModel {
@@ -64,6 +69,7 @@ interface OpenAiModel {
   readonly reasoning?: ModelReasoning
   readonly billing_class: AccountBilling
   readonly billing_classes: readonly AccountBilling[]
+  readonly preferred_dialect?: Dialect
 }
 
 export function renderModels(
@@ -96,6 +102,7 @@ function anthropicModel(model: ReachableModel): AnthropicModel {
     ...reasoning(model),
     billing_class: model.billingClass,
     billing_classes: model.billingClasses,
+    ...dialect(model),
   }
 }
 
@@ -111,6 +118,7 @@ function openAiModel(model: ReachableModel, created: number): OpenAiModel {
     ...reasoning(model),
     billing_class: model.billingClass,
     billing_classes: model.billingClasses,
+    ...dialect(model),
   }
 }
 
@@ -120,6 +128,10 @@ function resolution(model: ReachableModel): { resolved_model?: string } {
 
 function reasoning(model: ReachableModel): { reasoning?: ModelReasoning } {
   return model.reasoning === undefined ? {} : { reasoning: model.reasoning }
+}
+
+function dialect(model: ReachableModel): { preferred_dialect?: Dialect } {
+  return model.preferredDialect === undefined ? {} : { preferred_dialect: model.preferredDialect }
 }
 
 function anthropicList(models: readonly ReachableModel[]): {

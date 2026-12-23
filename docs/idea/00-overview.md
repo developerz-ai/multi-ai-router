@@ -34,7 +34,7 @@ scoping — exists to make a Pool behave like a single, more reliable account th
 Nothing in the model, the UI, or the routing assumes one account per provider.
 
 ```
-Claude Code / OpenCode / Codex / any OpenAI|Anthropic client
+Claude Code / OpenCode / Codex / lol / any OpenAI|Anthropic client
         │  (router-issued API key)
         ▼
    multi-ai-router  ── selects account from the key's pool, presents the real

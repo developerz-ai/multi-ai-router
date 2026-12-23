@@ -1,9 +1,10 @@
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import type { ResponseObservationFacts, UsageUnread } from "../usage"
+import { UPSTREAM_INCOMPLETE } from "./attempt-failure"
 import { logIncomplete, logStreamFailure, logUsageUnread } from "./attempt-log"
 import type { AttemptRelay } from "./chain-relay-types"
 import { DEFAULT_LOG_REASON_MAX_CHARS } from "./dispatcher-config"
-import { type RelayVerdict, UPSTREAM_INCOMPLETE } from "./relay-terminal"
+import type { RelayVerdict } from "./relay-terminal"
 
 /** The lines an operator reads once a relayed attempt has settled, beside its usage row. */
 export function logRelaySettled(

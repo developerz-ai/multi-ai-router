@@ -5,6 +5,12 @@ import { redactAttemptText } from "./error-body"
 /** An attempt's verdict in failover's vocabulary: split from `attempt.ts`, which sends it. */
 
 /**
+ * The `errorClass` of a response that stopped short: the upstream said so, or it ended with no ending
+ * at all, before the client got a byte (here) or after (`relay-terminal.ts`).
+ */
+export const UPSTREAM_INCOMPLETE = "upstream_incomplete"
+
+/**
  * The driver's vocabulary mapped onto failover's. `unknown` falls back to what the status says.
  *
  * `busy-session` and `subprocess-crash` land on `server-error` deliberately: by the time either
@@ -116,6 +122,26 @@ export function transportFailure(error: unknown): AttemptFailure {
     message: timedOut
       ? "upstream did not answer within its deadline"
       : "upstream connection failed",
+  }
+}
+
+/**
+ * A `2xx` whose body ended with no answer in it (`success-wall.ts`): a connection that closed before
+ * any output, whether or not it closed politely, so it takes the same strike, the same second ask of
+ * a lone account, and the same `503` when nobody is left. The row keeps the upstream's own status.
+ */
+export function unansweredFailure(status: number, rateLimit: RateLimitSignal | null) {
+  return {
+    kind: "failure" as const,
+    failure: {
+      kind: "connection" as const,
+      message: "upstream ended its answer before any output",
+    },
+    classification: null,
+    rateLimit,
+    upstream: null,
+    errorClass: UPSTREAM_INCOMPLETE,
+    answeredStatus: status,
   }
 }
 

@@ -43,9 +43,9 @@ describe("openAiBaseUrl", () => {
 })
 
 describe("clientRecipes", () => {
-  test("covers the six clients the console promises, each with a stable unique id", () => {
+  test("covers the seven clients the console promises, each with a stable unique id", () => {
     const ids = recipes().map((entry) => entry.id)
-    expect(ids).toEqual(["claude-code", "cursor", "codex", "aider", "openai-sdk", "curl"])
+    expect(ids).toEqual(["claude-code", "cursor", "codex", "lol", "aider", "openai-sdk", "curl"])
     expect(new Set(ids).size).toBe(ids.length)
   })
 
@@ -117,6 +117,18 @@ describe("clientRecipes", () => {
     // The key itself belongs in the environment, not checked into a dotfile.
     expect(config?.text).not.toContain(KEY)
     expect(text("codex")).toContain(`export MULTI_AI_ROUTER_KEY="${KEY}"`)
+  })
+
+  test("Codex is told the one wire it speaks: it refuses chat", () => {
+    expect(recipe("codex").snippets[0]?.text).toContain('wire_api = "responses"')
+    expect(recipe("codex").caveat).not.toContain('"chat"')
+  })
+
+  test("lol is its two settings, and the URL is the bare origin", () => {
+    expect(recipe("lol").snippets.map(({ label, text }) => [label, text])).toEqual([
+      ["url", BASE],
+      ["key", KEY],
+    ])
   })
 
   test("curl leads with /v1/models — the cheapest proof the key reaches something", () => {

@@ -156,23 +156,24 @@ export function depletedHeld(
     until: reset.at,
     resetSource: reportedResetSource(reset, undefined),
     strikes: throttled?.strikes ?? 0,
+    countedFrom: throttled?.countedFrom ?? now.getTime(),
   })
   return kept
 }
 
 /**
  * The holds worth keeping: a refusal until it lapses, a throttle's strikes and pace for one
- * `maxBackoffMs` span (at least one pace window) past its hold — the longest hold the schedule issues — so the map stays bounded by the models
- * an account refused or throttled recently.
+ * `maxBackoffMs` span (at least two pace windows) past its hold — the longest hold the schedule
+ * issues — so the map stays bounded by the models an account refused or throttled recently.
  */
 function liveRefusals(
   state: AccountHealthState,
   now: Date,
   options: BreakerOptions = {},
 ): Map<string, ModelRefusal> {
-  // Never under one pace window: the minute's successes after a hold are what the next `429` learns
-  // a pace from, and a shorter `ROUTING_MAX_BACKOFF_MS` would drop them before it lands.
-  const memoryMs = Math.max(options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS, PACE_WINDOW_MS)
+  // Never under two pace windows: one to count a minute in full, one for the `429` that learns from
+  // it to land. A shorter `ROUTING_MAX_BACKOFF_MS` would drop the count before it is whole.
+  const memoryMs = Math.max(options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS, 2 * PACE_WINDOW_MS)
   return new Map(
     [...(state.refusedModels ?? [])].filter(([, held]) =>
       held.reason === "rate-limited"

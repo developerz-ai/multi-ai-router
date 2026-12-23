@@ -38,6 +38,9 @@ export function sharedRuntimeInput(
     ...(options.upstreamErrorMaxBytes === undefined
       ? {}
       : { errorMaxBytes: options.upstreamErrorMaxBytes }),
+    ...(options.maxReportedResetSeconds === undefined
+      ? {}
+      : { maxReportedResetSeconds: options.maxReportedResetSeconds }),
     responseObservationMaxBytes: options.responseObservationMaxBytes ?? 65_536,
     ...(options.upstreamStreamCapMinMs === undefined
       ? {}

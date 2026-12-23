@@ -62,6 +62,7 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
     // and a total sized for long generations rather than for hangs (`dataplane/upstream-deadline.ts`).
     upstreamStream: env.upstreamStream,
     upstreamErrorMaxBytes: failover.upstreamErrorMaxBytes,
+    maxReportedResetSeconds: env.routingLimits.maxReportedResetSeconds,
     responseObservationMaxBytes: failover.responseObservationMaxBytes,
     upstreamStreamCapMinMs: env.upstreamStreamCapMinSeconds * 1_000,
     translation: {

@@ -14,9 +14,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/developerz-ai/multi-ai-router/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/developerz-ai/multi-ai-router/ci.yml?branch=main&label=CI"></a>
   <a href="https://github.com/developerz-ai/multi-ai-router/releases"><img alt="Release" src="https://img.shields.io/github/v/release/developerz-ai/multi-ai-router?sort=semver"></a>
   <a href="https://github.com/developerz-ai/multi-ai-router/pkgs/container/multi-ai-router"><img alt="Container image" src="https://img.shields.io/badge/ghcr.io-multi--ai--router-2496ED?logo=docker&logoColor=white"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-14B8A6"></a>
+  <a href="https://developerz.ai"><img alt="Maintained by developerz.ai" src="https://img.shields.io/badge/maintained%20by-developerz.ai-0F172A"></a>
 </p>
 
 <p align="center"><strong>your tools → multi-ai-router → providers</strong></p>
@@ -34,7 +36,7 @@ You already pay for the accounts — a few Claude subscriptions, an OpenAI key, 
 **Several accounts of the same kind is the normal case here, not a corner case.** Five Claude plans side by side should behave like one plan that rarely runs out. That is what this is for, and everything else in it exists to make that true.
 
 ```
-Claude Code / OpenCode / Codex / any OpenAI|Anthropic client
+Claude Code / OpenCode / Codex / lol / any OpenAI|Anthropic client
         │  (router-issued API key)
         ▼
    multi-ai-router  ── selects account from the key's pool, injects the real
@@ -130,33 +132,39 @@ Not for you if you want a semantic model picker, an agent framework, multi-tenan
 
 ## 🚀 Quick start
 
-Configure one OIDC client (or set one local password) and one encryption key, then start the stack. The bundled [`docker-compose.yml`](docker-compose.yml) brings up two services — the router and PostgreSQL 19 — with a healthcheck gating the router's start and `DATABASE_URL` wired in for you; it reads its secrets from `.env`, which is gitignored.
+One encryption key and one way to sign in, then start the stack. The bundled [`docker-compose.yml`](docker-compose.yml) brings up two services — the router and PostgreSQL 19 — with a healthcheck gating the router's start and `DATABASE_URL` wired in for you; it reads its secrets from `.env`, which is gitignored.
 
 You need Docker with **Compose v2.24.0 or newer** (`docker compose version`). The compose file's `env_file` entry uses the long form (`path` + `required`), and older Compose refuses the whole file with `services.router.env_file.0 must be a string`. Compose v1 (`docker-compose`) does not read it either.
 
+**On your own machine, with a password:**
 
 ```bash
+git clone https://github.com/developerz-ai/multi-ai-router.git && cd multi-ai-router
 cp .env.example .env
-# Edit .env: set the ADMIN_OIDC_* values and ENCRYPTION_KEY.
-# Register the exact callback URI shown in .env.example at your IdP.
+# Edit .env: set ENCRYPTION_KEY to what `openssl rand -base64 32` prints,
+# and delete the sample ADMIN_OIDC_* lines (left in, they turn OIDC on).
 
+docker compose run --rm --entrypoint bun router run dist/api/admin.js set-password
 docker compose up -d
 ```
 
-No identity provider to point it at? Delete or comment out the sample `ADMIN_OIDC_*` lines in `.env` (left in, they turn OIDC on) and set a local admin password instead — stored as an argon2id hash in Postgres, never in `.env` (from a checkout, the same verb is `bin/admin set-password`). Don't reach for `docker compose exec` here: with no sign-in method configured the router refuses to boot, so under `restart: unless-stopped` the container crash-loops and there is never a running container for `exec` to attach to. Instead, run the admin verb as a one-off container, then restart the router:
+The password (12 characters or more, typed twice) comes first because the router refuses to boot with no way to sign in. That one-off container starts Postgres, applies the migrations and stores only an argon2id hash; `--entrypoint bun` makes it run the admin verb instead of the server. From a checkout with Bun the same verb is `bin/admin set-password`.
 
-```bash
-docker compose run --rm --no-deps --entrypoint bun router run dist/api/admin.js set-password
-docker compose restart router
-```
-
-`--entrypoint bun` is what makes this work: it overrides the image's entrypoint (`tini -- bun run dist/api/index.js`), which would otherwise boot the server instead of the admin verb, and `--no-deps` leaves the already-running Postgres alone. The restart is required because the sign-in method list is read at boot — boot refuses when none is configured, and the check only re-runs on a fresh boot. (A password set against an already-running router takes effect on its own, within `ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`; this router never got past boot.) The login page shows whichever methods exist; `GET /api/admin/auth/methods` says the same. Boot refuses when neither is configured.
+**With an identity provider:** keep the `ADMIN_OIDC_*` lines, fill them in, register the exact callback URI shown in `.env.example` at your IdP, and `docker compose up -d` is the whole start. The login page shows whichever methods exist; `GET /api/admin/auth/methods` says the same.
 
 The admin console uses generic OIDC discovery, PKCE, and signed ID-token verification. Zitadel is production-tested; Keycloak, Authentik, and Auth0 use the same config-only contract. See [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md) for both sign-in paths, client registration, claim requirements, and troubleshooting.
 
 Migrations run at boot, are idempotent, and fail the boot loudly rather than starting on a half-migrated schema. Pointing `DATABASE_URL` at an existing or managed Postgres and dropping the bundled `postgres` service is a one-line change — see [`docs/idea/09-deployment.md`](docs/idea/09-deployment.md#using-an-existing-or-managed-postgres). The compose file itself is the reference, not a copy of it here: it's commented inline, and a snippet reproduced in docs would just be one more place for the two to drift apart.
 
-Then open **<http://localhost:8080>** and sign in — **Sign in with SSO**, or the password form if you set a local password (the page shows whichever exists). For a plain-HTTP LAN install, set `SESSION_COOKIE_INSECURE=true`; otherwise terminate HTTPS in front so the hardened session cookie is accepted. The router process serves the SolidJS console itself, at the same origin as the API — no second container, no static host, no CORS to configure. An empty deployment lands on a three-step walk — **add an account → pool it → mint a key** — and the mint hands you a **Point your tool at it** block already filled in with this deployment's base URL and that key's real value, one tab per client. `/api/admin/**` is there directly if you'd rather script it. **Give the key a name; you can view and copy its value again at any time** via `POST /api/admin/keys/:id/reveal` — keys are stored encrypted, not hashed, because an operator running a fleet of agents needs to look one up later without rotating it.
+Then open **<http://localhost:8080>** and sign in — **Sign in with SSO**, or the password form if you set a local password (the page shows whichever exists). The bundled Compose file publishes on `127.0.0.1` only. For a plain-HTTP LAN install, change its `ports` line and set `SESSION_COOKIE_INSECURE=true`; otherwise terminate HTTPS in front so the hardened session cookie is accepted. The router process serves the SolidJS console itself, at the same origin as the API — no second container, no static host, no CORS to configure. `/api/admin/**` is there directly if you'd rather script it.
+
+**From three subscriptions to one pool.** An empty deployment lands on a three-step walk:
+
+1. **Add account**, once per subscription. A Claude or ChatGPT/Codex plan connects right after: open the link it shows in a browser signed in to *that* plan (a private window for a second plan of the same provider) and paste back what the page gives you. A plan sold as an API key, such as z.ai's, takes the key: set **Billing** to *Subscription*, then press **Discover** on its card so `GET /v1/models` lists its models.
+2. **New pool** with all of them. The default policy, `sticky`, keeps each conversation on one account, where its prompt cache is; when an account runs out, the next one takes over ([more on pooling](#pooling-several-subscription-accounts)).
+3. **Mint key**, scoped to the pool. The mint hands you a **Point your tool at it** block already filled in with this deployment's base URL and that key's real value, one tab per client.
+
+**Give the key a name; you can view and copy its value again at any time** via `POST /api/admin/keys/:id/reveal` — keys are stored encrypted, not hashed, because an operator running a fleet of agents needs to look one up later without rotating it.
 
 | Env var | Required | Notes |
 |---|---|---|
@@ -313,13 +321,14 @@ needs the network and the ui-geometry layout gate needs a browser.
 
 Router keys are accepted in both dialects: `Authorization: Bearer mar_live_…` and `x-api-key: mar_live_…`. Anything that can set a base URL and a key works; the table below is what the console's own client snippets cover today — there's no automated integration test against each of these clients, so treat it as a documented, not verified, list.
 
-**The console says all of this too, filled in.** Mint or reveal a key and the dialog carries a **Point your tool at it** panel — tabs for Claude Code, Cursor, Codex CLI, Aider, the OpenAI SDKs and `curl`, each block already containing this deployment's base URL (`PUBLIC_URL`, else the console's own origin) and that key's real value. [`docs/clients.md`](docs/clients.md) is the same content for someone who never opened the console. Minting, rotating and revoking keys, and the errors a key holder sees, are in [`docs/KEYS.md`](docs/KEYS.md).
+**The console says all of this too, filled in.** Mint or reveal a key and the dialog carries a **Point your tool at it** panel — tabs for Claude Code, Cursor, Codex CLI, lol, Aider, the OpenAI SDKs and `curl`, each block already containing this deployment's base URL (`PUBLIC_URL`, else the console's own origin) and that key's real value. [`docs/clients.md`](docs/clients.md) is the same content for someone who never opened the console. Minting, rotating and revoking keys, and the errors a key holder sees, are in [`docs/KEYS.md`](docs/KEYS.md).
 
 | Client | How you point it at the router |
 |---|---|
 | **Claude Code** | `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` |
 | **OpenCode** | Provider entry with the router's base URL + key, in either dialect |
 | **Codex CLI** | `model_provider` entry in `~/.codex/config.toml` with `base_url` + env key |
+| **[lol](https://github.com/developerz-ai/lol)** | `url` (no `/v1`) + `key` of a provider in `~/.lol/config.toml`, written for you by `lol init` → *other (any URL)* |
 | **Cursor** | Settings → Models → **Override OpenAI Base URL** = `https://router.example.com/v1` (the `/v1` suffix is required — Cursor appends `/chat/completions`), then paste the router key into the "OpenAI API Key" field. Agent and plan mode route through the override; **tab-autocomplete and inline-edit stay on Cursor's own backend** and never reach the router. |
 | **Cline / Roo Code** | "OpenAI Compatible" provider, base URL + key — or the `settings.json` block below |
 | **Aider** | `OPENAI_API_BASE` / `ANTHROPIC_API_BASE` + key |
@@ -343,7 +352,7 @@ export OPENAI_API_KEY="mar_live_…"
 curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" | jq .
 ```
 
-**Config-file snippets for Codex CLI, Cline/Roo Code, the OpenAI SDKs, LangChain and LiteLLM live in [`docs/clients.md`](docs/clients.md)**, along with the per-client verification commands and the note on declaring an account's model catalog so a model picker isn't empty.
+**Config-file snippets for Codex CLI, lol, Cline/Roo Code, the OpenAI SDKs, LangChain and LiteLLM live in [`docs/clients.md`](docs/clients.md)**, along with the per-client verification commands and the note on declaring an account's model catalog so a model picker isn't empty.
 
 Send whatever model name you normally send. It passes through unchanged unless the selected account defines an alias map. Details in [`docs/idea/06-protocol-translation.md`](docs/idea/06-protocol-translation.md).
 

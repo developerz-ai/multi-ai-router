@@ -48,24 +48,21 @@ import { type DeadlineClock, SYSTEM_CLOCK } from "./upstream-deadline"
  * (`UPSTREAM_STREAM_WALL_PREAMBLE_MAX_BYTES`), so a stream of preamble alone cannot grow the peek
  * without end. The upstream's own clocks bound the wait — the caller hands in the watched response.
  *
+ * **An upstream that ends inside the peek with nothing to decide on has not answered**: no byte, or a
+ * stream of preamble alone. A reset there fails over, and so does a polite close: committing it handed
+ * the client an empty `200` with a sibling standing by.
+ *
  * **Nothing is changed.** A committed response replays the bytes read, then the rest, pulled on
  * demand: byte for byte, unbuffered past the peek (non-negotiable 10). It adds no time to first
  * token: the bytes held are bytes that precede it, and the first content event ends the hold.
  */
 
 /**
- * Why a peek committed, for the operator's line: a deciding `event`, the upstream `ended`, a
- * keepalive `comment`, a frame the framing could not read (`unreadable`), the `hold` expiring, the
- * deciding event outgrowing `maxBytes` (`cap`), or the preamble outgrowing its own bound (`preamble-cap`).
+ * Why a peek committed, for the operator's line: a deciding `event`, a keepalive `comment`, a frame
+ * the framing could not read (`unreadable`), the `hold` expiring, the deciding event outgrowing
+ * `maxBytes` (`cap`), or the preamble outgrowing its own bound (`preamble-cap`).
  */
-export type PeekCommit =
-  | "event"
-  | "ended"
-  | "comment"
-  | "unreadable"
-  | "hold"
-  | "cap"
-  | "preamble-cap"
+export type PeekCommit = "event" | "comment" | "unreadable" | "hold" | "cap" | "preamble-cap"
 
 export type SuccessPeek =
   | {
@@ -73,6 +70,8 @@ export type SuccessPeek =
       readonly response: Response
       readonly commit: { readonly trigger: PeekCommit; readonly bytes: number }
     }
+  /** The upstream ended its body with no answer in it, and nothing was relayed. */
+  | { readonly kind: "unanswered" }
   | {
       readonly kind: "wall"
       readonly classification: FailureClassification
@@ -121,14 +120,14 @@ const HELD = Symbol("held")
 
 type Verdict =
   | { readonly commit: PeekCommit }
+  | { readonly unanswered: true }
   | { readonly payload: unknown; readonly wall: FailureClassification }
 
 export async function peekSuccess(
   response: Response,
   input: SuccessPeekInput,
 ): Promise<SuccessPeek> {
-  if (response.body === null)
-    return { kind: "clear", response, commit: { trigger: "ended", bytes: 0 } }
+  if (response.body === null) return { kind: "unanswered" }
   if (mediaType(response.headers) === "text/html") {
     void response.body.cancel().catch(() => {})
     return { kind: "wall", ...NON_MODEL_PAGE }
@@ -152,7 +151,7 @@ export async function peekSuccess(
       else if (!isPreamble(input.dialect, payload, event)) verdict = { commit: "event" }
     },
     done() {
-      verdict ??= { commit: "ended" }
+      verdict ??= { unanswered: true }
     },
     unavailable() {
       verdict ??= { commit: "unreadable" }
@@ -192,8 +191,8 @@ export async function peekSuccess(
       pending = undefined
       if (next.done) {
         ended = true
-        framing.finish()
-        verdict ??= { commit: "ended" }
+        if (read > 0) framing.finish()
+        verdict ??= { unanswered: true }
         break
       }
       held.push(next.value)
@@ -232,7 +231,11 @@ export async function peekSuccess(
     if (silentSince !== undefined) hold?.silence?.spend(clock.now() - silentSince)
   }
 
-  if (verdict !== undefined && "wall" in verdict) {
+  if (verdict === undefined || "unanswered" in verdict) {
+    void reader.cancel().catch(() => {})
+    return { kind: "unanswered" }
+  }
+  if ("wall" in verdict) {
     void reader.cancel().catch(() => {})
     return {
       kind: "wall",
@@ -248,7 +251,7 @@ export async function peekSuccess(
       statusText: response.statusText,
       headers: response.headers,
     }),
-    commit: { trigger: verdict === undefined ? "ended" : verdict.commit, bytes: read },
+    commit: { trigger: verdict.commit, bytes: read },
   }
 }
 

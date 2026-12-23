@@ -50,6 +50,8 @@ export interface DispatchOptions {
    */
   readonly upstreamStream?: StreamDeadlines
   readonly upstreamErrorMaxBytes?: number
+  /** `ROUTING_MAX_REPORTED_RESET_SECONDS`, the health store's own: what a client is told obeys it too. */
+  readonly maxReportedResetSeconds?: number
   readonly responseObservationMaxBytes?: number
   /** `UPSTREAM_STREAM_CAP_MIN_SECONDS` in ms: when an upstream-dropped stream is the provider's cap. */
   readonly upstreamStreamCapMinMs?: number

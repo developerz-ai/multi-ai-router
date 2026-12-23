@@ -93,6 +93,7 @@ describe("reachableModels", () => {
         maxOutputTokens: 131_072,
         billingClass: "metered",
         billingClasses: ["metered"],
+        preferredDialect: "anthropic",
       },
     ])
   })
@@ -121,6 +122,7 @@ describe("reachableModels", () => {
         maxOutputTokens: null,
         billingClass: "metered",
         billingClasses: ["metered"],
+        preferredDialect: "anthropic",
       },
       {
         id: "claude-opus-5",
@@ -131,6 +133,7 @@ describe("reachableModels", () => {
         maxOutputTokens: 128_000,
         billingClass: "metered",
         billingClasses: ["metered"],
+        preferredDialect: "anthropic",
       },
     ])
   })
@@ -199,6 +202,7 @@ describe("model sizes on the listing", () => {
         maxOutputTokens: 128_000,
         billingClass: "metered",
         billingClasses: ["metered"],
+        preferredDialect: "anthropic",
       },
     ])
   })
@@ -277,6 +281,7 @@ describe("reachableModel", () => {
       maxOutputTokens: 131_072,
       billingClass: "metered",
       billingClasses: ["metered"],
+      preferredDialect: "anthropic",
     })
   })
 
@@ -298,6 +303,7 @@ describe("reachableModel", () => {
       maxOutputTokens: null,
       billingClass: "metered",
       billingClasses: ["metered"],
+      preferredDialect: "anthropic",
     })
   })
 
@@ -376,6 +382,7 @@ describe("reachableModel", () => {
       maxOutputTokens: null,
       billingClass: "free",
       billingClasses: ["free"],
+      preferredDialect: "openai-chat",
     })
     expect(() =>
       reachableModel(catalog([passthrough]), health(), keyWithFullScope(), "free", NOW),

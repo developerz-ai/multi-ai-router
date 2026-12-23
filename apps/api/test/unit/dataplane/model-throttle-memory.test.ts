@@ -35,13 +35,11 @@ describe("a model throttle interleaved with successes, failure case first", () =
     health.modelServed("a", MODEL, at(15))
     health.throttleModel("a", MODEL, THROTTLE, at(20))
 
-    // Never reset by the 200s: the 429 at 10 s is the second strike, and it learned a pace of one
-    // from the success at 5 s (`model-pace.ts`), so the success at 15 s holds the pair until it
-    // leaves the minute. The 429 at 20 s, a request the pace would not have sent, lands inside that
-    // hold and steps nothing.
-    expect(hold(health)?.strikes).toBe(2)
-    expect(hold(health)?.pace).toBe(1)
-    expect(hold(health)?.until).toEqual(at(15 + 60))
+    // Never reset by the 200s: the 429 at 20 s is the third strike, a 4 s step. The one success before
+    // each 429 is no pace: the minute has not been counted in full (`model-pace.ts`, #772).
+    expect(hold(health)?.strikes).toBe(3)
+    expect(hold(health)?.pace).toBeUndefined()
+    expect(hold(health)?.until).toEqual(at(20 + 4))
   })
 
   test("a run of successes steps the hold down one strike, never to nothing at once", () => {
@@ -52,10 +50,7 @@ describe("a model throttle interleaved with successes, failure case first", () =
     expect(hold(health)?.strikes).toBe(2)
     health.throttleModel("a", MODEL, THROTTLE, at(40))
     expect(hold(health)?.strikes).toBe(3)
-    // The 429 at 40 s also learned the minute's pace, three (30, 31, 32): the minute is full, so the
-    // pair is held until 30 s leaves it, past the 4 s backoff step (`model-pace.ts`).
-    expect(hold(health)?.pace).toBe(3)
-    expect(hold(health)?.until).toEqual(at(30 + 60))
+    expect(hold(health)?.until).toEqual(at(40 + 4))
   })
 
   test("a lapsed hold still refuses nothing: the strikes are memory, not a block", () => {

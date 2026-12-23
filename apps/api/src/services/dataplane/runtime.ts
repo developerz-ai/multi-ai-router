@@ -47,6 +47,7 @@ export interface RuntimeInput {
   readonly recovery?: RecoveryAccess
   readonly quotaSpentThreshold?: number
   readonly unknownResetRetryAfterSeconds?: number
+  readonly maxReportedResetSeconds?: number
   /**
    * `CLAUDE_SDK_QUEUE_WAIT_MS`: how long one request may queue at the shared Claude concurrency gate, in
    * total, before it is told the account or the replica is full. Absent: the queue is unbounded,

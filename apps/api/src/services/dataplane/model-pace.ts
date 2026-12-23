@@ -11,6 +11,11 @@ import type { ModelRefusal } from "../routing"
  * minute says the vendor takes `n` a minute right now: the pair is paced to that, and the next request
  * waits for the oldest of those `n` to leave the minute instead of drawing a `429`.
  *
+ * Learned only from a minute counted in full. Successes are recorded only while the pair has a throttle
+ * entry, so for the entry's first minute (`countedFrom`) the count is a part of what the vendor took:
+ * two `429`s 1.3 s apart after 85 served requests read as a pace of one and refused the pair for a
+ * minute (#772). Until the minute is whole the backoff hold paces alone.
+ *
  * Learned only from the vendor: no pace before a `429` that followed a success, and a `429` with none
  * in the minute teaches nothing (a soft throttle refuses some requests on an idle minute; pacing to
  * zero would refuse everything). Each step down of the hold (a run of successes) lifts the pace one,
@@ -23,6 +28,9 @@ import type { ModelRefusal } from "../routing"
 /** What "per minute" means. The unit of the rate learned, not a tunable. */
 export const PACE_WINDOW_MS = 60_000
 
+/** The fields of a {@link ModelRefusal} the pace is learned from and kept in. */
+type PaceFields = Pick<ModelRefusal, "countedFrom" | "servedAt" | "pace">
+
 /** The successes still inside the trailing minute at `nowMs`. */
 function inWindow(servedAt: readonly number[] | undefined, nowMs: number): number[] {
   return (servedAt ?? []).filter((at) => at > nowMs - PACE_WINDOW_MS)
@@ -30,22 +38,26 @@ function inWindow(servedAt: readonly number[] | undefined, nowMs: number): numbe
 
 /**
  * The pace a `429` at `nowMs` teaches: the successes in the trailing minute, never above a pace
- * already learned (the vendor refused within it). `undefined`: nothing learned yet.
+ * already learned (the vendor refused within it). A minute not yet counted in full teaches nothing.
+ * `undefined`: nothing learned yet.
  */
 export function learnedPace(prior: ModelRefusal | undefined, nowMs: number): number | undefined {
+  const countedInFull =
+    prior?.countedFrom !== undefined && prior.countedFrom <= nowMs - PACE_WINDOW_MS
   const served = inWindow(prior?.servedAt, nowMs).length
-  if (served === 0) return prior?.pace
-  return Math.min(prior?.pace ?? served, served)
+  if (!countedInFull || served === 0) return prior?.pace
+  return Math.min(prior.pace ?? served, served)
 }
 
-/** The pace fields a fresh hold carries over from `prior`, with this `429` learned in. */
-export function paceCarried(
-  prior: ModelRefusal | undefined,
-  nowMs: number,
-): Pick<ModelRefusal, "servedAt" | "pace"> {
+/**
+ * The pace fields a fresh hold carries over from `prior`, with this `429` learned in. The first hold
+ * starts the count.
+ */
+export function paceCarried(prior: ModelRefusal | undefined, nowMs: number): PaceFields {
   const pace = learnedPace(prior, nowMs)
   const servedAt = inWindow(prior?.servedAt, nowMs)
   return {
+    countedFrom: prior?.countedFrom ?? nowMs,
     ...(servedAt.length === 0 ? {} : { servedAt }),
     ...(pace === undefined ? {} : { pace }),
   }

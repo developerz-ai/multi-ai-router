@@ -46,7 +46,7 @@ export function logAttemptFailure(
 
 /**
  * Why the success peek let a `2xx` through, and how many bytes it read first (`success-wall.ts`).
- * A deciding event or the body's end is the normal case, at debug; anything else (a byte bound, the
+ * A deciding event is the normal case, at debug; anything else (a byte bound, the
  * hold, a keepalive, an unreadable frame) is where a wall behind it would reach the client as a
  * `200`, so it is an info line an operator can count.
  */
@@ -56,8 +56,7 @@ export function logPeekCommit(
   commit: { readonly trigger: PeekCommit; readonly bytes: number },
 ): void {
   const fields = { accountId, trigger: commit.trigger, bytes: commit.bytes }
-  if (commit.trigger === "event" || commit.trigger === "ended")
-    log?.debug("success peek committed", fields)
+  if (commit.trigger === "event") log?.debug("success peek committed", fields)
   else log?.info("success peek committed", fields)
 }
 

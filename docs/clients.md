@@ -11,8 +11,8 @@ the console's own client snippets cover today. There is **no automated integrati
 each of these clients** — treat this as a documented list, not a verified one.
 
 **The console says all of this too, filled in.** Mint or reveal a key and the dialog carries a
-**Point your tool at it** panel — tabs for Claude Code, Cursor, Codex CLI, Aider, the OpenAI SDKs
-and `curl`, each block already containing this deployment's base URL (`PUBLIC_URL`, else the
+**Point your tool at it** panel — tabs for Claude Code, Cursor, Codex CLI, lol, Aider, the OpenAI
+SDKs and `curl`, each block already containing this deployment's base URL (`PUBLIC_URL`, else the
 console's own origin) and that key's real value. Everything below is the same content for someone
 who never opened the console.
 
@@ -103,21 +103,42 @@ inline-edit stay on Cursor's own backend** and never reach the router.
 `~/.codex/config.toml`:
 
 ```toml
-[model_providers.multi_ai_router]
-name = "multi-ai-router"
-base_url = "http://localhost:8080/v1"
-env_key = "MULTI_AI_ROUTER_API_KEY"   # set this env var to your mar_live_… key
-
-[profiles.router]
-model_provider = "multi_ai_router"
+model_provider = "multi-ai-router"
 model = "gpt-5"   # whatever model name the account behind it serves
+
+[model_providers.multi-ai-router]
+name = "Multi AI Router"
+base_url = "http://localhost:8080/v1"
+env_key = "MULTI_AI_ROUTER_KEY"   # set this env var to your mar_live_… key
+wire_api = "responses"
 ```
 
 ```bash
-export MULTI_AI_ROUTER_API_KEY="mar_live_…"
-codex --profile router
-curl -s http://localhost:8080/v1/models -H "Authorization: Bearer $MULTI_AI_ROUTER_API_KEY" | jq .
+export MULTI_AI_ROUTER_KEY="mar_live_…"
+codex
+curl -s http://localhost:8080/v1/models -H "Authorization: Bearer $MULTI_AI_ROUTER_KEY" | jq .
 ```
+
+`responses` is the only `wire_api` Codex speaks.
+
+## lol
+
+[lol](https://github.com/developerz-ai/lol) needs two settings, the router's address and a key. Run
+`lol init`, choose *other (any URL)* and paste them, or write them to `~/.lol/config.toml` yourself:
+
+```toml
+[router]
+url = "http://localhost:8080"   # no /v1: lol adds it, and speaks both dialects
+key = "$MULTI_AI_ROUTER_KEY"    # an environment variable, or the mar_live_… key itself
+```
+
+```bash
+export MULTI_AI_ROUTER_KEY="mar_live_…"
+lol models
+```
+
+lol sends a session id with every call, so each of its agents stays on one account and keeps its
+prompt cache.
 
 ## Cline / Roo Code
 
@@ -221,8 +242,18 @@ account and back, including streaming and tool calls. The one exception is a req
 cannot be translated faithfully (a lossy edge documented in the same file): that fails with a `400`
 naming the reason rather than being converted approximately.
 
-Pick the dialect of the account behind the key when you can. A same-dialect request is relayed
-byte for byte. A cross-dialect one is translated, and a field with no counterpart in the other
+**A client that speaks several dialects need not guess from the model's name.** Every row of
+`GET /v1/models`, and `GET /v1/models/:id`, carries `preferred_dialect`: `anthropic` (`/v1/messages`) or
+`openai-chat` (`/v1/chat/completions`), the one to send that model in. It follows the accounts your key reaches and how they are configured, never a cooldown, so
+it holds through a conversation. Absent, or a value you do not know, means: send what you would have sent.
+
+Usually that is the dialect of the account itself: a same-dialect request is relayed byte for byte. A
+model on a Responses account (a ChatGPT/Codex plan) says `anthropic`: there the router carries the
+model's encrypted reasoning from step to step sealed to the account that wrote it, while a Responses
+transcript that fails over holds reasoning the next account refuses. A client that speaks only
+Responses, such as Codex, can ignore the field.
+
+A cross-dialect request is translated, and a field with no counterpart in the other
 dialect is either refused with a `400` or dropped. Every such field, per dialect pair, is in the
 [Known lossy edges](idea/06-protocol-translation.md#known-lossy-edges) table. Check it before
 relying on `verbosity`, `cache_control`, sampling parameters or a structured-output constraint
