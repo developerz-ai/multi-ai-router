@@ -4,7 +4,7 @@
  * real build; this is a test-only shim so `apps/web/test/unit/**` can mount
  * an actual component instead of asserting on prop plumbing alone.
  *
- * Seven problems, seven fixes:
+ * Eight problems, eight fixes:
  *
  * 1. Bun's own JSX transform assumes React's automatic runtime. Solid
  *    compiles JSX to direct `createComponent`/`insert` calls via a Babel
@@ -87,6 +87,11 @@
  *    imported from the client build by path: a bare `solid-js` import in this
  *    preload resolves to the SSR entry's no-op, not the swapped client module
  *    the suites use.
+ * 8. The console's session is module state, and the files of one worker share
+ *    their modules. An operator a test leaves signed in is somebody else to the
+ *    next file that mounts the console, which then closes itself. Which file is
+ *    next depends on how long each took last time, so it failed CI now and then
+ *    and never here. Every test ends signed out instead.
  *
  * `.module.scss` imports are stubbed to a `Proxy` that echoes back
  * whatever property name is read — component tests assert on structure and
@@ -243,6 +248,9 @@ afterEach(async () => {
     resetErrorHalt: () => void
   }
   resetErrorHalt()
+  // By then the plugin below is registered, which its `solid-js` import needs.
+  const { clearSession } = await import("../../src/lib/api/session")
+  clearSession()
 })
 
 /**
