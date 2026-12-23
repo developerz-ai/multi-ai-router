@@ -941,8 +941,9 @@ to `ROUTING_MAX_REPORTED_RESET_SECONDS` (default 691200, eight days: the longest
 is weekly). A reported reset past that ceiling cools the account to the ceiling and is labeled
 `estimated`, because the instant is then ours: a misread or ten-year `Retry-After` must not park an
 account for as long as it says (`routing/backoff.ts`). The client whose request drew the refusal is told
-the same instant, so its `Retry-After` is the wait the router takes, never the raw one
-(`dataplane/chain-failed-attempt.ts`).
+the same instant, so its `Retry-After` is the wait the router takes and not the raw one
+(`dataplane/chain-failed-attempt.ts`). A Claude subscription's refusal is not cut: its verdict is
+built from the header it came with (`dataplane/sdk-attempt-response.ts`).
 
 ### Durable account breaker clocks and precedence
 
