@@ -528,7 +528,9 @@ arguments, a forced stream that never reached its final event) is answered `502`
 dialect with `error.router` `{wall: "internal", scope: "account", retryable: false, signal:
 "translation_protocol_error"}`, and the attempt row records `router_error` /
 `translation_protocol_error` / response status 502. A streamed answer that already wrote bytes ends
-with the typed error event instead.
+with the typed error event instead. That is an answer that began and broke off. A stream that ended
+before any of it began never reaches the conversion: the next account is asked
+(05 § *A wall inside a 2xx*).
 
 A dropped block is never dropped *quietly*: the `translation dropped fields` line names it, so an
 operator can tell "the PDF never reached the model" from "the model ignored the PDF". The earlier

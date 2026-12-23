@@ -15,9 +15,9 @@ const ACCESS_TOKEN = `eyJhbGciOiJub25lIn0.${Buffer.from(
   JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: ACCOUNT_ID } }),
 ).toString("base64url")}.sig`
 
-function codexAccount() {
+function codexAccount(id = "codex") {
   return {
-    ...account("codex", { provider: "openai-oauth", cipher: CRYPTOR, billing: "subscription" }),
+    ...account(id, { provider: "openai-oauth", cipher: CRYPTOR, billing: "subscription" }),
     authMaterial: CRYPTOR.encrypt(JSON.stringify({ accessToken: ACCESS_TOKEN })),
   }
 }
@@ -219,10 +219,11 @@ describe("anthropic ingress against a Codex account", () => {
 
   test("a forced stream that never finishes fails honestly and is not retried", async () => {
     const truncated = () =>
-      new Response(frame("response.created", { response: { id: "r" } }), {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      })
+      new Response(
+        frame("response.created", { response: { id: "r" } }) +
+          frame("response.output_text.delta", { item_id: "i", output_index: 0, delta: "half" }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      )
     const { app, upstream, usage } = harness({
       accounts: [codexAccount()],
       responses: [truncated, truncated],
@@ -240,6 +241,24 @@ describe("anthropic ingress against a Codex account", () => {
       errorClass: "translation_protocol_error",
       responseStatus: 502,
     })
+  })
+
+  test("a forced stream that ends before any answer began is asked of the next account", async () => {
+    const opened = () =>
+      new Response(frame("response.created", { response: { id: "r" } }), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      })
+    const { app, upstream, usage } = harness({
+      accounts: [codexAccount("a"), codexAccount("b")],
+      responses: [opened, codexStream],
+    })
+    const res = await app.request("/v1/messages", post(JSON.stringify(ANTHROPIC), bearer()))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ type: "message", role: "assistant" })
+    await settle()
+    expect(upstream.calls).toHaveLength(2)
+    expect(usage.rows[0]).toMatchObject({ errorClass: "upstream_incomplete" })
   })
 })
 
