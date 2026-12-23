@@ -2,7 +2,7 @@
 
 ## Added
 
-- Every row of `GET /v1/models`, on both shapes, and `GET /v1/models/:id` carries `preferred_dialect`: `anthropic`, `openai-chat` or `openai-responses`, the format to ask for that model in. A client that speaks several guessed from the name, and one that sent a GPT model as openai-chat to a ChatGPT/Codex plan lost the model's encrypted reasoning on every step of a tool loop. Decided by the accounts in the key's scope that list the model, the billing class spent first, from configuration alone: a cooldown never moves it. A model on a Responses account answers `anthropic`, the ingress that carries its reasoning sealed to one account. The field names no account, and is absent when no dialect is known. Pinned by `test/unit/dataplane/models-dialect.test.ts`. Spec: `docs/idea/06-protocol-translation.md`.
+- Every row of `GET /v1/models`, on both shapes, and `GET /v1/models/:id` carries `preferred_dialect`: `anthropic` or `openai-chat`, the format to ask for that model in. A client that speaks several guessed from the name, and one that sent a GPT model as openai-chat to a ChatGPT/Codex plan lost the model's encrypted reasoning on every step of a tool loop. Decided by the accounts in the key's scope that list the model, the billing class spent first, from configuration alone: a cooldown never moves it. A model on a Responses account answers `anthropic`, the ingress that carries its reasoning sealed to one account. The field names no account, and is absent when no dialect is known. Pinned by `test/unit/dataplane/models-dialect.test.ts`. Spec: `docs/idea/06-protocol-translation.md`.
 - The key dialog's **Point your tool at it** panel, the README and `docs/clients.md` name [lol](https://github.com/developerz-ai/lol).
 
 ## Fixed

@@ -16,7 +16,7 @@ import {
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
 import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing"
-import { type DialectPreference, foldDialect } from "./model-dialect"
+import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { servingResolution } from "./model-resolution"
 import { smallest } from "./model-sizes"
 import { buildSnapshot } from "./snapshot"
@@ -124,6 +124,7 @@ export function reachableModels(
     if (!inScope.has(account.id)) continue
     const view = live.get(account.id) ?? account.snapshot
     if (isStandingBlock(view.status)) continue
+    const offered = dialectOffered(account)
     for (const model of listableModels(account.snapshot, models?.modelsOf(account.id) ?? [])) {
       const cheapest = foldClass(
         classes.get(model.id),
@@ -134,7 +135,7 @@ export function reachableModels(
       const seen = every.get(model.id) ?? new Set<AccountBilling>()
       every.set(model.id, seen.add(account.billing))
       const current = merged.get(model.id)
-      const wire = foldDialect(dialects.get(model.id), account)
+      const wire = foldDialect(dialects.get(model.id), offered)
       dialects.set(model.id, wire)
       // Sizes fold to the smallest known, as `/v1/catalog` does (`catalog-listing.ts` `fold`): a
       // request may land on any account serving the name, so only the minimum is safe to plan by

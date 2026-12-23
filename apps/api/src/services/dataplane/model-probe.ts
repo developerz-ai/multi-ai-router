@@ -12,7 +12,7 @@ import type { VerifiedKey } from "./auth/verifier"
 import { isFreeRequest, selectFree } from "./free-select"
 import type { HealthStore } from "./health"
 import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
-import { type DialectPreference, foldDialect } from "./model-dialect"
+import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { smallest } from "./model-sizes"
 import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
 import { buildSnapshot } from "./snapshot"
@@ -108,7 +108,7 @@ function preferenceOf(
   billing?: AccountBilling,
 ): DialectPreference | undefined {
   return accounts.reduce<DialectPreference | undefined>(
-    (current, account) => foldDialect(current, account, billing),
+    (current, account) => foldDialect(current, dialectOffered(account, billing)),
     undefined,
   )
 }

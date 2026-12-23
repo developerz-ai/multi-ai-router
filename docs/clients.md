@@ -243,10 +243,9 @@ cannot be translated faithfully (a lossy edge documented in the same file): that
 naming the reason rather than being converted approximately.
 
 **A client that speaks several dialects need not guess from the model's name.** Every row of
-`GET /v1/models`, and `GET /v1/models/:id`, carries `preferred_dialect`: `anthropic` (`/v1/messages`),
-`openai-chat` (`/v1/chat/completions`) or `openai-responses` (`/v1/responses`), the one to send that
-model in. It follows the accounts your key reaches and how they are configured, never a cooldown, so
-it holds through a conversation. Absent means unknown: send what you would have sent.
+`GET /v1/models`, and `GET /v1/models/:id`, carries `preferred_dialect`: `anthropic` (`/v1/messages`) or
+`openai-chat` (`/v1/chat/completions`), the one to send that model in. It follows the accounts your key reaches and how they are configured, never a cooldown, so
+it holds through a conversation. Absent, or a value you do not know, means: send what you would have sent.
 
 Usually that is the dialect of the account itself: a same-dialect request is relayed byte for byte. A
 model on a Responses account (a ChatGPT/Codex plan) says `anthropic`: there the router carries the

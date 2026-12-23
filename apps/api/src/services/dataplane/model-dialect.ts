@@ -28,17 +28,22 @@ export interface DialectPreference {
   readonly dialect: Dialect
 }
 
-/** One more account serving the model: the class spent first decides, then the first account. */
-export function foldDialect(
-  current: DialectPreference | undefined,
+/** What one account asks for: the same for every model it lists, so a listing works it out once. */
+export function dialectOffered(
   account: RoutableAccount,
   billing: AccountBilling = account.billing,
 ): DialectPreference | undefined {
   const spoken = spokenBy(account)
-  if (spoken === undefined) return current
-  if (current !== undefined && cheapestOf([current.billing, billing]) === current.billing)
-    return current
-  return { billing, dialect: LEAST_LOSS[spoken] }
+  return spoken === undefined ? undefined : { billing, dialect: LEAST_LOSS[spoken] }
+}
+
+/** One more account serving the model: the class spent first decides, then the first account. */
+export function foldDialect(
+  current: DialectPreference | undefined,
+  offered: DialectPreference | undefined,
+): DialectPreference | undefined {
+  if (current === undefined || offered === undefined) return current ?? offered
+  return cheapestOf([current.billing, offered.billing]) === current.billing ? current : offered
 }
 
 /** The dialect a request reaches this account in, by the decision the request path itself takes. */

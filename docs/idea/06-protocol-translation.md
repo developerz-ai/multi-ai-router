@@ -184,7 +184,7 @@ token once the subscription cools (claudes 0.5.0); a client shows the user that 
 Accounts under a standing block (`disabled`, `exhausted`, `needs_reauth`) are not counted, as they are
 not listed. On `GET /v1/models/:id` it is the request's candidates plus every in-scope account that
 lists the id and is only cooling. Always present, never empty, on both shapes.
-**A row carries `preferred_dialect`**: `anthropic` | `openai-chat` | `openai-responses`, the ingress
+**A row carries `preferred_dialect`**: `anthropic` | `openai-chat`, the ingress
 whose request loses least on the way to the accounts serving the model, so a client that speaks
 several need not guess the vendor from the name (`services/dataplane/model-dialect.ts`). The accounts
 are the ones that list the model in the key's scope; the class spent first decides (`billing_classes`'
@@ -197,7 +197,8 @@ anthropic → openai-responses rows of [Known lossy edges](#known-lossy-edges) s
 `stop_sequences` or `output_config.format` is a `400`. Read from configuration, never from live
 health: a cooldown that moved it would change a client's wire in the middle of a conversation. An
 id no account lists is answered on `GET /v1/models/:id` from the accounts that would serve it. Absent
-when no account's dialect is known; no account answers `openai-responses` today. It names a dialect and no account, provider or label.
+when no account's dialect is known. No rule answers `openai-responses` today; a client treats a value
+it does not know as absent. It names a dialect and no account, provider or label.
 **`GET /v1/models/:id` answers what a request for the id would meet.** An id whose every serving
 account is only waiting on a clock (cooling, a probe in flight, a spent window) is still reachable:
 the listing keeps it and a request for it is a `429` with its reset, so the probe answers the row,

@@ -41,9 +41,9 @@ import { credentialStyle, type ReachableModel } from "../../services/dataplane"
  * in-scope accounts that may serve the model, available or cooling, in spend order
  * (`ReachableModel.billingClasses`) — so a metered fallback behind a subscription is visible.
  *
- * Both carry `preferred_dialect`: `anthropic` | `openai-chat` | `openai-responses`, the dialect to ask
- * for the model in (`ReachableModel.preferredDialect`), so a client that speaks several need not guess
- * from the name. Absent when unknown.
+ * Both carry `preferred_dialect`: `anthropic` | `openai-chat`, the dialect to ask for the model in
+ * (`ReachableModel.preferredDialect`), so a client that speaks several need not guess from the name.
+ * Absent when unknown.
  */
 interface AnthropicModel {
   readonly type: "model"
