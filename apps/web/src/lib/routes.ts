@@ -23,6 +23,9 @@ export interface ConsoleRoute {
 
 export const LOGIN_PATH = "/login"
 
+/** Where a client's code is approved. `routes/v1/connect.ts` hands it out, so the two must agree. */
+export const CONNECT_PATH = "/connect"
+
 /**
  * Where to send an operator whose session just ended, carrying the surface they
  * were on, query included, so signing back in returns them to the same view.
@@ -71,6 +74,9 @@ function hasUnsafeCharacter(value: string): boolean {
 
 /** Rendered outside the authed shell. */
 export const LoginScreen = lazy(() => import("../routes/LoginRoute"))
+
+/** One question from outside the console, so it has its own small frame and is not in the nav. */
+export const ConnectScreen = lazy(() => import("../routes/ConnectRoute"))
 
 /** The authed shell itself: sidebar, drawer, skip link, theme toggle. */
 export const AppShell = lazy(() => import("../layout/AppLayout"))
@@ -125,7 +131,7 @@ export const CONSOLE_ROUTES: readonly ConsoleRoute[] = [
  * The route tree, in router 2's config form.
  *
  * The shell is a *layout route*: it owns `/` and its children, so it renders for
- * every console surface and for none of `/login`. Mounting it as the router's
+ * every console surface and for neither `/login` nor `/connect`. Mounting it as the router's
  * root child instead would put the nav around the login screen too.
  *
  * The console children are spread from `CONSOLE_ROUTES` rather than listed
@@ -134,6 +140,7 @@ export const CONSOLE_ROUTES: readonly ConsoleRoute[] = [
  */
 const routes = defineRoutes([
   { path: LOGIN_PATH, component: LoginScreen },
+  { path: CONNECT_PATH, component: ConnectScreen },
   {
     path: "/",
     component: AppShell,

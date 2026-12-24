@@ -43,8 +43,8 @@ export function invalid(message: string, code = "invalid_request"): AdminResult<
   return { ok: false, failure: { status: 400, code, message } }
 }
 
-export function notFound(message: string): AdminResult<never> {
-  return { ok: false, failure: { status: 404, code: "not_found", message } }
+export function notFound(message: string, code = "not_found"): AdminResult<never> {
+  return { ok: false, failure: { status: 404, code, message } }
 }
 
 /** The request is well-formed but the current state refuses it — a name clash, a live reference. */

@@ -13,7 +13,7 @@ export type KeyMutationKind = "create" | "update" | "revoke" | "remove"
 export function createKeyMutations(deps: KeysServiceDeps): Pick<KeysService, KeyMutationKind> {
   const generate = deps.generate ?? generateRouterKey
   return {
-    create: async (body) => {
+    create: async (body, requestedBy) => {
       const result = await mutationResult(() =>
         // No name lock: `api_keys(name)` is unique (0045), and a clash surfaces as
         // `ApiKeyNameTakenError`, mapped to 409 by `mutationResult`.
@@ -55,6 +55,7 @@ export function createKeyMutations(deps: KeysServiceDeps): Pick<KeysService, Key
               poolCount: scope.value.poolIds.length,
               accountCount: scope.value.accountIds.length,
               expires: row.expiresAt !== null,
+              ...(requestedBy === undefined ? {} : { requestedBy }),
             },
           })
           return ok({ row, targets: scope.value, value })

@@ -78,14 +78,21 @@ async function shoot(browser: Browser, origin: string, job: Job): Promise<Captur
     ready: typeof screen.ready === "string" ? screen.ready : screen.ready[viewport.name],
     storage: screen.storage,
     signedIn: screen.signedIn,
+    refused: screen.refused,
   }
   const islands: { file: string; image: Buffer }[] = []
   let image: Buffer | null = null
   let faults: readonly string[] = []
   await withDemoPage(browser, origin, demo, async (page, pageErrors) => {
     await screen.act?.(page)
+    // What sticks to the bottom of the screen is drawn over the middle of a full-page image, unless
+    // the screen is as tall as the page.
+    if (screen.fullPage === true) {
+      const height = await page.evaluate(() => document.documentElement.scrollHeight)
+      await page.setViewportSize({ width: viewport.width, height })
+    }
     // A dialog or drawer is judged as the operator sees it: the viewport, not the page behind it.
-    image = await settled(page, screen.act === undefined)
+    image = await settled(page, screen.act === undefined || screen.fullPage === true)
     const layout = await findFaults(page)
     if (screen.act === undefined) {
       const sections = page.locator(

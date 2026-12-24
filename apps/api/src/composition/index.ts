@@ -1,5 +1,7 @@
+import { createUsageHistoryRepository } from "@multi-ai-router/db"
 import { parkedRefreshLogger, refreshErrorLogger } from "../services/accounts"
 import { createCredentialCipherFromEnv } from "../services/crypto/fromEnv"
+import { createKeyDayReader } from "../services/usage-read"
 import { createAdminPlane } from "./admin"
 import { createCliResources } from "./cli-resources"
 import { recoveryProbeSender } from "./recovery"
@@ -175,6 +177,16 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     statusWriter,
     models: modelCatalogStore,
     prices,
+    keyUsage: createKeyDayReader({
+      history: createUsageHistoryRepository(database, {
+        snapshotStatementTimeoutMs: env.usageRead.keyDayTimeoutMs,
+      }),
+      catalog,
+      now,
+      cacheMs: env.usageRead.summaryCacheMs,
+      timeoutMs: env.usageRead.keyDayTimeoutMs,
+      logger,
+    }),
     scheduler,
     metrics,
     vend,

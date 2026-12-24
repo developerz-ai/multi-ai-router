@@ -119,6 +119,8 @@ export function mergeKinds(a: readonly string[], b: readonly string[]): readonly
 const KIND_NOTE: Readonly<Record<string, string>> = {
   "account.egress_proxy_replaced":
     "The router moved this account off a dead proxy to another of the same vendor.",
+  "key.delivered":
+    "The client this key was approved for fetched it, once. No person read the value.",
 }
 
 /** One sentence under a kind that does not explain itself, or null. */

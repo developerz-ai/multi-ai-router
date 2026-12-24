@@ -49,6 +49,8 @@ export interface Env {
   readonly usageBackfillFullScanHours: number
   readonly oidcCache: RuntimeLimitsConfig["oidcCache"]
   readonly schedulerLimits: RuntimeLimitsConfig["schedulerLimits"]
+  /** `CONNECT_*`: how long, how often and how many clients may wait for an operator's approval. */
+  readonly connectRequests: RuntimeLimitsConfig["connectRequests"]
   readonly recovery: ReturnType<typeof readRecoveryEnv>["recovery"]
   readonly cliOwnership: ReturnType<typeof readCliOwnershipEnv>["cliOwnership"]
   readonly port: number

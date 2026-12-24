@@ -7,9 +7,11 @@
 // know, is reported by run.ts as a named failure rather than swallowed here.
 import type { BrowserContext } from "playwright"
 import type { AuthMethods } from "../src/lib/api/auth"
+import type { ConnectRequestView } from "../src/lib/api/client-connect"
 import type { SettingsView } from "../src/lib/api/settings"
 import type { PoolView, ProviderListResponse, SessionView } from "../src/lib/api/types"
 import type { WireSummary } from "../src/lib/api/usage-wire"
+import { CONNECT_CODE, connectRequest } from "./connect"
 import { accounts, keys, pools, providers, session, settings, usage } from "./fixture"
 import { authMethods } from "./fixture-ids"
 import type { FixtureAccount, FixtureKey } from "./fixture-types"
@@ -24,6 +26,7 @@ const GET = {
   "/api/admin/keys": keys satisfies readonly FixtureKey[],
   "/api/admin/pools": pools satisfies readonly PoolView[],
   "/api/admin/usage": usage satisfies WireSummary,
+  [`/api/admin/connect/${CONNECT_CODE}`]: connectRequest satisfies ConnectRequestView,
 } as const satisfies Readonly<Record<string, unknown>>
 
 /** Origins a run may talk to: only the in-process static server. Anything else is a violation. */

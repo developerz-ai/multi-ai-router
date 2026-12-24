@@ -4,6 +4,7 @@ import type { RouterKeyEnv } from "../../middleware/routerKeyAuth"
 import type { RateCard } from "../../services/cost"
 import type { CatalogModel, CatalogProvider, FreeModel } from "../../services/dataplane"
 import { CONTEXT_TABLE_AS_OF, FREE_RANKING_AS_OF } from "../../services/models"
+import type { KeyDayUsage } from "../../services/usage-read"
 
 /**
  * `GET /v1/catalog` and `GET /v1/providers` — this router's **own** listings.
@@ -98,6 +99,7 @@ export function renderCatalog(c: Context<RouterKeyEnv>, models: readonly Catalog
 export function renderProviders(
   c: Context<RouterKeyEnv>,
   providers: readonly CatalogProvider[],
+  usage: KeyDayUsage | null,
 ): Response {
   return c.json({
     object: "list",
@@ -117,8 +119,30 @@ export function renderProviders(
         window: entry.window ?? null,
         reset_source: entry.resetSource,
       })),
+      billing: provider.billing,
+      windows: provider.windows.map((entry) => ({
+        window: entry.window,
+        accounts: entry.accounts,
+        used: entry.used,
+        resets_at: entry.resetsAt?.toISOString() ?? null,
+        // What a `spend_limit` is in dollars, over the accounts that state their cap; else null.
+        limit_usd: entry.cap?.limitUsd ?? null,
+        left_usd: entry.cap?.leftUsd ?? null,
+      })),
+      usage: usage === null ? null : toUsage(usage, provider.id),
     })),
   })
+}
+
+/** The presenting key's own numbers and nobody else's. A provider it did not use reads zero. */
+function toUsage({ since, byProvider }: KeyDayUsage, provider: string) {
+  const used = byProvider.get(provider) ?? { requests: 0, tokens: 0, costUsd: 0 }
+  return {
+    since: since.toISOString(),
+    requests: used.requests,
+    tokens: used.tokens,
+    cost_usd: used.costUsd,
+  }
 }
 
 /** Smartest first; `rank` restates the order for a reader that re-sorts. */

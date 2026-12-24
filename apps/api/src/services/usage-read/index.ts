@@ -14,6 +14,8 @@ export {
   unknownQueryParam,
   usageFilterQuery,
 } from "./filter"
+export type { KeyDayReader, KeyDayUsage, ProviderUsage } from "./key-day"
+export { createKeyDayReader } from "./key-day"
 export { accountProviders, catalogLabels } from "./labels"
 export type {
   RecentAttemptView,

@@ -94,6 +94,17 @@ describe("create", () => {
     if (!result.ok) expect(result.failure.code).toBe("expiry_in_past")
   })
 
+  test("a key a client asked for says so on its audit row; one the operator typed does not", async () => {
+    const { service, store } = harness()
+    const requestedBy = { clientName: "lol 1.7", deviceName: "seb@devbox", address: "203.0.113.7" }
+    await service.create({ name: "seb/lol@devbox", tool: "lol" }, requestedBy)
+    await minted(service)
+
+    const [asked, typed] = store.rows.audit
+    expect(asked).toMatchObject({ kind: "key.created", detail: { tool: "lol", requestedBy } })
+    expect(typed?.detail).not.toHaveProperty("requestedBy")
+  })
+
   test("names are unique per deployment", async () => {
     const { service } = harness()
     await minted(service)
@@ -133,6 +144,32 @@ describe("reveal", () => {
     const event = store.rows.audit.at(-1)
     expect(event?.kind).toBe("key.revealed")
     expect(JSON.stringify(event)).not.toContain(key.value)
+  })
+})
+
+describe("deliver, the hand-over to a client an operator approved", () => {
+  test("a deleted or a revoked key is not handed over, and nothing says it was", async () => {
+    const { service, store } = harness()
+    const gone = await minted(service, "gone")
+    const revoked = await minted(service, "revoked")
+    await service.remove(gone.id)
+    await service.revoke(revoked.id)
+
+    for (const { id } of [gone, revoked]) expect((await service.deliver(id)).ok).toBe(false)
+    expect(store.rows.audit.map((row) => row.kind)).not.toContain("key.delivered")
+  })
+
+  test("hands over the minted value, audited as a delivery and not as a person's reveal", async () => {
+    const { service, store } = harness()
+    const key = await minted(service)
+
+    expect(await service.deliver(key.id)).toEqual({
+      ok: true,
+      value: { id: key.id, name: "sebastian-laptop", value: key.value, scope: "all" },
+    })
+    expect(store.rows.audit.map((row) => row.kind)).toEqual(["key.created", "key.delivered"])
+    expect(store.rows.audit.at(-1)).toMatchObject({ subjectId: key.id })
+    expect(JSON.stringify(store.rows.audit)).not.toContain(key.value)
   })
 })
 

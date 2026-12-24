@@ -214,7 +214,7 @@ SolidJS SPA, `@solidjs/router`, TanStack Solid Query for server state. Vite buil
 
 - Read a Claude credential outside its selected Account ownership fence, independently refresh it, or patch the CLI. Direct inference is restricted to the documented fast transport (default on, `CLAUDE_FAST_MODE`).
 - Let the Agent SDK execute a tool on the router host, enable its internal-MCP execution mode, rely on a blocklist or a default instead of a named allowlist, or drop `settingSources: []`. Tool calls go to the client — see non-negotiable 2.
-- Return an upstream credential, refresh token, or OAuth code in any response, log, or error. (Two exceptions, nothing else: router keys are admin-retrievable on the authenticated admin plane; a vend Account's key is leased in the `POST /v1/leases` `201` body under rule 3.)
+- Return an upstream credential, refresh token, or OAuth code in any response, log, or error. (Three exceptions, nothing else: router keys are admin-retrievable on the authenticated admin plane; a router key is handed once, in the `POST /v1/connect/token` `200` body, to the client an operator approved; a vend Account's key is leased in the `POST /v1/leases` `201` body under rule 3.)
 - Substitute, downgrade, or "optimize" the model the client asked for. Never move a named model onto `free`.
 - Re-parse and re-serialize a same-dialect body, or buffer a stream before forwarding it.
 - Put a Postgres query, a usage insert, or any blocking I/O on the request-critical path.

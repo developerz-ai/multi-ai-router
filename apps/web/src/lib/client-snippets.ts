@@ -156,17 +156,17 @@ export function clientRecipes(
     {
       id: "lol",
       label: "lol",
-      lead: "Two settings, a URL and a key. lol init writes them to ~/.lol/config.toml and checks them live.",
+      lead: "One command with this router's address, then a sign-in here, where you choose what lol may use.",
       steps: [
-        "Run lol init and choose other (any URL).",
-        "Paste the two values below. The URL carries no /v1 suffix: lol adds it, and speaks both dialects.",
+        "Run the command below in a terminal, on the machine where lol runs. It works over ssh too.",
+        "Open the link it prints, check that the code is the same, and approve.",
       ],
       snippets: [
-        { label: "url", text: origin },
-        { label: "key", text: keyValue },
+        { label: "Terminal (recommended)", text: `lol init ${origin}` },
+        { label: "~/.lol/config.toml", text: `[router]\nurl = "${origin}"\nkey = "${keyValue}"` },
       ],
       caveat:
-        "Behind one URL, lol picks a model from what this key can list. An account that takes any model name lists none until Discover fills its models in.",
+        "The command makes a key of its own, which you can change or revoke on the Keys page. The config file is for using this key instead; its URL carries no /v1, because lol adds it. An account that takes any model name lists none until Discover fills its models in, and lol picks from that list.",
       warning: null,
     },
     {

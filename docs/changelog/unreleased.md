@@ -1,7 +1,10 @@
 # Unreleased
 
+## Added
+
+- A client can get its router key from the router's address and a console login, with nothing to paste. It asks at `POST /v1/connect/device`, prints a link and a code, a signed-in operator approves it at `/connect` and picks what the key may reach, and the client's next poll of `POST /v1/connect/token` is handed the key, once. It is OAuth 2.0's device grant (RFC 8628) with discovery at `/.well-known/oauth-authorization-server` (RFC 8414), so it works over ssh and any OAuth library speaks it. The key is an ordinary one: named, scoped, listed, revocable, its value retrievable in the console. Requests are held in memory, expire after ten minutes and are capped in total and per address; approve, deny and the hand-over are audited (`key.created` with `requestedBy`, `connect.denied`, `key.delivered`). A router nobody can sign in to answers `404` there. New admin routes: `GET /api/admin/connect/:userCode`, `POST …/approve`, `POST …/deny`. New optional settings: `CONNECT_REQUEST_TTL_SECONDS` (default 600), `CONNECT_POLL_INTERVAL_SECONDS` (5), `CONNECT_MAX_PENDING` (1000), `CONNECT_MAX_PENDING_PER_ADDRESS` (10). Recipe for any client: `docs/clients.md`; spec and threat notes: `docs/idea/04-api-keys-and-access.md`, `docs/idea/07-security.md`. Pinned by `test/integration/connect-client.test.ts` and `test/unit/device-grant/`.
+- `GET /v1/providers` says what is left of a spend cap in dollars. Each `windows[]` entry gains `limit_usd` and `left_usd`: for `spend_limit`, the sums over the in-scope accounts that state their cap (an OpenRouter key's own limit); `null` on every other window, or when none states one. Additive: every earlier field is unchanged. Pinned by `test/unit/dataplane/provider-listing.test.ts` and `test/integration/providers-usage.test.ts`.
+
 ## Tooling
 
 - Coding agents working on this repository ask `ulsp` about the code instead of CodeGraph: `.mcp.json` starts it, `npm i -g @developerz.ai/ulsp` installs it. Delete a leftover `.codegraph/` directory; git no longer ignores it.
-- `bin/test` runs three workers for every two cores, at most six, because most of the suite's time is spent waiting. `ROUTER_TEST_WORKERS=N` still sets the number.
-- CI's Postgres keeps its data in RAM, and a pull request that cannot reach the PostgreSQL upgrade scripts skips the two tests that run them against real servers. `main` always runs both. The `test` check takes about half as long.

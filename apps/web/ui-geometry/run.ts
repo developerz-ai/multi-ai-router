@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
+import { assertConnect } from "./connect"
 import { accounts, keys, NOW } from "./fixture"
 import {
   Checker,
@@ -263,6 +264,7 @@ async function main(): Promise<number> {
         await assertPhoneRecheckLink(page, checker, server.origin)
         await assertPoolForm(page, checker, server.origin)
       }
+      if (width <= 1024) await assertConnect(page, checker, server.origin, width)
 
       // Reported even when a surface failed to render: an unmocked call is often why.
       for (const violation of mock.violations()) {

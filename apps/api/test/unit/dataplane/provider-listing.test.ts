@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import type { AccountStatus, QuotaWindowState } from "@multi-ai-router/core"
 import type { VerifiedKey } from "../../../src/services/dataplane"
 import { countProviders, providerListing } from "../../../src/services/dataplane"
-import { coolingOf } from "../../../src/services/dataplane/provider-listing"
+import { coolingOf, foldWindows } from "../../../src/services/dataplane/provider-listing"
+import { toQuotaEvidence } from "../../../src/services/routing"
 import { account, catalog, health, NOW } from "./fixtures"
 
 /**
@@ -14,6 +16,12 @@ import { account, catalog, health, NOW } from "./fixtures"
  */
 
 const ZERO = { active: 0, disabled: 0, cooling_down: 0, exhausted: 0, needs_reauth: 0 }
+const NO_BILLING = { subscription: 0, metered: 0, free: 0 }
+/** What a row of ordinary metered accounts that report no quota window carries beside its counts. */
+const metered = (accounts: number) => ({
+  billing: { ...NO_BILLING, metered: accounts },
+  windows: [],
+})
 
 function fullScope(): VerifiedKey {
   return {
@@ -33,17 +41,25 @@ function scopedTo(accountIds: readonly string[]): VerifiedKey {
 
 describe("countProviders", () => {
   test("splits each provider's accounts by status, every status present, summing to accounts", () => {
+    const plain = { billing: "metered", readings: [] } as const
     const rows = countProviders([
-      { provider: "zai", status: "active" },
-      { provider: "zai", status: "cooling_down" },
-      { provider: "zai", status: "exhausted" },
-      { provider: "zai", status: "needs_reauth" },
-      { provider: "zai", status: "disabled" },
-      { provider: "minimax", status: "active" },
+      { provider: "zai", status: "active", ...plain },
+      { provider: "zai", status: "cooling_down", ...plain },
+      { provider: "zai", status: "exhausted", ...plain },
+      { provider: "zai", status: "needs_reauth", ...plain },
+      { provider: "zai", status: "disabled", ...plain },
+      { provider: "minimax", status: "active", ...plain },
     ])
 
     expect(rows).toEqual([
-      { id: "minimax", accounts: 1, available: 1, statuses: { ...ZERO, active: 1 }, cooling: [] },
+      {
+        id: "minimax",
+        accounts: 1,
+        available: 1,
+        statuses: { ...ZERO, active: 1 },
+        cooling: [],
+        ...metered(1),
+      },
       {
         id: "zai",
         accounts: 5,
@@ -51,6 +67,7 @@ describe("countProviders", () => {
         available: 2,
         statuses: { active: 1, disabled: 1, cooling_down: 1, exhausted: 1, needs_reauth: 1 },
         cooling: [],
+        ...metered(5),
       },
     ])
     for (const row of rows) {
@@ -80,7 +97,14 @@ describe("the provider listing", () => {
     )
 
     expect(list).toEqual([
-      { id: "minimax", accounts: 1, available: 1, statuses: { ...ZERO, active: 1 }, cooling: [] },
+      {
+        id: "minimax",
+        accounts: 1,
+        available: 1,
+        statuses: { ...ZERO, active: 1 },
+        cooling: [],
+        ...metered(1),
+      },
       // The state worth seeing: two credentials exist, one can be used.
       {
         id: "zai",
@@ -88,6 +112,7 @@ describe("the provider listing", () => {
         available: 1,
         statuses: { ...ZERO, active: 1, exhausted: 1 },
         cooling: [],
+        ...metered(2),
       },
     ])
   })
@@ -132,6 +157,7 @@ describe("the provider listing", () => {
             resetSource: "provider-reported",
           },
         ],
+        ...metered(3),
       },
     ])
   })
@@ -271,5 +297,228 @@ describe("the provider listing names what the router holds and until when", () =
       NOW,
     )
     expect(list[0]?.cooling).toEqual([])
+  })
+})
+
+describe("the provider listing says how each provider's accounts are billed", () => {
+  test("in-scope accounts by billing class, every class present, summing to accounts", () => {
+    const accounts = [
+      account("plan-a", { provider: "zai", billing: "subscription" }),
+      account("plan-b", { provider: "zai", billing: "subscription" }),
+      account("key", { provider: "zai", billing: "metered" }),
+      account("gift", { provider: "zai", billing: "free" }),
+      account("theirs", { provider: "zai", billing: "free" }),
+    ]
+    const [row] = providerListing(
+      { catalog: catalog(accounts), health: health() },
+      scopedTo(["plan-a", "plan-b", "key", "gift"]),
+      NOW,
+    )
+
+    expect(row?.billing).toEqual({ subscription: 2, metered: 1, free: 1 })
+    expect(row?.accounts).toBe(4)
+  })
+})
+
+describe("the provider listing says how much of each quota window is used", () => {
+  const at = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000)
+  const reading = (over: Partial<QuotaWindowState> = {}): QuotaWindowState => ({
+    window: "five_hour",
+    utilization: 0.5,
+    utilizationSource: "continuous",
+    resetsAt: at(1),
+    resetSource: "provider-reported",
+    lastCheckedAt: NOW,
+    ...over,
+  })
+  const sub = (id: string, quotaWindows: readonly QuotaWindowState[]) =>
+    account(id, { provider: "openai-oauth", billing: "subscription", snapshot: { quotaWindows } })
+  const windowsOf = (
+    accounts: ReturnType<typeof sub>[],
+    scope: VerifiedKey = fullScope(),
+    store = health(),
+  ) => providerListing({ catalog: catalog(accounts), health: store }, scope, NOW)[0]?.windows
+
+  test("the mean over the accounts that report it, and the earliest reset", () => {
+    expect(
+      windowsOf([
+        sub("a", [
+          reading({ utilization: 0.25, resetsAt: at(4) }),
+          reading({ window: "seven_day", utilization: 0.75, resetsAt: at(90) }),
+        ]),
+        sub("b", [reading({ utilization: 0.5, resetsAt: at(2) })]),
+        sub("silent", []),
+      ]),
+    ).toEqual([
+      // Two of the three accounts report it: the silent one is not counted as unused.
+      { window: "five_hour", accounts: 2, used: 0.375, resetsAt: at(2) },
+      { window: "seven_day", accounts: 1, used: 0.75, resetsAt: at(90) },
+    ])
+  })
+
+  test("the windows come in one order, whatever order the accounts report them in", () => {
+    const kinds = windowsOf([
+      sub("a", [reading({ window: "spend_limit" }), reading({ window: "seven_day" })]),
+      sub("b", [reading({ window: "seven_day_opus" }), reading()]),
+    ])?.map((row) => row.window)
+    expect(kinds).toEqual(["five_hour", "seven_day", "seven_day_opus", "spend_limit"])
+  })
+
+  test("an advisory reading counts: it says who may be blocked, not how old it is", () => {
+    // Every ChatGPT window is advisory, so leaving them out would leave that provider with none.
+    expect(windowsOf([sub("a", [reading({ advisory: true, utilization: 1 })])])).toEqual([
+      { window: "five_hour", accounts: 1, used: 1, resetsAt: at(1) },
+    ])
+  })
+
+  test("a window that already refilled is left out, not reported as still used", () => {
+    expect(windowsOf([sub("a", [reading({ utilization: 1, resetsAt: at(-1) })])])).toEqual([])
+    // The instant itself is a refill, as `isWindowSpent` reads it.
+    expect(windowsOf([sub("a", [reading({ resetsAt: NOW })])])).toEqual([])
+  })
+
+  test("a reading routing retired is left out, and does not drag the mean", () => {
+    const retired = toQuotaEvidence({
+      window: "five_hour",
+      utilization: 1,
+      utilizationSource: "continuous",
+      resetsAt: at(3),
+      resetSource: "provider-reported",
+      lastCheckedAt: NOW,
+      revision: 2,
+      retiredAt: NOW,
+      evidenceState: "superseded_by_recovery",
+      blocksRouting: false,
+    })
+    expect(windowsOf([sub("a", [retired]), sub("b", [reading()])])).toEqual([
+      { window: "five_hour", accounts: 1, used: 0.5, resetsAt: at(1) },
+    ])
+  })
+
+  test("a window the provider names without a number is left out, never read as 0", () => {
+    const { utilization: _none, ...silent } = reading({ utilizationSource: "threshold-triggered" })
+    expect(windowsOf([sub("a", [silent])])).toEqual([])
+  })
+
+  test("a reading with no stated reset counts, with a null instant when nobody states one", () => {
+    const { resetsAt: _none, ...open } = reading({ utilization: 0.25, resetSource: "unknown" })
+    expect(windowsOf([sub("a", [open])])).toEqual([
+      { window: "five_hour", accounts: 1, used: 0.25, resetsAt: null },
+    ])
+    expect(windowsOf([sub("a", [open]), sub("b", [reading({ utilization: 0.75 })])])).toEqual([
+      { window: "five_hour", accounts: 2, used: 0.5, resetsAt: at(1) },
+    ])
+  })
+
+  test("the live reading wins over the stored one, as it does for routing", () => {
+    const store = health()
+    store.applyRateLimit(
+      "a",
+      {
+        limited: false,
+        resetSource: "unknown",
+        windows: [],
+        quotaWindows: [reading({ utilization: 0.9, lastCheckedAt: new Date(NOW.getTime() + 1) })],
+      },
+      NOW,
+    )
+    expect(windowsOf([sub("a", [reading({ utilization: 0.1 })])], fullScope(), store)).toEqual([
+      { window: "five_hour", accounts: 1, used: 0.9, resetsAt: at(1) },
+    ])
+  })
+
+  test("an account outside the key's scope moves neither the mean nor the count", () => {
+    const accounts = [
+      sub("mine", [reading({ utilization: 0.25, resetsAt: at(4) })]),
+      sub("theirs", [reading({ utilization: 1, resetsAt: at(1) })]),
+    ]
+    expect(windowsOf(accounts, scopedTo(["mine"]))).toEqual([
+      { window: "five_hour", accounts: 1, used: 0.25, resetsAt: at(4) },
+    ])
+  })
+
+  test("a disabled or logged-out account is left out; a cooling or an exhausted one is not", () => {
+    const having = (id: string, status: AccountStatus, utilization: number) =>
+      account(id, {
+        provider: "openai-oauth",
+        billing: "subscription",
+        snapshot: { status, quotaWindows: [reading({ utilization })] },
+      })
+    expect(
+      windowsOf([
+        having("ready", "active", 0.4),
+        having("off", "disabled", 0),
+        having("logged-out", "needs_reauth", 1),
+      ]),
+    ).toEqual([{ window: "five_hour", accounts: 1, used: 0.4, resetsAt: at(1) }])
+    // Spent is what the number is about: leaving these out would show the key room it does not have.
+    expect(
+      windowsOf([
+        having("ready", "active", 0.25),
+        having("cooling", "cooling_down", 1),
+        having("empty", "exhausted", 1),
+      ]),
+    ).toEqual([{ window: "five_hour", accounts: 3, used: 0.75, resetsAt: at(1) }])
+  })
+
+  test("nothing reported is no windows", () => {
+    expect(foldWindows([])).toEqual([])
+  })
+})
+
+describe("the provider listing says what is left of a spend cap in dollars", () => {
+  const spend = (id: string, utilization: number, limitUsd?: number, status?: AccountStatus) =>
+    account(id, {
+      provider: "openrouter",
+      snapshot: {
+        ...(status === undefined ? {} : { status }),
+        quotaWindows: [
+          {
+            window: "spend_limit",
+            utilization,
+            utilizationSource: "continuous",
+            resetSource: "unknown",
+            lastCheckedAt: NOW,
+            advisory: true,
+            ...(limitUsd === undefined ? {} : { limitUsd }),
+          },
+        ],
+      },
+    })
+  const capOf = (accounts: ReturnType<typeof spend>[], scope: VerifiedKey = fullScope()) =>
+    providerListing({ catalog: catalog(accounts), health: health() }, scope, NOW)[0]?.windows[0]
+
+  test("no account states its cap: no dollars, never a zero", () => {
+    const window = capOf([spend("a", 0.5)])
+    expect(window).toMatchObject({ window: "spend_limit", accounts: 1, used: 0.5 })
+    expect(window?.cap).toBeUndefined()
+  })
+
+  test("a spent or overdrawn cap leaves nothing, and takes nothing from another account's", () => {
+    expect(capOf([spend("spent", 1, 30)])?.cap).toEqual({ limitUsd: 30, leftUsd: 0 })
+    expect(capOf([spend("over", 1.5, 30), spend("fresh", 0, 10)])?.cap).toEqual({
+      limitUsd: 40,
+      leftUsd: 10,
+    })
+    expect(capOf([spend("zero", 1, 0)])?.cap).toEqual({ limitUsd: 0, leftUsd: 0 })
+  })
+
+  test("the sums run over the accounts that state a cap; the mean still counts the others", () => {
+    expect(capOf([spend("a", 0.25, 40), spend("b", 0.5, 20), spend("silent", 0.75)])).toMatchObject(
+      { accounts: 3, used: 0.5, cap: { limitUsd: 60, leftUsd: 40 } },
+    )
+  })
+
+  test("only the accounts behind `used`: not one outside the scope, disabled or logged out", () => {
+    const accounts = [
+      spend("mine", 0.5, 20),
+      spend("theirs", 0, 1_000),
+      spend("off", 0, 500, "disabled"),
+      spend("logged-out", 0, 500, "needs_reauth"),
+    ]
+    expect(capOf(accounts, scopedTo(["mine", "off", "logged-out"]))).toMatchObject({
+      accounts: 1,
+      cap: { limitUsd: 20, leftUsd: 10 },
+    })
   })
 })

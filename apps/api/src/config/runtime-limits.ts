@@ -43,6 +43,11 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   // Admin OIDC.
   ADMIN_OIDC_DISCOVERY_TTL_SECONDS: atLeastOne.optional(),
   ADMIN_OIDC_JWKS_TTL_SECONDS: atLeastOne.optional(),
+  // A client's request for a key, waiting for an operator (`services/device-grant`).
+  CONNECT_REQUEST_TTL_SECONDS: atLeastOne.optional(),
+  CONNECT_POLL_INTERVAL_SECONDS: atLeastOne.optional(),
+  CONNECT_MAX_PENDING: atLeastOne.optional(),
+  CONNECT_MAX_PENDING_PER_ADDRESS: atLeastOne.optional(),
   // Scheduler.
   SCHEDULER_TASK_MAX_RUN_MINUTES: atLeastOne.optional(),
   MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS: wholeNumber.optional(),
@@ -51,6 +56,9 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
 type RuntimeLimitEnv = { readonly [K in keyof typeof RUNTIME_LIMIT_ENV_FIELDS]?: number }
 
 export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
+  // Ten minutes: long enough to sign in through an IdP, short enough that a code read over a
+  // shoulder is soon worth nothing.
+  const connectTtlSeconds = raw.CONNECT_REQUEST_TTL_SECONDS ?? 600
   return {
     keyVerification: {
       // Its own bound, so a flood of unknown keys can never evict a verified one.
@@ -100,6 +108,14 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
     oidcCache: {
       discoveryTtlSeconds: raw.ADMIN_OIDC_DISCOVERY_TTL_SECONDS ?? 86_400,
       jwksTtlSeconds: raw.ADMIN_OIDC_JWKS_TTL_SECONDS ?? 3_600,
+    },
+    connectRequests: {
+      ttlSeconds: connectTtlSeconds,
+      // Never longer than the request lives: no client would hear its answer.
+      pollIntervalSeconds: Math.min(raw.CONNECT_POLL_INTERVAL_SECONDS ?? 5, connectTtlSeconds),
+      maxPending: raw.CONNECT_MAX_PENDING ?? 1_000,
+      // An office behind one address logs in a handful of machines at a time, not a hundred.
+      maxPendingPerAddress: raw.CONNECT_MAX_PENDING_PER_ADDRESS ?? 10,
     },
     schedulerLimits: {
       taskMaxRunMinutes: raw.SCHEDULER_TASK_MAX_RUN_MINUTES ?? 60,

@@ -17,6 +17,8 @@ export interface FieldProps {
   readonly label: string
   /** Rendered under the control, and wired up as its description. */
   readonly hint?: string
+  /** What is wrong with the value, said at the control and in place of the hint. */
+  readonly error?: string | null
   readonly required?: boolean
   /** Receives the generated ids to wire onto the control. */
   readonly children: (ids: { readonly id: string; readonly describedBy: string }) => JSX.Element
@@ -37,10 +39,21 @@ export function Field(props: FieldProps) {
         </Show>
       </label>
       {props.children({ id, describedBy })}
-      <Show when={props.hint}>
-        {(hint) => (
-          <p class={styles.hint} id={describedBy}>
-            {hint()}
+      <Show
+        fallback={
+          <Show when={props.hint}>
+            {(hint) => (
+              <p class={styles.hint} id={describedBy}>
+                {hint()}
+              </p>
+            )}
+          </Show>
+        }
+        when={props.error}
+      >
+        {(error) => (
+          <p class={styles.error} id={describedBy} role="alert">
+            {error()}
           </p>
         )}
       </Show>
@@ -52,17 +65,25 @@ export interface TextFieldProps extends JSX.InputHTMLAttributes<HTMLInputElement
   readonly onInput?: JSX.InputEventHandlerUnion<HTMLInputElement, InputEvent> | undefined
   readonly label: string
   readonly hint?: string
+  readonly error?: string | null
 }
 
 export function TextField(props: TextFieldProps) {
-  const [local, rest] = splitProps(props, ["label", "hint", "class"])
+  const [local, rest] = splitProps(props, ["label", "hint", "error", "class"])
+  const invalid = () => (local.error ?? null) !== null
 
   return (
-    <Field hint={local.hint} label={local.label} required={rest.required === true}>
+    <Field
+      error={local.error}
+      hint={local.hint}
+      label={local.label}
+      required={rest.required === true}
+    >
       {(ids) => (
         <input
           {...rest}
-          aria-describedby={local.hint === undefined ? undefined : ids.describedBy}
+          aria-describedby={local.hint === undefined && !invalid() ? undefined : ids.describedBy}
+          aria-invalid={invalid() ? "true" : undefined}
           class={cx(styles.control, local.class)}
           id={ids.id}
         />

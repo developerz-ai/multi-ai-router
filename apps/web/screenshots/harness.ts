@@ -24,6 +24,8 @@ export interface DemoPage {
   readonly ready: string
   /** localStorage the page starts with: a remembered view, as an operator's browser has it. */
   readonly storage?: Readonly<Record<string, string>>
+  /** The page is about a refusal the router gives, which the browser also logs as an error. */
+  readonly refused?: boolean
   /** Whether the console is signed in. Default true; the login screen needs false. */
   readonly signedIn?: boolean
 }
@@ -59,7 +61,8 @@ export async function withDemoPage(
     page.on("pageerror", (error) => errors.push(error.message))
     // A style or script the router's content policy refuses is only ever a console error.
     page.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text())
+      const refusal = demo.refused === true && message.text().startsWith("Failed to load resource")
+      if (message.type() === "error" && !refusal) errors.push(message.text())
     })
     await page.goto(`${origin}${demo.path}`)
     await page.waitForSelector(demo.ready, { timeout: 15_000 })

@@ -124,11 +124,12 @@ describe("clientRecipes", () => {
     expect(recipe("codex").caveat).not.toContain('"chat"')
   })
 
-  test("lol is its two settings, and the URL is the bare origin", () => {
-    expect(recipe("lol").snippets.map(({ label, text }) => [label, text])).toEqual([
-      ["url", BASE],
-      ["key", KEY],
-    ])
+  test("lol leads with one command, which signs in and never carries the key", () => {
+    const [command, config] = recipe("lol").snippets
+    expect(command?.text).toBe(`lol init ${BASE}`)
+    expect(config?.label).toBe("~/.lol/config.toml")
+    // The bare origin: lol adds /v1 itself.
+    expect(config?.text).toBe(`[router]\nurl = "${BASE}"\nkey = "${KEY}"`)
   })
 
   test("curl leads with /v1/models — the cheapest proof the key reaches something", () => {

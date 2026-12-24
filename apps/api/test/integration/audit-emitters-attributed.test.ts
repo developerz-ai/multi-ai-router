@@ -68,6 +68,7 @@ type Entry =
   | { readonly via: "recovery" }
   | { readonly via: "initiator" }
   | { readonly via: "router-key" }
+  | { readonly via: "device-code" }
   | { readonly via: "host-cli" }
   | { readonly via: "reader" }
 
@@ -143,6 +144,12 @@ const EMITTERS: Record<string, readonly Entry[]> = {
   "services/accounts/last-login.ts:accountReauthorized": [{ via: "reader" }],
   "services/keys/mutations.ts:keyCreated": [
     { via: "guarded", group: "routes/admin/keys.ts", driven: true },
+    // An operator approving a client's request (`services/device-grant`).
+    { via: "guarded", group: "routes/admin/connect.ts" },
+  ],
+  "services/keys/service.ts:keyDelivered": [{ via: "device-code" }],
+  "services/device-grant/service.ts:connectDenied": [
+    { via: "guarded", group: "routes/admin/connect.ts" },
   ],
   "services/keys/mutations.ts:keyUpdated": [
     { via: "guarded", group: "routes/admin/keys.ts", driven: true },
@@ -269,6 +276,12 @@ describe("the emitter inventory", () => {
     expect(recorder).toContain("actor: key.name,")
     expect(recorder).toContain('actorKind: "router_key",')
     expect(recorder).toContain("runWithAuditContext(")
+  })
+
+  test("a key handed to a device code is recorded as anonymous, from the address that fetched it", () => {
+    // The route owns the caller: `test/integration/connect-client.test.ts` reads the row it leaves.
+    const source = readFileSync(join(SRC, "routes/v1/connect.ts"), "utf8")
+    expect(source).toContain("routes.use(path, signInAuditContext(deps.trustedHops),")
   })
 
   test("every task an entry names is a registered scheduled task", () => {

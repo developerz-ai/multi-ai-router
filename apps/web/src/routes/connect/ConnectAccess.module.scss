@@ -1,0 +1,81 @@
+@use "../../styles/mixins" as *;
+
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  padding: 0;
+  margin-block-end: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.choice {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-2);
+}
+
+.choice:hover {
+  border-color: var(--accent);
+}
+
+.chosen {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+
+.option {
+  @include tappable;
+
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+}
+
+.radio {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--accent);
+}
+
+.words {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.title {
+  font-weight: var(--weight-semibold);
+}
+
+.detail {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--line-snug);
+  text-wrap: pretty;
+}
+
+.picker {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.empty {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}

@@ -19,6 +19,7 @@ import {
   refresherFromEnv,
 } from "../services/accounts"
 import { createAuditRecorder, keyMutationCommitted } from "../services/admin"
+import { createDeviceGrantService } from "../services/device-grant"
 import { createKeysService, type KeysServiceDeps } from "../services/keys"
 import { inferenceAccounts, withVendEdits, withVendRecheck } from "../services/leases"
 import { createPoolReaper, createPoolsService } from "../services/pools"
@@ -205,6 +206,8 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
 
   const onCommitted: KeysServiceDeps["onCommitted"] = (id, kind) =>
     keyMutationCommitted(deps.coherence, id, kind)
+  const routerKeys = createKeysService({ keys, cipher, audit, now, mutations, logger, onCommitted })
+  const limits = env.connectRequests
 
   // The egress vendor envs (Webshare plus the two backconnect vendors), each off until its key is set.
   const egressVendors = { webshare: env.webshare, iproyal: env.iproyal, decodo: env.decodo }
@@ -225,7 +228,8 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
         logger,
       }),
       poolReaper: createPoolReaper({ mutations, now, coherence: deps.coherence, logger }),
-      keys: createKeysService({ keys, cipher, audit, now, mutations, logger, onCommitted }),
+      keys: routerKeys,
+      deviceGrants: createDeviceGrantService({ keys: routerKeys, audit, logger, now, limits }),
       usage: createUsageService({
         history: createUsageHistoryRepository(deps.database, {
           snapshotStatementTimeoutMs: usageSnapshotStatementTimeoutMs(env),

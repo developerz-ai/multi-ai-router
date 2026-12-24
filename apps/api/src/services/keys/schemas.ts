@@ -15,7 +15,9 @@ import { NO_NUL, noNul } from "../admin/parse"
  * drift apart.
  */
 
-const KEY_NAME = z.string().trim().min(1).max(120).refine(noNul, NO_NUL)
+export const KEY_NAME_MAX_LENGTH = 120
+
+const KEY_NAME = z.string().trim().min(1).max(KEY_NAME_MAX_LENGTH).refine(noNul, NO_NUL)
 
 /** Bounded: a scope naming thousands of targets is a mistake, not a configuration. */
 const TARGET_IDS = z.array(z.uuid()).min(1).max(100)

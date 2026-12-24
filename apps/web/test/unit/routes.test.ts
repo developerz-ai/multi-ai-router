@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { CONSOLE_ROUTES, LOGIN_PATH, loginPathFor, safeNextPath } from "../../src/lib/routes"
+import {
+  CONNECT_PATH,
+  CONSOLE_ROUTES,
+  LOGIN_PATH,
+  loginPathFor,
+  safeNextPath,
+} from "../../src/lib/routes"
 
 // The route table drives both the router and the navigation, so a mistake here
 // is a mistake in two places at once. These are pure structural checks — the
@@ -46,6 +52,11 @@ describe("CONSOLE_ROUTES", () => {
   test("login lives outside the console shell", () => {
     expect(CONSOLE_ROUTES.map((route) => route.path)).not.toContain(LOGIN_PATH)
   })
+
+  // The nav is this table, so being in it is what would put a client's request there.
+  test("a client's request is a page, and never a nav item", () => {
+    expect(CONSOLE_ROUTES.map((route) => route.path)).not.toContain(CONNECT_PATH)
+  })
 })
 
 // The redirect a lost session performs. Two failure modes are worth a test each:
@@ -60,6 +71,13 @@ describe("loginPathFor", () => {
       "/login?next=%2Fusage%3Fwindow%3D30d%26owner%3Dmarta",
     )
     expect(loginPathFor(LOGIN_PATH, "?next=%2Fkeys")).toBe(LOGIN_PATH)
+  })
+
+  test("a client's code survives the way to the login page and back", () => {
+    const login = loginPathFor(CONNECT_PATH, "?code=WDJB-MJHT")
+    expect(login).toBe("/login?next=%2Fconnect%3Fcode%3DWDJB-MJHT")
+    const next = new URLSearchParams(login.split("?")[1]).get("next")
+    expect(safeNextPath(next ?? undefined)).toBe("/connect?code=WDJB-MJHT")
   })
 
   test("never points back at itself, and never at the default surface", () => {

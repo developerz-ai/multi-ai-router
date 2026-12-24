@@ -319,9 +319,11 @@ material. A **key reveal** in the admin UI is itself an audited read.
 
 #### Reveal is `POST /api/admin/keys/:id/reveal`, not a `GET`
 
-Revealing a key is semantically a read and is audited as one, but it is **the only endpoint in the
-system that returns a live credential**, so it goes through the mutating-method path and carries a
-CSRF token like every other console action.
+Revealing a key is semantically a read and is audited as one, but it is **the only admin endpoint
+that returns a live credential**, so it goes through the mutating-method path and carries a CSRF
+token like every other console action. Outside the admin plane two more return one, neither to a
+browser: `POST /v1/connect/token`, once, the key an operator approved for that client
+([below](#connecting-a-client-by-url)), and `POST /v1/leases`, a vend Account's key.
 
 | Reason | Detail |
 |---|---|
@@ -369,6 +371,53 @@ This costs nothing, because the value was never the scarce thing: reading it aga
 audited `POST`, which is the intended price and the reason there is no shown-once flow to begin
 with.
 
+### Connecting a client by URL
+
+A client can get its key without anyone pasting one: the person gives it the router's address, signs
+in to the console they already use, and approves it there. It is OAuth 2.0's **device grant**
+([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), found by
+[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) discovery, and its access token is an ordinary
+router key. The device grant and not a redirect, because the client often runs on a box reached over
+ssh, where no browser can call back to `localhost`.
+
+| Step | Request | Answer |
+|---|---|---|
+| Find | `GET /.well-known/oauth-authorization-server` | the two endpoints below, under `PUBLIC_URL`'s origin, or the origin the request came to when that is unset |
+| Ask | `POST /v1/connect/device`: `client_id` (a slug, it becomes the key's `tool`), optional `client_name` and `device_name` (80 characters each, no control or invisible ones) | `device_code`, `user_code`, `verification_uri` (`<origin>/connect`), `verification_uri_complete`, `expires_in`, `interval` |
+| Approve | the person opens `/connect` signed in, compares the code with the one in the terminal, picks the scope | `GET /api/admin/connect/:userCode`, then `POST …/approve` or `…/deny` |
+| Fetch | `POST /v1/connect/token`: `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code`, `client_id` | `400` `authorization_pending` until then; once, `200` `{access_token, token_type: "Bearer", scope: "all" \| "pools" \| "accounts", key_name}` |
+
+Both `POST`s take a form, as the RFC has it, or JSON. They answer errors in OAuth's own shape,
+`{error, error_description}`, and not in a dialect's; only a body over `ADMIN_LOGIN_JSON_MAX_BYTES`
+is the router's ordinary `413`.
+
+| `error` | Means | Status |
+|---|---|---|
+| `authorization_pending` | nobody decided yet: poll again after `interval` | 400 |
+| `slow_down` | polled sooner than `interval`: add 5 seconds to it. On `/device`: too many logins are waiting, `Retry-After` says until when | 400; `/device` 429 |
+| `access_denied` | denied, or the key was revoked before it was fetched | 400 |
+| `expired_token` | not approved within `CONNECT_REQUEST_TTL_SECONDS`, or approved and not fetched within twice that | 400 |
+| `invalid_grant` | an unknown code, one already used, another client's, or one from before a restart | 400 |
+| `invalid_request`, `unsupported_grant_type` | the request itself is wrong | 400 |
+| `temporarily_unavailable` | approved, but the store did not answer: `Retry-After`, and the next poll may have it | 503 |
+
+- **The key is an ordinary key.** Approving mints through the same service as **Mint key**: named,
+  listed, scoped, editable, revocable, its value retrievable from the console at any time. `tool` is
+  the `client_id`, whatever the body says.
+- **The approver states the scope.** Leaving `scope` out of `POST /api/admin/keys` means `all`;
+  leaving it out of an approval is a `400`, because nobody typed this key's request themselves.
+- **A name already taken is a `409` and the request goes on waiting**, so the person picks another.
+  The suggested one is `<person>/<client_id>@<machine>`, suffixed until it is free.
+- **The value goes to the client alone, in one answer.** The approval's own answer carries the key's
+  view. Between the two only the key's id is held; the poll decrypts the stored value.
+- **Requests live in process memory**, bounded in total and per address (`CONNECT_*`,
+  [09-deployment.md](09-deployment.md)). A restart drops them and the client starts again. With more
+  than one replica the client's polls and the person's approval must reach the same one.
+- **A router nobody can sign in to** (no OIDC, no local password) answers `404` on all three paths,
+  as a router older than this does. A client reads both as "ask for a key".
+
+What a stranger could try with it: [07-security.md](07-security.md#connecting-a-client-by-url).
+
 ### What a key cannot do
 
 | Cannot | Because |
@@ -378,7 +427,15 @@ with.
 | See an upstream credential | No endpoint returns one, on either plane. |
 | Choose its account | The client picks the model; the router picks the account. |
 | Reveal another key | Key reveal is an admin-plane action behind the session cookie. |
+| See another key's usage | `GET /v1/providers` filters by the presenting key's id. Every other usage read is admin-plane. |
 | Exceed its scope | Filtering happens before policy; an out-of-scope account is never a candidate. |
+
+What it **can** learn about the accounts in its scope is a count per provider, never an id or a label:
+how many there are, their statuses and billing classes, until when the router holds one out, the
+mean use of each quota window over those that are neither disabled nor logged out, and for a spend cap
+its size and what is left of it in dollars
+([06-protocol-translation.md](06-protocol-translation.md)). Over one account the mean is that account's
+own reading, and on a shared account it includes what other keys used. A key holder meets the same fact as a `429`; the listing says it earlier and names nobody.
 
 ## Key scope — full vs. limited
 
@@ -444,6 +501,7 @@ Paths and purpose only. Handler detail belongs in [01-architecture.md](01-archit
 | `/api/admin/accounts/**` | upstream account CRUD, health, re-check, test, model discovery, connect/reconnect | yes — CRUD + disable + re-check + test + `POST /:id/models/discover` + `PATCH`/`PUT /:id/models`, and connect/reconnect for both flows (the `claude` CLI's login, and the authorization-code flow the router drives) |
 | `/api/admin/pools/**` | pool CRUD, membership, policy, weights, priority order, overflow account | yes — CRUD, plus `POST /:id/members` and `DELETE /:id/members/:accountId` for one membership at a time; a `PATCH` is refused when stale only if it carries `revision` (see [Pool membership writes](#pool-membership-writes)) |
 | `/api/admin/keys/**` | list, create, reveal, edit limits and bindings, revoke | yes |
+| `/api/admin/connect/:userCode` | a client waiting for a key: who asks and from where (`GET`), `POST …/approve` with a create-key body whose `scope` is required, `POST …/deny`. Unknown, decided and expired codes are one `404`, `connect_request_not_found` ([Connecting a client by URL](#connecting-a-client-by-url)) | yes |
 | `/api/admin/egress-proxies` | every vendor's proxies, the accounts using each, and each assigned proxy's health (`GET /`); try one (`POST /test`, `POST /accounts/:id/test`); assign, clear, and set the replace mode (`PATCH` / `DELETE /accounts/:id`, `PATCH /accounts/:id/replace`). No answer carries a proxy password or a vendor key | yes |
 | `/api/admin/providers` | the static provider registry, so the console's account form is never a second copy of it | yes |
 | `GET /api/admin/usage` | totals, series and breakdowns by key, account, pool, model, over a window; optional repeated `owner`, `tool`, `model`, `keyId`, `poolId`, `accountId` filters (`400` on invalid filters or unknown query keys; see [08-observability](08-observability.md#filters)) | yes |

@@ -1,12 +1,17 @@
 import { For, Show } from "solid-js"
 import { StatusDot } from "../../components/StatusDot"
 import type { AccountView, PoolView } from "../../lib/api/types"
+import { cx } from "../../lib/cx"
 import styles from "./KeyFormDialog.module.scss"
 
 export interface KeyScopeTargetsProps {
   readonly options: readonly (PoolView | AccountView)[]
   readonly selected: readonly string[]
   readonly onToggle: (id: string) => void
+  /** One more fact beside an account's status, or under a pool's members. */
+  readonly detail?: (option: PoolView | AccountView) => string | null
+  /** On a page the list is as long as it is; in a dialog (the default) it scrolls by itself. */
+  readonly fullLength?: boolean
 }
 
 const isPool = (option: PoolView | AccountView): option is PoolView => "members" in option
@@ -20,13 +25,13 @@ const isPool = (option: PoolView | AccountView): option is PoolView => "members"
  */
 export function KeyScopeTargets(props: KeyScopeTargetsProps) {
   return (
-    <ul class={styles.list}>
+    <ul class={cx(styles.list, props.fullLength === true && styles.fullLength)}>
       <For each={props.options}>
         {(option) => (
           <li>
             <button
               aria-pressed={props.selected.includes(option.id) ? "true" : "false"}
-              class={styles.tile}
+              class={cx(styles.tile, !isPool(option) && styles.line)}
               onClick={() => props.onToggle(option.id)}
               onKeyDown={(event) => {
                 const direction =
@@ -52,7 +57,16 @@ export function KeyScopeTargets(props: KeyScopeTargetsProps) {
               </span>
               <Show
                 when={isPool(option) ? option : undefined}
-                fallback={<StatusDot status={(option as AccountView).status} />}
+                fallback={
+                  <span class={styles.facts}>
+                    <Show when={props.detail?.(option)}>
+                      {(detail) => <span class={styles.members}>{detail()}</span>}
+                    </Show>
+                    <span class={styles.status}>
+                      <StatusDot status={(option as AccountView).status} />
+                    </span>
+                  </span>
+                }
               >
                 {(pool) => (
                   <>
@@ -69,6 +83,9 @@ export function KeyScopeTargets(props: KeyScopeTargetsProps) {
                     </For>
                     <Show when={pool().members.length === 0}>
                       <span class={styles.emptyMembers}>No members yet</span>
+                    </Show>
+                    <Show when={props.detail?.(option)}>
+                      {(detail) => <span class={styles.members}>{detail()}</span>}
                     </Show>
                   </>
                 )}

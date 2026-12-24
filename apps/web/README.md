@@ -62,6 +62,7 @@ Every screen below renders live admin data.
 | Path | Screen | What it shows |
 |---|---|---|
 | `/login` | Sign-in | Outside the shell. **Sign in with SSO**, the password form (posts to `/api/admin/auth/login`), or both, whichever the router offers; `?next=` returns you to the surface your session expired on |
+| `/connect` | Connect a client | Outside the shell, and not in the nav: a client's terminal links here with `?code=`. Shows who asks and the code to compare, then what the key may use (Everything, Pools or Accounts, nothing preselected) and its name; Approve or Deny. Without a code, a field for it |
 | `/` | Overview | Live account/pool/key counts, accounts-by-status, and a **red banner naming every `exhausted` account** |
 | `/accounts` | Accounts | Cards or a List of one row per account (View, remembered per browser). Status, availability, credential kind, re-check per account and for all, add, **edit** (label, credential rotation, endpoint, dialect, model set and aliases, weight, priority), disable, delete |
 | `/pools` | Pools | Membership, policy, overflow account, and how many members are routable *now* |
@@ -76,14 +77,15 @@ Three layers, and the boundary between them is the point.
 
 | Layer | Owns |
 |---|---|
-| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence. A write refused with `csrf_token_invalid` (another tab signed in again) re-reads the token and is sent once more, unless the session now belongs to another operator: then this tab sends no change at all and `AppLayout` closes the console until a reload. No other failure is ever resent. An answer asked for before a sign-in or sign-out on this tab never touches the session after it (`currentSignIn`) |
+| `lib/api/client.ts` | The only `fetch` in the app. Prefixes `/api/admin`, sets `credentials: "same-origin"`, puts `x-csrf-token` on **every** mutating method, and turns a non-2xx into an `ApiError` carrying the server's own sentence. A write refused with `csrf_token_invalid` (another tab signed in again) re-reads the token and is sent once more, unless the session now belongs to another operator: then this tab sends no change at all and `OperatorGate` closes the screen until a reload. No other failure is ever resent. An answer asked for before a sign-in or sign-out on this tab never touches the session after it (`currentSignIn`) |
 | `lib/api/<resource>.ts` | One module per endpoint group, plus the wire types — declared here, never imported from `apps/api`. The shared *vocabulary* still comes from `@multi-ai-router/core` |
 | `lib/queries/<resource>.ts` | The TanStack hooks and their invalidation. Keys come from `queryKeys` in `lib/queries/query-keys.ts` and are never written inline |
 
 Three rules worth stating because they are easy to get wrong:
 
 - **A 401 anywhere is a session event, not a page error.** `client.ts` flips one `sessionLost`
-  signal; `AppLayout` has the only effect that reads it and routes to `/login?next=…`. No route
+  signal; `createSessionRedirect` (`lib/session-redirect.ts`) is the only effect that reads it and
+  routes to `/login?next=…`, query included. `AppLayout` and `/connect` each run it once. No route
   decides for itself what its own 401 means.
 - **`queryKeys.<resource>.root()` is a prefix of every key beneath it**, which is what makes
   `invalidateQueries({ queryKey: root })` catch the filtered lists and the details too. A unit test
@@ -103,7 +105,7 @@ its latest call only, so a second press would take the first row's spinner, erro
 
 | Command | Effect |
 |---|---|
-| `bun run dev` | Vite on `:5173`, proxying `/api`, `/v1`, `/healthz` and `/readyz` to the API on `:8080` |
+| `bun run dev` | Vite on `:5173`, proxying `/api`, `/v1`, `/healthz`, `/readyz`, `/metrics` and `/.well-known/oauth-authorization-server` to the API on `:8080` |
 | `bun run build` | Vite build → `apps/web/dist` |
 | `bun run preview` | Serve the built bundle locally |
 
@@ -271,6 +273,7 @@ clock injected (`describeReset(input, nowMs)`, `formatRelative(iso, nowMs)`), ne
 |---|---|
 | `account-status`, `reset-countdown`, `theme` | The presentation rules: `exhausted` never gets a countdown, a status added to core has a presentation |
 | `routes` | The route table, and that `?next=` cannot redirect off this origin |
+| `connect-code`, `connect-access`, `ConnectRoute` | A client's code in any spelling; nothing granted that was not ticked, and what is ticked is what is sent; the code surviving the login page and single sign-on |
 | `api-client` | Every mutating method carries `x-csrf-token`; absent filters are dropped, not serialised |
 | `api-errors` | Both error shapes parse; a failure always renders as a sentence, never a bare status |
 | `query-keys` | Every key is prefixed by its resource root, and the roots are disjoint |

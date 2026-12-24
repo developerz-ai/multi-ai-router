@@ -12,6 +12,7 @@ import { requestLogger } from "./middleware/logger"
 import { requestId } from "./middleware/requestId"
 import { ADMIN_ACCOUNTS_BASE_PATH, adminAccountRoutes } from "./routes/admin/accounts"
 import { ADMIN_AUTH_BASE_PATH, adminAuthRoutes } from "./routes/admin/auth"
+import { ADMIN_CONNECT_BASE_PATH, adminConnectRoutes } from "./routes/admin/connect"
 import { ADMIN_EGRESS_BASE_PATH, adminEgressRoutes } from "./routes/admin/egress"
 import { ADMIN_KEYS_BASE_PATH, adminKeyRoutes } from "./routes/admin/keys"
 import { oauthCallbackRoutes } from "./routes/admin/oauth-callback"
@@ -30,6 +31,7 @@ import { healthRoutes } from "./routes/health"
 import { METRICS_PATH, type MetricsRouteDeps, metricsRoutes } from "./routes/metrics"
 import { spaRoutes } from "./routes/spa"
 import { DATA_PLANE_BASE_PATH, type DataPlaneRoutesDeps, dataPlaneRoutes } from "./routes/v1"
+import { connectRoutes } from "./routes/v1/connect"
 import type {
   Dispatcher,
   HealthStore,
@@ -50,6 +52,8 @@ import type { AdminServices, AppEnv } from "./types"
  *   refused outright by that guard, so a data-plane credential can never reach the console.
  * - **`/v1/**`** — router key, guarded by `routerKeyAuth` inside `dataPlaneRoutes`. It has no
  *   path into an admin service.
+ *   The exception is a client's login (`routes/v1/connect.ts`): unguarded, as it asks there for its
+ *   first key, and mounted with the admin plane, where a console sign-in must approve it.
  *
  * `dataPlane` is optional so a deployment (and a test) can boot the console alone. Health checks
  * are unguarded by design — a probe that needs a credential is a probe that fails during exactly
@@ -95,7 +99,10 @@ export interface AppDeps {
    * which is what a test boots and what `bin/dev` runs while Vite serves the console itself.
    */
   readonly webRoot?: string
-  /** `env.publicUrl`: where an error tells a client to reconnect an account (`errors/reconnect.ts`). */
+  /**
+   * `env.publicUrl`: where an error tells a client to reconnect an account (`errors/reconnect.ts`),
+   * and the address a client logs in at (`routes/v1/connect.ts`).
+   */
   readonly publicUrl?: string | null
 }
 
@@ -109,6 +116,7 @@ interface AdminMountOptions {
   readonly trustProxyHops: number
   readonly sessionCookieInsecure: boolean
   readonly apiToken: string | null
+  readonly publicUrl: string | null
 }
 
 export interface DataPlaneDeps {
@@ -123,6 +131,8 @@ export interface DataPlaneDeps {
    */
   readonly models?: DataPlaneRoutesDeps["models"]
   readonly prices?: DataPlaneRoutesDeps["prices"]
+  /** See `DataPlaneRoutesDeps.keyUsage`. */
+  readonly keyUsage?: DataPlaneRoutesDeps["keyUsage"]
   /** `Env.serverIdleTimeoutSeconds` — see `DataPlaneRoutesDeps`. */
   readonly serverIdleTimeoutSeconds: number
   /** See `DataPlaneRoutesDeps.onUndispatched`. */
@@ -162,6 +172,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       trustProxyHops: deps.trustProxyHops ?? 1,
       sessionCookieInsecure: deps.sessionCookieInsecure ?? false,
       apiToken: deps.adminApiToken ?? null,
+      publicUrl: deps.publicUrl ?? null,
     })
   }
 
@@ -191,12 +202,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
  */
 function mountAdmin(app: Hono<AppEnv>, admin: AdminServices, options: AdminMountOptions): void {
   const { trustProxy, trustProxyHops, sessionCookieInsecure, apiToken, adminBodies } = options
-  const guard = adminAuth(
-    admin.auth,
-    sessionCookieInsecure,
-    apiToken,
-    trustedProxyHops(trustProxy, trustProxyHops),
-  )
+  const trustedHops = trustedProxyHops(trustProxy, trustProxyHops)
+  const guard = adminAuth(admin.auth, sessionCookieInsecure, apiToken, trustedHops)
 
   app.route(
     ADMIN_AUTH_BASE_PATH,
@@ -238,6 +245,26 @@ function mountAdmin(app: Hono<AppEnv>, admin: AdminServices, options: AdminMount
   app.route(
     ADMIN_KEYS_BASE_PATH,
     adminKeyRoutes({ maximumJsonBytes: adminBodies.maximumJsonBytes, guard, service: admin.keys }),
+  )
+  app.route(
+    ADMIN_CONNECT_BASE_PATH,
+    adminConnectRoutes({
+      maximumJsonBytes: adminBodies.maximumJsonBytes,
+      guard,
+      service: admin.deviceGrants,
+    }),
+  )
+  // The client's half, at the root and without the guard: it asks for its first credential here.
+  // Part of this plane, because only a console sign-in can approve it.
+  app.route(
+    "/",
+    connectRoutes({
+      service: admin.deviceGrants,
+      auth: admin.auth,
+      publicUrl: options.publicUrl,
+      trustedHops,
+      maximumBytes: adminBodies.maximumLoginJsonBytes,
+    }),
   )
   app.route(
     ADMIN_USAGE_BASE_PATH,

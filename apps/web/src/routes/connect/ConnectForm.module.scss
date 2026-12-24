@@ -1,0 +1,62 @@
+@use "../../styles/breakpoints" as bp;
+
+.root,
+.loading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+// Always in reach: a router with forty accounts makes a long page, and what is about to be granted
+// must be readable beside the button that grants it.
+.answer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border-block-start: 1px solid var(--border);
+}
+
+.bar {
+  display: grid;
+  gap: var(--space-3);
+
+  @include bp.respond-to("sidebar") {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+}
+
+.summary {
+  font-size: var(--text-sm);
+  line-height: var(--line-snug);
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+
+  @include bp.respond-to("sidebar") {
+    grid-template-columns: auto auto;
+  }
+}
+
+.warning,
+.error {
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-1);
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+  line-height: var(--line-snug);
+}
+
+.error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
