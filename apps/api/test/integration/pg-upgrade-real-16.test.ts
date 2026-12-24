@@ -17,7 +17,7 @@ import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
 
-test.skipIf(!realUpgrades)(
+test.skipIf(!realUpgrades())(
   "16-to-18 refuses a deployment target containing a collation",
   () => {
     const project = `pgupgrade16${process.pid}`

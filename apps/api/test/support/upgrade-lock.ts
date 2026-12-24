@@ -9,9 +9,8 @@ const HOST_LOCK = "multi-ai-router-pg-upgrade-lock"
  * Whether the real-server upgrade tests run: in CI, or by hand with `PG_UPGRADE_REAL=1`. CI sets `0`
  * on a pull request that cannot reach what they test (`bin/ci-upgrade-tests`).
  */
-export const realUpgrades =
-  process.env.PG_UPGRADE_REAL === "1" ||
-  (Boolean(process.env.CI) && process.env.PG_UPGRADE_REAL !== "0")
+export const realUpgrades = (env: Record<string, string | undefined> = process.env): boolean =>
+  env.PG_UPGRADE_REAL === "1" || (Boolean(env.CI) && env.PG_UPGRADE_REAL !== "0")
 
 /**
  * A `docker` that gives one test's upgrades a lock of their own.

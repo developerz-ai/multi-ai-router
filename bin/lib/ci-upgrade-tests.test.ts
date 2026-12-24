@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { realUpgrades } from "../../apps/api/test/support/upgrade-lock"
 
 /** `bin/ci-upgrade-tests`, run in a real merge commit: it may skip only what it can prove. */
 
@@ -119,6 +120,15 @@ describe("bin/ci-upgrade-tests", () => {
   test("runs when there is nothing to compare: no merge commit, or an empty change", () => {
     expect(verdict(touching("docs/a.md"), false).out).toStartWith("run: HEAD is not")
     expect(verdict(() => {}).out).toBe("run: no changed file found\n")
+  })
+
+  test.each([
+    ["CI", { CI: "true" }, true],
+    ["CI, on a pull request that skips them", { CI: "true", PG_UPGRADE_REAL: "0" }, false],
+    ["a laptop", {}, false],
+    ["a laptop that asks for them", { PG_UPGRADE_REAL: "1" }, true],
+  ])("the tests read the answer: %s", (_, env, runs) => {
+    expect(realUpgrades(env)).toBe(runs)
   })
 
   test("only a pull request asks, and with the base commit present", () => {
