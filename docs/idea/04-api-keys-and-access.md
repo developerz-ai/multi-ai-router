@@ -319,9 +319,11 @@ material. A **key reveal** in the admin UI is itself an audited read.
 
 #### Reveal is `POST /api/admin/keys/:id/reveal`, not a `GET`
 
-Revealing a key is semantically a read and is audited as one, but it is **the only endpoint in the
-system that returns a live credential**, so it goes through the mutating-method path and carries a
-CSRF token like every other console action.
+Revealing a key is semantically a read and is audited as one, but it is **the only admin endpoint
+that returns a live credential**, so it goes through the mutating-method path and carries a CSRF
+token like every other console action. Outside the admin plane two more return one, neither to a
+browser: `POST /v1/connect/token`, once, the key an operator approved for that client
+([below](#connecting-a-client-by-url)), and `POST /v1/leases`, a vend Account's key.
 
 | Reason | Detail |
 |---|---|
