@@ -52,10 +52,8 @@ import type { AdminServices, AppEnv } from "./types"
  *   refused outright by that guard, so a data-plane credential can never reach the console.
  * - **`/v1/**`** — router key, guarded by `routerKeyAuth` inside `dataPlaneRoutes`. It has no
  *   path into an admin service.
- *
- * The exception is a client's login, `POST /v1/connect/{device,token}` and its discovery document:
- * unguarded, because a client asks there for its first key, and mounted with the admin plane, whose
- * device-grant service it calls. It hands out nothing that a console sign-in did not approve.
+ *   The exception is a client's login (`routes/v1/connect.ts`): unguarded, as it asks there for its
+ *   first key, and mounted with the admin plane, where a console sign-in must approve it.
  *
  * `dataPlane` is optional so a deployment (and a test) can boot the console alone. Health checks
  * are unguarded by design — a probe that needs a credential is a probe that fails during exactly
