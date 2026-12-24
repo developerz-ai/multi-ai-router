@@ -383,9 +383,9 @@ with.
 
 What it **can** learn about the accounts in its scope is a count per provider, never an id or a label:
 how many there are, their statuses and billing classes, until when the router holds one out, and the
-mean use of each quota window ([06-protocol-translation.md](06-protocol-translation.md)). With one
-account in scope the mean is that account's own reading, and on a shared account it includes what other
-keys used. A key holder meets the same fact as a `429`; the listing says it earlier and names nobody.
+mean use of each quota window over those that are neither disabled nor logged out
+([06-protocol-translation.md](06-protocol-translation.md)). Over one account the mean is that account's
+own reading, and on a shared account it includes what other keys used. A key holder meets the same fact as a `429`; the listing says it earlier and names nobody.
 
 ## Key scope — full vs. limited
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { QuotaWindowState } from "@multi-ai-router/core"
+import type { AccountStatus, QuotaWindowState } from "@multi-ai-router/core"
 import type { VerifiedKey } from "../../../src/services/dataplane"
 import { countProviders, providerListing } from "../../../src/services/dataplane"
 import { coolingOf, foldWindows } from "../../../src/services/dataplane/provider-listing"
@@ -435,6 +435,30 @@ describe("the provider listing says how much of each quota window is used", () =
     expect(windowsOf(accounts, scopedTo(["mine"]))).toEqual([
       { window: "five_hour", accounts: 1, used: 0.25, resetsAt: at(4) },
     ])
+  })
+
+  test("a disabled or logged-out account is left out; a cooling or an exhausted one is not", () => {
+    const having = (id: string, status: AccountStatus, utilization: number) =>
+      account(id, {
+        provider: "openai-oauth",
+        billing: "subscription",
+        snapshot: { status, quotaWindows: [reading({ utilization })] },
+      })
+    expect(
+      windowsOf([
+        having("ready", "active", 0.4),
+        having("off", "disabled", 0),
+        having("logged-out", "needs_reauth", 1),
+      ]),
+    ).toEqual([{ window: "five_hour", accounts: 1, used: 0.4, resetsAt: at(1) }])
+    // Spent is what the number is about: leaving these out would show the key room it does not have.
+    expect(
+      windowsOf([
+        having("ready", "active", 0.25),
+        having("cooling", "cooling_down", 1),
+        having("empty", "exhausted", 1),
+      ]),
+    ).toEqual([{ window: "five_hour", accounts: 3, used: 0.75, resetsAt: at(1) }])
   })
 
   test("nothing reported is no windows", () => {

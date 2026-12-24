@@ -47,13 +47,14 @@ export interface CatalogProvider {
   /** The same in-scope accounts by billing class, every class present, summing to `accounts`. */
   readonly billing: Readonly<Record<AccountBilling, number>>
   /**
-   * How much of each quota window is used, over the in-scope accounts that report it, whatever
-   * their status. `[]` when none does. A mean and a count, never one row per account.
+   * How much of each quota window is used, over the in-scope accounts that report it and could
+   * serve on it: a `disabled` or `needs_reauth` one is left out. `[]` when none does. A mean and a
+   * count, never one row per account.
    */
   readonly windows: readonly ProviderWindow[]
 }
 
-/** One quota window over every in-scope account of a provider that reports it. */
+/** One quota window over the in-scope accounts of a provider that report it. */
 export interface ProviderWindow {
   readonly window: QuotaWindowKind
   /** The accounts behind `used`: one that states no reading is unknown, not unused. */
@@ -156,8 +157,12 @@ export function coolingOf(account: AccountSnapshot, now: Date): CoolingAccount |
  * stated, the evidence was not retired and the window has not refilled since. `advisory` is cleared
  * for the question, because it says whether a spent window may block the account, not whether the
  * reading is current, and every ChatGPT window carries it.
+ *
+ * None for an account that cannot serve whatever its quota, so the mean speaks of what the key can
+ * still use. A cooling or an exhausted one keeps its readings: spent is what they say.
  */
 function currentReadings(account: AccountSnapshot, now: Date): readonly WindowReading[] {
+  if (account.status === "disabled" || account.status === "needs_reauth") return []
   return (account.quotaWindows ?? []).flatMap((state) =>
     state.utilization !== undefined && isWindowSpent({ ...state, advisory: false }, now, 0)
       ? { window: state.window, used: state.utilization, resetsAt: state.resetsAt ?? null }

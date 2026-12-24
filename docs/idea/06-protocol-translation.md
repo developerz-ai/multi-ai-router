@@ -134,8 +134,10 @@ many there are, how full they are and what the key itself took from them. Additi
 - `billing` counts the same in-scope accounts by billing class, every class present, summing to
   `accounts`.
 - `windows` has one entry per quota window (`QuotaWindowKind`: `five_hour`, `seven_day`, …) that an
-  in-scope account reports, whatever that account's status. `accounts` is how many report it, `used`
-  the mean of their readings (0..1) and `resets_at` the earliest reset, `null` when none states one.
+  in-scope account reports. `accounts` is how many report it, `used` the mean of their readings (0..1)
+  and `resets_at` the earliest reset, `null` when none states one. A `disabled` or `needs_reauth`
+  account is left out, because it serves nothing whatever its quota, so `used` speaks of what the key
+  can still use; a cooling or an `exhausted` one counts, because spent is what the number is about.
   An account that reports nothing is unknown, not unused, so it is in neither number. A reading
   counts while routing would still act on it (`isWindowSpent`): one whose window has refilled, or that
   recovery retired, is left out. An advisory reading counts, because advisory says that a spent window
