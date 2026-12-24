@@ -102,8 +102,15 @@ export const AUDIT_KINDS = {
   keyCreated: "key.created",
   keyUpdated: "key.updated",
   keyRevealed: "key.revealed",
+  /**
+   * The client an operator approved fetched its key (`services/device-grant`): once per approval,
+   * under the address that fetched it. Not `key.revealed`: no person read the value.
+   */
+  keyDelivered: "key.delivered",
   keyRevoked: "key.revoked",
   keyDeleted: "key.deleted",
+  /** An operator refused a client's request for a key. An approval is that key's `key.created`. */
+  connectDenied: "connect.denied",
   poolCreated: "pool.created",
   poolUpdated: "pool.updated",
   poolDeleted: "pool.deleted",
@@ -166,6 +173,8 @@ export const AUDIT_SUBJECTS = {
   account: "account",
   key: "api_key",
   pool: "pool",
+  /** A client's request for a key; its subject id is the user code, the one name it ever has. */
+  connectRequest: "connect_request",
   /**
    * A setting has no row id, so its subject id is its stable name — `"price_overrides"`. The
    * name is chosen by us and never by a caller, which is what keeps it usable as a filter.

@@ -10,7 +10,7 @@ import { REDACTED, redactValue } from "../../logging/redact"
  * Held in an `AsyncLocalStorage` because the emitters sit several service layers and, for pools and
  * keys, a database transaction below the request: threading a caller through every signature would
  * be the "every emitter must remember" design this replaces. Set on the admin plane and in the
- * scheduler only — never on `/v1/**`, whose budget (non-negotiable 8) it would otherwise spend.
+ * scheduler only — never on inference, whose budget (non-negotiable 8) it would otherwise spend.
  *
  * **Work outlives the request that started it.** Node and Bun carry the store into every timer and
  * promise created inside `run`, so a timer armed during an admin request fires — hours later —

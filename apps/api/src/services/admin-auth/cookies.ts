@@ -124,7 +124,7 @@ function protocolOf(url: string): string | undefined {
 }
 
 /** The client-facing hop of a possibly-chained header (`https, http`), lowercased. */
-function firstForwardedProto(header: string | undefined): string | undefined {
+export function firstForwardedProto(header: string | undefined): string | undefined {
   const first = header?.split(",")[0]?.trim().toLowerCase()
   return first === undefined || first.length === 0 ? undefined : first
 }

@@ -1503,7 +1503,7 @@ JSON lines to stdout, one object per event. The container logs; shipping them is
 | `requestId` | yes on any request-scoped log — the same id joins client request, every upstream attempt, and every `UsageRecord` row |
 | `component` | yes (`transport`, `routing`, `provider`, `translate`, `scheduler`, `admin`) |
 | `accountId`, `keyId`, `model`, `attempt`, `durationMs`, `status` | when in scope |
-| `actor`, `actorKind`, `says`, `clientIp` | on the transport line of an `/api/admin/**` request only — see below |
+| `actor`, `actorKind`, `says`, `clientIp` | on the transport line of an `/api/admin/**` or `/v1/connect/*` request only — see below |
 
 Every candidate the request chain drops without an upstream attempt logs one `info` line, `candidate dropped without an upstream attempt`, with `accountId`, `attempt`, `reason` (`half-open-probe-in-flight` | `recovery-admission-refused` | `preparation-failed`) and, for a preparation failure, `errorClass` (the error class name or failure kind — never a message). Through v2.22.0 these drops were silent or debug-only, so a request that answered `429` while an account sat in scope could not be explained from the log.
 
@@ -1546,7 +1546,9 @@ name it declared is not repeated as if it had been. The one exception is a guard
 `/api/admin/auth` (`/session`, `/logout`): it runs inside the sign-in context, so a refusal there
 logs `actor: anonymous` / `actorKind: anonymous`, with `says` if the header was sent — the same
 caller a sign-in attempt's audit row records. Absent fields are absent, never `null`. The
-data plane (`/v1/**`) mounts none of this, and its lines are unchanged. The OAuth callback
+data plane (`/v1/**`) mounts none of this, and its lines are unchanged; the one exception is a client
+asking for its first key (`/v1/connect/*` and its discovery document), whose lines carry `anonymous`
+and the address. The OAuth callback
 (`/admin/accounts/oauth/callback`) is not under `/api/admin/` and carries none of them either.
 
 **Never logged, at any level:** prompts, completions, request or response bodies, router key values,
@@ -1727,8 +1729,9 @@ establish support for a particular deployed GlitchTip version.
 
 ## Audit events
 
-Append-only. Admin-plane events only; the data plane produces usage records, not audit events. The one
-exception is key vending, whose `lease.*` events are written under the presenting router key's name.
+Append-only. Admin-plane events only; the data plane produces usage records, not audit events. The two
+exceptions are key vending, whose `lease.*` events are written under the presenting router key's name,
+and `key.delivered`, written when an approved client fetches its key.
 
 | Event | Recorded |
 |---|---|
@@ -1737,8 +1740,10 @@ exception is key vending, whose `lease.*` events are written under the presentin
 | `account.rechecked` / `account.tested` | the outcome of an operator's press; a refused press writes nothing |
 | `account.models_discovered` / `account.supported_models_changed` | that a listing was asked for; the ids added and removed, and what changed them |
 | `account.egress_proxy_replaced` | old and new proxy address, never its userinfo |
-| `key.created` / `key.updated` / `key.revoked` / `key.deleted` | key id, name, pool binding, actor |
+| `key.created` / `key.updated` / `key.revoked` / `key.deleted` | key id, name, pool binding, actor. A key minted by approving a client that asked for it adds `requestedBy`: its client name, machine and address |
 | `key.revealed` | key id — retrievable keys mean retrieval is itself auditable |
+| `key.delivered` | key id and name: the client an operator approved fetched its key, as `anonymous` from the address that fetched it. Once per approval, and not a person's reveal ([04](04-api-keys-and-access.md#connecting-a-client-by-url)) |
+| `connect.denied` | an operator refused a client's request: the user code, the client and who it said it was. Asking and polling write no row |
 | `pool.created` / `pool.updated` / `pool.deleted`, `policy.changed` | pool id, membership change, old policy → new policy |
 | `settings.changed` | setting name, old → new (secret-valued settings record the name only) |
 | `usage_report.delivered` | an operator's re-send of a weekly report, `sent` or `failed` |
@@ -1794,7 +1799,8 @@ emitter has to remember to.
   armed during an operator's request would fire days later stamped with that operator. The router's
   recovery probe, which spends "Test now" when a permit's timer fires, runs as `system` /
   `router-recovery` for the same reason.
-- **A sign-in attempt is `anonymous`.** The login routes run before any credential is accepted;
+- **A sign-in attempt is `anonymous`**, and so is a client fetching the key it was approved
+  (`key.delivered`). The login routes run before any credential is accepted;
   their rows (`admin.login`, `admin.login_failed`) record the resolved address and user agent, and
   the detail names whom the login was for.
 - **`unattributed` is a bug report, not a state.** A write that reaches the recorder with no caller

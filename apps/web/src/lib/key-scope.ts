@@ -1,10 +1,31 @@
+import type { KeyScope } from "@multi-ai-router/core"
 import { isRoutableNow } from "./account-status"
+import type { KeyScopeInput } from "./api/router-keys"
 import type { AccountView, KeyScopeView, PoolView } from "./api/types"
 import { credentialOf } from "./subscription-login"
 
 // Which accounts a router key can actually reach. Pure — a scope, the pools and the accounts in,
 // the reachable set out — and the mirror of the one rule the router enforces: candidates are
 // always pool members ∩ key scope (CLAUDE.md non-negotiable 6). Nothing here widens.
+
+/** How many pools or accounts one key may name: `TARGET_IDS` in `services/keys/schemas.ts`. */
+export const KEY_SCOPE_MAX_TARGETS = 100
+
+/** The scope a form's choice makes, or undefined while the choice names nothing. Never widens. */
+export function scopeInput(kind: KeyScope, targets: readonly string[]): KeyScopeInput | undefined {
+  if (kind === "all") return { kind }
+  if (targets.length === 0) return undefined
+  return kind === "pools" ? { kind, poolIds: targets } : { kind, accountIds: targets }
+}
+
+/** The same choice in the shape a stored key has, to preview what it would reach. */
+export function scopeView(kind: KeyScope, targets: readonly string[]): KeyScopeView {
+  return {
+    kind,
+    poolIds: kind === "pools" ? targets : [],
+    accountIds: kind === "accounts" ? targets : [],
+  }
+}
 
 /** The ids a key's scope resolves to. `all` reaches every account the router holds. */
 export function reachableAccountIds(

@@ -465,3 +465,60 @@ describe("the provider listing says how much of each quota window is used", () =
     expect(foldWindows([])).toEqual([])
   })
 })
+
+describe("the provider listing says what is left of a spend cap in dollars", () => {
+  const spend = (id: string, utilization: number, limitUsd?: number, status?: AccountStatus) =>
+    account(id, {
+      provider: "openrouter",
+      snapshot: {
+        ...(status === undefined ? {} : { status }),
+        quotaWindows: [
+          {
+            window: "spend_limit",
+            utilization,
+            utilizationSource: "continuous",
+            resetSource: "unknown",
+            lastCheckedAt: NOW,
+            advisory: true,
+            ...(limitUsd === undefined ? {} : { limitUsd }),
+          },
+        ],
+      },
+    })
+  const capOf = (accounts: ReturnType<typeof spend>[], scope: VerifiedKey = fullScope()) =>
+    providerListing({ catalog: catalog(accounts), health: health() }, scope, NOW)[0]?.windows[0]
+
+  test("no account states its cap: no dollars, never a zero", () => {
+    const window = capOf([spend("a", 0.5)])
+    expect(window).toMatchObject({ window: "spend_limit", accounts: 1, used: 0.5 })
+    expect(window?.cap).toBeUndefined()
+  })
+
+  test("a spent or overdrawn cap leaves nothing, and takes nothing from another account's", () => {
+    expect(capOf([spend("spent", 1, 30)])?.cap).toEqual({ limitUsd: 30, leftUsd: 0 })
+    expect(capOf([spend("over", 1.5, 30), spend("fresh", 0, 10)])?.cap).toEqual({
+      limitUsd: 40,
+      leftUsd: 10,
+    })
+    expect(capOf([spend("zero", 1, 0)])?.cap).toEqual({ limitUsd: 0, leftUsd: 0 })
+  })
+
+  test("the sums run over the accounts that state a cap; the mean still counts the others", () => {
+    expect(capOf([spend("a", 0.25, 40), spend("b", 0.5, 20), spend("silent", 0.75)])).toMatchObject(
+      { accounts: 3, used: 0.5, cap: { limitUsd: 60, leftUsd: 40 } },
+    )
+  })
+
+  test("only the accounts behind `used`: not one outside the scope, disabled or logged out", () => {
+    const accounts = [
+      spend("mine", 0.5, 20),
+      spend("theirs", 0, 1_000),
+      spend("off", 0, 500, "disabled"),
+      spend("logged-out", 0, 500, "needs_reauth"),
+    ]
+    expect(capOf(accounts, scopedTo(["mine", "off", "logged-out"]))).toMatchObject({
+      accounts: 1,
+      cap: { limitUsd: 20, leftUsd: 10 },
+    })
+  })
+})

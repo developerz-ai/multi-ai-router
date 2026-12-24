@@ -426,7 +426,7 @@ Append-only record of admin-plane mutations. **Never contains credential materia
 | Field | Type | Notes |
 |---|---|---|
 | `id` | id | |
-| `kind` | enum | Account added, connected, reauthorized, re-checked; key created/revoked; policy changed; key value viewed; `lease.issued`, `lease.reported` (data plane, key vending: `actor` = the router key's name, `actorKind: "router_key"`, no credential) |
+| `kind` | enum | Account added, connected, reauthorized, re-checked; key created/revoked; policy changed; key value viewed; key handed to the client that asked for it; a client's request denied; `lease.issued`, `lease.reported` (data plane, key vending: `actor` = the router key's name, `actorKind: "router_key"`, no credential) |
 | `subject` | ref | Entity id the event concerns |
 | `detail` | json | Redacted by the tested redactor before write |
 | `createdAt` | timestamp | 365 day retention |

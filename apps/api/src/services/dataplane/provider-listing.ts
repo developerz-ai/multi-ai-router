@@ -63,6 +63,16 @@ export interface ProviderWindow {
   readonly used: number
   /** The earliest instant one of them refills. `null` when none states one. */
   readonly resetsAt: Date | null
+  /**
+   * A `spend_limit` window in dollars, summed over the accounts behind `used` that state their cap.
+   * Absent when none does, as on every window that is not a spend cap.
+   */
+  readonly cap?: SpendCap
+}
+
+export interface SpendCap {
+  readonly limitUsd: number
+  readonly leftUsd: number
 }
 
 /** Why and until when the router holds one account out. */
@@ -91,6 +101,8 @@ export interface WindowReading {
   readonly window: QuotaWindowKind
   readonly used: number
   readonly resetsAt: Date | null
+  /** The cap behind a `spend_limit` reading, when the provider states it. */
+  readonly limitUsd?: number
 }
 
 export function providerListing(
@@ -165,7 +177,12 @@ function currentReadings(account: AccountSnapshot, now: Date): readonly WindowRe
   if (account.status === "disabled" || account.status === "needs_reauth") return []
   return (account.quotaWindows ?? []).flatMap((state) =>
     state.utilization !== undefined && isWindowSpent({ ...state, advisory: false }, now, 0)
-      ? { window: state.window, used: state.utilization, resetsAt: state.resetsAt ?? null }
+      ? {
+          window: state.window,
+          used: state.utilization,
+          resetsAt: state.resetsAt ?? null,
+          ...(state.limitUsd === undefined ? {} : { limitUsd: state.limitUsd }),
+        }
       : [],
   )
 }
@@ -176,13 +193,27 @@ export function foldWindows(readings: readonly WindowReading[]): readonly Provid
     const reported = readings.filter((reading) => reading.window === window)
     if (reported.length === 0) return []
     const resets = reported.flatMap((reading) => reading.resetsAt?.getTime() ?? [])
+    const cap = foldCaps(reported)
     return {
       window,
       accounts: reported.length,
       used: reported.reduce((sum, reading) => sum + reading.used, 0) / reported.length,
       resetsAt: resets.length === 0 ? null : new Date(Math.min(...resets)),
+      ...(cap === undefined ? {} : { cap }),
     }
   })
+}
+
+/** Floored per account, so an overdrawn cap never eats what another account has left. */
+function foldCaps(readings: readonly WindowReading[]): SpendCap | undefined {
+  const caps = readings.flatMap(({ limitUsd, used }) =>
+    limitUsd === undefined ? [] : [{ limitUsd, leftUsd: Math.max(0, limitUsd * (1 - used)) }],
+  )
+  if (caps.length === 0) return undefined
+  return {
+    limitUsd: caps.reduce((sum, cap) => sum + cap.limitUsd, 0),
+    leftUsd: caps.reduce((sum, cap) => sum + cap.leftUsd, 0),
+  }
 }
 
 /** Fold in-scope accounts into one row per provider, sorted by id. Pure. */

@@ -4,10 +4,9 @@ import { Button } from "../../components/Button"
 import { SelectField, TextField } from "../../components/Field"
 import { Modal } from "../../components/Modal"
 import { errorMessage } from "../../lib/api/errors"
-import type { KeyScopeInput } from "../../lib/api/router-keys"
 import type { AccountView, ApiKeyView, KeyOwnerKind, PoolView } from "../../lib/api/types"
 import { fromDateTimeInput, onDateTimeInput, toDateTimeInput } from "../../lib/datetime-input"
-import { scopeReachCounts } from "../../lib/key-scope"
+import { scopeInput, scopeReachCounts, scopeView } from "../../lib/key-scope"
 import { KeyAttributionFields } from "./KeyAttributionFields"
 import styles from "./KeyFormDialog.module.scss"
 import { KeyFormCeiling } from "./KeyFormFields"
@@ -107,16 +106,9 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
    * ever stays equal or narrows when a pool is selected. No account routable right now is a
    * warning: a reset or a top-up brings the key back, so a save still goes through.
    */
-  const pendingReach = createMemo(() => {
-    const chosen = targets()
-    const preview =
-      scope() === "all"
-        ? ({ kind: "all", poolIds: [], accountIds: [] } as const)
-        : scope() === "pools"
-          ? ({ kind: "pools", poolIds: chosen, accountIds: [] } as const)
-          : ({ kind: "accounts", poolIds: [], accountIds: chosen } as const)
-    return scopeReachCounts(preview, props.pools, props.accounts)
-  })
+  const pendingReach = createMemo(() =>
+    scopeReachCounts(scopeView(scope(), targets()), props.pools, props.accounts),
+  )
   const targetsReady = () =>
     props.accountsLoaded !== false && (scope() !== "pools" || props.poolsLoaded !== false)
   const noRoutable = () =>
@@ -133,13 +125,7 @@ export function KeyFormDialog(props: KeyFormDialogProps) {
     setTargets([])
   }
 
-  const buildScope = (): KeyScopeInput | undefined => {
-    if (scope() === "all") return { kind: "all" }
-    if (targets().length === 0) return undefined
-    return scope() === "pools"
-      ? { kind: "pools", poolIds: targets() }
-      : { kind: "accounts", accountIds: targets() }
-  }
+  const buildScope = () => scopeInput(scope(), targets())
 
   const rateLimit = () => parseRateLimit(requests(), windowSeconds())
 

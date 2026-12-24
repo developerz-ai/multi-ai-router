@@ -18,7 +18,8 @@ who never opened the console.
 
 Every block uses `http://localhost:8080` and `mar_live_…` — swap in your own. They assume a router
 is already running and you hold a key: if not, the README's [quick start](../README.md#-quick-start)
-brings one up, and the console mints the key.
+brings one up, and the console mints the key. A client can also [get its key by
+itself](#log-in-by-url-instead-of-pasting-a-key), from the router's address and your console login.
 
 A base URL and a key make the first request work. Before shipping a workload, also read
 [Errors, retries and timeouts](#errors-retries-and-timeouts). The router already fails over
@@ -37,6 +38,49 @@ TLS handshake against a provider's real hostname, means the base URL never took:
 ```bash
 curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" | jq .
 ```
+
+---
+
+## Log in by URL instead of pasting a key
+
+Anyone who can sign in to the console can give a client its key from the router's address alone. The
+client asks, prints a link and a code, and a person approves it at `/connect` and picks what the key
+may reach. [`lol`](#lol) does all of it in one command. For any other client, two calls do it, from
+any machine, one reached over ssh included:
+
+```bash
+ROUTER="https://router.example.com"
+
+# 1. Ask. client_id is a slug: it becomes the key's "tool" in the console.
+LOGIN=$(curl -s "$ROUTER/v1/connect/device" -d client_id=my-client -d device_name="$USER@$(hostname)")
+echo "$LOGIN" | jq -r '"Open \(.verification_uri_complete) and check the code: \(.user_code)"'
+
+# 2. Approve it in the browser, then fetch the key. Works once.
+curl -s "$ROUTER/v1/connect/token" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+  -d client_id=my-client \
+  -d device_code="$(echo "$LOGIN" | jq -r .device_code)" | jq -r '.access_token // .error'
+```
+
+The second call prints `authorization_pending` until someone approves; run it again then. What it
+prints after that is the key, `mar_live_…`: store it like a password, and use it as in every recipe
+below.
+
+Building this into a client:
+
+- It is OAuth 2.0's device grant (RFC 8628) with a public client, so an OAuth library does it from
+  `GET /.well-known/oauth-authorization-server`. That is a `404` on an older router, or on one with no
+  console login: ask for a pasted key then.
+- Poll every `interval` seconds until `expires_in` runs out. `authorization_pending` means keep
+  going; `slow_down` means add 5 seconds to the interval; a `5xx` or a dropped connection means try
+  again. `access_denied`, `expired_token` and `invalid_grant` are final: start over.
+- The answer's `scope` is `all`, `pools` or `accounts`, and `key_name` is the key's name in the
+  console: show it, so its owner can find the key again.
+- Show the `user_code` beside the link even when you print `verification_uri_complete`. Comparing the
+  two is what tells a person that the login on the page is theirs.
+
+Every error and rule: [Connecting a client by
+URL](idea/04-api-keys-and-access.md#connecting-a-client-by-url).
 
 ---
 
@@ -123,8 +167,18 @@ curl -s http://localhost:8080/v1/models -H "Authorization: Bearer $MULTI_AI_ROUT
 
 ## lol
 
-[lol](https://github.com/developerz-ai/lol) needs two settings, the router's address and a key. Run
-`lol init`, choose *other (any URL)* and paste them, or write them to `~/.lol/config.toml` yourself:
+[lol](https://github.com/developerz-ai/lol) needs only the router's address:
+
+```bash
+lol init https://router.example.com
+```
+
+It prints a link and a code. Open the link, sign in to the console, check that the code is the same,
+pick what lol may use, and approve: lol fetches its own key and saves it. The machine lol runs on
+needs no browser, so this works over ssh.
+
+To paste a key instead (an older lol or router, or you hold a key and no console login), run
+`lol init`, choose *other (any URL)*, or write both settings to `~/.lol/config.toml` yourself:
 
 ```toml
 [router]

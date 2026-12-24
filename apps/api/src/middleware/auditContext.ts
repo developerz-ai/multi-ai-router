@@ -15,8 +15,8 @@ import { noteAdminCaller } from "./logger"
  * request and runs the rest of it under that caller, so every audit row it causes names them. The
  * rules for the strings themselves live in `services/admin/audit-context.ts`.
  *
- * Admin plane only. Nothing on `/v1/**` mounts this — the data plane's budget is not spent on
- * bookkeeping it never writes.
+ * Admin plane only, a client's login by URL (`routes/v1/connect.ts`) included. No inference route
+ * mounts this — the data plane's budget is not spent on bookkeeping it never writes.
  */
 export function runAsAdminCaller<E extends AppEnv>(
   c: Context<E>,
@@ -37,7 +37,8 @@ export function runAsAdminCaller<E extends AppEnv>(
 }
 
 /**
- * The sign-in routes, which no guard fronts because they are what issues a session. An attempt is
+ * The sign-in routes, which no guard fronts because they are what issues a session, and the client
+ * login routes, which issue a router key. An attempt is
  * `anonymous`, with the address it came from; a guarded route below this (`/logout`) nests its own
  * session context inside and wins.
  */

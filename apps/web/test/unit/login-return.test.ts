@@ -9,6 +9,11 @@ test("the single sign-on hop keeps the destination, once", () => {
   expect(takeReturn()).toBe("/")
 })
 
+test("a client's code survives the single sign-on hop", () => {
+  rememberReturn("/connect?code=WDJB-MJHT")
+  expect(takeReturn()).toBe("/connect?code=WDJB-MJHT")
+})
+
 test("a failed attempt's retry keeps it, and a stored value cannot leave this origin", () => {
   rememberReturn("/keys")
   rememberReturn("/")

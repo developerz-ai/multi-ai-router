@@ -12,6 +12,7 @@
 import { fileURLToPath } from "node:url"
 import { type Browser, chromium } from "playwright"
 import { installAdminMock } from "./admin-mock"
+import { CONNECT_CODE } from "./connect"
 import { NOW } from "./fixture"
 
 const ROUTES = [
@@ -22,6 +23,8 @@ const ROUTES = [
   "/keys",
   "/usage",
   "/settings",
+  "/connect",
+  `/connect?code=${CONNECT_CODE}`,
   "/no-such-page",
 ]
 

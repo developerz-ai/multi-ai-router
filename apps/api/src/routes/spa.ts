@@ -35,7 +35,14 @@ import { setPageHeaders } from "./page-headers"
  * claims — the exact case a derived list could not see. It mirrors `apps/web/vite.config.ts`'s
  * `API_PREFIXES`, which is the same statement made to the dev proxy.
  */
-const API_PREFIXES = ["/api", "/v1", "/healthz", "/readyz", "/metrics"] as const
+const API_PREFIXES = [
+  "/api",
+  "/v1",
+  "/healthz",
+  "/readyz",
+  "/metrics",
+  "/.well-known/oauth-authorization-server",
+] as const
 
 /** The document methods a browser navigates with. Anything else is an API call, wrong. */
 const DOCUMENT_METHODS = ["GET", "HEAD"]

@@ -1,11 +1,11 @@
 import type { AdminMutationRepository, ApiKeyRepository, ApiKeyRow } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import { AUDIT_KINDS, AUDIT_SUBJECTS, type AuditRecorder } from "../admin/audit"
-import { type AdminResult, notFound, ok } from "../admin/result"
+import { type AdminResult, conflict, notFound, ok } from "../admin/result"
 import { createKeyMutations, type KeyMutationKind } from "./mutations"
 import type { CreateKeyBody, KeyListQuery, UpdateKeyBody } from "./schemas"
 import { readKeyTargets } from "./snapshot"
-import { type ApiKeyView, type RevealedKey, toKeyView } from "./view"
+import { type ApiKeyView, type DeliveredKey, type RevealedKey, toKeyView } from "./view"
 
 /**
  * Router key CRUD for the admin plane.
@@ -19,15 +19,30 @@ import { type ApiKeyView, type RevealedKey, toKeyView } from "./view"
  * gets core's `generateRouterKey`, which is the only source of key values.
  */
 
+/** The client a key was minted for, when one asked for it and an operator approved. Audit only. */
+export interface KeyRequester {
+  readonly clientName: string | null
+  readonly deviceName: string | null
+  readonly address: string | null
+}
+
 export interface KeysService {
   /** Attribution filters are exact matches and may combine; no filter lists everything. */
   list(query?: KeyListQuery): Promise<AdminResult<readonly ApiKeyView[]>>
   get(id: string): Promise<AdminResult<ApiKeyView>>
   /** The one response that carries the value alongside the view. */
-  create(body: CreateKeyBody): Promise<AdminResult<ApiKeyView & { readonly value: string }>>
+  create(
+    body: CreateKeyBody,
+    requestedBy?: KeyRequester,
+  ): Promise<AdminResult<ApiKeyView & { readonly value: string }>>
   update(id: string, body: UpdateKeyBody): Promise<AdminResult<ApiKeyView>>
   /** An audited read. Decrypts and returns the value; changes nothing. */
   reveal(id: string): Promise<AdminResult<RevealedKey>>
+  /**
+   * Hands a key to the client it was minted for (`services/device-grant`), audited as that and not
+   * as a person's reveal. A key revoked or deleted since the approval is not handed over.
+   */
+  deliver(id: string): Promise<AdminResult<DeliveredKey>>
   revoke(id: string): Promise<AdminResult<ApiKeyView>>
   remove(id: string): Promise<AdminResult<{ readonly id: string; readonly deleted: true }>>
 }
@@ -103,6 +118,23 @@ export function createKeysService(deps: KeysServiceDeps): KeysService {
         name: found.value.name,
         value: deps.cipher.decrypt(found.value.value),
       })
+    },
+
+    deliver: async (id) => {
+      const found = await load(id)
+      if (!found.ok) return found
+      const { name, scope, revoked } = found.value
+      if (revoked) return conflict(`key "${name}" is revoked`, "already_revoked")
+
+      // Decrypted first: a value that cannot be read was not delivered, and its row must not say so.
+      const value = deps.cipher.decrypt(found.value.value)
+      await deps.audit.record({
+        kind: AUDIT_KINDS.keyDelivered,
+        subjectType: AUDIT_SUBJECTS.key,
+        subjectId: id,
+        detail: { name },
+      })
+      return ok({ id, name, scope, value })
     },
 
     ...createKeyMutations(deps),

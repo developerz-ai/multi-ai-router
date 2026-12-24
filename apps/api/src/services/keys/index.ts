@@ -13,6 +13,7 @@ export type {
 } from "./schemas"
 export {
   createKeyBody,
+  KEY_NAME_MAX_LENGTH,
   keyListQuery,
   keyScopeInput,
   rateLimitInput,
@@ -20,10 +21,11 @@ export {
 } from "./schemas"
 export type { ResolvedScope, ScopeResolverDeps } from "./scope"
 export { resolveScopeInput } from "./scope"
-export type { KeysService, KeysServiceDeps } from "./service"
+export type { KeyRequester, KeysService, KeysServiceDeps } from "./service"
 export { createKeysService } from "./service"
 export type {
   ApiKeyView,
+  DeliveredKey,
   KeyRateLimitView,
   KeyScopeTargets,
   KeyScopeView,

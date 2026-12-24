@@ -1,7 +1,7 @@
 # Security
 
 Status: **implemented** — AES-256-GCM at rest, the tested log redactor, plane separation, generic admin OIDC *or* an optional local admin password (argon2id in Postgres, off by default) + bounded session + CSRF, login throttling, per-key rate limiting, and a `METRICS_TOKEN` on
-`/metrics`. **Not built:** per-IP request rate limiting. Deployment-side settings live in
+`/metrics`. **Not built:** per-IP request rate limiting (logins, and clients asking for a key, are bounded per address). Deployment-side settings live in
 [09-deployment.md](09-deployment.md); key semantics in
 [04-api-keys-and-access.md](04-api-keys-and-access.md).
 
@@ -21,6 +21,7 @@ your providers' terms for shared and programmatic access.
 | **Any router key holder, against the Agent-SDK path** | Induce the model to call a host-executing built-in tool (`bash`, `read`, `write`, `edit`, `glob`, `grep`) and run commands on the router host — reading `ENCRYPTION_KEY` and the Postgres credentials out of the environment, and every Account's `CLAUDE_CONFIG_DIR` off the volume | The SDK is invoked in **passthrough-only tool mode**: host-executing built-ins are disabled by an **explicit allowlist naming them**, and tool calls are forwarded to the client to execute. See [Tool execution on the Agent-SDK path](#tool-execution-on-the-agent-sdk-path) — this is the highest-severity item in this document |
 | **Compromised agent** (its key is stolen) | Burn subscription quota; exfiltrate the upstream credential it is using | Revoke that one key — no upstream credential rotates. The agent never holds one: credentials exist only inside the driver's outbound request, or inside the SDK subprocess's own config directory. Per-key rate limits bound the burn |
 | **Router key scoped to a vend pool** (stolen, or a careless app) | Lease every key in that pool and use it directly against the platform, outside the router's view | See [Key vending](#key-vending): only `pools` scope may lease, only that pool's keys are reachable, every lease is audited; revoking the router key stops new leases, and rotating the platform key is the only way to take back one already handed out |
+| **A stranger with no credential** | Get an operator to approve a key for them; fill the router with requests that wait for one | The approval page shows who asks and from where and preselects no access; every approval is a named, revocable, audited key; requests are bounded in total and per address. See [Connecting a client by URL](#connecting-a-client-by-url) |
 | **Read access to the Postgres database** (dump, replica, stolen volume) | Lift upstream tokens and router keys | Every credential column and every key value is AES-256-GCM ciphertext. The key is `ENCRYPTION_KEY` from the environment, never in the database, never in a dump |
 | **Read access to the `CLAUDE_CONFIG_DIR` volume** | Lift live Claude subscription credentials | This is the one credential store the database does *not* hold. It is secret material: restricted file mode, non-root owner, backed up and permissioned like the DB dump. See below |
 | **Read access to logs** | Harvest secrets from request/error output | Redaction is on by default and is a tested unit. Bodies are not logged. No credential appears in any error returned to a client |
@@ -452,6 +453,48 @@ Threat notes:
   anywhere but the account's own `baseUrl`, directly — it ignores any egress proxy. Moving a vend
   account's `baseUrl` to another origin without a new `credential` is refused, so the console cannot
   redirect a stored key to a host of its choosing.
+
+## Connecting a client by URL
+
+`/v1/connect/*` ([04](04-api-keys-and-access.md#connecting-a-client-by-url)) is unauthenticated by
+nature: a client asks there for its first credential. It has no off switch. An anonymous caller can
+only cause a bounded entry in memory; a key exists only once a signed-in operator approves one, which
+the same operator could do on the Keys page with the same effect. Where nobody can sign in, the paths
+are a `404`.
+
+| Boundary | Holds because |
+|---|---|
+| Only an operator mints | The approval is an admin route: session and CSRF token, or `ADMIN_API_TOKEN`. A router key is refused there as on the whole plane |
+| Only the asking client gets the key | It is handed to whoever presents the **device code**, 256 random bits only that client was given, together with the `client_id` that started. The router keeps a lookup slice and a SHA-256 digest, and compares in constant time |
+| It is handed over once | The poll that finds the approval ends the request before it answers, so two polls cannot both have the key |
+| The value is nowhere on the way | Between approval and poll only the key's id is held. The approval's answer, the log and the audit rows carry no value; every answer here is `Cache-Control: no-store` |
+| The trail | `key.created` under the operator, naming the client, machine and address that asked (`requestedBy`); `key.delivered` as `anonymous`, from the address that fetched it; `connect.denied`. Asking and polling write no row: an anonymous caller would control how many |
+
+Threat notes:
+
+- **Phishing is what is left, and the page is the defence.** Anyone can start a login and send an
+  operator its link; the operator's own sign-in then makes the approval genuine
+  ([RFC 8628 §5.4](https://www.rfc-editor.org/rfc/rfc8628#section-5.4)). So `/connect` shows the code
+  to compare with the terminal, the client and machine **as claimed**, the address the router itself
+  saw, and when; it says to approve only a login you started, and no scope is preselected. The names
+  are the stranger's to choose: 80 characters, none of them control, invisible, blank or text-reordering, so
+  they cannot dress up the page around them. A key approved by mistake is on the Keys page and on the
+  audit log, and revoking it ends it.
+- **Guessing a user code gains nothing.** Eight letters of twenty are 2.5 × 10¹⁰ codes, but the bound
+  is not the size: only a signed-in operator can look one up or decide it, and it never yields a key.
+  Unknown, decided and expired codes are one answer.
+- **A code cannot be fixed on a victim in advance.** The router draws both codes, never the caller. A
+  user code still held is not drawn again, and what a request says about itself is frozen when it
+  starts, so the page cannot be shown one client and approve another.
+- **Flooding is capped, not prevented.** `CONNECT_MAX_PENDING_PER_ADDRESS` (an IPv6 /48, what one line is
+  handed at most, counts as one address) and `CONNECT_MAX_PENDING` bound memory; expired requests are swept by the next one that
+  asks, with no timer. An attacker with enough addresses can hold every place, and then new logins
+  get `429` until they expire: minting on the Keys page still works, and so does every existing key.
+  Without `TRUST_PROXY` behind a proxy, every client counts as the proxy.
+- **The answer that carries the key can be lost.** A connection that drops there leaves a key nobody
+  holds. It is not sent again: the operator sees it on the Keys page, never used, and revokes it.
+- **Discovery repeats the request's `Host` when `PUBLIC_URL` is unset.** A caller that forges it
+  misleads itself alone, and no cache may keep the answer. Set `PUBLIC_URL` on a published router.
 
 ## Blast radius
 

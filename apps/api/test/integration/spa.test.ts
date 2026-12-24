@@ -159,6 +159,13 @@ describe("history-API fallback", () => {
     expect(await res.text()).toBe(INDEX_HTML)
   })
 
+  test("returns the shell for the page a client's login sends a person to", async () => {
+    const res = await harness().request("/connect?code=WDJB-MJHT")
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(INDEX_HTML)
+  })
+
   test("does not answer a non-document method — a wrong-method API call still gets JSON", async () => {
     const res = await harness().request("/accounts", { method: "POST" })
 
@@ -461,6 +468,15 @@ describe("the full app, mounted end to end", () => {
           audit,
           now,
         }),
+        deviceGrants: {
+          start: () => {
+            throw new Error("not exercised by an unauthenticated request")
+          },
+          poll: unreached,
+          find: unreached,
+          approve: unreached,
+          deny: unreached,
+        },
         usage: createUsageService({
           exportMaxRows: 50_000,
           history: historyFixture(

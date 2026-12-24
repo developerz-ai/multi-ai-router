@@ -129,6 +129,7 @@ approximated. See [00-overview.md](00-overview.md) for the product boundary and
 | transport | HTTP routes, middleware, request id, body caps, SSE relay | `apps/api/src/routes/**`, `apps/api/src/middleware/**` |
 | auth | Admin session cookie + CSRF; router key verification and its cache | `apps/api/src/services/admin-auth/**`, `apps/api/src/services/dataplane/auth/**` |
 | admin | CRUD services for accounts, pools, keys, plus the shared result/parse/audit/coherence plumbing | `apps/api/src/services/{accounts,pools,keys,admin}/**` |
+| device grant | Clients waiting for an operator to approve them a router key: the in-memory state machine and its bounds ([04](04-api-keys-and-access.md#connecting-a-client-by-url)) | `apps/api/src/services/device-grant/**` |
 | catalog | The warm accounts/pools snapshot the request path reads, and its refresh triggers | `apps/api/src/services/catalog/**` |
 | data plane | Body scanning, session resolution, egress decision, attempt chain, stream relay | `apps/api/src/services/dataplane/**` |
 | routing | Candidate filter, the seven policies, failover order, circuit-breaker math | `apps/api/src/services/routing/**` |

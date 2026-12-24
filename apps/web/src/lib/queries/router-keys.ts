@@ -206,7 +206,10 @@ export function useDeleteKey() {
   }))
 }
 
-async function invalidateKeyReaders(client: ReturnType<typeof useQueryClient>): Promise<void> {
+/** Everything that shows a key or the log of what was done to one. */
+export async function invalidateKeyReaders(
+  client: ReturnType<typeof useQueryClient>,
+): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: queryKeys.keys.root() }),
     client.invalidateQueries({ queryKey: queryKeys.audit.root() }),

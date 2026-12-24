@@ -2,6 +2,7 @@
 // (a dialog, the phone drawer). A new screen or dialog earns a line here.
 import type { Page } from "playwright"
 import { ACCOUNT_VIEW_STORAGE_KEY } from "../src/lib/account-view"
+import { CONNECT_CODE, EXPIRED_CODE } from "./demo-connect"
 
 export const VIEWPORTS = [
   { name: "phone", width: 390, height: 844 },
@@ -20,8 +21,12 @@ export interface Screen {
   readonly only?: Viewport["name"]
   readonly storage?: Readonly<Record<string, string>>
   readonly signedIn?: boolean
+  /** The screen is about a refusal the router gives (`DemoPage.refused`). */
+  readonly refused?: boolean
   /** Presses that reach the state. With one, the viewport is shot, not the whole page. */
   readonly act?: (page: Page) => Promise<void>
+  /** The whole page, also after presses, and with what sticks to the screen's bottom at its end. */
+  readonly fullPage?: boolean
 }
 
 const CARDS = '[data-geometry="account-cost"][data-loaded="true"]'
@@ -38,8 +43,63 @@ async function openDialog(page: Page, button: string): Promise<void> {
   await page.getByRole("dialog").waitFor()
 }
 
+const CONNECT = `/connect?code=${CONNECT_CODE}`
+const ASKED = 'input[name="access"]'
+
+/** Tick a whole provider, one account of another, and leave the rest: every checkbox state. */
+async function chooseAccounts(page: Page): Promise<void> {
+  await page.getByRole("radio", { name: /^Accounts/ }).check()
+  await page.getByRole("checkbox", { name: /^OpenRouter/ }).check()
+  await page.getByRole("button", { name: /claude-max-1/ }).click()
+}
+
 export const SCREENS: readonly Screen[] = [
   { name: "login", path: "/login", ready: "form, main button, main a", signedIn: false },
+  {
+    name: "login-for-connect",
+    path: `/login?next=${encodeURIComponent(CONNECT)}`,
+    ready: "form, main button, main a",
+    signedIn: false,
+  },
+  { name: "connect-code", path: "/connect", ready: 'input[name="code"]' },
+  { name: "connect", path: CONNECT, ready: ASKED, fullPage: true },
+  { name: "connect-accounts", path: CONNECT, ready: ASKED, act: chooseAccounts, fullPage: true },
+  // As the screen shows it mid-list: what is granted, and the buttons, stay in reach.
+  { name: "connect-scrolled", path: CONNECT, ready: ASKED, act: chooseAccounts },
+  {
+    name: "connect-pools",
+    path: CONNECT,
+    ready: ASKED,
+    act: async (page) => {
+      await page.getByRole("radio", { name: /^Pools/ }).check()
+      await page.getByRole("button", { name: /claude-subs/ }).click()
+    },
+    fullPage: true,
+  },
+  {
+    name: "connect-everything",
+    path: CONNECT,
+    ready: ASKED,
+    act: (page) => page.getByRole("radio", { name: /^Everything/ }).check(),
+    fullPage: true,
+  },
+  {
+    name: "connect-done",
+    path: CONNECT,
+    ready: ASKED,
+    act: async (page) => {
+      await chooseAccounts(page)
+      await page.getByRole("button", { name: "Approve" }).click()
+      await page.getByRole("heading", { name: /^Done/ }).waitFor()
+    },
+    fullPage: true,
+  },
+  {
+    name: "connect-expired",
+    path: `/connect?code=${EXPIRED_CODE}`,
+    ready: 'input[name="code"]',
+    refused: true,
+  },
   { name: "overview", path: "/", ready: "text=Re-check all" },
   {
     name: "nav-drawer",

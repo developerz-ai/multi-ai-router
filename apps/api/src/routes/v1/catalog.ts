@@ -125,6 +125,9 @@ export function renderProviders(
         accounts: entry.accounts,
         used: entry.used,
         resets_at: entry.resetsAt?.toISOString() ?? null,
+        // What a `spend_limit` is in dollars, over the accounts that state their cap; else null.
+        limit_usd: entry.cap?.limitUsd ?? null,
+        left_usd: entry.cap?.leftUsd ?? null,
       })),
       usage: usage === null ? null : toUsage(usage, provider.id),
     })),

@@ -18,6 +18,9 @@ import type { RecentQuery } from "../api/usage-recent"
 export const queryKeys = {
   session: () => ["session"] as const,
 
+  /** A client's pending request for a key, by the code its terminal shows. */
+  connectRequest: (code: string) => ["connect-request", code] as const,
+
   accounts: {
     root: () => ["accounts"] as const,
     list: (filter: AccountListFilter) =>

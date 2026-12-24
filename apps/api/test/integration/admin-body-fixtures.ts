@@ -50,8 +50,16 @@ export function adminFixture(auth: AdminServices["auth"]): AdminServices {
       create: unexpected,
       update: unexpected,
       reveal: unexpected,
+      deliver: unexpected,
       revoke: unexpected,
       remove: unexpected,
+    },
+    deviceGrants: {
+      start: unexpected,
+      poll: unexpected,
+      find: unexpected,
+      approve: unexpected,
+      deny: unexpected,
     },
     usage: { summary: unexpected, recent: unexpected, exportCsv: unexpected },
     usageReports: {
