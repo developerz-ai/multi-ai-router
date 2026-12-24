@@ -8,6 +8,7 @@
 
 import { describe, expect, test } from "bun:test"
 import { createSseParser, encodeSseEvent, frameJson } from "../../../src/services/translate"
+import { fastestMs } from "../../support/fastest"
 
 const encoder = new TextEncoder()
 
@@ -208,9 +209,7 @@ describe("long lines (06.1)", () => {
   test("parse time is linear in line length (4 MiB vs 1 MiB in 4 KiB chunks)", () => {
     const time = (bytes: number) => {
       const text = `data: ${"a".repeat(bytes)}\n\n`
-      const started = performance.now()
-      feed(createSseParser(), text, 4096)
-      return performance.now() - started
+      return fastestMs(() => feed(createSseParser(), text, 4096))
     }
     time(1024 * 1024) // warm the JIT
     const small = Math.max(time(1024 * 1024), 1)

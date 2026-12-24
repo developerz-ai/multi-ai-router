@@ -8,8 +8,8 @@
 #   bin/test --watch               …and every other `bun test` flag, unchanged
 #
 # Environment:
-#   ROUTER_TEST_WORKERS=N   how many workers a bare `bin/test` runs (default: one per core, at most
-#                           4; 1 = one process, and no second database is created).
+#   ROUTER_TEST_WORKERS=N   how many workers a bare `bin/test` runs (default: three for every two
+#                           cores, at most 6; 1 = one process, and no second database is created).
 #                           ROUTER_TEST_SHARDS, its name until 2.96.0, is still read
 #   ROUTER_TEST_VERBOSE=1   print every passing test, even when no terminal is attached
 #   ROUTER_TEST_SLOWEST=1   end with the slowest files (always on in CI, where it also goes to the
@@ -126,7 +126,9 @@ fi
 
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 [ "$cores" -le 4 ] || cores=4
-workers="${ROUTER_TEST_WORKERS:-${ROUTER_TEST_SHARDS:-$cores}}"
+# More workers than cores: two thirds of the suite's time is a test waiting on a timer, a socket or a
+# child. On CI's four cores, six took 60 s where four took 70 s; eight starved the longest files.
+workers="${ROUTER_TEST_WORKERS:-${ROUTER_TEST_SHARDS:-$((cores + cores / 2))}}"
 case "$workers" in
   '' | *[!0-9]* | 0*) echo "bin/test: ROUTER_TEST_WORKERS must be a positive integer, got '$workers'" >&2; exit 64 ;;
 esac

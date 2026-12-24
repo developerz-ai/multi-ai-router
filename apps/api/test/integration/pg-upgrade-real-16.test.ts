@@ -4,20 +4,20 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { upgradeLockShim } from "../support/upgrade-lock"
+import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-16-to-18` against real PostgreSQL servers: refusals, a role collision, a role dump
  * that dies halfway, then the upgrade itself.
  *
- * In CI only, or with `PG_UPGRADE_REAL=1`: it starts containers and pulls the old major's image.
+ * Not on every run (`realUpgrades`): it starts containers and pulls the old major's image.
  * A file of its own, beside `pg-upgrade-real-18.test.ts`, because each spends most of a minute
  * waiting for servers to start and `bin/test` runs files side by side (`upgradeLockShim`).
  */
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
 
-test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
+test.skipIf(!realUpgrades())(
   "16-to-18 refuses a deployment target containing a collation",
   () => {
     const project = `pgupgrade16${process.pid}`

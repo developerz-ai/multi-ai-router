@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# CI only, on a pull request: can its changes reach the two tests that upgrade real PostgreSQL servers?
+#
+#   bin/ci-upgrade-tests     prints `run: <why>` or `skip`; on `skip` it also puts PG_UPGRADE_REAL=0
+#                            in $GITHUB_ENV, which is what the tests read (realUpgrades)
+#
+# pg-upgrade-real-{16,18}.test.ts start old and new servers in Docker over and over: 115 of the
+# suite's 420 worker-seconds, and its longest file by far. They run bin/pg-upgrade-* against the
+# compose files and load no code of the router, so application code, its tests and prose cannot
+# change their result.
+#
+# Fails open. UNRELATED is the list of what is known to be out of reach; a path that is not on it,
+# a checkout that is not a pull request's merge commit, or a git error all mean `run`. A push to
+# main never asks, so every commit on main has run them.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+UNRELATED='^((apps/(api|web)|packages/(core|db))/(src|test)/|packages/db/migrations/|apps/web/(screenshots|ui-geometry)/|apps/api/(advisory|bench|smoke)/|bench/|docs/|native/|\.claude/|\.dz/|[^/]+\.md$)'
+RELATED='pg-upgrade|upgrade-lock'
+
+run() {
+  echo "run: $1"
+  exit 0
+}
+
+# The merge commit GitHub makes for a pull request: its first parent is the base.
+git rev-parse --quiet --verify 'HEAD^2' >/dev/null || run "HEAD is not a pull request's merge commit"
+# --no-renames: a file moved out of reach still counts at its old path.
+changed="$(git diff --name-only --no-renames 'HEAD^1' HEAD)" || run "git could not compare with the base"
+[ -n "$changed" ] || run "no changed file found"
+
+while IFS= read -r path; do
+  if [[ "$path" =~ $RELATED ]] || ! [[ "$path" =~ $UNRELATED ]]; then run "$path changed"; fi
+done <<<"$changed"
+
+echo "skip: nothing changed that bin/pg-upgrade-* or the compose files depend on"
+[ -z "${GITHUB_ENV:-}" ] || echo "PG_UPGRADE_REAL=0" >>"$GITHUB_ENV"

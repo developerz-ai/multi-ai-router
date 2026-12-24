@@ -3,6 +3,7 @@ import type { ProviderId } from "@multi-ai-router/core"
 import { httpDriver } from "../../../src/providers"
 import { fastRefusal } from "../../../src/providers/claude-fast/response"
 import { wordingOf } from "../../../src/providers/failure/wording"
+import { fastestMs } from "../../support/fastest"
 import { kimiQuotaBody, response } from "./fixtures"
 
 /**
@@ -435,10 +436,10 @@ describe("wordingOf", () => {
   test("a hostile message is read in linear time", () => {
     for (const unit of [`'`, `"`, " '", "'a ", "“", "‘a", `\\"`, `x' `]) {
       const flood = unit.repeat(100_000)
-      wordingOf(flood)
-      const started = performance.now()
-      for (let round = 0; round < 10; round += 1) wordingOf(flood)
-      expect(performance.now() - started).toBeLessThan(20)
+      const elapsed = fastestMs(() => {
+        for (let round = 0; round < 10; round += 1) wordingOf(flood)
+      })
+      expect(elapsed).toBeLessThan(20)
     }
   })
 

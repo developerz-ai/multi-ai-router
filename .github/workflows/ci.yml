@@ -92,12 +92,16 @@ jobs:
           POSTGRES_USER: router
           POSTGRES_PASSWORD: router
           POSTGRES_DB: router
+          # Thrown away with the job, so it lives in RAM with crash safety off. TEST ONLY.
+          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off
         ports: ["5432:5432"]
+        # `-h`: the image's init server answers on the socket only, before the real one is up (#402).
         options: >-
-          --health-cmd "pg_isready -U router -d router"
-          --health-interval 5s
+          --tmpfs /var/lib/postgresql:rw,size=2g
+          --health-cmd "pg_isready -h 127.0.0.1 -U router -d router"
+          --health-interval 1s
           --health-timeout 3s
-          --health-retries 10
+          --health-retries 30
     env:
       # Read by the same Zod-validated env loader the container uses, so a test
       # run and a production boot resolve their connection the same way. Points
@@ -116,6 +120,8 @@ jobs:
       DATABASE_URL: postgres://router:router@localhost:5432/router
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # a pull request's merge commit and its base, for bin/ci-upgrade-tests
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -128,9 +134,15 @@ jobs:
       # only reaches for apt when that fails, so a runner image that drops them still builds.
       - name: native test prerequisites
         run: bin/ci-native-prereqs
-      # The two real-server upgrade tests start the old PostgreSQL majors. Pulled now, behind the
-      # steps that do not need them; a test that gets there first joins the pull in progress.
+      # The two real-server upgrade tests are the longest files of the suite, and most pull requests
+      # cannot reach what they test. main always runs them.
+      - name: are the real PostgreSQL upgrade tests needed
+        if: github.event_name == 'pull_request'
+        run: bin/ci-upgrade-tests
+      # They start the old PostgreSQL majors. Pulled now, behind the steps that do not need them; a
+      # test that gets there first joins the pull in progress.
       - name: start pulling the old PostgreSQL images
+        if: env.PG_UPGRADE_REAL != '0'
         run: |
           sed -n 's/^LEGACY_IMAGE="\(.*\)"$/\1/p' bin/pg-upgrade-* |
             nohup xargs -n 1 -P 2 docker pull --quiet >/dev/null 2>&1 &
@@ -141,7 +153,7 @@ jobs:
           path: node_modules/.cache/router
           key: test-timings-${{ github.run_id }}
           restore-keys: test-timings-
-      # A bare `bin/test` runs the suite on one worker per core, each against its own database on
+      # A bare `bin/test` runs the suite on six workers for four cores, each against its own database on
       # the service container above (`router`, `router_shard2`, … which bin/test creates). Still one
       # job and one check named `test`: a failure on any worker fails it. The slowest files go to
       # the job summary.
