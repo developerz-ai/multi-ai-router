@@ -135,6 +135,8 @@ async function main(): Promise<void> {
       // read synchronously — the listing never touches Postgres.
       models: runtime.models,
       prices: (provider, model) => runtime.prices.lookup(provider, model),
+      // `GET /v1/providers` only, and the one listing that does: one bounded, indexed read.
+      keyUsage: runtime.keyUsage,
       serverIdleTimeoutSeconds: env.serverIdleTimeoutSeconds,
       // Requests refused before dispatch still count in router_requests_total.
       onUndispatched: (sample) => runtime.metrics.observeRequest(sample),

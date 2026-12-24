@@ -385,6 +385,9 @@ describe("GET /v1/providers", () => {
         exhausted: 0,
         needs_reauth: 0,
         cooling: [],
+        billing: { subscription: 0, metered: 1, free: 0 },
+        windows: [],
+        usage: null,
       },
       // Two z.ai credentials, one usable — the state an operator needs to see.
       {
@@ -397,6 +400,9 @@ describe("GET /v1/providers", () => {
         exhausted: 1,
         needs_reauth: 0,
         cooling: [],
+        billing: { subscription: 0, metered: 2, free: 0 },
+        windows: [],
+        usage: null,
       },
     ])
   })

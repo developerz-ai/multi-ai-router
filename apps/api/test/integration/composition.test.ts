@@ -457,3 +457,20 @@ test("closing admission ends the key-vending event streams the HTTP drain would 
   closeAdmission()
   expect(vend.events.closed.aborted).toBe(true)
 })
+
+test("PROVIDERS_USAGE_TIMEOUT_MS bounds a key's usage read on a database that never answers", async () => {
+  // Accepts and stays silent: what a statement timeout cannot end, because no statement ever starts.
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } })
+  try {
+    const { keyUsage } = runtimeWith({
+      DATABASE_URL: `postgres://nobody:nobody@127.0.0.1:${silent.port}/none`,
+      PROVIDERS_USAGE_TIMEOUT_MS: "50",
+    })
+    const asked = performance.now()
+    expect(await keyUsage("11111111-1111-4111-8111-111111111111")).toBeNull()
+    // Well inside the default second, so the setting is what ended it.
+    expect(performance.now() - asked).toBeLessThan(900)
+  } finally {
+    silent.stop(true)
+  }
+})

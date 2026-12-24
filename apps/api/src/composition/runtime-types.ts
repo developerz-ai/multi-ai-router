@@ -15,6 +15,7 @@ import type {
   RouterKeyVerifier,
 } from "../services/dataplane"
 import type { ModelCatalogStore } from "../services/models"
+import type { KeyDayReader } from "../services/usage-read"
 import type { AdminServices } from "../types"
 import type { VendPlane } from "./vend"
 
@@ -57,6 +58,8 @@ export interface Runtime {
    */
   readonly models: ModelCatalogStore
   readonly prices: PriceBook
+  /** What one router key used today, for `GET /v1/providers`. Off every request path. */
+  readonly keyUsage: KeyDayReader
   /** Exposed for the admin plane's "run now" and for shutdown ordering; the timers are internal. */
   readonly scheduler: Scheduler
   /** Key vending: the lease service and its pool event hub, mounted on the data plane by `main.ts`. */

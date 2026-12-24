@@ -86,6 +86,10 @@ export function historySource(window: UsageWindow, hourly: boolean, filter: Usag
       sql`select day::timestamp at time zone 'UTC' as event_at, api_key_id, account_id, pool_id, model, ${attemptProjection} from ${usageAttemptDailyV2} ${bounds}`,
     )
   }
+  // Whole days have no partial edge: the branch below would add no row, and Postgres would read
+  // every receipt of the window to find that out.
+  const wholeDays = window.from.getTime() % dayMs === 0 && window.to.getTime() % dayMs === 0
+  if (!hourly && wholeDays) return sql.join(parts, sql` union all `)
   parts.push(sql`select (payload->>'eventAt')::timestamptz as event_at, (payload->>'apiKeyId')::uuid as api_key_id, (payload->>'accountId')::uuid as account_id, (payload->>'poolId')::uuid as pool_id, payload->>'model' as model,
     ${sql.join(
       payloadMeasures.map(

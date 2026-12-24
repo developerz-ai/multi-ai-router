@@ -13,6 +13,8 @@ export const USAGE_READ_ENV_FIELDS = {
     .optional(),
   // Zero is a setting: every summary read goes to Postgres.
   USAGE_SUMMARY_CACHE_SECONDS: wholeNumber.optional(),
+  // Zero would be no bound at all, for Postgres and for the client waiting on the listing.
+  PROVIDERS_USAGE_TIMEOUT_MS: atLeastOne.optional(),
 }
 
 export function readUsageReadEnv(raw: {
@@ -20,6 +22,7 @@ export function readUsageReadEnv(raw: {
   USAGE_BREAKDOWN_MAX_ROWS?: number
   USAGE_EXPORT_MAX_ROWS?: number
   USAGE_SUMMARY_CACHE_SECONDS?: number
+  PROVIDERS_USAGE_TIMEOUT_MS?: number
 }) {
   return {
     usageRead: {
@@ -28,6 +31,8 @@ export function readUsageReadEnv(raw: {
       exportMaxRows: raw.USAGE_EXPORT_MAX_ROWS ?? 50_000,
       // A console poll and a dashboard open at once share one summary instead of two snapshots.
       summaryCacheMs: (raw.USAGE_SUMMARY_CACHE_SECONDS ?? 10) * 1_000,
+      // Milliseconds of work on an index; past a second the listing is worth more than the number.
+      keyDayTimeoutMs: raw.PROVIDERS_USAGE_TIMEOUT_MS ?? 1_000,
     },
   }
 }

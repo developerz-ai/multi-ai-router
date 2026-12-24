@@ -941,7 +941,11 @@ summary over a long window on a large install (prod: ~334k `usage_records`, ~360
   to `[startDay, endDay]` — the first and last UTC day the window can touch — so `day_idx` no longer
   walks back to the retention horizon (~255k index entries for a 30-day window) before the
   event-time filter discards the rows. The bound drops no row: every admitted receipt's event-time
-  already lies in `[from, to)`, so its `day` already lies in the range.
+  already lies in `[from, to)`, so its `day` already lies in the range. A window of whole UTC days has
+  no partial edge and reads no receipt at all: the daily tables, which every flush updates in its own
+  transaction, hold all of it. `GET /v1/providers` reads one key's day that way, through the
+  `(day, api_key_id, …)` index: under 1 ms on a seeded day of 60,000 receipts, where the same day
+  "until now" reads every one of them in about 100 ms.
 
 *The floored backfill* (plan 101, 08.2 / 10.5 / 12.9). A fresh `backfill` sweep starts at W, not
 at the table's first row: `(created_at, id) > W and created_at >= W.at`, so the `created_at` index
