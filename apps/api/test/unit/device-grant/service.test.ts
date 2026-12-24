@@ -108,6 +108,23 @@ test("one IPv6 line is one address, however many /64s it is handed", () => {
   expect(ask("2001:db8:2:1::1")).toBe("started")
 })
 
+test("an IPv4 client on a dual-stack socket is shown and counted as its IPv4 address", async () => {
+  const { deps } = harness((keys) => keys)
+  const service = createDeviceGrantService({
+    ...deps,
+    limits: { ...deps.limits, maxPendingPerAddress: 1 },
+  })
+  const ask = (address: string) =>
+    service.start({ clientId: "lol", clientName: null, deviceName: null, address })
+  const started = ask("::ffff:192.0.2.1")
+  if (started.kind !== "started") throw new Error("not started")
+  expect(await service.find(started.userCode, "ops@example.test")).toMatchObject({
+    ok: true,
+    value: { address: "192.0.2.1" },
+  })
+  expect(ask("192.0.2.1").kind).toBe("full")
+})
+
 test("an address the router could not resolve is shown as none, never as a name", async () => {
   const h = harness((keys) => keys)
   expect(await h.service.find(h.userCode, "ops@example.test")).toMatchObject({

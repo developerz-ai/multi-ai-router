@@ -104,7 +104,8 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
   })
 
   return {
-    start: ({ address, ...client }) => {
+    start: ({ address: seen, ...client }) => {
+      const address = unmapped(seen)
       const outcome = grants.start(
         {
           ...client,
@@ -209,6 +210,11 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
       return ok({ denied: true })
     },
   }
+}
+
+/** An IPv4 client as a dual-stack socket names it (`::ffff:192.0.2.1`) is shown as its IPv4. */
+function unmapped(address: string): string {
+  return address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/iu, "")
 }
 
 /**
