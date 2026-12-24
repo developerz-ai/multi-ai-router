@@ -21,6 +21,7 @@ import {
   reachableModels,
 } from "../../services/dataplane"
 import { FREE_MODEL_RANKING, type ModelCatalogStore } from "../../services/models"
+import type { KeyDayReader } from "../../services/usage-read"
 import { renderCatalog, renderFreeModels, renderProviders } from "./catalog"
 import { type LeaseRoutesDeps, leaseRoutes } from "./leases"
 import { renderModel, renderModels } from "./models"
@@ -80,6 +81,11 @@ export interface DataPlaneRoutesDeps {
    */
   readonly models?: Pick<ModelCatalogStore, "describe" | "modelsOf">
   readonly prices?: CatalogListingDeps["prices"]
+  /**
+   * What the presenting key used today, for `GET /v1/providers` alone: the one listing that reads
+   * Postgres, bounded and never failing. Optional: without it the listing says `usage: null`.
+   */
+  readonly keyUsage?: KeyDayReader
   readonly now?: () => Date
   /**
    * `Env.serverIdleTimeoutSeconds`: what an inference request's idle clock is restored to once its
@@ -188,12 +194,13 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
     renderFreeModels(c, freeListing(listCatalog(c.get("routerKey")), FREE_MODEL_RANKING)),
   )
 
-  routes.get("/v1/providers", guard, (c) =>
-    renderProviders(
-      c,
-      providerListing({ catalog: deps.catalog, health: deps.health }, c.get("routerKey"), now()),
-    ),
-  )
+  routes.get("/v1/providers", guard, async (c) => {
+    const key = c.get("routerKey")
+    // Read first, so the live status beside it is as of the answer and not of the question.
+    const usage = (await deps.keyUsage?.(key.id)) ?? null
+    const providers = providerListing({ catalog: deps.catalog, health: deps.health }, key, now())
+    return renderProviders(c, providers, usage)
+  })
 
   if (deps.vend !== undefined)
     routes.route(

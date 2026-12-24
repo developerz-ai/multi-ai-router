@@ -123,6 +123,8 @@ export interface DataPlaneDeps {
    */
   readonly models?: DataPlaneRoutesDeps["models"]
   readonly prices?: DataPlaneRoutesDeps["prices"]
+  /** See `DataPlaneRoutesDeps.keyUsage`. */
+  readonly keyUsage?: DataPlaneRoutesDeps["keyUsage"]
   /** `Env.serverIdleTimeoutSeconds` — see `DataPlaneRoutesDeps`. */
   readonly serverIdleTimeoutSeconds: number
   /** See `DataPlaneRoutesDeps.onUndispatched`. */

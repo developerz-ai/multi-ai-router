@@ -1,11 +1,12 @@
 import {
+  type AccountBilling,
   type AccountStatus,
   isStandingBlock,
   type ProviderId,
-  type QuotaWindowKind,
+  QuotaWindowKind,
   type ResetSource,
 } from "@multi-ai-router/core"
-import { type AccountSnapshot, findSpentWindow, resolveScope } from "../routing"
+import { type AccountSnapshot, findSpentWindow, isWindowSpent, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
 import type { CatalogListingDeps } from "./catalog-listing"
 import { buildSnapshot } from "./snapshot"
@@ -43,6 +44,24 @@ export interface CatalogProvider {
    * tell its own users, and nothing about credentials it cannot see. `[]` when none is held.
    */
   readonly cooling: readonly CoolingAccount[]
+  /** The same in-scope accounts by billing class, every class present, summing to `accounts`. */
+  readonly billing: Readonly<Record<AccountBilling, number>>
+  /**
+   * How much of each quota window is used, over the in-scope accounts that report it, whatever
+   * their status. `[]` when none does. A mean and a count, never one row per account.
+   */
+  readonly windows: readonly ProviderWindow[]
+}
+
+/** One quota window over every in-scope account of a provider that reports it. */
+export interface ProviderWindow {
+  readonly window: QuotaWindowKind
+  /** The accounts behind `used`: one that states no reading is unknown, not unused. */
+  readonly accounts: number
+  /** The mean fraction used, 0..1. */
+  readonly used: number
+  /** The earliest instant one of them refills. `null` when none states one. */
+  readonly resetsAt: Date | null
 }
 
 /** Why and until when the router holds one account out. */
@@ -62,6 +81,15 @@ export interface ProviderAccountStatus {
   readonly provider: ProviderId
   readonly status: AccountStatus
   readonly cooling?: CoolingAccount
+  readonly billing: AccountBilling
+  /** Its readings that still hold (`currentReadings`). */
+  readonly readings: readonly WindowReading[]
+}
+
+export interface WindowReading {
+  readonly window: QuotaWindowKind
+  readonly used: number
+  readonly resetsAt: Date | null
 }
 
 export function providerListing(
@@ -86,6 +114,8 @@ export function providerListing(
           provider: account.driver.provider,
           status,
           ...(cooling === undefined ? {} : { cooling }),
+          billing: account.billing,
+          readings: currentReadings(current ?? account.snapshot, now),
         }
       }),
   )
@@ -121,20 +151,58 @@ export function coolingOf(account: AccountSnapshot, now: Date): CoolingAccount |
   }
 }
 
+/**
+ * The readings routing would still act on, by its own rule asked at threshold zero: a number was
+ * stated, the evidence was not retired and the window has not refilled since. `advisory` is cleared
+ * for the question, because it says whether a spent window may block the account, not whether the
+ * reading is current, and every ChatGPT window carries it.
+ */
+function currentReadings(account: AccountSnapshot, now: Date): readonly WindowReading[] {
+  return (account.quotaWindows ?? []).flatMap((state) =>
+    state.utilization !== undefined && isWindowSpent({ ...state, advisory: false }, now, 0)
+      ? { window: state.window, used: state.utilization, resetsAt: state.resetsAt ?? null }
+      : [],
+  )
+}
+
+/** One row per window kind, in the order `QuotaWindowKind` names them. Pure. */
+export function foldWindows(readings: readonly WindowReading[]): readonly ProviderWindow[] {
+  return QuotaWindowKind.options.flatMap((window) => {
+    const reported = readings.filter((reading) => reading.window === window)
+    if (reported.length === 0) return []
+    const resets = reported.flatMap((reading) => reading.resetsAt?.getTime() ?? [])
+    return {
+      window,
+      accounts: reported.length,
+      used: reported.reduce((sum, reading) => sum + reading.used, 0) / reported.length,
+      resetsAt: resets.length === 0 ? null : new Date(Math.min(...resets)),
+    }
+  })
+}
+
 /** Fold in-scope accounts into one row per provider, sorted by id. Pure. */
 export function countProviders(
   accounts: readonly ProviderAccountStatus[],
 ): readonly CatalogProvider[] {
   const rows = new Map<
     ProviderId,
-    { accounts: number; available: number; statuses: Counts; cooling: CoolingAccount[] }
+    {
+      accounts: number
+      available: number
+      statuses: Counts
+      cooling: CoolingAccount[]
+      billing: Record<AccountBilling, number>
+      readings: WindowReading[]
+    }
   >()
-  for (const { provider, status, cooling } of accounts) {
+  for (const { provider, status, cooling, billing, readings } of accounts) {
     const row = rows.get(provider) ?? {
       accounts: 0,
       available: 0,
       statuses: zeroCounts(),
       cooling: [],
+      billing: { subscription: 0, metered: 0, free: 0 },
+      readings: [],
     }
     if (cooling !== undefined) row.cooling.push(cooling)
     row.accounts += 1
@@ -142,11 +210,18 @@ export function countProviders(
     // clears it, and a provider that vanished for the length of a cooldown would read as removed.
     if (!isStandingBlock(status)) row.available += 1
     row.statuses[status] += 1
+    row.billing[billing] += 1
+    row.readings.push(...readings)
     rows.set(provider, row)
   }
 
   return [...rows]
-    .map(([id, row]) => ({ id, ...row, cooling: row.cooling.sort(soonestFirst) }))
+    .map(([id, { readings, ...row }]) => ({
+      id,
+      ...row,
+      cooling: row.cooling.sort(soonestFirst),
+      windows: foldWindows(readings),
+    }))
     .sort((left, right) => left.id.localeCompare(right.id))
 }
 

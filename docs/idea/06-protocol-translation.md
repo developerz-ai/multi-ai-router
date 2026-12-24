@@ -44,7 +44,7 @@ leftmost one that applies.
 | `GET /v1/models/:id` | one model; `404` if the presenting key cannot reach it. An id with a slash (`liquid/lfm-3-1.7b:free`) works encoded or as it is | — |
 | `GET /v1/free-models` | the reachable models that cost nothing, smartest first ([03](03-providers.md#free-models)) | — |
 | `GET /v1/catalog` | the same models, with context window, price, and pooling depth — this router's own shape | — |
-| `GET /v1/providers` | the upstreams the presenting key can reach, how many accounts of each can serve now, and each one's live status counts | — |
+| `GET /v1/providers` | the upstreams the presenting key can reach, how many accounts of each can serve now, each one's live status counts, how they are billed, how much of each quota window is used, and what the key itself used there today | — |
 
 **`/v1/catalog` is a separate path rather than more fields on `/v1/models`, deliberately.**
 `/v1/models` is a *wire contract*: an OpenAI or Anthropic client parses it with a generated SDK, and
@@ -103,8 +103,8 @@ max_output_tokens, context_source, pricing }`, in provider order — an additive
 that wants the largest window can see which provider holds it.
 
 **`/v1/providers`** answers `{ object: "list", data: [{ id, accounts, available, active, disabled,
-cooling_down, exhausted, needs_reauth, cooling }] }`, one row per provider with an in-scope account, sorted by
-id. `accounts` counts in-scope accounts **whatever their status**, so it is not liveness; `available`
+cooling_down, exhausted, needs_reauth, cooling, billing, windows, usage }] }`, one row per provider with an
+in-scope account, sorted by id. `accounts` counts in-scope accounts **whatever their status**, so it is not liveness; `available`
 is those not standing-blocked (`active` + `cooling_down`, because a cooldown is a clock). The five
 status counts split the same accounts by their **live** status — the health-overlaid one routing
 reads, so an account the breaker cooled or a `402` exhausted a moment ago is counted as such, not as
@@ -121,6 +121,40 @@ is counted, not listed. No account id or label: a key-holder can say "the router
 until T" without learning anything about credentials outside its scope. A long hold is re-checked
 against the upstream by `cooldown_recheck` (hourly by default) before its instant arrives, so the
 instant is an upper bound, not a promise. `[]` when nothing is held.
+
+`billing`, `windows` and `usage` let a client show its user the subscriptions behind the key: how
+many there are, how full they are and what the key itself took from them. Additive, like `cooling`.
+
+```json
+"billing": { "subscription": 2, "metered": 0, "free": 0 },
+"windows": [{ "window": "five_hour", "accounts": 2, "used": 0.38, "resets_at": "2026-12-24T14:05:00.000Z" }],
+"usage": { "since": "2026-12-24T00:00:00.000Z", "requests": 41, "tokens": 1240000, "cost_usd": 0 }
+```
+
+- `billing` counts the same in-scope accounts by billing class, every class present, summing to
+  `accounts`.
+- `windows` has one entry per quota window (`QuotaWindowKind`: `five_hour`, `seven_day`, …) that an
+  in-scope account reports, whatever that account's status. `accounts` is how many report it, `used`
+  the mean of their readings (0..1) and `resets_at` the earliest reset, `null` when none states one.
+  An account that reports nothing is unknown, not unused, so it is in neither number. A reading
+  counts while routing would still act on it (`isWindowSpent`): one whose window has refilled, or that
+  recovery retired, is left out. An advisory reading counts, because advisory says that a spent window
+  does not block the account, not that the reading is old. `[]` when nothing is reported.
+- `usage` is what the **presenting key** used through the provider since `since`, the start of the UTC
+  day. `requests` counts each client request once, at the provider that ended it. `tokens` is the
+  prompt, both cache halves and the output of every attempt there, a failed-over one included.
+  `cost_usd` is metered spend: a flat plan is not billed by the token and reads `0`, and what it would
+  have cost is the operator's notional figure, never told here as spend. It is `null` when a metered
+  attempt has no known price, or on the install's first day, when that is not measured yet. A provider
+  the key did not use reads zeros. An account deleted today takes its numbers with it.
+
+`usage` is the only field of any listing that reads Postgres. It is the usage summary's own breakdown
+under a key filter, over the whole UTC day, so it is answered from the daily tables by their
+`(day, api_key_id, …)` index and not from the day's receipts
+([08-observability.md](08-observability.md#why-it-stays-fast)). One key's polls share one read for
+`USAGE_SUMMARY_CACHE_SECONDS`. A store that is down, or slower than `PROVIDERS_USAGE_TIMEOUT_MS`, makes
+`usage` `null` and the rest of the listing is answered as usual. New usage shows after the usage
+queue's next flush and that reuse, so seconds later. No inference request runs any of this.
 
 Both take the same router key and the same scope intersection as everything else on `/v1`. The model
 set comes from the same implementation `GET /v1/models` uses, because a second opinion about what a

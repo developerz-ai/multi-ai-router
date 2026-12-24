@@ -378,7 +378,14 @@ with.
 | See an upstream credential | No endpoint returns one, on either plane. |
 | Choose its account | The client picks the model; the router picks the account. |
 | Reveal another key | Key reveal is an admin-plane action behind the session cookie. |
+| See another key's usage | `GET /v1/providers` filters by the presenting key's id. Every other usage read is admin-plane. |
 | Exceed its scope | Filtering happens before policy; an out-of-scope account is never a candidate. |
+
+What it **can** learn about the accounts in its scope is a count per provider, never an id or a label:
+how many there are, their statuses and billing classes, until when the router holds one out, and the
+mean use of each quota window ([06-protocol-translation.md](06-protocol-translation.md)). With one
+account in scope the mean is that account's own reading, and on a shared account it includes what other
+keys used. A key holder meets the same fact as a `429`; the listing says it earlier and names nobody.
 
 ## Key scope — full vs. limited
 

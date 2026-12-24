@@ -1,3 +1,4 @@
+import type { ApiKeyRow } from "@multi-ai-router/db"
 import { Hono } from "hono"
 import { consoleAccountsUrl } from "../../src/errors/reconnect"
 import { createLogger, type Logger } from "../../src/logging/logger"
@@ -104,6 +105,10 @@ export interface HarnessOptions {
    * sweep has not run yet.
    */
   readonly models?: DataPlaneRoutesDeps["models"]
+  /** What a key used today, for `GET /v1/providers`. Omitted, the listing says `usage: null`. */
+  readonly keyUsage?: DataPlaneRoutesDeps["keyUsage"]
+  /** Rows beside {@link KEY}'s own, for a suite that asks with more than one key. */
+  readonly otherKeys?: readonly ApiKeyRow[]
   /**
    * Where the router's own lines go. Omitted, nothing is written — a suite asserting a log line
    * passes a logger that captures instead.
@@ -153,10 +158,10 @@ export function harness(options: HarnessOptions) {
 
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader(
-      keyRepository([apiKeyRow(KEY, CRYPTOR, { scope: options.scope ?? "all" })], {
-        poolIds: options.poolIds ?? [],
-        accountIds: options.accountIds ?? [],
-      }),
+      keyRepository(
+        [apiKeyRow(KEY, CRYPTOR, { scope: options.scope ?? "all" }), ...(options.otherKeys ?? [])],
+        { poolIds: options.poolIds ?? [], accountIds: options.accountIds ?? [] },
+      ),
     ),
     cipher: CRYPTOR,
     now: testClock.now,
@@ -176,6 +181,7 @@ export function harness(options: HarnessOptions) {
       health,
       now: testClock.now,
       serverIdleTimeoutSeconds: options.serverIdleTimeoutSeconds ?? 60,
+      ...(options.keyUsage === undefined ? {} : { keyUsage: options.keyUsage }),
       // As `main.ts` wires it: a request refused before dispatch still counts.
       onUndispatched: (sample) => metrics.observeRequest(sample),
       ...(options.models === undefined

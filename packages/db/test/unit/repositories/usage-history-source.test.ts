@@ -40,13 +40,31 @@ describe("historySource contributions day bound", () => {
     expect(params).toContain("2026-10-16")
   })
 
-  test("a midnight-aligned window ends on the last day it touches, not the exclusive day after", () => {
+  test("a window ending at midnight ends on the last day it touches, not the exclusive day after", () => {
     // `to` exclusive at midnight: the window touches 09-16..10-15, so `endDay` is 10-15.
-    const { params } = render(
-      { from: new Date("2026-09-16T00:00:00.000Z"), to: new Date("2026-10-16T00:00:00.000Z") },
-      false,
-    )
+    const { params } = render({ from, to: new Date("2026-10-16T00:00:00.000Z") }, false)
     expect(params).toContain("2026-09-16")
     expect(params).toContain("2026-10-15")
+  })
+})
+
+describe("historySource over whole UTC days", () => {
+  const whole = {
+    from: new Date("2026-10-15T00:00:00.000Z"),
+    to: new Date("2026-10-16T00:00:00.000Z"),
+  }
+  const reads = (window: { from: Date; to: Date }, hourly = false) =>
+    render(window, hourly).sql.includes("usage_contributions")
+
+  test("no receipt is read: the daily tables hold every fact of those days", () => {
+    // `GET /v1/providers` reads one key's day this way. The receipts' `day` index would hand
+    // Postgres every key's receipts of the day (60 000 rows, 35 ms) for a filter that keeps none.
+    expect(reads(whole)).toBe(false)
+  })
+
+  test("a partial edge on either side, and every hourly read, still needs them", () => {
+    expect(reads({ ...whole, to: new Date("2026-10-15T23:59:59.999Z") })).toBe(true)
+    expect(reads({ ...whole, from: new Date("2026-10-14T00:00:00.001Z") })).toBe(true)
+    expect(reads(whole, true)).toBe(true)
   })
 })
