@@ -6,6 +6,14 @@ import { join } from "node:path"
 const HOST_LOCK = "multi-ai-router-pg-upgrade-lock"
 
 /**
+ * Whether the real-server upgrade tests run: in CI, or by hand with `PG_UPGRADE_REAL=1`. CI sets `0`
+ * on a pull request that cannot reach what they test (`bin/ci-upgrade-tests`).
+ */
+export const realUpgrades =
+  process.env.PG_UPGRADE_REAL === "1" ||
+  (Boolean(process.env.CI) && process.env.PG_UPGRADE_REAL !== "0")
+
+/**
  * A `docker` that gives one test's upgrades a lock of their own.
  *
  * `bin/pg-upgrade-*` take one lock per host, by a fixed container name, because two of them on one

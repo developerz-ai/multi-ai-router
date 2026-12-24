@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { upgradeLockShim } from "../support/upgrade-lock"
+import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-18-to-19` against real PostgreSQL servers: every refusal that protects a target
@@ -12,7 +12,7 @@ import { upgradeLockShim } from "../support/upgrade-lock"
 const script = fileURLToPath(new URL("../../../../bin/pg-upgrade-18-to-19", import.meta.url))
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
 
-test.skipIf(!process.env.CI && process.env.PG_UPGRADE_REAL !== "1")(
+test.skipIf(!realUpgrades)(
   "restores real PostgreSQL 18 rows into a fresh 19 volume",
   () => {
     const project = `pgupgrade${process.pid}`
