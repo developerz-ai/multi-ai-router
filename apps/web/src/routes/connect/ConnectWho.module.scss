@@ -1,0 +1,71 @@
+@use "../../styles/breakpoints" as bp;
+@use "../../styles/mixins" as *;
+
+.root {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.title {
+  font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+
+.check {
+  @include card;
+
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+// The one thing to compare with the terminal, so it is the biggest thing on the page.
+.code {
+  font-family: var(--font-mono);
+  font-size: 2rem;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  line-height: var(--line-tight);
+  white-space: nowrap;
+
+  @include bp.respond-to("sidebar") {
+    font-size: 2.5rem;
+  }
+}
+
+.rule {
+  font-weight: var(--weight-medium);
+  line-height: var(--line-snug);
+  text-wrap: pretty;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+
+  dt {
+    color: var(--text-muted);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.left {
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--line-snug);
+}
+
+.srOnly {
+  @include visually-hidden;
+}

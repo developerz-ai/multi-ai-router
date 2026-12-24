@@ -15,11 +15,11 @@ import type { SessionView } from "./types"
 // `username` is whose console this tab is. Tabs share one cookie, so another
 // operator signing in elsewhere puts their session behind this tab's open views.
 // `takenOverBy` names them from then on: no change is sent while it is set, and
-// `AppLayout` closes the console over it.
+// `OperatorGate` closes the screen over it.
 //
 // `sessionLost` is the last: a 401 from *any* endpoint means the cookie is gone
 // or expired, and every surface must route to login rather than render a page
-// full of error cards. One signal, one effect in `AppLayout`.
+// full of error cards. One signal, one effect: `createSessionRedirect`.
 //
 // `currentSignIn` numbers the sign-ins and sign-outs made on this tab. A request
 // notes it when it is sent: an answer that arrives under a later number is about

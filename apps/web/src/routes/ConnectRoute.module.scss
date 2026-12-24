@@ -1,0 +1,60 @@
+@use "../styles/breakpoints" as bp;
+
+.screen {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100%;
+  background: var(--surface);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--border);
+}
+
+.brand {
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+}
+
+// Whose accounts are about to be shared: the second thing to check after the code.
+.who {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.main {
+  width: min(42rem, 100%);
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-4) 0;
+
+  @include bp.respond-to("sidebar") {
+    padding-block-start: var(--space-7);
+  }
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.enter {
+  display: grid;
+  gap: var(--space-4);
+  padding-block-end: var(--space-6);
+}
+
+.title {
+  font-size: var(--text-2xl);
+}
+
+.lead {
+  color: var(--text-muted);
+}

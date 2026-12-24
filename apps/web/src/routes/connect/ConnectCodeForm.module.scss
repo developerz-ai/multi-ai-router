@@ -1,0 +1,13 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+  width: min(24rem, 100%);
+}
+
+// Read off one screen and typed into another, so it is set the way the terminal shows it.
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

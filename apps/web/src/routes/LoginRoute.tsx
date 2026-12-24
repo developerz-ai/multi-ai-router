@@ -5,7 +5,7 @@ import { TextField } from "../components/Field"
 import { errorMessage } from "../lib/api/errors"
 import { rememberReturn, takeReturn } from "../lib/login-return"
 import { useAuthMethods, useLocalLogin } from "../lib/queries/session"
-import { safeNextPath } from "../lib/routes"
+import { CONNECT_PATH, safeNextPath } from "../lib/routes"
 import styles from "./LoginRoute.module.scss"
 
 /**
@@ -33,6 +33,8 @@ export default function LoginRoute() {
   const [password, setPassword] = createSignal("")
 
   const destination = () => safeNextPath(params.next)
+  /** Somebody who followed a terminal's link has never heard of a console. */
+  const forConnect = () => destination().split("?")[0] === CONNECT_PATH
   // Never the parameter's own text: anyone can put a sentence in a link, and this page renders on
   // the router's real origin under its name. Any value means "the last sign-in did not work".
   const callbackError = () => {
@@ -67,7 +69,11 @@ export default function LoginRoute() {
       <div class={styles.card}>
         <div>
           <h1 class={styles.brand}>multi-ai-router</h1>
-          <p class={styles.note}>Sign in to the admin console.</p>
+          <p class={styles.note}>
+            {forConnect()
+              ? "Sign in to answer the request from your terminal."
+              : "Sign in to the admin console."}
+          </p>
         </div>
 
         <Show when={callbackError() !== null}>

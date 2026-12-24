@@ -168,19 +168,39 @@ function cooling(
   }
 }
 
+/** A window that has a reading. */
+export type ReadWindow = QuotaWindowView & { readonly utilization: number }
+
+/** The window with the least headroom, or null where none has a reading. */
+export function tightestWindow(windows: readonly QuotaWindowView[]): ReadWindow | null {
+  return windows
+    .filter((window): window is ReadWindow => window.utilization !== null)
+    .reduce<ReadWindow | null>(
+      (worst, window) =>
+        worst === null || window.utilization > worst.utilization ? window : worst,
+      null,
+    )
+}
+
+/** A capped key's dollars left and its cap, in words; null for a window that has no cap. */
+export function spendCapLeft(
+  window: ReadWindow,
+): { readonly left: string; readonly limit: string } | null {
+  const limitUsd = window.limitUsd ?? null
+  if (window.window !== "spend_limit" || limitUsd === null) return null
+  return {
+    left: formatCost(Math.max(0, limitUsd * (1 - window.utilization))),
+    limit: formatCost(limitUsd),
+  }
+}
+
 /**
  * Routable: the window with the least headroom decides the next hour, so its reset is the next
  * event — a countdown, with the headroom under it. No stated reset keeps the headroom as the
  * headline: a countdown to an instant nobody reported would be a promise.
  */
 function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHero {
-  const read = windows.filter(
-    (window): window is QuotaWindowView & { utilization: number } => window.utilization !== null,
-  )
-  const binding = read.reduce<(typeof read)[number] | null>(
-    (worst, window) => (worst === null || window.utilization > worst.utilization ? window : worst),
-    null,
-  )
+  const binding = tightestWindow(windows)
   if (binding === null) {
     return {
       kind: "routable",
@@ -192,13 +212,8 @@ function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHe
     }
   }
   const tight = binding.utilization >= TIGHT_UTILIZATION
-  if (
-    binding.window === "spend_limit" &&
-    binding.limitUsd !== undefined &&
-    binding.limitUsd !== null
-  ) {
-    return spendCapHero(binding.limitUsd, binding.utilization, binding, nowMs, tight)
-  }
+  const cap = spendCapLeft(binding)
+  if (cap !== null) return spendCapHero(cap, binding, nowMs, tight)
   const label = quotaWindowLabel(binding.window)
   const left = `${formatUtilization(Math.max(0, 1 - binding.utilization))} left`
   const resetsAtMs = binding.resetSource === "unknown" ? null : parseInstant(binding.resetsAt)
@@ -228,13 +243,11 @@ function headroom(windows: readonly QuotaWindowView[], nowMs: number): AccountHe
  * no qualifier; a cap with no reset says so, because then only a person raises it.
  */
 function spendCapHero(
-  limitUsd: number,
-  utilization: number,
+  cap: { readonly left: string; readonly limit: string },
   window: QuotaWindowView,
   nowMs: number,
   tight: boolean,
 ): AccountHero {
-  const left = Math.max(0, limitUsd * (1 - utilization))
   const resetsAtMs = window.resetSource === "unknown" ? null : parseInstant(window.resetsAt)
   const when =
     resetsAtMs === null || resetsAtMs <= nowMs
@@ -242,8 +255,8 @@ function spendCapHero(
       : `resets ${formatAbsolute(resetsAtMs)}`
   return {
     kind: "routable",
-    headline: formatCost(left),
-    detail: `left of the ${formatCost(limitUsd)} key limit · ${when}`,
+    headline: cap.left,
+    detail: `left of the ${cap.limit} key limit · ${when}`,
     countdown: false,
     trust: null,
     tight,

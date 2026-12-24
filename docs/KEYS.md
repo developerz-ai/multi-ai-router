@@ -38,6 +38,24 @@ clears it. Editing never changes the key's value. Like a revoke, an edit (a narr
 rate limit) takes effect at once on the replica that handled it and on the others within
 `KEY_CACHE_TTL_SECONDS`.
 
+### Approve a client that asks
+
+A client that supports it (`lol init <router-url>`, or anything that speaks OAuth's device grant)
+asks for its own key, so nobody pastes one:
+
+1. It prints a link to `<router-url>/connect` and a code such as `WDJB-MJHT`.
+2. Open the link, sign in to the console, and check that the code on the page is the one in **your**
+   terminal. The page also shows the client, the machine it says it is, and the address it asked
+   from. Approve only a login you started yourself; **Deny** anything else.
+3. Pick what the key may reach and keep or change its name. Nothing is preselected.
+4. The client fetches the key by itself within seconds.
+
+The result is an ordinary key: it is on the Keys page with its `tool` set, and you edit, rotate and
+revoke it like any other. A request nobody approves within `CONNECT_REQUEST_TTL_SECONDS` (default 10
+minutes) expires. A key that was approved but shows no **Last used** may never have reached its
+client: revoke it and start again. The contract:
+[Connecting a client by URL](idea/04-api-keys-and-access.md#connecting-a-client-by-url).
+
 ### Client setup
 
 Send the key as `Authorization: Bearer mar_live_<...>` or as `x-api-key: mar_live_<...>`. Never send
@@ -111,6 +129,9 @@ while a delete removes the row at once. Either way its usage stays attributed th
 tombstone.
 
 ## Requester
+
+If you can sign in to the console yourself and your tool can log in by URL, you need no operator:
+give the tool `<router-url>` and [approve it](#approve-a-client-that-asks).
 
 1. **Ask** the operator for a key. Say who it is for (the `owner`), whether that is a person or a
    service, which tool will use it (the `tool`), and what it is for (the `purpose`). Ask for a

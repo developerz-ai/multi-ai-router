@@ -45,7 +45,8 @@ export interface ApiKeyView {
 }
 
 /**
- * The mint and the reveal, and nothing else, return this. Keys are retrievable
+ * The mint, the reveal and the hand-over to an approved client ({@link DeliveredKey}), and nothing
+ * else, return this. Keys are retrievable
  * by design — no shown-once flow exists anywhere in this API
  * (docs/idea/04-api-keys-and-access.md#key-visibility--encrypted-not-hashed).
  */
@@ -54,6 +55,11 @@ export interface RevealedKey {
   readonly name: string
   /** The full `mar_live_…` value, decrypted for an authenticated admin session. */
   readonly value: string
+}
+
+/** What the client an operator approved is handed: the value, and what it may tell its user. */
+export interface DeliveredKey extends RevealedKey {
+  readonly scope: KeyScope
 }
 
 export function toKeyView(row: ApiKeyListRow, targets: KeyScopeTargets): ApiKeyView {

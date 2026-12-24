@@ -328,7 +328,7 @@ Router keys are accepted in both dialects: `Authorization: Bearer mar_live_…` 
 | **Claude Code** | `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` |
 | **OpenCode** | Provider entry with the router's base URL + key, in either dialect |
 | **Codex CLI** | `model_provider` entry in `~/.codex/config.toml` with `base_url` + env key |
-| **[lol](https://github.com/developerz-ai/lol)** | `url` (no `/v1`) + `key` of a provider in `~/.lol/config.toml`, written for you by `lol init` → *other (any URL)* |
+| **[lol](https://github.com/developerz-ai/lol)** | `lol init https://router.example.com`: open the link it prints, sign in and pick what lol may use. Or `url` (no `/v1`) + `key` of a provider in `~/.lol/config.toml` |
 | **Cursor** | Settings → Models → **Override OpenAI Base URL** = `https://router.example.com/v1` (the `/v1` suffix is required — Cursor appends `/chat/completions`), then paste the router key into the "OpenAI API Key" field. Agent and plan mode route through the override; **tab-autocomplete and inline-edit stay on Cursor's own backend** and never reach the router. |
 | **Cline / Roo Code** | "OpenAI Compatible" provider, base URL + key — or the `settings.json` block below |
 | **Aider** | `OPENAI_API_BASE` / `ANTHROPIC_API_BASE` + key |

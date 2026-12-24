@@ -45,6 +45,7 @@ leftmost one that applies.
 | `GET /v1/free-models` | the reachable models that cost nothing, smartest first ([03](03-providers.md#free-models)) | — |
 | `GET /v1/catalog` | the same models, with context window, price, and pooling depth — this router's own shape | — |
 | `GET /v1/providers` | the upstreams the presenting key can reach, how many accounts of each can serve now, each one's live status counts, how they are billed, how much of each quota window is used, and what the key itself used there today | — |
+| `POST /v1/connect/device`, `POST /v1/connect/token` | none: OAuth 2.0's device grant, its bodies and its error shape ([04](04-api-keys-and-access.md#connecting-a-client-by-url)) | how a client without a key gets one |
 
 **`/v1/catalog` is a separate path rather than more fields on `/v1/models`, deliberately.**
 `/v1/models` is a *wire contract*: an OpenAI or Anthropic client parses it with a generated SDK, and
@@ -127,7 +128,7 @@ many there are, how full they are and what the key itself took from them. Additi
 
 ```json
 "billing": { "subscription": 2, "metered": 0, "free": 0 },
-"windows": [{ "window": "five_hour", "accounts": 2, "used": 0.38, "resets_at": "2026-12-24T14:05:00.000Z" }],
+"windows": [{ "window": "five_hour", "accounts": 2, "used": 0.38, "resets_at": "2026-12-24T14:05:00.000Z", "limit_usd": null, "left_usd": null }],
 "usage": { "since": "2026-12-24T00:00:00.000Z", "requests": 41, "tokens": 1240000, "cost_usd": 0 }
 ```
 
@@ -142,6 +143,13 @@ many there are, how full they are and what the key itself took from them. Additi
   counts while routing would still act on it (`isWindowSpent`): one whose window has refilled, or that
   recovery retired, is left out. An advisory reading counts, because advisory says that a spent window
   does not block the account, not that the reading is old. `[]` when nothing is reported.
+  `limit_usd` and `left_usd` say a `spend_limit` window in dollars (an OpenRouter key's own cap):
+  the sums over the accounts behind `used` that state their cap, each one's rest being
+  `limit * (1 - used)` and never below 0. Both are `null` on every other window and when no account
+  states a cap. An uncapped key has no `spend_limit` window at all, so its account's prepaid balance
+  is not told here. A cap that never resets and is then lifted keeps its last reading, in dollars too:
+  nothing retires a window that states no reset. When only some of the accounts state a cap, the dollars cover fewer accounts than
+  `accounts` counts.
 - `usage` is what the **presenting key** used through the provider since `since`, the start of the UTC
   day. `requests` counts each client request once, at the provider that ended it. `tokens` is the
   prompt, both cache halves and the output of every attempt there, a failed-over one included.

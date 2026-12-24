@@ -1,12 +1,9 @@
 import { type RouteSectionProps, useLinkState, useLocation, useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { Button } from "../components/Button"
-import { ErrorState } from "../components/ErrorState"
 import { Icon } from "../components/Icon"
 import { ScreenErrorBoundary } from "../components/ScreenErrorBoundary"
 import { ThemeToggle } from "../components/ThemeToggle"
-import { OperatorChangedError } from "../lib/api/errors"
-import { sessionLost, takenOverBy } from "../lib/api/session"
 import { cx } from "../lib/cx"
 import { createFocusTrap } from "../lib/focus-trap"
 import { initials } from "../lib/initials"
@@ -17,9 +14,11 @@ import { attentionCount, countFor, countLabel } from "../lib/nav-counts"
 import { useAllAccounts } from "../lib/queries/accounts"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
-import { CONSOLE_ROUTES, type ConsoleRoute, loginPathFor } from "../lib/routes"
+import { CONSOLE_ROUTES, type ConsoleRoute } from "../lib/routes"
 import { createScrollLock } from "../lib/scroll-lock"
+import { createSessionRedirect } from "../lib/session-redirect"
 import styles from "./AppLayout.module.scss"
+import { OperatorGate } from "./OperatorGate"
 
 /**
  * One nav entry. Router 2 has no link component: a plain `<a href>` is the link
@@ -57,27 +56,15 @@ function NavLink(props: { route: ConsoleRoute; count: number | undefined }) {
 }
 
 /**
- * Chrome for every authenticated surface. `/login` renders outside it — a login
- * screen with a nav to pages you cannot reach is a bug, not a shell.
- *
- * An operator who signs in on another tab replaces the session under this one.
- * The console closes over that, forms and dialogs included, and only a reload
- * opens it again, as whoever is signed in by then.
+ * Chrome for every console surface. `/login` renders outside it — a login
+ * screen with a nav to pages you cannot reach is a bug, not a shell. So does
+ * `/connect`, which asks one question and has nowhere else to go.
  */
 export default function AppLayout(props: RouteSectionProps) {
   return (
-    <Show fallback={<Console {...props} />} when={takenOverBy()}>
-      {(operator) => (
-        <main class={styles.main}>
-          <ErrorState
-            error={new OperatorChangedError(operator())}
-            onRetry={() => window.location.reload()}
-            retryLabel={`Continue as ${operator()}`}
-            title="Another operator signed in"
-          />
-        </main>
-      )}
-    </Show>
+    <OperatorGate class={styles.main}>
+      <Console {...props} />
+    </OperatorGate>
   )
 }
 
@@ -111,18 +98,7 @@ function Console(props: RouteSectionProps) {
   const attention = createMemo(() => attentionCount(loadedData(accounts)))
   const urgent = () => countFor("/", attention())
 
-  /**
-   * **The single place a lost session becomes a redirect.** Any 401, from any
-   * endpoint, flips this signal inside the API client; routing from here means
-   * no route has to decide for itself whether its own 401 means "log in again",
-   * and no surface renders a page of error cards over a dead cookie.
-   */
-  createEffect(
-    () => sessionLost(),
-    (lost) => {
-      if (lost) navigate(loginPathFor(location.pathname, location.search), { replace: true })
-    },
-  )
+  createSessionRedirect()
 
   // Single sign-on always lands on `/`; this is where it was going.
   createEffect(

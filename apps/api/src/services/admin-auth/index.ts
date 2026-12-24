@@ -28,6 +28,7 @@ export {
  */
 export { timingSafeEqualStrings } from "./constantTime"
 export {
+  firstForwardedProto,
   SESSION_COOKIE_NAME,
   type SessionCookieDeliverability,
   type SessionCookieOptions,

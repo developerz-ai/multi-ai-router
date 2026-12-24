@@ -26,11 +26,20 @@ const proxyToApi = {
 //   /healthz  — apps/api/src/routes/health.ts. Unguarded by design.
 //   /readyz   — likewise.
 //   /metrics  — apps/api/src/routes/metrics.ts.
+//   /.well-known/oauth-authorization-server
+//             — how a client given only this router's address finds `/v1/connect/*`.
 //
 // The same list, for the same reason, is `API_PREFIXES` in
 // apps/api/src/routes/spa.ts: there the API is what must not be swallowed by
 // the SPA's history-API fallback, here by Vite's. The two must agree.
-const API_PREFIXES = ["/api", "/v1", "/healthz", "/readyz", "/metrics"] as const
+const API_PREFIXES = [
+  "/api",
+  "/v1",
+  "/healthz",
+  "/readyz",
+  "/metrics",
+  "/.well-known/oauth-authorization-server",
+] as const
 
 export default defineConfig({
   plugins: [solid()],

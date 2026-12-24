@@ -94,5 +94,6 @@ describe("auditSubjectText", () => {
 
 test("a change the router made by itself is explained where it is listed", () => {
   expect(auditKindNote("account.egress_proxy_replaced")).toContain("dead proxy")
+  expect(auditKindNote("key.delivered")).toContain("The client")
   expect(auditKindNote("account.updated")).toBeNull()
 })

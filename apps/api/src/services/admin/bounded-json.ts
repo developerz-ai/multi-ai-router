@@ -3,15 +3,31 @@ export interface JsonBodyOptions {
   readonly maximumBytes: number
 }
 /**
- * Content-Length is only an early hint; streamed bytes are authoritative. `undefined` is a request
- * with no body, a chunked one that ended before its first byte included; `null` is one not JSON.
+ * `undefined` is a request with no body, a chunked one that ended before its first byte included;
+ * `null` is one not JSON.
  */
 export async function readBoundedJsonBody(
   request: Request,
-  { maximumBytes }: JsonBodyOptions,
+  options: JsonBodyOptions,
 ): Promise<unknown> {
+  const text = await readBoundedText(request, options)
+  if (text === undefined) return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Content-Length is only an early hint; streamed bytes are authoritative. `undefined` is no body.
+ */
+export async function readBoundedText(
+  request: Request,
+  { maximumBytes }: JsonBodyOptions,
+): Promise<string | undefined> {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1)
-    throw new Error("invalid JSON body ceiling")
+    throw new Error("invalid body ceiling")
   const signal = request.signal
   signal.throwIfAborted()
   const tooLarge = () => new RequestTooLargeError("Request body exceeds the configured limit")
@@ -44,12 +60,7 @@ export async function readBoundedJsonBody(
       buffer.set(chunk.value, bytes)
       bytes = nextBytes
     }
-    if (bytes === 0) return undefined
-    try {
-      return JSON.parse(new TextDecoder().decode(buffer.subarray(0, bytes)))
-    } catch {
-      return null
-    }
+    return bytes === 0 ? undefined : new TextDecoder().decode(buffer.subarray(0, bytes))
   } finally {
     reader.releaseLock()
   }

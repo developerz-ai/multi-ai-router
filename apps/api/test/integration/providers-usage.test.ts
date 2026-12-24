@@ -7,6 +7,7 @@ import {
   usageHistoryFixture,
 } from "../../../../packages/db/test/integration/usage-history-fixture"
 import { createLogger } from "../../src/logging/logger"
+import { openRouterKeyRead } from "../../src/providers/drivers/openrouter-key"
 import { createKeyDayReader, type KeyDayReader } from "../../src/services/usage-read"
 import { account, apiKeyRow, catalog, NOW, newRouterKey } from "../unit/dataplane/fixtures"
 import { CRYPTOR, harness, KEY } from "./harness"
@@ -98,7 +99,14 @@ describe("GET /v1/providers, what a client shows about the subscriptions behind 
         cooling: [],
         billing: { subscription: 2, metered: 0, free: 0 },
         windows: [
-          { window: "five_hour", accounts: 2, used: 0.375, resets_at: hours(1).toISOString() },
+          {
+            window: "five_hour",
+            accounts: 2,
+            used: 0.375,
+            resets_at: hours(1).toISOString(),
+            limit_usd: null,
+            left_usd: null,
+          },
         ],
         usage: { since: "1970-01-01T00:00:00.000Z", requests: 0, tokens: 0, cost_usd: 0 },
       },
@@ -112,6 +120,40 @@ describe("GET /v1/providers, what a client shows about the subscriptions behind 
       expect(text).not.toContain(secret)
   })
 
+  test("a capped OpenRouter key says what is left of it in dollars", async () => {
+    const reset = hours(2)
+    const read = openRouterKeyRead.read(
+      { data: { limit: 30, limit_remaining: 7.5, limit_reset: "daily" } },
+      NOW,
+    )
+    const { body } = await router(undefined, {
+      accounts: [
+        account(ZAI, {
+          cipher: CRYPTOR,
+          apiKey: "sk-or",
+          provider: "openrouter",
+          snapshot: {
+            quotaWindows: (read?.quotaWindows ?? []).map((window) => ({
+              ...window,
+              resetsAt: reset,
+            })),
+          },
+        }),
+      ],
+    })()
+
+    expect(body.data[0]?.windows).toEqual([
+      {
+        window: "spend_limit",
+        accounts: 1,
+        used: 0.75,
+        resets_at: reset.toISOString(),
+        limit_usd: 30,
+        left_usd: 7.5,
+      },
+    ])
+  })
+
   test("an account outside the key's scope is in none of the numbers", async () => {
     const { body } = await router(undefined, { scope: "accounts", accountIds: [GPT_A] })()
 
@@ -120,7 +162,7 @@ describe("GET /v1/providers, what a client shows about the subscriptions behind 
       id: "openai-oauth",
       billing: { subscription: 1, metered: 0, free: 0 },
       windows: [
-        { window: "five_hour", accounts: 1, used: 0.25, resets_at: hours(3).toISOString() },
+        expect.objectContaining({ accounts: 1, used: 0.25, resets_at: hours(3).toISOString() }),
       ],
     })
   })

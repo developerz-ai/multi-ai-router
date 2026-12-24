@@ -100,7 +100,8 @@ export function deferFailureLine(request: Request, failure: RequestFailure): boo
  * Who an admin-plane request came from, for its one line (multi-ai-router#456). On 2026-11-18 two
  * `DELETE /api/admin/pools/…` calls answered 409, wrote no audit row, and logged no caller, so a
  * refused change was attributable nowhere. Keyed by the request, like `tracked`, and written only by
- * the admin plane's middleware — so a `/v1/**` line can never carry these fields.
+ * the admin plane's middleware — so no inference line can ever carry these fields. The one `/v1`
+ * path that does is a client asking for its first key (`routes/v1/connect.ts`), a sign-in like any.
  *
  * Two writers. The guard notes the address before it checks anything, so a request it refuses still
  * logs where it came from (and no caller: none was accepted). The audit context replaces that note

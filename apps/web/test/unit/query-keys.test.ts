@@ -65,6 +65,7 @@ describe("queryKeys", () => {
       queryKeys.tasks.root()[0],
       queryKeys.audit.root()[0],
       queryKeys.session()[0],
+      queryKeys.connectRequest("WDJB-MJHT")[0],
     ]
     expect(new Set(roots).size).toBe(roots.length)
   })

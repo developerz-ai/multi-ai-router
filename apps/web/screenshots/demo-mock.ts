@@ -6,6 +6,13 @@
 import type { BrowserContext } from "playwright"
 import type { AuthMethods } from "../src/lib/api/auth"
 import type { RecentPage } from "../src/lib/api/usage-recent"
+import {
+  approvedKey,
+  CONNECT_CODE,
+  connectRequest,
+  connectRequestGone,
+  EXPIRED_CODE,
+} from "./demo-connect"
 import { accounts, keys, pools, providers, session, settings } from "./demo-fixture"
 import { audit, egress, tasks } from "./demo-settings"
 import { demoUsage } from "./demo-usage"
@@ -28,7 +35,11 @@ const GET: Readonly<Record<string, (url: URL) => unknown>> = {
   "/api/admin/audit": () => audit,
   "/api/admin/usage/recent": () => recent,
   "/api/admin/usage/reports": () => ({ reports: [] }),
+  [`/api/admin/connect/${CONNECT_CODE}`]: () => connectRequest,
 }
+
+/** The one change a screenshot presses for: a client's request, approved. */
+const APPROVE = `/api/admin/connect/${CONNECT_CODE}/approve`
 
 /** Install the demo API and the egress fence; `violations()` names anything that slipped past. */
 export async function installDemoMock(
@@ -52,6 +63,14 @@ export async function installDemoMock(
     const url = new URL(route.request().url())
     if (!options.signedIn && url.pathname === "/api/admin/auth/session") {
       void route.fulfill({ status: 401, contentType: "application/json", body: "{}" })
+      return
+    }
+    if (url.pathname === `/api/admin/connect/${EXPIRED_CODE}`) {
+      void route.fulfill({ status: 404, json: connectRequestGone })
+      return
+    }
+    if (url.pathname === APPROVE && route.request().method() === "POST") {
+      void route.fulfill({ json: approvedKey })
       return
     }
     const answer = GET[url.pathname]
