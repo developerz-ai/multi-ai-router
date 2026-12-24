@@ -7,4 +7,4 @@
 
 ## Tooling
 
-- Coding agents working on this repository ask `ulsp` about the code instead of CodeGraph: `.mcp.json` starts it, `npm i -g @developerz.ai/ulsp` installs it. Delete a leftover `.codegraph/` directory; git no longer ignores it.
+- Coding agents working on this repository ask `ulsp` about the code instead of CodeGraph: `.mcp.json` starts it, `npm i -g @developerz.ai/ulsp` installs it. Git still ignores what CodeGraph writes into `.codegraph/`, for machines that still run it.
