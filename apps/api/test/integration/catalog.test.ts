@@ -49,6 +49,9 @@ interface CatalogBody {
     readonly max_output_tokens: number | null
     readonly context_source: string | null
     readonly pricing: Record<string, unknown> | null
+    readonly billing_class: string
+    readonly billing_classes: readonly string[]
+    readonly preferred_dialect?: string
     readonly offers: readonly Record<string, unknown>[]
   }[]
 }

@@ -32,12 +32,6 @@ import { METRICS_PATH, type MetricsRouteDeps, metricsRoutes } from "./routes/met
 import { spaRoutes } from "./routes/spa"
 import { DATA_PLANE_BASE_PATH, type DataPlaneRoutesDeps, dataPlaneRoutes } from "./routes/v1"
 import { connectRoutes } from "./routes/v1/connect"
-import type {
-  Dispatcher,
-  HealthStore,
-  RouterKeyVerifier,
-  RoutingCatalog,
-} from "./services/dataplane"
 import type { ReadinessProbes } from "./services/health/readiness"
 import type { AdminServices, AppEnv } from "./types"
 
@@ -119,29 +113,8 @@ interface AdminMountOptions {
   readonly publicUrl: string | null
 }
 
-export interface DataPlaneDeps {
-  readonly verifier: RouterKeyVerifier
-  readonly dispatcher: Dispatcher
-  readonly catalog: RoutingCatalog
-  readonly health: HealthStore
-  /**
-   * `GET /v1/catalog` only, and both optional: the warm model catalog and the warm price lookup.
-   * A test that mounts the data plane to exercise inference wires neither, and the catalog route
-   * answers an empty list rather than 404ing a path that exists.
-   */
-  readonly models?: DataPlaneRoutesDeps["models"]
-  readonly prices?: DataPlaneRoutesDeps["prices"]
-  /** See `DataPlaneRoutesDeps.overCeiling`. */
-  readonly overCeiling?: DataPlaneRoutesDeps["overCeiling"]
-  /** See `DataPlaneRoutesDeps.keyUsage`. */
-  readonly keyUsage?: DataPlaneRoutesDeps["keyUsage"]
-  /** `Env.serverIdleTimeoutSeconds` — see `DataPlaneRoutesDeps`. */
-  readonly serverIdleTimeoutSeconds: number
-  /** See `DataPlaneRoutesDeps.onUndispatched`. */
-  readonly onUndispatched?: DataPlaneRoutesDeps["onUndispatched"]
-  /** Key vending's routes — see `DataPlaneRoutesDeps.vend`. */
-  readonly vend?: DataPlaneRoutesDeps["vend"]
-}
+/** What the data plane's routes need, documented where they read it. The clock is a test's to set. */
+export type DataPlaneDeps = Omit<DataPlaneRoutesDeps, "now">
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>()
