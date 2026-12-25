@@ -48,13 +48,13 @@ The safety claims above and below rest on these code paths, each checkable on it
   are tests of a bounded propagation path, not live two-replica validation.
 
 Shared RWX/NFS storage is explicitly not an answer to attachment fencing (see below). A same-node
-rolling update may run two replicas on one RWO volume: see "Two-pod handoff" below. Cross-node
+rolling update runs two replicas on one RWO volume: see "A release under `local`" below. Cross-node
 takeover still requires externally enforced exclusive storage attachment and is not claimed here.
 
 ## Account ownership and storage handoff
 
 Account ownership is not general cross-node multi-replica support. On one node sharing one RWO
-volume, the voluntary handoff below permits a rolling update with one ready endpoint throughout
+volume, a rolling update keeps one ready endpoint throughout
 (`maxSurge: 1`, `maxUnavailable: 0`). Process-local rate limits, pending login flows and in-flight
 session coordination have different overlap guarantees. The rate limiter is per replica: two
 stable replicas can accept up to twice the configured per-key limit per window, and restarts or
@@ -82,7 +82,9 @@ Database outages stop renewal; reaching the local deadline fails closed, includi
 fast-mode credentials. Warm request admission consults local readiness only.
 A renewal error keeps the current deadline; only an explicit refusal or the deadline ends authority,
 and the deadline ends it at the instant it passes, whatever the heartbeat is doing.
-A fenced owner still gives its process tree the TERM grace before KILL. An exit for capacity, or a
+A fenced owner still gives its process tree the TERM grace before KILL. A CLI that is renewing its
+login gets neither until the login is saved, however it was told to end; only the end of the lease
+does not wait ([11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md#never-ended-while-it-renews)). An exit for capacity, or a
 cancel before registration, is certain: it releases the account. Exit 70, an unexpected signal, or
 anything after readiness stays uncertain.
 
@@ -128,7 +130,80 @@ After a crash, TTL expiry permits acquisition, not immediate serving: exclusive 
 guardian readiness still gate admission. Missing or mismatched storage, unknown child exits or
 uncertain drain stay unavailable for operator recovery, never guessed safe from age or PID.
 
-### Two-pod handoff (same node, shared RWO volume)
+### A release under `local` (same node, shared RWO volume)
+
+`strategy: RollingUpdate` with `maxSurge: 1`, `maxUnavailable: 0`. The new process serves while the
+old one still has the volume, and no request is lost
+(`apps/api/test/integration/release-hand-over.test.ts` releases under constant traffic).
+
+| Moment | The new process | The old process |
+|---|---|---|
+| Start | Migrates, then finds the volume held by a live process (the guardian exits `76`; any other refusal is `75`). It becomes ready without the config-dir accounts: `/readyz` is `200` with `claude accounts still held by the process before this`. It asks for the volume again on every `CLAUDE_OWNERSHIP_HEARTBEAT_MS` | Serves everything |
+| `SIGTERM` to the old one | Serves everything else. A request that would get a config-dir account [waits for it](#how-long-a-request-waits-for-a-config-dir-account) instead of being refused, or moved to an account that bills by the token | `/readyz` answers `503`. For `SHUTDOWN_READY_GRACE_MS` it serves on, and every answer says `Connection: close`, so a client that pooled a connection opens its next one to the new process |
+| The listener closes | Takes the volume and the leases, and serves the config-dir accounts | Once every accepted request has its response headers (at most one more grace) and the background work has ended (`BACKGROUND_SHUTDOWN_DRAIN_MS`), it gives the config-dir accounts up, each on its own. Open streams go on: a direct-HTTP turn needs the directory only until its upstream has answered, an Agent-SDK turn keeps it to its last byte |
+| `SHUTDOWN_DRAIN_MS` | — | Exits when its last stream ends. A stream longer than the drain is cut: the client reads an error frame that names `router_shutdown`, and the usage row says `router_error` / `router_shutdown` |
+
+- **An Agent-SDK turn holds its own account until its last byte**, at most `SHUTDOWN_DRAIN_MS`, and
+  no other one. Meanwhile the new process answers what only that account can serve with an error
+  after the wait below, a session bound to it included. With `CLAUDE_FAST_ONLY` no client's turn
+  does this.
+- **An account whose work did not end cleanly stays with the old process** until that exits, plus one
+  lease TTL: a guardian that was killed may have left a CLI writing in the directory. The old process
+  logs `claude account kept: its work here did not end cleanly` with the account's id at `error`.
+- **The volume moves before the last account does.** From then on an account still working in the old
+  process is fenced by its Postgres lease and its guardian's own clock alone. In a container that was
+  frozen past the lease, the guardian ends the CLI only once both run again.
+- **The new process stays ready when it does not get its accounts.** Nothing else listens by then, and
+  it serves every other account. `router_claude_accounts_unowned` counts them and
+  `claude accounts not owned by this process; requests for them fail` is logged at `error` once that
+  outlasts a hand-over. Alert on the number: above 0 for two minutes.
+- **Two versions run on one schema** for as long as the drain lasts. A migration only adds; one that
+  takes something away waits for a release whose predecessor does not use it, and says so
+  (`packages/db/test/unit/migration-guards.test.ts`).
+- **What is per process is doubled or lost for that time**: a router key's rate limit counts in each,
+  and a sign-in or `/v1/connect` approval in progress on the old process has to be started again.
+- **A version from before this one never becomes ready beside a live process.** Release this one with
+  the strategy you have and change the strategy afterwards. Rolling back past it is [its own
+  procedure](#rolling-back-to-a-version-that-cannot-overlap).
+
+#### How long a request waits for a config-dir account
+
+As long as a hand-over takes at most when no CLI holds the account up: 5 s for the orchestrator to send `SIGTERM`, twice
+`SHUTDOWN_READY_GRACE_MS` (the grace, and as much again for requests already accepted),
+`BACKGROUND_SHUTDOWN_DRAIN_MS`, and one `CLAUDE_OWNERSHIP_HEARTBEAT_MS` until the new process looks
+again. With the defaults and a grace of 5 s that is 35 s; most hand-overs take the grace and a few
+seconds. It is never shorter than `CLAUDE_OWNERSHIP_LEASE_TTL_MS`, which is how long a process that
+died keeps its accounts.
+
+An account can come later than that: one with an open Agent-SDK stream at the end of the stream, one
+whose login is being renewed when the login is saved, about 50 s after `SIGTERM` with a provider that
+takes its full 30 s to answer.
+
+**After the wait** a request that is not bound to an account goes to any account of the same pool that
+can serve it, one that bills by the token included; with none it fails. A conversation bound to an
+Agent-SDK session never moves: its transcript is on that account, so it gets the error.
+
+**The timeout of a proxy in front must be at least this wait plus the model's slowest first token**,
+or the proxy answers for a request the router was about to serve. Many proxies give up after 60 s,
+so **boot refuses a grace with which the wait is over 40 s**. With the defaults the grace may be
+7.5 s at most.
+
+#### Rolling back to a version that cannot overlap
+
+Set `strategy: Recreate` and the older image in one change. `Recreate` starts the older version only
+once the running pod is gone, and that one closes its listener after its grace and then streams for up
+to `SHUTDOWN_DRAIN_MS`: until its last stream ends, nothing answers. Cut that short:
+
+```sh
+kubectl delete pod <the running pod> --grace-period=60 --wait=false
+```
+
+Streams longer than that are cut. Sixty seconds are enough for the config-dir accounts to be given
+back and a login in renewal to be saved. Never `--force` or `--grace-period=0`: a CLI killed while it
+renews a login loses it, and the older version would start beside a process that still writes to the
+volume. Between two versions that both overlap, a rollback is a release like any other.
+
+### Two-pod handoff with `exclusive-reattach`
 
 A TTL lease alone deadlocks `maxUnavailable: 0`: the incumbent heartbeats forever until SIGTERM,
 Kubernetes sends SIGTERM only after the replacement is Ready, and the replacement cannot acquire
@@ -154,15 +229,11 @@ to break this without waiting for termination or expiry:
 
 A handoff can end with no owner: the successor may exit between the release and its own attachment.
 The incumbent stands down for one TTL, then claims the row back once it is free. It never sends a
-handoff request for an account it yielded, so two live replicas cannot trade one lease. With
-`CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=local` a replica first takes the volume's local lock; a second
-process on a volume already in use touches no lease row and asks for no handoff. That lock lasts as long as
-the process, so a surge pod never becomes ready under `local`: use `strategy: Recreate` there, and
-the rolling update below only with `exclusive-reattach`.
+handoff request for an account it yielded, so two live replicas cannot trade one lease. It gives an
+account up while it still serves, so a config-dir stream open at that moment is cut. Under `local`
+none of this runs: a second process on a volume in use touches no lease row and asks for no handoff.
 
-The infra Deployment can use `strategy: RollingUpdate` with `maxSurge: 1`, `maxUnavailable: 0`,
-same node and the same RWO local-path volume. A controlled Service `/readyz`
-rehearsal (probed five times a second, before replacement startup through old-pod exit, zero 503s)
+A controlled Service `/readyz` rehearsal (probed five times a second, before replacement startup through old-pod exit, zero 503s)
 is in `apps/api/test/integration/handoff-readyz-rehearsal.test.ts`. Cross-node movement still needs storage-level fencing and is not
 part of this contract.
 
@@ -424,7 +495,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `CLAUDE_SDK_TEARDOWN_TIMEOUT_MS` | no | `30000` | How long an ended Agent-SDK turn's subprocess teardown may take before it is abandoned. |
 | `CLAUDE_FAST_NATIVE_SCHEMA_TIMEOUT_SECONDS` | no | `20` | How long a fast-mode native structured-output request waits for response headers before it is re-sent on the adapted tool (Anthropic compiles the schema before answering). |
 | `CLAUDE_FAST_NATIVE_SCHEMA_MEMO_SIZE` | no | `512` | Schemas remembered as refused natively, so a repeat skips the wait (oldest out). |
-| `SHUTDOWN_READY_GRACE_MS` | no | `0` | How long the router keeps serving after `/readyz` starts answering `503 shutting_down` and before the listener closes — the window a load balancer has to notice. `0` skips it, which is right under the bundled compose file (nothing there polls readiness). On Kubernetes set about two readiness periods (`periodSeconds` default `10s` → `20000`). `0` is legal and means close the listener at once. |
+| `SHUTDOWN_READY_GRACE_MS` | no | `0` | How long the router keeps serving after `/readyz` starts answering `503 shutting_down` and before the listener closes — the window a load balancer has to notice. `0` skips it, which is right under the bundled compose file (nothing there polls readiness). On Kubernetes set what the balancer needs to notice, usually `5000`, and shorten the readiness probe's `periodSeconds` rather than raise this: a request for a config-dir account may [wait for twice this](#how-long-a-request-waits-for-a-config-dir-account) during a release, and boot refuses a value that makes the wait longer than 40 s. `0` is legal and means close the listener at once. |
 | `SHUTDOWN_DRAIN_MS` | no | `15000` | How long a shutdown lets in-flight responses finish before it stops waiting. The complete sequential shutdown budget described below must stay **under** whatever grace the orchestrator gives the container (`stop_grace_period`, `terminationGracePeriodSeconds`) — see [Shutdown & draining](#shutdown--draining). `0` waits for nothing. |
 | `CLAUDE_CONFIG_ROOT` | no | `/data/claude` | Parent directory holding one `CLAUDE_CONFIG_DIR` per Claude subscription Account, plus one shared `workspace/` subdirectory — the neutral cwd every SDK inference subprocess runs in, never an Account directory (#296, [07-security.md](07-security.md)); created at provisioning and self-healed at spawn, so a volume that predates it needs no migration. Must sit on the persistent `claude-config` volume. Secret material — see [Persistence & backup](#persistence--backup). |
 | `CLAUDE_FAST_MODE` | no | `true` | Direct HTTP subscription inference with the verified CLI/Bun profile. SDK retains login and refresh; unknown profiles or cold credentials use SDK unless fast-only mode is enabled. Set both fast flags to `false` for SDK-only inference. Requires complete client histories. See [fast mode](claude-fast-mode.md). |
@@ -432,7 +503,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `CLAUDE_CLI_PATH` | no | — | Pins the `claude` binary the Agent SDK spawns, bypassing resolution. Unset is right: the image stages one on `PATH` and `/readyz` reports which rung of the ladder won. A set-but-unusable path **fails** rather than falling back, so the router never spawns a binary you did not name — see [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md#9-operational-notes). |
 | `CLAUDE_OWNERSHIP_HELPER_PATH` | no | `native/config-owner` locally | Linux supervisor built by `bin/setup` on Linux (requires a C compiler and static libc headers). On other hosts setup continues without the helper and directs Claude subscription work to the Linux container; the image sets `/usr/local/libexec/router-cli-owner`. Standalone `dist/` deployments set the path to `dist/libexec/router-cli-owner`. Missing or unusable helpers refuse CLI admission. **Refused at boot** (stderr names the resolved path, exit non-zero) when the path is not an executable file and any non-disabled Claude subscription account exists; a deployment with none boots without it. |
 | `CLAUDE_OWNERSHIP_MAX_OWNERS_PER_ACCOUNT` | no | `64` | Durable concurrent CLI/metadata owners per account; positive, at most 4096. A router killed outright (`SIGKILL`, out of memory) leaves one marker per owner in flight under `<CLAUDE_CONFIG_ROOT>/.ownership/<account id>/owners/`, and nothing retires them, because the router cannot prove that every descendant is gone. At the ceiling the account is refused for everything, re-login included. **Exit:** stop every router that mounts the volume, confirm no `claude` or helper process is left, delete the files in that `owners/` directory, start again. |
-| `CLAUDE_OWNERSHIP_TERM_GRACE_MS` | no | `1000` | Grace before the guardian kills and reaps remaining descendants; positive, at most 60000 ms. |
+| `CLAUDE_OWNERSHIP_TERM_GRACE_MS` | no | `1000` | Grace before the guardian kills and reaps remaining descendants; positive, at most 60000 ms. It starts once a CLI that is renewing its login has saved it. |
 | `CLAUDE_OWNERSHIP_POLL_MS` | no | `25` | Descendant signaling/reaping poll interval; positive, at most 1000 ms. |
 | `CLAUDE_OWNERSHIP_MAX_CHILDREN` | no | `256` | Maximum descendant signaling batch per poll, not a kernel process-creation quota; positive, at most 65536. |
 | `CLAUDE_OWNERSHIP_ADMISSION_TIMEOUT_MS` | no | `10000` | Bound for an idle guardian awaiting activation; positive, at most 60000 ms. |
@@ -937,53 +1008,59 @@ the encryption key itself:
 |---|---|---|
 | 1. Stop being ready | `GET /readyz` starts answering `503 shutting_down` — with `checks: null`, because nothing was probed. Traffic is still served; only the answer to "should you send me more" changed. | immediate |
 | 2. Let the balancer notice | Keep serving while whatever routes to this replica reads that `503` and stops. Skipped entirely at the default of `0`. | `SHUTDOWN_READY_GRACE_MS` |
-| 3. Stop accepting | Data-plane admission closes — a request that still lands gets a typed `503 request_admission_unavailable`, logged at `info` with no stack and kept out of GlitchTip — and the listener closes. In-flight responses keep streaming; new connections are refused. Admission stays **open** through step 2: closing it earlier turned the whole grace into guaranteed `503`s (`services/shutdown/phases.ts`). | immediate |
-| 4. Drain | In-flight responses — including a completion that is still streaming — get time to finish. | `SHUTDOWN_DRAIN_MS` |
-| 5. Stop producers and flush | Stop timers/pending logins, drain scheduler/recovery/refresher concurrently (recovery first writes queued verdicts and settles this boot's remaining issued permits `uncertain`, within `RECOVERY_SHUTDOWN_DRAIN_MS`), close both auxiliary lock pools, then drain usage/quota/status concurrently while the main pool remains available. A failure in one shutdown component is reported and does not skip later phases. | Producer-specific drain budgets, auxiliary `DB_POOL_CLOSE_TIMEOUT_SECONDS`, then `BACKGROUND_SHUTDOWN_DRAIN_MS` for writers |
-| 6. Close | The Postgres pool closes. Exit is `0` when cleanup phases succeed, `1` when any reports failure. Later cleanup still runs after a listener or runtime phase fails. A query still running is destroyed at the deadline rather than holding the exit open until the kill lands. | `DB_POOL_CLOSE_TIMEOUT_SECONDS` |
+| 3. Stop accepting | The pool event streams end and the listener closes: new connections are refused, idle ones are closed. Every request already accepted is served, one still uploading its body included. | immediate |
+| 4. Drain | In-flight responses — including a completion that is still streaming — get time to finish, while the config-dir accounts go to the next process ([above](#a-release-under-local-same-node-shared-rwo-volume)). Only then does data-plane admission close, so nothing accepted is refused (`services/shutdown/phases.ts`). | `SHUTDOWN_DRAIN_MS` |
+| 5. Finish the hand-over | Traffic can end long before a background turn does, and what follows ends every CLI still running. So the config-dir accounts get this long to be given up in peace (`claude accounts still in use after the drain` when it was not enough). | `BACKGROUND_SHUTDOWN_DRAIN_MS` |
+| 6. Stop producers and flush | Stop timers/pending logins, drain scheduler/recovery/refresher concurrently (recovery first writes queued verdicts and settles this boot's remaining issued permits `uncertain`, within `RECOVERY_SHUTDOWN_DRAIN_MS`), close both auxiliary lock pools, then drain usage/quota/status concurrently while the main pool remains available. A failure in one shutdown component is reported and does not skip later phases. | Producer-specific drain budgets, auxiliary `DB_POOL_CLOSE_TIMEOUT_SECONDS`, then `BACKGROUND_SHUTDOWN_DRAIN_MS` for writers |
+| 7. Close | The Postgres pool closes. Exit is `0` when cleanup phases succeed, `1` when any reports failure. Later cleanup still runs after a listener or runtime phase fails. A query still running is destroyed at the deadline rather than holding the exit open until the kill lands. | `DB_POOL_CLOSE_TIMEOUT_SECONDS` |
 
 `/healthz` is unaffected and stays `200` throughout. Liveness is not readiness: the process is up
 and finishing what it has, and restarting it now would truncate exactly what the drain is protecting.
 
+A second signal ends the wait: the router exits with `1` and cuts what is open. It still lets a Claude
+login that is being renewed be saved, at most 35 s; a third signal waits for nothing.
+
 **Step 2 is what makes step 1 worth doing, and it is off by default.** Once the listener closes, bun
-refuses new connections *and* stops dispatching on the keep-alive connections it already had — so
-the honest `503` has nobody left to ask for it. The window is when it can be read. The bundled
-compose deployment has no readiness gate, so `0` is right there and the step is skipped; on
-Kubernetes set roughly two readiness periods (`periodSeconds`, default 10s → `20000`) and raise
-`terminationGracePeriodSeconds` to cover it *plus* the drain.
+refuses new connections *and* closes the idle keep-alive connections it already had — so the honest
+`503` has nobody left to ask for it, and a request written in that instant is lost. The window is
+when the balancer reads the `503` and when pooled clients read `Connection: close`. The bundled
+compose deployment has no readiness gate, so `0` is right there and the step is skipped. On
+Kubernetes a pod leaves the endpoints when it starts terminating, not when a probe fails, so the
+window only has to outlast that news: `5000`. Raise `terminationGracePeriodSeconds` to cover it *plus*
+the drain. A long window has a price during a release: [a request for a config-dir
+account](#how-long-a-request-waits-for-a-config-dir-account) waits through it twice.
 
 **Step 4 is the one with the deadline that matters, and that is the whole point.** `Bun.serve().stop()` waits for
 the last byte of the last response and never gives up, so a shutdown that simply awaited it would
 hang for as long as the longest generation in flight — until the orchestrator's `SIGKILL` landed,
-which truncates every stream *and* discards everything step 5 was still holding. The drain caps that
+which truncates every stream *and* discards everything step 6 was still holding. The drain caps that
 wait instead: inside the deadline every response finishes and the flush records what they earned;
 past it the wait ends anyway, the flush still runs, and the responses still open are truncated by the
 exit — counted and logged (`drain deadline expired — closing responses still in flight`, with
 `pending`, `abandoned` and `waitedMs`) rather than lost silently.
 
-Step 6 is bounded for the same reason and one step later: the pool close runs *after* the flush, so
+Step 7 is bounded for the same reason and one step later: the pool close runs *after* the flush, so
 a connection wedged in a long query would hold the exit open past everything the flush just wrote —
 with nothing left to gain. `DB_POOL_CLOSE_TIMEOUT_SECONDS` (default `5`) caps it; past that the pool
 is destroyed and whatever was still running is rejected.
 
 So **the container's stop grace must exceed the whole budget** — `SHUTDOWN_READY_GRACE_MS` +
-`SHUTDOWN_DRAIN_MS` + the maximum producer drain budget + auxiliary pool-close budget + `BACKGROUND_SHUTDOWN_DRAIN_MS` + main `DB_POOL_CLOSE_TIMEOUT_SECONDS` — or the kill arrives mid-shutdown and you are
-back to losing the flush. The producer phase uses the maximum of scheduler/background, recovery, and credential-refresh drain limits; the two auxiliary pools close concurrently. Default phases total **55 seconds**, and the bundled Compose grace is **60 seconds**. A test checks that complete bound:
+`SHUTDOWN_DRAIN_MS` + `BACKGROUND_SHUTDOWN_DRAIN_MS` for the hand-over + the maximum producer drain budget + auxiliary pool-close budget + `BACKGROUND_SHUTDOWN_DRAIN_MS` + main `DB_POOL_CLOSE_TIMEOUT_SECONDS` — or the kill arrives mid-shutdown and you are
+back to losing the flush. The producer phase uses the maximum of scheduler/background, recovery, and credential-refresh drain limits; the two auxiliary pools close concurrently. Default phases total **70 seconds**, and the bundled Compose grace is **75 seconds**. A test checks that complete bound:
 
 | Runtime | Setting | Default | Ours |
 |---|---|---|---|
-| Docker / Compose | `stop_grace_period` | 10s — **shorter than the drain** | `60s`, set in the bundled `docker-compose.yml` |
-| Kubernetes | `terminationGracePeriodSeconds` | 30s | set above the complete configured budget; use at least 80s with the default drains and a 20s readiness window |
+| Docker / Compose | `stop_grace_period` | 10s — **shorter than the drain** | `75s`, set in the bundled `docker-compose.yml` |
+| Kubernetes | `terminationGracePeriodSeconds` | 30s | set above the complete configured budget; use at least 80s with the default drains and a 5s readiness window |
 
 **Size the drain against the calls you actually serve, not the default.** `SHUTDOWN_DRAIN_MS` is the
 longest a call in flight survives a roll; anything longer is cut. Measure your clients' call length
 (p99 and max through the router) and set the drain at or above the p99 — a fleet of agents running
 long tool loops sees p99s of 90 s and more, which a 20 s drain cuts on every roll — then raise the
-orchestrator grace to the complete budget above. On a single-replica `Recreate` deployment with no
-balancer polling `/readyz` (a hostPort or sidecar proxy straight to the pod), `SHUTDOWN_READY_GRACE_MS`
-buys nothing: set it to `0` and give that time to the drain. The router keeps per-replica in-memory
-state (warm caches, local accounting/model holds, in-flight bindings) and the per-Account `CLAUDE_CONFIG_DIR` volume, so it is run
-as one replica; a roll is therefore a gap, and the drain is what bounds the damage.
+orchestrator grace to the complete budget above. Under a rolling update a long drain costs nothing
+but one idle process: the new one serves meanwhile, so size it by the longest stream you want to
+keep, not by the p99. The router is run as one replica: warm caches, rate limits and model holds are
+per process, and the config-dir accounts belong to one process at a time.
 
 **A crash is a shutdown too.** An uncaught exception logs one redacted line, reaches GlitchTip, runs
 the same ordered shutdown and exits `1`; an unhandled promise rejection logs and is captured, and
@@ -1009,23 +1086,19 @@ needed, and neither breaks it).
 
 ## Upgrades
 
-Before switching a pre-handoff incumbent to RollingUpdate, bootstrap the handoff-capable image
-using the existing strategy, accepting its normal downtime. Verify that the incumbent runs that
-image and is ready before changing strategies: an older incumbent cannot read handoff markers
-and would leave the replacement pending indefinitely.
-
 For a Kubernetes Deployment, use `strategy: RollingUpdate` with `maxSurge: 1` and
-`maxUnavailable: 0` on the same node and the same RWO local-path volume: the two-pod handoff above
-keeps one ready endpoint throughout. A `Recreate` strategy or `maxUnavailable > 0` would remove the
-only ready endpoint and is not needed for this image update. The `/readyz` handoff gate is the
-machine-enforced guarantee; do not lower it to speed a rollout.
+`maxUnavailable: 0` on the same node and the same RWO local-path volume: [a
+release](#a-release-under-local-same-node-shared-rwo-volume) then has no gap. `Recreate` or
+`maxUnavailable > 0` would remove the only ready endpoint. The change itself takes one release with
+the strategy you have: a process from before it cannot give the volume to its successor in time, and
+as a successor it would never become ready.
 
 | Step | Command |
 |---|---|
 | Pull a new tag | `docker compose pull` |
 | Restart | `docker compose up -d` |
 | Migrations | Run automatically at boot, before the listener opens. Idempotent. A failed migration exits non-zero and does not serve traffic. |
-| Roll back | Pin the previous tag and `docker compose up -d`. Take a `pg_dump` first — a rolled-back binary may not understand a migrated schema, and migrations are forward-only. |
+| Roll back | Pin the previous tag and `docker compose up -d`. On Kubernetes, past the first version that overlaps: [its own procedure](#rolling-back-to-a-version-that-cannot-overlap). Take a `pg_dump` first — a rolled-back binary may not understand a migrated schema, and migrations are forward-only. |
 | Postgres major version | Pinned to `postgres:19.0` and an immutable multi-architecture digest — the same tag and digest CI's test job runs, held together by `image-pins.test.ts`, on the `postgres-data-19` volume mounted at `/var/lib/postgresql` — the parent directory, because PostgreSQL 19 keeps its data under `19/docker` inside it. Updating the router image does not touch this pin. |
 | Postgres major upgrade | **Not a `docker compose pull`.** PostgreSQL cannot start a new major on an older data directory. Deploying the new stack without restoring the data starts a healthy Postgres on an **empty database**, leaving the old data in `postgres-data-18`. Run `docker compose down` (without `-v`) on the legacy stack, then run `bin/pg-upgrade-18-to-19` from the new release. The helper checks the target before stopping any running router and uses a network-isolated `postgres:18` container to dump the legacy data. Keep other writers off the target during the restore. Use the same `ENCRYPTION_KEY` the rows were written under. Delete the legacy volume by hand only after verifying the deployment. A fresh deployment has no legacy volume and needs no migration. |
 
@@ -1254,7 +1327,7 @@ same-dialect passthrough (the common case) does no body parsing at all; see
 | Admin sign-in returns “Sign-in failed. Try again.” | Discovery, JWKS, state, token claims, or the configured principal check failed | Start a fresh login and inspect the bounded `[admin-oidc] complete failed: <kind>` server log. Match the kind against [13-admin-oidc.md](13-admin-oidc.md#troubleshooting). Never paste the callback URL, code, state, ID token, or client secret into an issue. |
 | Console login says it succeeded, then every screen bounces back to the login form ("session expired") | The router is reached over plain `http://` (a LAN install, or a proxy that does not forward `X-Forwarded-Proto`), so the browser silently discarded the `Secure` session cookie. The OIDC verification itself was genuinely fine, which is why no provider error names the problem | `docker compose logs router` carries a `warn` from the callback: *"login succeeded but the session cookie is Secure and this request arrived over plain HTTP"*, with the remedy in the same line. Either set `SESSION_COOKIE_INSECURE=true` (plain-HTTP install), or terminate HTTPS in front and forward `X-Forwarded-Proto` — the header is honored for this check whether or not `TRUST_PROXY` is on. See [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie). |
 | A sweep hasn't run — the DB keeps growing, or usage rollups stop appearing | The scheduler runs in-process, so a wedged or crashed task is invisible unless you look at its last-run record | Check the task's last `ScheduledTaskRun` (admin UI, or the row directly): a stale `startedAt` with a null `finishedAt` means a run was killed halfway or is stuck holding the advisory lock; a stale `startedAt` with `outcome: failed` names the error. `outcome: partial` is normal and means the batch limit was hit and the next run continues. If every replica shows nothing, no replica is acquiring the lock — check Postgres connectivity and `JANITOR_INTERVAL_MINUTES`. |
-| `/readyz` red, `/healthz` green | Postgres unreachable, a config-directory handoff still pending, or a shutdown in progress. Never the accounts: `/readyz` reports a pool with none healthy and stays `200` | Read `reason` in the `/readyz` body, then `docker compose ps postgres`. See [08-observability.md](08-observability.md). |
+| `/readyz` red, `/healthz` green | Postgres unreachable, config-directory accounts not acquired yet (`local`: only when the volume itself is refused, never because another process holds it), or a shutdown in progress. Never the accounts: `/readyz` reports a pool with none healthy and stays `200` | Read `reason` in the `/readyz` body, then `docker compose ps postgres`. See [08-observability.md](08-observability.md). |
 | `GET /metrics` returns `401` | `METRICS_TOKEN` is set and Prometheus (or your scrape client) is not sending it, or is sending it as the wrong header | `/metrics` has its own credential, separate from both the admin session and router keys — neither is accepted here. Send `Authorization: Bearer <METRICS_TOKEN>`. Leaving `METRICS_TOKEN` unset removes the check entirely; that is the intended posture for a single-host deployment where `/metrics` is not reachable outside its own network — see [08-observability.md](08-observability.md). |
 | A revoked or edited router key still authenticates for a while, on some but not all replicas | Verified keys are cached in memory per process so verification does not round-trip Postgres on every request; admin revoke/edit calls `invalidate()` on the replica that served the request, and only on that one | Expected, and bounded: the key is dead at once on the replica that served the request, within `KEY_CACHE_TTL_SECONDS` on every other, and up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` later than that on one Postgres does not answer ([How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). Read both from your own environment rather than assuming the defaults. If a key must be dead sooner on every replica, roll them all: a restart empties a replica's key cache. A roll gives in-flight requests on each replica up to `SHUTDOWN_DRAIN_MS` and then ends the rest (long streams included), for every key, and resets in-memory per-key rate-limit windows, so it beats waiting only when the TTL is longer than the roll takes. Lowering the TTL needs a restart too, and only shortens future windows, at a Postgres round-trip per uncached verification. See [`docs/KEYS.md`](../KEYS.md#leaked-or-lost-key). See [04-api-keys-and-access.md](04-api-keys-and-access.md#verification-path). |
 

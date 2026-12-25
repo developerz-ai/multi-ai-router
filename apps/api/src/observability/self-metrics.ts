@@ -89,6 +89,11 @@ export function createSelfMetrics(registry: Registry) {
     help: "Unix time the warm model catalog last loaded. Falling behind CATALOG_REFRESH_SECONDS means refreshes are failing.",
     labels: [],
   })
+  const claudeUnowned = registry.gauge({
+    name: "router_claude_accounts_unowned",
+    help: "Claude accounts this process does not own and so cannot use. Above 0 for the seconds a release hands them over; longer means the process before it kept them, or this one cannot take them.",
+    labels: [],
+  })
   const loopDelay = registry.gauge({
     name: "router_event_loop_delay_seconds",
     help: "Event-loop lateness since the previous scrape, by quantile (1 is the maximum). A blocked loop delays every request on the replica.",
@@ -100,6 +105,9 @@ export function createSelfMetrics(registry: Registry) {
       if (at === null) return
       const gauge = store === "routing_catalog" ? routingCatalogLoadedAt : modelCatalogLoadedAt
       gauge.set({}, at.getTime() / 1_000)
+    },
+    claudeAccountsUnowned(count: number): void {
+      claudeUnowned.set({}, count)
     },
     fastFallback(reason: string): void {
       fastFallbacks.inc({ reason })

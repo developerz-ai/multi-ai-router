@@ -190,7 +190,7 @@ describe("parseEnv", () => {
       DB_STATEMENT_TIMEOUT_MS: "45000",
       DB_LOCK_TIMEOUT_MS: "0",
       DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: "90000",
-      SHUTDOWN_READY_GRACE_MS: "20000",
+      SHUTDOWN_READY_GRACE_MS: "2000",
     })
 
     expect(env.port).toBe(9000)
@@ -201,7 +201,7 @@ describe("parseEnv", () => {
     expect(env.claudeConfigRoot).toBe("/srv/claude")
     expect(env.accountRecheckCooldownSeconds).toBe(30)
     expect(env.accountTestNowCooldownSeconds).toBe(45)
-    expect(env.shutdownReadyGraceMs).toBe(20_000)
+    expect(env.shutdownReadyGraceMs).toBe(2_000)
     expect(env.background.shutdownDrainMs).toBe(25_000)
     expect(env.databasePool).toEqual({
       maxConnections: 25,

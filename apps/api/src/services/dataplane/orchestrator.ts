@@ -149,7 +149,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 
     // Scope intersection, filtering, and policy — one pure call over an injected snapshot.
     const select = requestSelector({
-      accountEligible: deps.accountEligible,
+      accountOwners: deps.accountOwners,
       catalog: deps.recovery?.catalog ?? deps.catalog,
       health: deps.health,
       recovery: deps.recovery,

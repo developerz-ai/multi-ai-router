@@ -8,6 +8,16 @@ import { makeAnchoredRoot } from "./config-dir-fs"
 import type { ExclusiveStorageAttachment, ReplicaStorage } from "./replica-storage-types"
 
 export type { ExclusiveStorageAttachment, ReplicaStorage } from "./replica-storage-types"
+
+/** `storage-local`'s exit code for a volume whose lock a live process holds (`native/config-owner.c`). */
+const VOLUME_HELD = 76
+/** Another process on this node holds the volume. It ends by itself: that process lets go, or exits. */
+export class LocalStorageHeldElsewhere extends Error {
+  constructor() {
+    super("local storage is held by another process")
+    this.name = "LocalStorageHeldElsewhere"
+  }
+}
 export function createLocalReplicaStorage(
   root: string,
   helper: string,
@@ -47,7 +57,13 @@ export function createLocalReplicaStorage(
             } else reject(new Error("local storage admission refused"))
           })
           child.once("error", () => reject(new Error("local storage admission unavailable")))
-          child.once("close", () => reject(new Error("local storage admission refused")))
+          child.once("close", (code) =>
+            reject(
+              code === VOLUME_HELD
+                ? new LocalStorageHeldElsewhere()
+                : new Error("local storage admission refused"),
+            ),
+          )
         })
         if ((await realpath(root)) !== root) throw new Error("local storage root is not anchored")
         const marker = join(root, ".replica-storage-identity")

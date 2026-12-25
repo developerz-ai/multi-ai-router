@@ -61,6 +61,8 @@ export interface RuntimeMetricsDeps {
    * series, with this one simply absent rather than claiming a pool that was never measured.
    */
   readonly dbPool?: { sample(): DbPoolSample }
+  /** Claude accounts this process does not own. Absent in a build that owns none. */
+  readonly claudeAccountsUnowned?: () => number
   readonly logger: Logger
   /** `METRICS_MAX_SERIES_PER_METRIC`. Defaults to the registry's own ceiling. */
   readonly maxSeriesPerMetric?: number
@@ -120,6 +122,9 @@ export function createRuntimeMetrics(deps: RuntimeMetricsDeps): RouterMetrics {
     if (sdk !== undefined) {
       metrics.setSdkConcurrency({ inFlight: sdk.inFlight, queued: sdk.queued })
     }
+
+    if (deps.claudeAccountsUnowned !== undefined)
+      metrics.setClaudeAccountsUnowned(deps.claudeAccountsUnowned())
 
     metrics.setProcess(processSampler.sample())
 

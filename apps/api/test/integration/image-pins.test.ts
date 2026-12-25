@@ -329,6 +329,7 @@ describe("the shutdown grace", () => {
     const budgetMs =
       env.shutdownReadyGraceMs +
       env.shutdownDrainMs +
+      env.background.shutdownDrainMs +
       Math.max(env.background.shutdownDrainMs, env.recovery.shutdownDrainMs, env.shutdownDrainMs) +
       env.databasePool.closeTimeoutSeconds * 1_000 +
       env.background.shutdownDrainMs +

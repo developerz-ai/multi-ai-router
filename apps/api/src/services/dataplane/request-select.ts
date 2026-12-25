@@ -7,6 +7,7 @@ import {
   type SelectionResult,
   selectAccounts,
 } from "../routing"
+import type { AccountOwners } from "./dispatcher-config"
 import { isFreeRequest, selectFree } from "./free-select"
 import type { HealthStore } from "./health"
 import type { RecoveryAccess } from "./recovery-access"
@@ -18,9 +19,13 @@ import type { DataPlaneClock, RoutingCatalog } from "./types"
 /**
  * One request's selection, re-runnable while it waits out a recovery hold. The request places
  * once: re-selections and chain retries do not stride the rotation (plan 101, 03.2).
+ *
+ * While the subscription accounts are on their way from the process before this one, a request that
+ * would have had one is told to wait instead of being given an account of another kind, which may
+ * bill by the token. `last` says it has waited as long as it may: then any account that can serve.
  */
 export function requestSelector(deps: {
-  readonly accountEligible?: ((accountId: string) => boolean) | undefined
+  readonly accountOwners?: AccountOwners | undefined
   readonly catalog: RoutingCatalog
   readonly health: HealthStore
   readonly recovery: RecoveryAccess | undefined
@@ -28,14 +33,16 @@ export function requestSelector(deps: {
   readonly rotation: RotationCounters
   readonly selection: SelectionOptions | undefined
   readonly request: Omit<SelectionRequest, "rotationCounter">
-}): () => SelectionResult {
+}): (last?: boolean) => SelectionResult {
   let placed = false
-  return () => {
+  return (last = false) => {
     const { clock, rotation } = deps
     const snapshot = buildSnapshot(deps.catalog, deps.health, clock.now(), rotation)
     const foreign = new Set(
       snapshot.accounts
-        .filter((account) => account.carriesSession && deps.accountEligible?.(account.id) === false)
+        .filter(
+          (account) => account.carriesSession && deps.accountOwners?.eligible(account.id) === false,
+        )
         .map((account) => account.id),
     )
     const request = { ...deps.request, rotationCounter: rotation.current(null) }
@@ -66,8 +73,16 @@ export function requestSelector(deps: {
             },
             { ...deps.request, rotationCounter: rotation.current(null) },
           )
+    const wanted = original.ok ? original.candidates[0]?.account : undefined
+    const instead = selection.ok ? selection.candidates[0]?.account : undefined
+    const awaited =
+      !last &&
+      wanted !== undefined &&
+      foreign.has(wanted.id) &&
+      instead?.carriesSession !== true &&
+      deps.accountOwners?.arriving() === true
     // Keep catalog scope/model facts when omission leaves no local candidate.
-    if (!selection.ok && foreign.size > 0)
+    if (foreign.size > 0 && (!selection.ok || awaited))
       selection = original.ok
         ? {
             ok: false,

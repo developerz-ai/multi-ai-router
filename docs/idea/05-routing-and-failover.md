@@ -515,6 +515,18 @@ That refusal's `Retry-After` and `reset_at` are the soonest refused account's pr
 
 **Riding a probe already on the wire (plan 101, 12.5).** A recovery probe on a slow provider can outlast the budget: one customer deployment on 2026-11-09, a zai probe settled after 21 s while every waiter's 5 s ran out behind it and answered `429` with the account about to serve (14.4k such 429s in 14 days). Past `RECOVERY_REQUEST_WAIT_MS`, a request whose only router-owned obstacle is a `probe-in-flight` account whose permit was issued and is no longer available on this replica — a request holds it, so its outcome is coming — keeps re-selecting on the same cadence, up to `RECOVERY_PROBE_WAIT_MS` from its first pause (absent, or not above the budget, rides nothing). Only another request's probe is ridden: the router's own gives way to the waiting request (*The router sends the recovery probe itself*), which then waits the same way for the permit it freed. The same holds for a chain refused for want of that account's permit. Time asleep in either wait is reported as `recoveryWaitMs` and excluded from `router_overhead_seconds` ([08-observability.md](08-observability.md)).
 
+**Waiting for an account that changes owner.** During a release a config-dir account belongs to the
+process before this one until that one lets go of it
+([09-deployment.md](09-deployment.md#a-release-under-local-same-node-shared-rwo-volume)). A request
+waits for such an account when nothing else can serve it, and also when something else could but the
+policy would have picked that account first: the few seconds are not worth moving to one that bills by
+the token. Another config-dir account that has already arrived is taken at once. The wait is [30 to
+40 s by default](09-deployment.md#how-long-a-request-waits-for-a-config-dir-account), which covers a hand-over
+that no open stream and no login in renewal holds up. After it the request takes any account of the
+pool that can serve, a metered one included, and fails when there is none; a conversation bound to an
+Agent-SDK session never moves to another account. Once a
+hand-over should be over, an account still away is passed over without waiting (`request-select.ts`).
+
 The store-side mechanics: the row is never re-pointed by hand. The SDK attempt on the new account
 carries the transcript, and its own `remember` re-points the row at the account that actually
 served; per-session row writes are ordered so a clear can never land after the bind that

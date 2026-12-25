@@ -3,39 +3,58 @@ import { createLogger } from "../../../src/logging/logger"
 import { installCrashHandlers } from "../../../src/services/shutdown/crash-handlers"
 import { shutdownPhases } from "../../../src/services/shutdown/phases"
 import { runShutdownPhases } from "../../../src/services/shutdown/run-phases"
+import { finishHandOver } from "../../../src/services/shutdown/transport"
 
-// 12.2: admission used to close before the readiness grace, so the whole grace answered 503.
-test("admission stays open through the readiness grace and closes just before the drain", async () => {
-  let admissionOpen = true
+// 12.2: admission used to close before the readiness grace, so the whole grace answered 503. Closed
+// just before the drain, it still refused the requests the listener had accepted and not yet
+// admitted. Event streams never end by themselves, so they end before the drain waits for them.
+test("admission closes only once every accepted request is answered", async () => {
   const seen: string[] = []
+  const step = (name: string) => () => void seen.push(name)
+  const waited = (name: string) => async () => {
+    await Promise.resolve()
+    seen.push(name)
+  }
   await runShutdownPhases(
     shutdownPhases({
-      announceUnready: async () => {
-        seen.push(`grace:admission-${admissionOpen ? "open" : "closed"}`)
-      },
-      closeAdmission: () => {
-        admissionOpen = false
-        seen.push("admission")
-      },
-      drainHttp: async () => {
-        seen.push(`drain:admission-${admissionOpen ? "open" : "closed"}`)
-      },
-      stopRuntime: async () => {
-        seen.push("runtime")
-      },
-      closeDatabase: async () => {
-        seen.push("database")
-      },
+      announceUnready: waited("grace"),
+      endEventStreams: step("event-streams"),
+      drainHttp: waited("drained"),
+      finishHandOver: waited("handed-over"),
+      closeAdmission: step("admission-closed"),
+      stopRuntime: waited("runtime"),
+      closeDatabase: waited("database"),
     }),
     () => undefined,
   )
   expect(seen).toEqual([
-    "grace:admission-open",
-    "admission",
-    "drain:admission-closed",
+    "grace",
+    "event-streams",
+    "drained",
+    "handed-over",
+    "admission-closed",
     "runtime",
     "database",
   ])
+})
+
+// Traffic can end long before a background turn does, and what stops the runtime ends every CLI.
+test("the runtime is stopped after the hand-over, or after its bound", async () => {
+  const warned: string[] = []
+  const logger = { warn: (message: string) => void warned.push(message) } as never
+  const env = { background: { shutdownDrainMs: 40 } } as never
+  const turn = Promise.withResolvers<void>()
+  let finished = false
+  const waiting = finishHandOver(turn.promise, env, logger).then(() => {
+    finished = true
+  })
+  await Bun.sleep(5)
+  expect(finished).toBe(false)
+  turn.resolve()
+  await waiting
+  expect(warned).toEqual([])
+  await finishHandOver(new Promise(() => {}), env, logger)
+  expect(warned).toEqual(["claude accounts still in use after the drain — ending what uses them"])
 })
 
 // 01.13: a failed phase reported only its name.

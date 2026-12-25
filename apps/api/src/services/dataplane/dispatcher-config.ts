@@ -90,6 +90,12 @@ export interface RecoveryWaitOptions {
    * only thing between it and an account (`recovery-wait.ts`, `awaitsModelHold`). Absent or `0`: none.
    */
   readonly modelThrottleBudgetMs?: number
+  /**
+   * `ownerWaitMs` (`config/cli-ownership.ts`). Total wait per request while the account it would be
+   * given is owned by another process: the longest a hand-over takes, or an owner that vanished
+   * keeps an account. Absent, or not above `budgetMs`, waits `budgetMs`.
+   */
+  readonly ownerBudgetMs?: number
 }
 
 export interface LogOptions {
@@ -126,9 +132,16 @@ export interface TranslationOptions {
 /** Long, because a long completion is a normal response, not a hung one. Configurable. */
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 600_000
 
+export interface AccountOwners {
+  /** This process owns the account and may use it. */
+  readonly eligible: (accountId: string) => boolean
+  /** The ones it does not own yet are on their way from the process before this one. */
+  readonly arriving: () => boolean
+}
+
 export interface DispatcherDeps {
-  /** Warm replica ownership predicate. Subscription accounts only; never performs I/O. */
-  readonly accountEligible?: (accountId: string) => boolean
+  /** Warm replica ownership. Subscription accounts only; never performs I/O. */
+  readonly accountOwners?: AccountOwners
   /**
    * Seals encrypted reasoning a translated response hands the client, per selected account.
    * Omitted, no seal is offered and a translator carries no reasoning across turns.

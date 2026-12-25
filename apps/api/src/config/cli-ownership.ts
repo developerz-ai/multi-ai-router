@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path"
 import { z } from "zod"
+import { readBackgroundEnv } from "./background"
 import { EnvValidationError } from "./env-error"
 import { atLeastOne, nonEmpty } from "./fields"
 
@@ -31,6 +32,49 @@ export const CLI_OWNERSHIP_ENV_FIELDS = {
     .optional(),
 }
 
+/** What an orchestrator needs to tell the old process to stop once the new one is ready. */
+const ORCHESTRATOR_MS = 5_000
+/**
+ * Proxies commonly give up on a response that has not begun after a minute, and the model needs a
+ * part of that minute for its first token once the account is here.
+ */
+const LONGEST_OWNER_WAIT_MS = 40_000
+
+/**
+ * How long a request waits for a Claude account that is changing owner: as long as a hand-over can
+ * take when no CLI holds the account up, or as long as a process that died keeps its leases,
+ * whichever is longer. An account whose login is being renewed at that moment can come later.
+ *
+ * The new process takes requests from the moment it is ready; the accounts reach it after the old
+ * one was told to stop, served out its grace, waited as long again for the requests it had already
+ * accepted, ended its background work, and after this one looked again. Where a release overlaps
+ * two processes (`SHUTDOWN_READY_GRACE_MS` is set for nothing else) and that sum is longer than a
+ * client waits, every release would fail requests: refused here rather than found out there.
+ */
+function readOwnerWait(input: {
+  readonly graceMs: number
+  readonly backgroundMs: number
+  readonly heartbeatMs: number
+  readonly ttlMs: number
+}): number {
+  const { graceMs, backgroundMs, heartbeatMs, ttlMs } = input
+  const handOverMs = ORCHESTRATOR_MS + 2 * graceMs + backgroundMs + heartbeatMs
+  if (graceMs > 0 && handOverMs > LONGEST_OWNER_WAIT_MS) {
+    const variables = [
+      "SHUTDOWN_READY_GRACE_MS",
+      "BACKGROUND_SHUTDOWN_DRAIN_MS",
+      "CLAUDE_OWNERSHIP_HEARTBEAT_MS",
+    ]
+    throw new EnvValidationError(
+      `${variables.join(", ")}: a release could keep the Claude accounts away for ${handOverMs} ms ` +
+        `(${ORCHESTRATOR_MS} + twice the grace + the background drain + one heartbeat), longer than ` +
+        `the ${LONGEST_OWNER_WAIT_MS} ms a request waits for them; lower the grace first`,
+      variables,
+    )
+  }
+  return Math.max(ttlMs, handOverMs)
+}
+
 export function readCliOwnershipEnv(raw: {
   CLAUDE_OWNERSHIP_HELPER_PATH?: string
   CLAUDE_OWNERSHIP_MAX_OWNERS_PER_ACCOUNT?: number
@@ -48,6 +92,8 @@ export function readCliOwnershipEnv(raw: {
   CLAUDE_OWNERSHIP_STORAGE_IDENTITY?: string
   CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT?: "local" | "exclusive-reattach"
   CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH?: string
+  SHUTDOWN_READY_GRACE_MS?: number
+  BACKGROUND_SHUTDOWN_DRAIN_MS?: number
 }) {
   const ttlMs = raw.CLAUDE_OWNERSHIP_LEASE_TTL_MS ?? 30_000
   const heartbeatMs = raw.CLAUDE_OWNERSHIP_HEARTBEAT_MS ?? 5000
@@ -90,10 +136,17 @@ export function readCliOwnershipEnv(raw: {
       "CLAUDE_OWNERSHIP_STORAGE_IDENTITY requires exclusive-reattach; local identity is persistent and generated",
       ["CLAUDE_OWNERSHIP_STORAGE_IDENTITY", "CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT"],
     )
+  const ownerWaitMs = readOwnerWait({
+    graceMs: raw.SHUTDOWN_READY_GRACE_MS ?? 0,
+    backgroundMs: readBackgroundEnv(raw).background.shutdownDrainMs,
+    heartbeatMs,
+    ttlMs,
+  })
   return {
     cliOwnership: {
       replicaLease: {
         ttlMs,
+        ownerWaitMs,
         heartbeatMs,
         safetyMarginMs,
         batchSize: raw.CLAUDE_OWNERSHIP_RECONCILE_BATCH_SIZE ?? 64,

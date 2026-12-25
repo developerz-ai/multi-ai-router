@@ -45,14 +45,16 @@ export function assembleRuntimeLifecycle(
       throw error
     }
   }
-  const reconcile = () => {
+  const { usage, unownedAccounts } = telemetry
+  const reconcile = async () => {
     const ids = catalog
       .accounts()
       .filter((account) => account.configDir !== null)
       .map((account) => account.id)
     // Before startup completes, track the current catalog; afterward readiness stays latched.
     replicaLease.trackStartupAccounts(ids)
-    return replicaLease.reconcile(ids)
+    await replicaLease.reconcile(ids)
+    unownedAccounts.check()
   }
   const scheduleReconcile = () => {
     if (closing) return
@@ -67,8 +69,46 @@ export function assembleRuntimeLifecycle(
         .finally(scheduleReconcile)
     }, deps.env.cliOwnership.replicaLease.heartbeatMs)
   }
-  const { usage } = telemetry
-  const { activeRequests } = request
+  const { activeRequests, directoryTurns } = request
+  const stopReconciling = () => {
+    closing = true
+    clearTimeout(reconcileTimer)
+  }
+  const stopScheduler = () => {
+    request.egressCheckNudge.stop()
+    return drain(() => scheduler.stop())
+  }
+  let handingOver: Promise<void> | undefined
+  let handedOver = false
+  /**
+   * Gives the config-dir accounts to the process replacing this one, each as soon as no turn here
+   * needs its directory, while the answers already streaming go on for as long as the HTTP drain
+   * lets them. Without it the successor would serve no Claude account until the last stream here
+   * had ended.
+   *
+   * Only for a process whose listener is closed: it owns nothing afterwards. Background work that
+   * could spawn a CLI ends first, turns are waited for and never cut, and an Account whose work did
+   * not end cleanly stays leased here until `stop`.
+   */
+  const handOver = () => {
+    handingOver ??= (async () => {
+      stopReconciling()
+      request.closeBackgroundAdmission()
+      await Promise.all([stopScheduler(), drain(() => admin.connect.stop()), reconciling])
+      const kept = await ownership.handOver(directoryTurns)
+      handedOver = kept.length === 0
+      logger.info("claude accounts handed over; open responses go on", {
+        component: "runtime",
+        kept: kept.length,
+      })
+    })().catch((error: unknown) => {
+      logger.error("claude accounts not handed over early; they are released at exit", {
+        component: "runtime",
+        error: describeError(error, Number.POSITIVE_INFINITY),
+      })
+    })
+    return handingOver
+  }
   const lifecycle = createRuntimeLifecycle({
     logger,
     start: async (assertStarting) => {
@@ -132,8 +172,7 @@ export function assembleRuntimeLifecycle(
         {
           name: "replica-reconciliation",
           run: () => {
-            closing = true
-            clearTimeout(reconcileTimer)
+            stopReconciling()
             replicaLease.closeAdmission()
           },
         },
@@ -157,19 +196,14 @@ export function assembleRuntimeLifecycle(
           name: "recovery-coordinator",
           run: () => drain(() => recoveryComponents.coordinator.stop()),
         },
-        {
-          name: "scheduler",
-          run: () => {
-            request.egressCheckNudge.stop()
-            return drain(() => scheduler.stop())
-          },
-        },
+        { name: "scheduler", run: stopScheduler },
         { name: "credential-refresher", run: () => drain(() => refresher.stop()) },
       ],
       [
         {
           name: "cli-owners",
           run: async () => {
+            if (handedOver) return
             if (drainUncertain) {
               await replicaLease.stop(async () => {
                 throw new Error("runtime drain uncertain; lease release refused")
@@ -202,5 +236,5 @@ export function assembleRuntimeLifecycle(
     ],
   })
 
-  return { lifecycle }
+  return { lifecycle, handOver }
 }

@@ -1,72 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { createAccountCliOwnership } from "../../../src/providers/claude-sdk/account-ownership"
 import { neverRegistered } from "../../../src/providers/claude-sdk/owner-helper"
-import type { ReplicaGenerationHandle } from "../../../src/providers/claude-sdk/replica-lease"
+import { guardedAccount } from "../../support/guarded-account"
 
 /**
  * An exit that provably owned nothing is not an uncertain one. Both shapes here used to add the
  * Account to the permanent retirement list, refusing it until the process restarted: a launch over
  * the owner ceiling, and a client that hung up while the guardian was still starting.
  */
-
-async function account(maximumOwners = 64, termGraceMs = 1_000) {
-  const root = await mkdtemp(join(tmpdir(), "owner-retirement-"))
-  const id = randomUUID()
-  const generation: ReplicaGenerationHandle = {
-    accountId: id,
-    owner: randomUUID(),
-    generation: 2n,
-    signal: new AbortController().signal,
-    valid: () => true,
-    assert() {},
-    remainingMs: () => 60_000,
-  }
-  const restart = () =>
-    createAccountCliOwnership({
-      root,
-      helperPath: resolve("native/config-owner"),
-      maximumOwners,
-      termGraceMs,
-      pollMs: 5,
-      maximumChildren: 16,
-      admissionTimeoutMs: 5_000,
-      cleanupMaximumEntries: 100,
-      cleanupMaximumDepth: 8,
-      operationTimeoutMs: 5_000,
-      shutdownDrainMs: 5_000,
-      generation: () => generation,
-    })
-  const owners = restart()
-  const configDir = join(root, id)
-  await owners.provisionAccount({ id, configDir })
-  const launch = (script: string, signal = new AbortController().signal) => {
-    const scope = owners.ownerLaunch(id)
-    void scope.ready.catch(() => {})
-    const child = scope.spawn({
-      command: "/bin/sh",
-      args: ["-c", script],
-      cwd: configDir,
-      env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: configDir },
-      signal,
-    })
-    return { ...scope, pid: Reflect.get(child, "pid") as unknown }
-  }
-  const start = async (script: string) => {
-    const scope = launch(script)
-    await scope.ready
-    await scope.prepare()
-    scope.activate()
-    await scope.started
-    return scope
-  }
-  const markers = () => readdir(join(root, ".ownership", id, "owners"))
-  const close = () => rm(root, { recursive: true })
-  return { root, id, owners, restart, launch, start, markers, close }
-}
 
 describe("neverRegistered", () => {
   test("only an exit that cannot have left a marker is certain without Q", () => {
@@ -83,7 +28,7 @@ describe("neverRegistered", () => {
 
 describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
   test("a launch over the owner ceiling is refused, and the Account serves again after it", async () => {
-    const a = await account(1)
+    const a = await guardedAccount(1)
     try {
       const first = await a.start("sleep 30")
       const second = a.launch("true")
@@ -100,7 +45,7 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
   })
 
   test("hanging up while the guardian starts leaves the Account usable", async () => {
-    const a = await account()
+    const a = await guardedAccount()
     try {
       // Every delay a launch passes through: before its signal handlers, before and after R.
       for (const delayMs of [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 5]) {
@@ -119,7 +64,7 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
   })
 
   test("a killed guardian still retires uncertain and refuses the Account", async () => {
-    const a = await account()
+    const a = await guardedAccount()
     try {
       const scope = a.owners.ownerLaunch(a.id)
       const child = scope.spawn({
@@ -143,7 +88,7 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
 
   /** Every SDK turn, credential read and re-login takes an owner, so the ceiling refuses them all. */
   test("markers of killed guardians count to the ceiling until an operator removes them", async () => {
-    const a = await account(1)
+    const a = await guardedAccount(1)
     try {
       const scope = a.launch("sleep 30")
       await scope.ready
@@ -165,8 +110,121 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
     }
   })
 
+  // Seen in CI under load, and in a router whose replacement reads the same login at once: a guardian
+  // retires under the account's lock, so it waits for whoever holds it. Whatever reached it in that
+  // wait made a finished read "uncertain", and the Account was refused until the process restarted.
+  test("a read that ends while another owner holds the lock is served, and so is the next", async () => {
+    const a = await guardedAccount()
+    try {
+      const held = Promise.withResolvers<Awaited<ReturnType<typeof a.holdLock>>>()
+      const read = a.owners.withMetadataOwner(a.id, async () => {
+        held.resolve(await a.holdLock())
+        return "read"
+      })
+      const lock = await held.promise
+      await Bun.sleep(100) // Many renewal beats, all of them after the read ended.
+      lock.release()
+      expect(await read).toBe("read")
+      expect(await a.owners.withMetadataOwner(a.id, async () => "again")).toBe("again")
+      expect(await a.markers()).toEqual([])
+    } finally {
+      await a.close()
+    }
+  })
+
+  test("a cancel that lands while the guardian waits to retire leaves a certain exit", async () => {
+    const a = await guardedAccount()
+    try {
+      const end = join(a.root, "end")
+      const turn = await a.start(`while [ ! -e ${end} ]; do sleep 0.01; done`)
+      const lock = await a.holdLock()
+      await writeFile(end, "")
+      // Its CLI has ended: all that is left of the turn is a guardian waiting for the lock.
+      const children = `/proc/${turn.pid}/task/${turn.pid}/children`
+      while ((await readFile(children, "utf8")).trim() !== "") await Bun.sleep(5)
+      await Bun.sleep(50)
+      turn.cancel()
+      await Bun.sleep(50)
+      lock.release()
+      await turn.exited
+      expect(await a.markers()).toEqual([])
+    } finally {
+      await a.close()
+    }
+  })
+
+  test("a released read is left to retire: nothing is written to it and nothing cancels it", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "slow-guardian-"))
+    const helper = join(directory, "guardian")
+    // The protocol of `config-owner.c`, retiring slowly and failing loudly if it is signalled.
+    await writeFile(
+      helper,
+      `#!/bin/bash
+[ "$1" = hold-fenced ] || { mkdir -m 700 "$2/$3"; exit; }
+trap 'exit 70' TERM
+printf R >&3
+while IFS= read -r -n1 command <&4; do
+  case "$command" in P) printf A >&3 ;; S) printf B >&3 ;; D) break ;; esac
+done
+sleep 0.2 &
+wait
+printf Q >&3
+`,
+      { mode: 0o700 },
+    )
+    const a = await guardedAccount(64, 1_000, helper)
+    try {
+      expect(await a.owners.withMetadataOwner(a.id, async () => "read")).toBe("read")
+    } finally {
+      await a.close()
+      await rm(directory, { recursive: true })
+    }
+  })
+
+  test("a drain admits nobody to its account and waits for what runs, cancelling nothing", async () => {
+    const a = await guardedAccount()
+    try {
+      const other = randomUUID()
+      await a.owners.provisionAccount({ id: other, configDir: join(a.root, other) })
+      const finished = join(a.root, "finished")
+      await a.start(`trap '' TERM; sleep 0.2; echo done > ${finished}`)
+      expect(a.owners.working(a.id)).toBe(true)
+      const drained = a.owners.drain(a.id)
+      expect(() => a.owners.ownerLaunch(a.id)).toThrow("admission is closed")
+      expect(await Bun.file(finished).exists()).toBe(false)
+      expect(await a.owners.withMetadataOwner(other, async () => "read")).toBe("read")
+      await drained
+      expect(await Bun.file(finished).text()).toBe("done\n")
+      expect(a.owners.working(a.id)).toBe(false)
+      expect(await a.markers()).toEqual([])
+    } finally {
+      await a.close()
+    }
+  })
+
+  test("a read that finds no file has ended: it makes no drain and no exit uncertain", async () => {
+    const a = await guardedAccount()
+    try {
+      const failing = Promise.withResolvers<string>()
+      const reading = Promise.withResolvers<void>()
+      const read = a.owners.withMetadataOwner(a.id, () => {
+        reading.resolve()
+        return failing.promise
+      })
+      void read.catch(() => {})
+      await reading.promise
+      const drained = a.owners.drain(a.id)
+      failing.reject(new Error("ENOENT: no such file or directory"))
+      await expect(read).rejects.toThrow("ENOENT")
+      await drained
+      await a.owners.stop()
+    } finally {
+      await a.close()
+    }
+  })
+
   test("a fenced cancel grants the configured TERM grace before KILL", async () => {
-    const a = await account(64, 2_000)
+    const a = await guardedAccount(64, 2_000)
     try {
       const up = join(a.root, "up")
       const saved = join(a.root, "saved")
@@ -183,7 +241,7 @@ describe.skipIf(process.platform !== "linux")("native guardian exits", () => {
   })
 
   test("a child that ignores TERM is killed at the end of the grace", async () => {
-    const a = await account(64, 100)
+    const a = await guardedAccount(64, 100)
     try {
       const up = join(a.root, "up")
       const scope = await a.start(`trap '' TERM; echo up > ${up}; while :; do sleep 0.02; done`)

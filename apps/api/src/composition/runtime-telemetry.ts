@@ -8,6 +8,7 @@ import { createUsageRecorderFromEnv, type UsageRecorder } from "../services/usag
 import type { createCliResources } from "./cli-resources"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 import type { RuntimeDeps } from "./runtime-types"
+import { createUnownedAccounts } from "./unowned-accounts"
 import type { createWarmState } from "./warm-state"
 export function createRuntimeTelemetry(
   deps: RuntimeDeps,
@@ -28,7 +29,14 @@ export function createRuntimeTelemetry(
           read: deps.dbOpenConnections,
           timeoutMs: env.healthDatabaseProbeTimeoutMs,
         })
+  const unownedAccounts = createUnownedAccounts({
+    ids: () => catalog.accounts().flatMap(({ id, configDir }) => (configDir === null ? [] : [id])),
+    owned: cli.replicaLease.eligible,
+    withinMs: env.cliOwnership.replicaLease.ownerWaitMs,
+    logger,
+  })
   const metrics = createRuntimeMetrics({
+    claudeAccountsUnowned: unownedAccounts.count,
     metricInventory: env.metricInventory,
     maxSeriesPerMetric: env.metricsMaxSeriesPerMetric,
     catalog: recoveryComponents.access.catalog,
@@ -95,5 +103,5 @@ export function createRuntimeTelemetry(
     capture: gaugeObservationCapture(catalog, health, sdkQuota),
   })
 
-  return { metrics, usage, adminSessions, usageGauge }
+  return { metrics, usage, adminSessions, usageGauge, unownedAccounts }
 }

@@ -155,7 +155,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     vend,
     now,
   )
-  const { lifecycle } = assembleRuntimeLifecycle(
+  const { lifecycle, handOver } = assembleRuntimeLifecycle(
     deps,
     repositories,
     warm,
@@ -201,10 +201,15 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       return cli.replicaLease.startupOwnership()
     },
     start: lifecycle.start,
+    endEventStreams: () => vend.events.close(),
+    handOver: () => {
+      // A recovery probe begun here could no longer reach a Claude account.
+      recoveryComponents.closeIssuance()
+      return handOver()
+    },
     closeAdmission: () => {
       activeRequests.closeAdmission()
       recoveryComponents.closeIssuance()
-      vend.events.close()
     },
     stop: async () => {
       vend.stop()

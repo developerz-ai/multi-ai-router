@@ -72,12 +72,20 @@ export interface Runtime {
   readonly metrics: RouterMetrics
   /**
    * Startup ownership state for the readiness probe: `pending` withholds `/readyz` until this
-   * replica owns all config-dir accounts, `none` is a fresh install, `acquired` is latched.
+   * replica owns all config-dir accounts, `none` is a fresh install, `acquired` is latched, and
+   * `waiting` (ready) says the process this one replaces still holds them.
    */
-  ownershipReadiness(): Promise<"none" | "pending" | "acquired">
+  ownershipReadiness(): Promise<"none" | "pending" | "waiting" | "acquired">
   /** Loads the catalog and starts the background writers. Awaited before the listener opens. */
   start(): Promise<void>
-  /** Close data-plane admission immediately on shutdown, before the HTTP drain. */
+  /** Ends the pool event streams, which have no end of their own, before the HTTP drain. */
+  endEventStreams(): void
+  /**
+   * Gives the config-dir accounts to the successor while responses still stream. For a process whose
+   * listener is closed; never rejects.
+   */
+  handOver(): Promise<void>
+  /** Close data-plane admission, after the HTTP drain. */
   closeAdmission(): void
   /** Flushes what is queued and stops the timers. */
   stop(): Promise<void>

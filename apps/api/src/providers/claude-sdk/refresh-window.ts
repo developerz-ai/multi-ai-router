@@ -21,6 +21,11 @@ export interface RefreshWindowDeps {
   /** Ownership ages out on the waiter's own cap (`CLAUDE_SDK_CREDENTIAL_REFRESH_WAIT_MS`). */
   readonly maxWaitMs: number
   readonly refreshLock?: Pick<CredentialRefreshLock, "tryAcquire">
+  /**
+   * Rejects when a new login could not be saved for this Account (`login/savable.ts`). Asked inside
+   * the window, before its owner spawns: past that the old refresh token is spent.
+   */
+  readonly proveSavable?: (accountId: string) => Promise<void>
   readonly logger?: Logger
 }
 
@@ -177,6 +182,19 @@ export function createRefreshWindow(deps: RefreshWindowDeps): RefreshWindow {
       return null
     }
     bind(lease)
+    try {
+      await deps.proveSavable?.(accountId)
+    } catch (error) {
+      entry.release()
+      deps.logger?.error("claude login not renewed: a new one could not be saved", {
+        accountId,
+        reason: error instanceof Error ? error.message : String(error),
+      })
+      throw new CredentialRefreshLeaseUnavailable(
+        `claude login of ${accountId} not renewed: a new one could not be saved`,
+        { cause: error },
+      )
+    }
     return claim
   }
 

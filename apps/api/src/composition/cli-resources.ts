@@ -10,6 +10,7 @@ import {
 } from "../providers"
 import { createAccountCliOwnership } from "../providers/claude-sdk/account-ownership"
 import { createAccountConfigDirs, WORKSPACE_DIR } from "../providers/claude-sdk/config-dir"
+import { proveLoginSavable } from "../providers/claude-sdk/login/savable"
 import { createReplicaLeaseManager } from "../providers/claude-sdk/replica-lease"
 import {
   createLocalReplicaStorage,
@@ -20,6 +21,7 @@ import { createStorageAttachmentHelper } from "../providers/claude-sdk/replica-s
 import { createSessionCarrier } from "../providers/claude-sdk/session-carry"
 import { createSdkTranscripts } from "../providers/claude-sdk/transcripts"
 import { ownedCredentialMetadataReader } from "./credential-ownership"
+import type { DirectoryTurns } from "./directory-turns"
 import type { RuntimeDeps } from "./runtime-types"
 export function createCliResources(
   deps: RuntimeDeps,
@@ -112,7 +114,9 @@ export function createCliResources(
     ...ownershipConfig,
     generation: (id) => replicaLease.handle(id),
   })
-  const ownership: typeof localOwnership = {
+  const ownership: typeof localOwnership & {
+    handOver(turns: Pick<DirectoryTurns, "open" | "settled">): Promise<string[]>
+  } = {
     ...localOwnership,
     ownerLaunch(id) {
       const generation = replicaLease.handle(id)
@@ -175,9 +179,36 @@ export function createCliResources(
       replicaLease.closeAdmission()
       localOwnership.closeAdmission()
     },
+    /**
+     * Gives the accounts to the process replacing this one, each as soon as no turn and no CLI here
+     * needs its directory, and answers with those it had to keep (`replica-release.ts`). Cancels
+     * nothing and has no deadline: a CLI ended while it renews its login loses it.
+     *
+     * The volume goes as soon as the idle accounts are free, for the successor can take none
+     * without it. What still runs here is fenced by its own account's lease, which this process
+     * keeps until then, so a long turn holds its own account back and no other.
+     */
+    async handOver(turns) {
+      const idle = (id: string) => !turns.open(id) && !localOwnership.working(id)
+      const ended = async (id: string) => {
+        await turns.settled(id)
+        await localOwnership.drain(id)
+      }
+      await replicaLease.handOver(ended, idle)
+      const [kept] = await Promise.all([replicaLease.handOver(ended), localStorage?.stop()])
+      return kept
+    },
+    /** Ends whatever still runs, bounded, and releases every account whose work is known to be over. */
     async stop() {
-      await replicaLease.stop(() => localOwnership.stop())
+      const stopped = localOwnership.stop().catch((error: unknown) => error)
+      await replicaLease.stop(async (id) => {
+        await stopped
+        if (localOwnership.working(id)) throw new Error("credential owner shutdown uncertain")
+        await localOwnership.drain(id)
+      })
       await localStorage?.stop()
+      const failure = await stopped
+      if (failure !== undefined) throw failure
     },
   }
   const configDirs = {
@@ -239,6 +270,8 @@ export function createCliResources(
     pollMs: env.claudeSdkCredentialRefreshPollMs,
     now,
     refreshLock,
+    proveSavable: (id) =>
+      ownership.withMetadataOwner(id, () => proveLoginSavable(configDirs.pathFor(id))),
     logger,
   })
 

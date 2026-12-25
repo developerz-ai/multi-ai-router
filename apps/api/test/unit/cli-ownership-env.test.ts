@@ -20,6 +20,7 @@ test("ownership defaults fit the native parser and local helper artifact", () =>
     operationTimeoutMs: 15_000,
     replicaLease: {
       ttlMs: 30_000,
+      ownerWaitMs: 30_000,
       heartbeatMs: 5000,
       safetyMarginMs: 2000,
       batchSize: 64,
@@ -63,6 +64,25 @@ test("replica lease bounds and safety margin reject unsafe deadlines", () => {
   expect(
     parseEnv({ ...base, CLAUDE_OWNERSHIP_LEASE_TTL_MS: "300000" }).cliOwnership.replicaLease.ttlMs,
   ).toBe(300000)
+})
+
+// What a request waits for a Claude account during a release, against the longest one takes.
+test("the wait for an account covers a hand-over nothing holds up, or the setting is refused", () => {
+  const wait = (env: Record<string, string>) =>
+    parseEnv({ ...base, ...env }).cliOwnership.replicaLease.ownerWaitMs
+  // 5 s for the orchestrator, the grace twice, 15 s of background drain, one heartbeat of 5 s.
+  expect(wait({ SHUTDOWN_READY_GRACE_MS: "5000" })).toBe(35_000)
+  expect(wait({ SHUTDOWN_READY_GRACE_MS: "7500" })).toBe(40_000)
+  expect(() => wait({ SHUTDOWN_READY_GRACE_MS: "7501" })).toThrow("SHUTDOWN_READY_GRACE_MS")
+  expect(() => wait({ SHUTDOWN_READY_GRACE_MS: "20000" })).toThrow(
+    /SHUTDOWN_READY_GRACE_MS.*65000 ms/,
+  )
+  expect(() =>
+    wait({ SHUTDOWN_READY_GRACE_MS: "5000", BACKGROUND_SHUTDOWN_DRAIN_MS: "45000" }),
+  ).toThrow("BACKGROUND_SHUTDOWN_DRAIN_MS")
+  // Without a grace no release overlaps two processes: nothing to refuse, and a crash is waited out.
+  expect(wait({ BACKGROUND_SHUTDOWN_DRAIN_MS: "60000" })).toBe(70_000)
+  expect(wait({ CLAUDE_OWNERSHIP_LEASE_TTL_MS: "120000" })).toBe(120_000)
 })
 
 test("exclusive attachment requires identity and helper and rejects shared RWX", () => {

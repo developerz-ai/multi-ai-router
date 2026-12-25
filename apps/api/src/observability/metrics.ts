@@ -176,6 +176,7 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     },
 
     setProcess: (sample) => self.setProcess(sample),
+    setClaudeAccountsUnowned: (count) => self.claudeAccountsUnowned(count),
     observeFastFallback: (reason) => self.fastFallback(reason),
     observeClientReleaseLookup: (release, outcome) => self.clientReleaseLookup(release, outcome),
     seedClientReleaseLookups: (releases) => self.seedClientReleaseLookups(releases),

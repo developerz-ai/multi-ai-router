@@ -152,10 +152,13 @@ function handle(
   exchangeTimeoutMs: number,
 ): ClaudeLoginHandle {
   let spent = false
+  let exchanging = false
 
   const cancel = (): void => {
     spent = true
-    child.kill()
+    // The provider has the code by now, and it is good once: the login it buys exists only if the
+    // CLI lives to write it. The exchange ends by itself, at its own deadline if at nothing else.
+    if (!exchanging) child.kill()
   }
 
   const exited = child.exited.then(() => undefined)
@@ -188,6 +191,7 @@ function handle(
         )
       }
 
+      exchanging = true
       const code = await deadline(child.exited, exchangeTimeoutMs, () =>
         reader.error("timeout", "the claude CLI did not finish the login in time"),
       ).catch((error: unknown) => {

@@ -1090,7 +1090,7 @@ immediately if it is healthy.
 | Endpoint | Auth | Meaning | Codes |
 |---|---|---|---|
 | `GET /healthz` | none | Liveness. The process is up and serving, and the build it is: `{"status":"ok","version":"1.0.0"}` | `200` always while serving |
-| `GET /readyz` | none | Readiness: **database reachable, startup account ownership acquired (or no local accounts), and no shutdown started**. A third dimension, ownership (`none` / `pending` / `acquired`), gates only while `pending`: a replacement withholds traffic until it owns every config-dir account. Two dimensions are reported without gating: the account pool (`ok` / `none` / `blocked`) and the `claude` CLI (the resolution rung that won, or `missing`) | `200` `ready`; `503` `not_ready` with reason `database unreachable` or `account ownership handoff pending`; `503` `shutting_down` while draining |
+| `GET /readyz` | none | Readiness: **database reachable, startup account ownership acquired (or no local accounts), and no shutdown started**. A third dimension, ownership (`none` / `pending` / `waiting` / `acquired`), gates only while `pending`: a replacement withholds traffic until it owns every config-dir account, or until it knows that a live process on the same volume still serves them (`waiting`). Two dimensions are reported without gating: the account pool (`ok` / `none` / `blocked`) and the `claude` CLI (the resolution rung that won, or `missing`) | `200` `ready`; `503` `not_ready` with reason `database unreachable` or `account ownership handoff pending`; `503` `shutting_down` while draining |
 | `GET /metrics` | `METRICS_TOKEN` when set, none when not | Prometheus text exposition | `200`, `401` when the token is set and not presented |
 | `POST /api/admin/accounts/:id/recheck` | admin session | Manual re-check. `POST /api/admin/accounts/recheck` re-checks every account (bounded concurrency, one catalog reload). A live-healthy account gets a settled generation, never a probe permit. For Claude subscriptions it also carries the credential probe, reported as `auth` | `200` always — a cooldown refusal is `rechecked: false`, not `429` |
 | `GET /api/admin/usage` | admin session | Totals, series and breakdowns per key / account / pool / model over a window, plus the [failure split](#the-failure-split) behind the error rate. Narrowed by the six repeated-param [filters](#filters) (`owner`, `tool`, `model`, `keyId`, `poolId`, `accountId`) | `200`; `400` on a malformed window, a non-uuid id, an empty or NUL-bearing value, more than 500 values, or any unknown query key |
@@ -1156,11 +1156,15 @@ reads the same warm snapshot the request path reads so it cannot disagree with t
 what is routable.
 
 **Ownership is the one startup gate.** Unlike account *health*, account *ownership* is per-process:
-a replacement must own every local config-dir account before it takes traffic, or the old and new
-pods could both run a login/refresh against the same directory. While its voluntary handoff is in
-progress it reports `503 not_ready` with reason `account ownership handoff pending`; the incumbent
+the old and new pods must never both run a login/refresh against the same directory. Under
+`CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=local` a replacement that finds the volume held by a live
+process is ready at once (`waiting`, with the reason `claude accounts still held by the process
+before this`): the process before it serves those accounts until it leaves, and gating here would
+wait for an exit that waits for this answer. It stays `waiting` when an account does not come, since
+nothing else listens by then: `router_claude_accounts_unowned` is the alarm for that, not readiness. Under `exclusive-reattach` a replacement must own every
+config-dir account before it takes traffic. While its voluntary handoff is in progress it reports `503 not_ready` with reason `account ownership handoff pending`; the incumbent
 stays ready under an ever-ready latch until shutdown, so Kubernetes cannot remove the last ready
-endpoint during a `maxUnavailable: 0` rollout (`09-deployment.md#two-pod-handoff-same-node-shared-rwo-volume`).
+endpoint during a `maxUnavailable: 0` rollout (`09-deployment.md#two-pod-handoff-with-exclusive-reattach`).
 A fresh install has no local accounts (`none`) and stays ready. The ownership probe throws are
 reported as `pending`, never as `ok`. This is implemented in `services/health/readiness.ts` and
 pinned by `apps/api/test/unit/health/readiness.test.ts` and
@@ -1232,6 +1236,7 @@ There is no quota endpoint on the data plane.
 | `router_usage_admission_seconds` | histogram | — | Background usage admission transaction duration, including database pool and history-lock wait. Observed on successful and failed attempts; excludes the subsequent account last-used stamp |
 | `router_usage_records_dropped_total` | counter | — | Records shed on queue overflow. Non-zero means the reporting path is behind; traffic is unaffected. A **different** failure from the one below, with a different fix: a bigger queue, versus a database that is up |
 | `router_usage_write_failures_total` | counter | `disposition` (`retried`\|`discarded`) | Usage records the database refused. `retried` counts each refused write — the records are kept and retried through the outage (bounded by `USAGE_RETRY_BUFFER_MAX`), reporting is late, nothing is lost. `discarded` counts records **gone**: a row bisected out as unwritable, or the oldest dropped when the retry buffer overflowed. **Never summed**: an alert on the sum pages for every blip. Alert on `discarded` |
+| `router_claude_accounts_unowned` | gauge | — | Claude accounts this process does not own and so cannot use. Above 0 for the seconds a [release](09-deployment.md#a-release-under-local-same-node-shared-rwo-volume) hands them over. **Alert when it stays above 0 for two minutes**: the process before this one kept them, or this one cannot take them, and `/readyz` stays `200` because everything else is served |
 | `router_sdk_subprocesses` | gauge | — | `claude` subprocesses running on this replica right now. Against `CLAUDE_SDK_MAX_CONCURRENCY` this is **memory in use**, not throughput — every one of them is a ~245 MB native binary ([09-deployment.md](09-deployment.md#sizing)). Per replica, like the gate itself. Counts the console's "Test now" probe too: it spawns the same process and takes the same slot |
 | `router_sdk_subprocess_queue_depth` | gauge | — | Subscription requests **waiting** for a subprocess slot. Zero at any occupancy is a ceiling that fits; sustained depth is the signal to raise `CLAUDE_SDK_MAX_CONCURRENCY` (if RAM allows) or add a replica. Read it with the gauge above: full-and-empty is saturated-but-sufficient, full-and-queuing is not |
 | `router_metric_series_dropped_total` | counter | `metric` | Observations refused because `metric` was at `METRICS_MAX_SERIES_PER_METRIC`. Any increase means that metric under-reports from then on; alert on `> 0` |

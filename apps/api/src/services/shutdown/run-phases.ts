@@ -35,15 +35,24 @@ export function installFailureAwareShutdownHandlers(deps: {
   readonly lifecycle: { begin(): boolean }
   readonly signals: ShutdownSignals
   readonly shutdown: () => Promise<boolean>
-  readonly log: (kind: "starting" | "repeated" | "failed", signal: string) => void
+  /** Resolves when the login renewals running now are saved; undefined when there are none. */
+  readonly renewals: () => Promise<void> | undefined
+  readonly log: (kind: "starting" | "renewing" | "repeated" | "failed", signal: string) => void
 }): void {
+  let insisted = false
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     deps.signals.on(signal, () => {
       if (!deps.lifecycle.begin()) {
+        let saved: Promise<void> | undefined
         try {
-          deps.log("repeated", signal)
+          if (!insisted) {
+            insisted = true
+            saved = deps.renewals()
+          }
+          deps.log(saved === undefined ? "repeated" : "renewing", signal)
         } finally {
-          deps.signals.exit(1)
+          if (saved === undefined) deps.signals.exit(1)
+          else void saved.finally(() => deps.signals.exit(1))
         }
         return
       }

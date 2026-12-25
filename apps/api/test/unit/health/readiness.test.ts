@@ -53,6 +53,12 @@ describe("checkReadiness", () => {
     expect(fresh.ready).toBe(true)
     expect(fresh.checks?.ownership).toBe("none")
 
+    // The process it replaces lets go only once this one is ready: ready, and it says what waits.
+    const waiting = await checkReadiness(probes({ ownership: () => Promise.resolve("waiting") }))
+    expect(waiting.ready).toBe(true)
+    expect(waiting.checks?.ownership).toBe("waiting")
+    expect(waiting.reason).toBe("claude accounts still held by the process before this")
+
     // An outgoing incumbent is still ready while it drains to its successor.
     const acquired = await checkReadiness(probes())
     expect(acquired.ready).toBe(true)

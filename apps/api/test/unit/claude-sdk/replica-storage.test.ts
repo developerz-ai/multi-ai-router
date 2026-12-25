@@ -211,7 +211,9 @@ test("local replica storage retries initialization after the prior guardian rele
       async retireLocalOwners() {},
       async drainMetadata() {},
     })
-    await expect(storage.attach(token, null)).rejects.toThrow("local storage admission refused")
+    await expect(storage.attach(token, null)).rejects.toThrow(
+      "local storage is held by another process",
+    )
     await guardian.release()
     guardian = undefined
     await storage.attach(token, null)
@@ -246,14 +248,42 @@ test("a volume locked by another process costs its owner no lease", async () => 
       batchSize: 1,
       safetyMarginMs: 0,
     })
+    manager.trackStartupAccounts([accountId])
     expect(await manager.ensure(accountId)).toBeUndefined()
     expect(calls).toEqual([])
+    // Its owner is the process this one replaces, which waits for this one to be ready.
+    expect(manager.startupOwnership()).toBe("waiting")
     await guardian.release()
     await manager.ensure(accountId)
     expect(calls[0]).toBe("acquire")
+    // The volume came first and the lease did not follow yet: readiness does not go back.
+    expect(manager.startupOwnership()).toBe("waiting")
   } finally {
     await guardian.release()
     await storage.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a volume nobody holds but this process may not use withholds readiness", async () => {
+  const root = await mkdtemp(join(tmpdir(), "local-replica-storage-"))
+  // Readable by others, so the helper refuses it: no predecessor will ever let go of this one.
+  await writeFile(join(root, ".replica-local-lock"), "", { mode: 0o644 })
+  const storage = createLocalReplicaStorage(root, resolve("native/config-owner"), {
+    async retireLocalOwners() {},
+    async drainMetadata() {},
+  })
+  try {
+    const manager = createReplicaLeaseManager({} as AccountReplicaLeaseRepository, storage, {
+      ttlMs: 1000,
+      heartbeatMs: 100,
+      batchSize: 1,
+      safetyMarginMs: 0,
+    })
+    manager.trackStartupAccounts(["a"])
+    expect(await manager.ensure("a")).toBeUndefined()
+    expect(manager.startupOwnership()).toBe("pending")
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -273,10 +303,17 @@ import sys
 import time
 marker = os.path.join(sys.argv[2], ".replica-storage-identity")
 os.mkfifo(marker)
+guardian = os.getpid()
 if os.fork() == 0:
     os.close(3)
     os.close(4)
-    time.sleep(0.1)
+    # Gone only once the router has collected it: on a busy machine that takes its time.
+    try:
+        while True:
+            os.kill(guardian, 0)
+            time.sleep(0.01)
+    except ProcessLookupError:
+        time.sleep(0.1)
     with open(marker, "w") as file:
         file.write("00000000-0000-0000-0000-000000000000")
     os._exit(0)

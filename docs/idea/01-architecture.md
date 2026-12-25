@@ -281,8 +281,8 @@ system can be *seen* in one place rather than inferred from twenty:
 the only place a `Database` becomes a service. It also owns start and stop: the catalog is loaded
 and the background writers are running *before* the listener opens, and on shutdown the queue is
 flushed before the connection it needs is closed. The flush is reached by a **bounded drain**:
-`/readyz` starts refusing, the listener closes, in-flight responses get `SHUTDOWN_DRAIN_MS` to
-finish, and then the flush runs whether or not they did — an unbounded wait would hand the exit to
+`/readyz` starts refusing, the listener closes, the config-dir accounts go to the next process,
+in-flight responses get `SHUTDOWN_DRAIN_MS` to finish, and then the flush runs whether or not they did — an unbounded wait would hand the exit to
 the orchestrator's `SIGKILL` and lose the queue along with the streams. The pool close that follows
 is bounded too, by `DB_POOL_CLOSE_TIMEOUT_SECONDS`, so a wedged query cannot hold the exit open past
 work the flush has already written
@@ -295,7 +295,7 @@ after `SCHEDULER_LOCAL_CAPACITY_RETRY_MS`; held task exclusion reports `skipped_
 its normal jittered interval.
 Shutdown stops background producers within their configured bounds, closes the auxiliary lock
 resources, and then runs the usage, quota and status final drains in parallel while the main pool
-remains alive. `BACKGROUND_SHUTDOWN_DRAIN_MS` bounds scheduler and writer drains; credential
+remains alive. `BACKGROUND_SHUTDOWN_DRAIN_MS` bounds the hand-over, scheduler and writer drains; credential
 refresh and recovery coordination retain their own stop budgets. These are separate phase bounds,
 not one whole-runtime deadline. An unresolved acknowledgement is
 reported as uncertain rather than durable. Admission closes before joining the current batch,

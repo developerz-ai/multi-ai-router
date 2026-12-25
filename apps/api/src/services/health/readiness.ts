@@ -20,7 +20,9 @@ import type { CliSource } from "../../providers"
  * config-dir account before it takes traffic. Until then it reports `pending` and withholds
  * traffic, so the incumbent stays ready through the handoff. A fresh install has no such accounts
  * and stays ready; an incumbent that has already owned them stays ready while it drains (`none`
- * and `acquired` do not gate).
+ * and `acquired` do not gate). Nor does `waiting`, reported with its reason: the accounts are with
+ * the process this one replaces, which lets go of them only after it is told to stop, and that
+ * happens only once this one is ready.
  *
  * The `claude` CLI is reported on the same terms, and for a second reason: it matters only to
  * Claude *subscription* accounts, so a deployment with none — or with API-key accounts only — is
@@ -36,7 +38,7 @@ import type { CliSource } from "../../providers"
  * Probes are injected, so the service stays free of I/O and of any Hono type.
  */
 
-export type StartupOwnership = "none" | "pending" | "acquired"
+export type StartupOwnership = "none" | "pending" | "waiting" | "acquired"
 
 export interface ReadinessProbes {
   /** True when the database answered. */
@@ -44,7 +46,8 @@ export interface ReadinessProbes {
   /**
    * Startup ownership state. `pending` gates readiness: a replacement must own every config-dir
    * account before it takes traffic, so the incumbent can stay ready until the handoff completes.
-   * `none` (fresh install) and `acquired` (including the latched outgoing incumbent) do not gate.
+   * `none` (fresh install), `waiting` (the predecessor on this node still holds them) and
+   * `acquired` (including the latched outgoing incumbent) do not gate.
    */
   readonly ownership?: () => Promise<StartupOwnership>
   /** What the routing catalog and health store currently say about the account pool. */
@@ -120,6 +123,7 @@ export async function checkReadiness(probes: ReadinessProbes): Promise<Readiness
   const reasons: string[] = []
   if (!database) reasons.push("database unreachable")
   if (ownership === "pending") reasons.push("account ownership handoff pending")
+  if (ownership === "waiting") reasons.push("claude accounts still held by the process before this")
   if (accounts === "none") reasons.push("no accounts configured")
   if (accounts === "blocked") reasons.push("every account is unavailable")
   if (claudeCli === "missing") reasons.push("claude cli not found")

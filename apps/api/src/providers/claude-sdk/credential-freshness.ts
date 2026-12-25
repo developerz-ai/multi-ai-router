@@ -7,7 +7,7 @@ import {
   CredentialMetadataOwnershipUnavailable,
   CredentialRefreshLeaseUnavailable,
 } from "./ownership-errors"
-import { createRefreshWindow } from "./refresh-window"
+import { createRefreshWindow, type RefreshWindowDeps } from "./refresh-window"
 
 /** The sentence an abort with a non-Error reason carries out of the wait. */
 const ABANDONED = "the credential refresh wait was abandoned"
@@ -133,7 +133,7 @@ export interface CredentialFreshness {
   wouldRefresh(accountId: string): Promise<boolean>
 }
 
-export interface CredentialFreshnessDeps {
+export interface CredentialFreshnessDeps extends Pick<RefreshWindowDeps, "proveSavable"> {
   readonly reader: Pick<CredentialMetadataReader, "read">
   readonly configDirs: Pick<AccountConfigDirs, "pathFor">
   /**

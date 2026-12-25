@@ -18,6 +18,19 @@ static int lease_live(void) {
   long long now = milliseconds();
   return !fenced || (now >= 0 && now < lease_deadline);
 }
+/* Whether the CLI is between spending its refresh token and saving the login it got for it. The
+   provider takes each refresh token once, so a CLI ended in between leaves a login that only a
+   person can replace, and on SIGTERM it waits about two seconds for the answer, not longer. It
+   holds this lock for exactly that time and gives up on the provider after 30 seconds (CLI 2.1.x,
+   bundled with Agent SDK 0.3.354). An older lock was left by a CLI that is gone. */
+#define RENEWAL_HOLD_MS 35000
+static int renewing_login(int config) {
+  struct stat lock;
+  struct timespec now;
+  if (fstatat(config, ".oauth_refresh.lock", &lock, AT_SYMLINK_NOFOLLOW) ||
+      clock_gettime(CLOCK_REALTIME, &now)) return 0;
+  return now.tv_sec - lock.st_mtim.tv_sec <= RENEWAL_HOLD_MS / 1000;
+}
 static int configure_lease(char **args) {
   fenced = 1;
   lease_owner = args[0];
@@ -71,8 +84,11 @@ static int lock_exclusive(int lock) {
   }
 }
 static int retire_owner(int owners, const char *owner, int lock, int result) {
-  /* Retirement is allowed after expiry, but only once all work is confirmed quiescent. */
-  if (flock(lock, LOCK_EX) < 0) return 70;
+  /* Retirement is allowed after expiry, but only once all work is confirmed quiescent. A signal
+     that lands while another owner holds the lock asks for what is already happening: leaving here
+     would keep the marker and report an exit nobody can vouch for. */
+  while (flock(lock, LOCK_EX) < 0)
+    if (errno != EINTR) return 70;
   if (unlinkat(owners, owner, 0) < 0 || fsync(owners) < 0) return 70;
   if (write(3, "Q", 1) != 1) return 70;
   return result;

@@ -12,6 +12,7 @@ for (const failed of ["admission", "readiness-grace", "http-drain", "runtime", "
     const exits: number[] = []
     const handlers = new Map<string, () => void>()
     installFailureAwareShutdownHandlers({
+      renewals: () => undefined,
       lifecycle: {
         begin() {
           if (begun) return false
@@ -73,6 +74,7 @@ test("repeat signal does not rerun pending phases; logger failure cannot skip cl
   const callbacks: (() => void)[] = []
   const exits: number[] = []
   installFailureAwareShutdownHandlers({
+    renewals: () => undefined,
     lifecycle: {
       begin() {
         const result = begin
@@ -133,6 +135,7 @@ test("unexpected synchronous shutdown failure exits nonzero with sanitized categ
   const exits: number[] = []
   const logs: string[] = []
   installFailureAwareShutdownHandlers({
+    renewals: () => undefined,
     lifecycle: { begin: () => true },
     signals: {
       on(_, cb) {
@@ -153,4 +156,56 @@ test("unexpected synchronous shutdown failure exits nonzero with sanitized categ
   for (let i = 0; i < 5; i++) await Promise.resolve()
   expect(exits).toEqual([1])
   expect(logs).toEqual(["starting", "failed"])
+})
+
+// An exit ends the container, and with it a CLI between spending its refresh token and saving the
+// new login. A person who insists still gets out.
+test("a second signal waits for a login in renewal, a third for nothing", async () => {
+  const saved = Promise.withResolvers<void>()
+  const leaving = (renewals: () => Promise<void> | undefined) => {
+    let begun = false
+    const logs: string[] = []
+    const exits: number[] = []
+    let signal = () => {}
+    installFailureAwareShutdownHandlers({
+      lifecycle: {
+        begin: () => {
+          const first = !begun
+          begun = true
+          return first
+        },
+      },
+      signals: {
+        on: (name, callback) => {
+          if (name === "SIGINT") signal = callback
+        },
+        exit: (code) => void exits.push(code),
+      },
+      shutdown: () => new Promise(() => {}),
+      renewals,
+      log: (kind) => void logs.push(kind),
+    })
+    return { logs, exits, signal: () => signal() }
+  }
+  const patient = leaving(() => saved.promise)
+  patient.signal()
+  patient.signal()
+  await Bun.sleep(1)
+  expect(patient.exits).toEqual([])
+  saved.resolve()
+  await Bun.sleep(1)
+  expect(patient.exits).toEqual([1])
+  expect(patient.logs).toEqual(["starting", "renewing"])
+
+  const insisting = leaving(() => new Promise(() => {}))
+  for (let i = 0; i < 3; i++) insisting.signal()
+  expect(insisting.exits).toEqual([1])
+
+  // A look that fails traps nobody either.
+  const broken = leaving(() => {
+    throw new Error("unreadable")
+  })
+  broken.signal()
+  expect(broken.signal).toThrow("unreadable")
+  expect(broken.exits).toEqual([1])
 })
