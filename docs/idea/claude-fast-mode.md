@@ -55,7 +55,7 @@ Every fallback calls `onFallback(reason, accountId)` (for the `claude_fast_fallb
 counter) and warns **once per Account and reason**. An Account whose `.claude.json` lacks its
 identity, or whose alias never resolves, falls back on every request, and debug logs alone hid it.
 
-The calibrated profile is CLI `2.1.354`, SDK `0.3.354`, Bun `1.5.0`. A custom CLI override,
+The calibrated profile is CLI `2.1.358`, SDK `0.3.358`, Bun `1.5.0`. A custom CLI override,
 a different Bun version or SDK manifest, or a binary SHA-256 differing from the captured Linux x64
 glibc build disables
 the direct transport at boot and emits a warning. The check accepts the image's staged PATH copy

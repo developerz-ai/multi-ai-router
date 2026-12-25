@@ -15,15 +15,34 @@ function headers(toolNames?: readonly string[]) {
   })
 }
 
-describe("Claude fast profile (2.1.354)", () => {
+describe("Claude fast profile (2.1.358)", () => {
   test("carries the tool-provenance beta and the native runtime version", () => {
     expect(FAST_BETAS).toContain("tool-provenance-2026-10-26")
     const out = headers()
     expect(out["User-Agent"]).toBe(`claude-cli/${CLAUDE_FAST_CLI_VERSION} (external, cli)`)
-    expect(out["User-Agent"]).toContain("2.1.354")
+    expect(out["User-Agent"]).toContain("2.1.358")
     expect(out["X-Stainless-Runtime-Version"]).toBe("v26.12.1")
     expect(out["X-Stainless-Package-Version"]).toBe("0.128.0")
     expect(out["x-claude-1p-request-class"]).toBe("main")
+  })
+
+  test("tool search and interactive betas stay opt-in and appear only once", () => {
+    const optional = [
+      "advanced-tool-use-2025-11-20",
+      "dangerous-tool-use-2026-09-03",
+      "thinking-display-updates-2026-08-18",
+      "afk-mode-2026-01-31",
+    ]
+    const base = headers()["anthropic-beta"]?.split(",") ?? []
+    expect(base).toHaveLength(14)
+    for (const beta of optional) expect(base).not.toContain(beta)
+    const out = fastHeaders({
+      accessToken: "private-token",
+      sessionId: "session",
+      contextTag: false,
+      betas: [...optional, ...base, ...optional].join(","),
+    })
+    expect(out["anthropic-beta"]?.split(",")).toEqual([...base, ...optional])
   })
 
   test("first-party classes distinguish foreground agents from compaction", () => {

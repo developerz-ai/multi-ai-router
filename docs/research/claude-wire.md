@@ -716,3 +716,26 @@ display `omitted` and the fourteen base betas. The same short prompt produced
 10,137 and 9,851 main-request bytes respectively. The PTY also sent Haiku 5.5
 summary-extraction requests. Stub replies can trigger retries, so these counts
 cannot establish a live usage difference.
+
+## CLI 2.1.358 recalibration (2026-12-25)
+
+The Agent SDK 0.3.358 Linux x64 glibc executable matched the SDK manifest
+(SHA-256 `b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5`).
+Compared 2.1.354 and 2.1.358 on Opus 5.6 using temporary homes, synthetic OAuth
+and a loopback HTTPS CONNECT server that rejected other destinations and
+returned local errors. Three additional 2.1.358 print requests passed
+`inspectIntegrity`. No live account or successful inference was tested.
+
+Across versions, header names and order, static profile values apart from the
+CLI version, top-level request keys and thinking settings matched within each
+mode. Node remained v26.12.1 and Stainless 0.128.0. Request identifiers and
+authorization values were excluded from the comparison.
+
+- Print (`external, sdk-cli`) with `ENABLE_TOOL_SEARCH=false` sent the fourteen
+  base betas. Default print added `advanced-tool-use-2025-11-20`.
+- Interactive (`external, cli`) also sent `dangerous-tool-use-2026-09-03`,
+  `thinking-display-updates-2026-08-18` and `afk-mode-2026-01-31`, with
+  `safeguards` and thinking display `updates` instead of print's `omitted`.
+
+Keep the mode-specific betas client-supplied. The router merges them after
+the base set, so their order can differ from the CLI.
