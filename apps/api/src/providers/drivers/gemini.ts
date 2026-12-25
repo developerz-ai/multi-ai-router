@@ -258,4 +258,11 @@ export const geminiDriver: ProviderDriver = {
   ...driver,
   modelListing: geminiModelListing,
   signForeignToolCalls,
+  // ai.google.dev/gemini-api/docs/pricing ("Free Tier" column) and /terms.
+  freeTier: {
+    access: "free-key",
+    url: "https://aistudio.google.com/apikey",
+    note: "Free on a project without billing: gemini-helium, gemini-4-hydrogen, gemini-3.8-flash and the smaller Flash models. Limits are per project and model, shown only in AI Studio. Prompts train Google's models. Terms: a paid project to serve users in the EEA, Switzerland or the UK.",
+    verifiedAt: "2026-12-25",
+  },
 }

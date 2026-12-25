@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createLogger } from "../../src/logging/logger"
 import type { RoutableAccount } from "../../src/services/dataplane"
+import { FREE_MODEL_RANKING } from "../../src/services/models"
 import type { PoolSnapshot } from "../../src/services/routing"
 import { type AccountOptions, account, jsonResponse } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness, post, settle } from "./harness"
@@ -12,10 +13,21 @@ import { bearer, CRYPTOR, harness, post, settle } from "./harness"
  * upstream throttle while another free model on the same key would have answered.
  */
 
-const SUPER = "nvidia/nemotron-3.5-super-vl:free"
-const ULTRA = "nvidia/nemotron-3-ultra-550b-a55b:free"
-const PARTICLE = "particle-ai/particle-1:free"
-const STEP5 = "stepfun-ai/step-5-preview"
+/** The nth id Kilo and OpenRouter both give away, in ranking order: the table is re-judged weekly. */
+const shared = (nth: number): string => {
+  const both = FREE_MODEL_RANKING.flatMap(
+    ({ ids }) => ids.kilo?.filter((id) => ids.openrouter?.includes(id)) ?? [],
+  )
+  const id = both[nth]
+  if (id === undefined) throw new Error(`the ranking has no shared free id ${nth}`)
+  return id
+}
+
+const FIRST = shared(0)
+const SECOND = shared(1)
+const THIRD = shared(2)
+/** One provider's alone, and ranked above them all. */
+const NIM = "qwen/qwen4-35b-a3b"
 
 const seat = (
   id: string,
@@ -71,41 +83,41 @@ describe("model `free`", () => {
   test("a throttled model walks to the same model elsewhere, then to the next smartest", async () => {
     const { app, upstream, usage } = harness({
       accounts: [
-        seat("kilo", "kilo", [PARTICLE, SUPER, ULTRA]),
-        seat("or", "openrouter", [PARTICLE, SUPER, ULTRA]),
+        seat("kilo", "kilo", [THIRD, FIRST, SECOND]),
+        seat("or", "openrouter", [THIRD, FIRST, SECOND]),
       ],
       pools: [pool("kilo", "or")],
       scope: "pools",
       poolIds: ["free"],
-      responses: [throttled, throttled, answer(ULTRA)],
+      responses: [throttled, throttled, answer(SECOND)],
     })
 
     const res = await app.request("/v1/chat/completions", chat("free"))
     expect(res.status).toBe(200)
-    expect(((await res.json()) as { model: string }).model).toBe(ULTRA)
+    expect(((await res.json()) as { model: string }).model).toBe(SECOND)
     await settle()
 
     expect(asked(upstream.calls)).toEqual([
-      ["kilo", SUPER],
-      ["or", SUPER],
-      ["kilo", ULTRA],
+      ["kilo", FIRST],
+      ["or", FIRST],
+      ["kilo", SECOND],
     ])
     // Every attempt is on the record: `free` is what was asked, `upstream_model` what was tried.
     // The number runs on across models, so the last attempt is the one that answered.
     expect(
       usage.rows.map((row) => [row.attempt, row.model, row.upstreamModel, row.outcome]),
     ).toEqual([
-      [1, "free", SUPER, "quota_exhausted"],
-      [2, "free", SUPER, "quota_exhausted"],
-      [3, "free", ULTRA, "success"],
+      [1, "free", FIRST, "quota_exhausted"],
+      [2, "free", FIRST, "quota_exhausted"],
+      [3, "free", SECOND, "success"],
     ])
   })
 
   test("a failure line names the attempt its usage row names, on every model walked", async () => {
     const lines: Record<string, unknown>[] = []
     const { app, usage } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER, ULTRA, PARTICLE])],
-      responses: [throttled, throttled, answer(PARTICLE)],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND, THIRD])],
+      responses: [throttled, throttled, answer(THIRD)],
       logger: createLogger({
         level: "warn",
         write: (line) => void lines.push(JSON.parse(line) as Record<string, unknown>),
@@ -123,7 +135,7 @@ describe("model `free`", () => {
 
   test("a stream that breaks on a later model says how many attempts the request made", async () => {
     const { app, usage } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER, ULTRA])],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND])],
       responses: [
         throttled,
         () => {
@@ -134,7 +146,7 @@ describe("model `free`", () => {
               else
                 controller.enqueue(
                   new TextEncoder().encode(
-                    `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: ULTRA, choices: [{ index: 0, delta: { content: "h" }, finish_reason: null }] })}\n\n`,
+                    `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: SECOND, choices: [{ index: 0, delta: { content: "h" }, finish_reason: null }] })}\n\n`,
                   ),
                 )
               sent = true
@@ -154,39 +166,36 @@ describe("model `free`", () => {
 
   test("the smartest model is asked first, wherever its account sits in the pool", async () => {
     const { app, upstream } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER]), seat("nim", "nvidia", [STEP5])],
+      accounts: [seat("kilo", "kilo", [FIRST]), seat("nim", "nvidia", [NIM])],
       pools: [pool("kilo", "nim")],
       scope: "pools",
       poolIds: ["free"],
-      responses: [answer(STEP5)],
+      responses: [answer(NIM)],
     })
 
     expect((await app.request("/v1/chat/completions", chat("free"))).status).toBe(200)
-    expect(asked(upstream.calls)).toEqual([["nim", STEP5]])
+    expect(asked(upstream.calls)).toEqual([["nim", NIM]])
   })
 
   test("a held model is skipped by the next request, and its account still serves the rest", async () => {
     const { app, upstream } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER, ULTRA])],
-      responses: [throttled, answer(ULTRA), answer(ULTRA)],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND])],
+      responses: [throttled, answer(SECOND), answer(SECOND)],
     })
 
     await app.request("/v1/chat/completions", chat("free"))
     await settle()
     expect((await app.request("/v1/chat/completions", chat("free"))).status).toBe(200)
     expect(asked(upstream.calls)).toEqual([
-      ["kilo", SUPER],
-      ["kilo", ULTRA],
-      ["kilo", ULTRA],
+      ["kilo", FIRST],
+      ["kilo", SECOND],
+      ["kilo", SECOND],
     ])
   })
 
   test("an allowance that is the account's is not walked model by model", async () => {
     const { app, upstream } = harness({
-      accounts: [
-        seat("kilo", "kilo", [SUPER, ULTRA, PARTICLE]),
-        seat("or", "openrouter", [PARTICLE]),
-      ],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND, THIRD]), seat("or", "openrouter", [THIRD])],
       pools: [pool("kilo", "or")],
       scope: "pools",
       poolIds: ["free"],
@@ -198,25 +207,25 @@ describe("model `free`", () => {
               code: 429,
             },
           }),
-        answer(PARTICLE),
+        answer(THIRD),
       ],
     })
 
     expect((await app.request("/v1/chat/completions", chat("free"))).status).toBe(200)
     expect(asked(upstream.calls)).toEqual([
-      ["kilo", SUPER],
-      ["or", PARTICLE],
+      ["kilo", FIRST],
+      ["or", THIRD],
     ])
   })
 
   test("nothing a key pays for is ever asked, even when every free model failed", async () => {
     const { app, upstream } = harness({
       accounts: [
-        seat("kilo", "kilo", [SUPER]),
-        seat("or", "openrouter", [SUPER, "deepseek/deepseek-v4.1-flash"]),
+        seat("kilo", "kilo", [FIRST]),
+        seat("or", "openrouter", [FIRST, "deepseek/deepseek-v4.1-flash"]),
         seat("compat", "openai-compatible", [], { snapshot: { supportedModels: [] } }),
         seat("renamed", "openrouter", ["anthropic/claude-opus-5.5"], {
-          modelAliases: { [SUPER]: "anthropic/claude-opus-5.5" },
+          modelAliases: { [FIRST]: "anthropic/claude-opus-5.5" },
         }),
       ],
       pools: [pool("kilo", "or", "compat", "renamed")],
@@ -228,8 +237,8 @@ describe("model `free`", () => {
     const res = await app.request("/v1/chat/completions", chat("free"))
     expect(res.status).toBe(429)
     expect(asked(upstream.calls)).toEqual([
-      ["kilo", SUPER],
-      ["or", SUPER],
+      ["kilo", FIRST],
+      ["or", FIRST],
     ])
   })
 
@@ -237,7 +246,7 @@ describe("model `free`", () => {
     const refuse = () =>
       jsonResponse(400, { error: { message: "messages: must not be empty", code: 400 } })
     const { app, upstream } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER, ULTRA, PARTICLE])],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND, THIRD])],
       responses: [refuse],
     })
 
@@ -278,14 +287,14 @@ describe("model `free`", () => {
       snapshot: { supportedModels: [] },
     })
     const reaching = harness({
-      accounts: [passthrough, seat("kilo", "kilo", [SUPER])],
-      responses: [answer(SUPER)],
+      accounts: [passthrough, seat("kilo", "kilo", [FIRST])],
+      responses: [answer(FIRST)],
     })
     const served = await reaching.app.request("/v1/models/free", { headers: bearer() })
     expect(served.status).toBe(200)
     expect(await served.json()).toMatchObject({
       id: "free",
-      resolved_model: SUPER,
+      resolved_model: FIRST,
       billing_class: "free",
       billing_classes: ["free"],
     })
@@ -298,7 +307,7 @@ describe("model `free`", () => {
     const { app, upstream } = harness({
       accounts: [
         seat("or", "openrouter", ["z-ai/glm-5.3"], { modelAliases: { free: "z-ai/glm-5.3" } }),
-        seat("kilo", "kilo", [SUPER]),
+        seat("kilo", "kilo", [FIRST]),
       ],
       responses: [answer("z-ai/glm-5.3")],
     })
@@ -314,32 +323,32 @@ describe("model `free`", () => {
     const options = {
       accounts: [
         seat("or", "openrouter", ["z-ai/glm-5.3"], { modelAliases: { free: "z-ai/glm-5.3" } }),
-        seat("kilo", "kilo", [SUPER]),
+        seat("kilo", "kilo", [FIRST]),
       ],
       pools: [pool("kilo")],
       scope: "pools" as const,
       poolIds: ["free"],
-      responses: [answer(SUPER)],
+      responses: [answer(FIRST)],
     }
     const { app, upstream } = harness(options)
 
     expect((await app.request("/v1/chat/completions", chat("free"))).status).toBe(200)
-    expect(asked(upstream.calls)).toEqual([["kilo", SUPER]])
+    expect(asked(upstream.calls)).toEqual([["kilo", FIRST]])
 
     const probe = harness(options)
     const served = await probe.app.request("/v1/models/free", { headers: bearer() })
     expect(served.status).toBe(200)
-    expect(await served.json()).toMatchObject({ id: "free", resolved_model: SUPER })
+    expect(await served.json()).toMatchObject({ id: "free", resolved_model: FIRST })
   })
 
   test("a named model is never moved onto a free one", async () => {
     const { app, upstream } = harness({
-      accounts: [seat("kilo", "kilo", [SUPER, ULTRA])],
+      accounts: [seat("kilo", "kilo", [FIRST, SECOND])],
       responses: [throttled],
     })
 
-    expect((await app.request("/v1/chat/completions", chat(SUPER))).status).toBe(429)
-    expect(asked(upstream.calls)).toEqual([["kilo", SUPER]])
+    expect((await app.request("/v1/chat/completions", chat(FIRST))).status).toBe(429)
+    expect(asked(upstream.calls)).toEqual([["kilo", FIRST]])
   })
 })
 
@@ -347,9 +356,9 @@ describe("GET /v1/free-models", () => {
   test("lists what the key reaches for nothing, smartest first", async () => {
     const { app } = harness({
       accounts: [
-        seat("kilo", "kilo", [PARTICLE, SUPER]),
-        seat("or", "openrouter", ["deepseek/deepseek-v4.1-flash", SUPER]),
-        seat("nim", "nvidia", [STEP5]),
+        seat("kilo", "kilo", [THIRD, FIRST]),
+        seat("or", "openrouter", ["deepseek/deepseek-v4.1-flash", FIRST]),
+        seat("nim", "nvidia", [NIM]),
       ],
       responses: [answer("x")],
       models: { describe: () => null, modelsOf: () => [] },
@@ -362,9 +371,9 @@ describe("GET /v1/free-models", () => {
     }
 
     expect(body.data.map(({ id, rank }) => [rank, id])).toEqual([
-      [1, STEP5],
-      [2, SUPER],
-      [3, PARTICLE],
+      [1, NIM],
+      [2, FIRST],
+      [3, THIRD],
     ])
     expect([...(body.data[1]?.providers ?? [])].sort()).toEqual(["kilo", "openrouter"])
     expect(body.ranking_as_of).toMatch(/^\d{4}-\d{2}-\d{2}$/)
