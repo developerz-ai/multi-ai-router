@@ -91,6 +91,56 @@ describe("kilo", () => {
     expect(result?.rateLimit?.retryAfterSeconds).toBe(300)
   })
 
+  // Bodies as Kilo-Org/cloud `ai-gateway/access-limit-responses.ts` writes them, 2026-12-25.
+  const RATE_LIMITED = { error: "Rate limit exceeded", error_type: "rate_limit_exceeded" }
+
+  test("so is today's wording of it, for a caller without a key and for one with", () => {
+    const anonymous = {
+      error: {
+        code: "PROMOTION_MODEL_LIMIT_REACHED",
+        message: "Sign up for free to continue and explore 500 other models. Or come back later.",
+      },
+      error_type: "rate_limit_exceeded",
+    }
+    const signedIn = {
+      ...RATE_LIMITED,
+      message: "Free model usage limit reached. Please try again later.",
+      account_quota: true,
+    }
+    for (const body of [anonymous, signedIn, JSON.stringify(signedIn)]) {
+      const result = kilo?.classifyFailure(response(429, { body }))
+      expect(result).toMatchObject({
+        kind: "rate-limited",
+        signal: "kilo:free-allowance",
+        rateLimit: { resetSource: "estimated", retryAfterSeconds: 300 },
+      })
+      expect(result?.modelScoped).toBeUndefined()
+    }
+  })
+
+  test("the short limit on paid calls has the same words and is not that allowance", () => {
+    const body = { ...RATE_LIMITED, message: "Too many requests. Please try again later." }
+    for (const account_quota of [undefined, false, "true"]) {
+      const result = kilo?.classifyFailure(response(429, { body: { ...body, account_quota } }))
+      expect(result?.kind).toBe("rate-limited")
+      expect(result?.signal).not.toBe("kilo:free-allowance")
+    }
+  })
+
+  test("a model whose data terms nobody accepted is about the model, not the client's request", () => {
+    const refused = [
+      { error: { code: "MODEL_DATA_CONSENT_REQUIRED", message: "X requires you to accept" } },
+      // An organization's bot key: no code, only the type beside the error.
+      { error: { message: "X is only available to users who accepted its data terms" } },
+    ]
+    for (const body of refused) {
+      const result = kilo?.classifyFailure(
+        response(400, { body: { ...body, error_type: "model_data_consent_required" } }),
+      )
+      expect(result).toMatchObject({ kind: "model-unsupported", retryable: true })
+    }
+  })
+
   test("an undeclared account is a candidate for free ids and nothing metered", () => {
     const serves = (model: string) =>
       kilo?.modelFamily !== undefined && inModelFamily(kilo.modelFamily, model)
@@ -200,7 +250,12 @@ describe("nvidia", () => {
 test("every free tier is dated and links to the vendor", () => {
   const stated = HTTP_DRIVERS.filter((driver) => driver.freeTier !== undefined)
 
-  expect(stated.map((driver) => driver.id).sort()).toEqual(["kilo", "nvidia", "openrouter"])
+  expect(stated.map((driver) => driver.id).sort()).toEqual([
+    "gemini",
+    "kilo",
+    "nvidia",
+    "openrouter",
+  ])
   for (const { freeTier } of stated) {
     expect(freeTier?.verifiedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(freeTier?.url.startsWith("https://")).toBe(true)

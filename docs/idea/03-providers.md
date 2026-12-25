@@ -861,7 +861,7 @@ and the router keeps selecting a credential that can no longer serve a request.
 | `deepseek` | HTTP `402`; on `402`/`400`, message **starts** `insufficient balance` | The one vendor here that answers a spent balance with the status that means it. The wording rule exists for the relayed case and to record a signal better than `http-status:402` |
 | `together` | HTTP `402` — a monthly spending cap | Documented and unambiguous. What is *not* documented is the status a zero prepaid balance returns, and Together is fully prepaid, so the shared wording rule stands behind the status |
 | `cerebras` | HTTP `402`, and nothing else | Cerebras' error page lists statuses only. A spent free-tier **day**, by contrast, is a `429` — clock-recoverable, never `exhausted` |
-| `kilo` | the shared wording rule; a paid id without a funded key is `401 PAID_MODEL_AUTH_REQUIRED`, which is `model-unsupported` | Read as `auth` it would park a keyless Account, which nobody can re-authorize, over one mistyped model |
+| `kilo` | the shared wording rule; a paid id without a funded key is `401 PAID_MODEL_AUTH_REQUIRED`, which is `model-unsupported`; so is `400 MODEL_DATA_CONSENT_REQUIRED`, a model whose data terms this account has not accepted | Read as `auth` it would park a keyless Account, which nobody can re-authorize, over one mistyped model |
 | `nvidia` | the shared wording rule, behind the `429` throttle guard | No published billing status. `404` and `410` are about the model, so the next account gets its turn |
 | `opencode-go` | HTTP `402`; message matches `insufficient account funds`. A team-owned key the Go plan does not cover — `403` *"Go Teams covers workspace members, not service accounts…"* / *"This API key belongs to the team…"* — is `credits-exhausted` (`opencode-go:plan-not-entitled`) | Observed live on a key with no pay-as-you-go balance. **Unobserved:** what a spent plan window answers with Extra Usage on and no balance; if it is this `402`, a clock-recoverable window lands in `exhausted`. The entitlement `403` was `auth`, whose `credential-rejected` re-test spends a live client request: one seat failed a real request about every 4 h with a `502` (prod 2026-11-09/10, sweep 101, 10.7). The key is valid and only a human changes the plan, so it parks `exhausted` and is re-tested only by the bounded background re-check |
 | `xai`, `mistral` | one shared wording rule, behind a guard that reads any `429` as a cooldown | Neither publishes a status for a depleted balance or a spend-suspended workspace. Encoding a guess is how a healthy account gets parked at `402`, so neither driver encodes one; the shared phrasing is the whole of it, and the signal it records says so |
@@ -993,7 +993,7 @@ Two lanes are pinned because they cost nothing, and a third was already here:
 
 | Provider | Account | What limits it (read 2026-11-23) |
 |---|---|---|
-| `kilo` | no credential | 200 free requests an hour per address. A signed-in key is counted per account |
+| `kilo` | no credential | An unpublished hourly allowance of free requests per address. A signed-in key is counted per account |
 | `nvidia` | free developer key | up to 40 requests a minute and 10,000 a day, varying by model ([catalog rate limits](https://build.nvidia.com/api/runtime/content/copy.yaml); separate from the [key page](https://build.nvidia.com/settings/api-keys)). Terms: development, not serving end users |
 | `openrouter` | any key | `:free` ids: 20 requests a minute; 50 a day, or 1,000 a day once the vendor account has spent $10 (published tier table, openrouter.ai). Fees and any one-credit rounding tolerance are documented separately and do not change these caps. The daily quota belongs to the vendor account, not a workspace. |
 
@@ -1024,11 +1024,12 @@ add form shows it. Nothing in routing or cost reads it: the upstream's own `429`
 **A throttle holds one model, an allowance holds the account.** The free hosts throttle per model far more often
 than they refuse a caller, so Kilo's relayed `rate-limited upstream` and every NVIDIA `429` hold only the model
 they were for (`modelScoped`), and the account keeps serving the rest. Kilo's hourly allowance is the opposite:
-`Rate limit exceeded for free models` names the caller, states no reset, and cools the account on an estimated
-five-minute re-test.
+it is the caller's, states no reset, and cools the account on an estimated five-minute re-test. Without a key it
+is the code `PROMOTION_MODEL_LIMIT_REACHED`; with one, `account_quota: true` beside the same words Kilo uses for
+its short limit on paid calls, so the driver reads the flag and not the sentence.
 
-**The ranking.** `FREE_MODEL_RANKING` (`services/models/free-ranking.ts`) orders free models smartest first and
-says by id where each is free. It is judged weekly by `.dz/schedules/free-providers.md` and shipped in the image, so
+**The ranking.** `FREE_MODEL_RANKING` (`services/models/free-ranking.ts`) orders free models by what answers, then
+by how smart it is, and says by id where each is free. It is judged weekly by `.dz/schedules/free-providers.md` and shipped in the image, so
 no request depends on somebody else's list. An id is listed only under a provider that never bills it: `groq` and
 `gemini` are absent because the same id is billed on a paid plan. `GET /v1/free-models` lists what the presenting
 key reaches for nothing, in that order; a name some in-scope account would bill is left out, because the router

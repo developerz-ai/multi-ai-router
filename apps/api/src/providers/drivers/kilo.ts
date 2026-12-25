@@ -50,27 +50,36 @@ const PAID_MODEL = ["PAID_MODEL_AUTH_REQUIRED"]
 
 /**
  * `error_type` values, beside `error` rather than inside it. Provenance: Kilo-Org/cloud
- * `packages/web-shared/src/lib/proxy-error-types.ts` and `ai-gateway/llm-proxy-helpers.ts`, read
- * 2026-11-23: each is a `404` (or, for the free auto router with nothing left, a `503`) about the
- * requested name. Blast radius: without it a retired id stops the chain as the client's mistake.
+ * `packages/web-shared/src/lib/proxy-error-types.ts` and `ai-gateway/model-routing-responses.ts`:
+ * each is a `404` (or, for the free auto router with nothing left, a `503`) about the requested name.
+ * `model_data_consent_required` is a `400` (`access-limit-responses.ts`, read 2026-12-25): the person
+ * behind this Account has not accepted that one model's data terms, so another Account may serve it.
+ * Blast radius: without it a retired id, or such a model, stops the chain as the client's mistake.
  */
 const MODEL_REFUSED = [
   "model_not_found",
   "unavailable_model",
   "model_not_allowed",
   "no_free_models_available",
+  "model_data_consent_required",
 ]
 
 /** The upstream serving one model is throttled; OpenRouter's wording, relayed (live, 2026-11-23). */
 const UPSTREAM_THROTTLE = /provider returned error|rate-limited upstream/i
 
 /**
- * The allowance itself: `429 "Rate limit exceeded for free models. Please try again later."`, 200
- * requests an hour per egress address, shared by every free model and stating no reset. Provenance:
- * kilo.ai/docs/gateway/usage-and-billing, read 2026-11-23. Account-wide, so it must not be read as
- * one model's throttle: that walks every model into the same wall, one refusal each.
+ * The allowance itself, a `429` that states no reset: per egress address without a key, per account
+ * with one, shared by every free model. Provenance: kilo.ai/docs/gateway/usage-and-billing and
+ * Kilo-Org/cloud `ai-gateway/access-limit-responses.ts`, read 2026-12-25. Without a key it is a code;
+ * with one it is `account_quota: true` beside the words of the short limit on paid calls
+ * ({@link readKiloFacts}). Account-wide, so it must not be read as one model's throttle: that walks
+ * every model into the same wall, one refusal each.
  */
-const FREE_ALLOWANCE = /rate limit exceeded for free models/i
+const ACCOUNT_QUOTA = "account_quota"
+const FREE_ALLOWANCE = ["PROMOTION_MODEL_LIMIT_REACHED", ACCOUNT_QUOTA]
+
+/** How the same refusal read until December 2026 (seen live, 2026-11-23). */
+const FREE_ALLOWANCE_WORDS = /rate limit exceeded for free models/i
 
 /**
  * Re-test cadence for that allowance. The window is an hour and slides, so some of it has usually
@@ -79,15 +88,23 @@ const FREE_ALLOWANCE = /rate limit exceeded for free models/i
  */
 const FREE_ALLOWANCE_RETEST_SECONDS = 5 * 60
 
-const ErrorType = z.object({ error_type: z.string() })
+const BesideError = z.object({
+  error_type: z.string().optional().catch(undefined),
+  account_quota: z.literal(true).optional().catch(undefined),
+})
 
-/** The shared envelope, with Kilo's sibling `error_type` standing in where `error` carries no type. */
+/**
+ * The shared envelope, with what Kilo says beside `error` standing in where `error` itself is silent:
+ * `error_type` for the type, and `account_quota: true` for the code.
+ */
 function readKiloFacts(body: unknown): UpstreamErrorFacts {
   const facts = readErrorFacts(body)
-  const parsed = ErrorType.safeParse(typeof body === "string" ? parseJson(body) : body)
-  return parsed.success && facts.type === undefined
-    ? { ...facts, type: parsed.data.error_type }
-    : facts
+  const { data: beside } = BesideError.safeParse(typeof body === "string" ? parseJson(body) : body)
+  return {
+    ...facts,
+    type: facts.type ?? beside?.error_type,
+    code: facts.code ?? (beside?.account_quota === true ? ACCOUNT_QUOTA : undefined),
+  }
 }
 
 function parseJson(text: string): unknown {
@@ -155,7 +172,11 @@ const driver = createHttpDriver({
     codeRule("model-unsupported", "kilo:paid-model", PAID_MODEL),
     typeRule("model-unsupported", "kilo:model-refused", MODEL_REFUSED),
     withResetEstimate(
-      messageRule("rate-limited", "kilo:free-allowance", FREE_ALLOWANCE, { statuses: [429] }),
+      codeRule("rate-limited", "kilo:free-allowance", FREE_ALLOWANCE),
+      FREE_ALLOWANCE_RETEST_SECONDS,
+    ),
+    withResetEstimate(
+      messageRule("rate-limited", "kilo:free-allowance", FREE_ALLOWANCE_WORDS, { statuses: [429] }),
       FREE_ALLOWANCE_RETEST_SECONDS,
     ),
     modelScoped(
@@ -174,7 +195,7 @@ export const kiloDriver: ProviderDriver = {
   freeTier: {
     access: "keyless",
     url: "https://kilo.ai/docs/gateway/usage-and-billing",
-    note: "No key needed for free models: 200 requests an hour per address. Free ids rotate, and prompts may be logged or used for training by the host.",
-    verifiedAt: "2026-11-23",
+    note: "No key needed for free models. The hourly allowance is per address, or per account with a key, and unpublished. Free ids rotate, and their hosts may train on your prompts.",
+    verifiedAt: "2026-12-25",
   },
 }
