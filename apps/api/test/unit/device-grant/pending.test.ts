@@ -41,6 +41,7 @@ const request = (over: Partial<GrantRequest> = {}): GrantRequest => ({
   clientId: "lol",
   clientName: "lol 1.7",
   deviceName: "seb@devbox",
+  profile: null,
   address: "203.0.113.7",
   addressKey: "ip:a",
   ...over,

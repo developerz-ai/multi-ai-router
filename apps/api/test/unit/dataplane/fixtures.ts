@@ -50,6 +50,7 @@ export function apiKeyRow(
     rateLimitRequests: null,
     rateLimitWindowSeconds: null,
     expiresAt: null,
+    viaConnect: false,
     revoked: false,
     revokedAt: null,
     lastUsedAt: null,
@@ -65,7 +66,7 @@ export function newRouterKey(): string {
 
 /** A repository whose only query is the indexed prefix lookup, counted so a test can assert it. */
 export interface StubKeyRepository {
-  findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]>
+  findUnrevokedWithTargetsByPrefix(prefix: string): Promise<ApiKeyWithTargets[]>
   readonly queries: number
   rows: ApiKeyRow[]
 }
@@ -78,16 +79,11 @@ export function keyRepository(
   let queries = 0
   const repo = {
     rows,
-    findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]> {
+    findUnrevokedWithTargetsByPrefix(prefix: string): Promise<ApiKeyWithTargets[]> {
       queries += 1
-      const usable = repo.rows.filter(
-        (row) =>
-          row.prefix === prefix &&
-          !row.revoked &&
-          (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()),
-      )
+      const unrevoked = repo.rows.filter((row) => row.prefix === prefix && !row.revoked)
       return Promise.resolve(
-        usable.map((key) => ({
+        unrevoked.map((key) => ({
           key,
           poolIds: targets.poolIds ?? [],
           accountIds: targets.accountIds ?? [],

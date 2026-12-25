@@ -94,6 +94,7 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "rateLimitRequests",
       "rateLimitWindowSeconds",
       "expiresAt",
+      "viaConnect",
       "revoked",
       "revokedAt",
       "lastUsedAt",

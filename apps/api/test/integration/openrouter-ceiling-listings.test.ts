@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ModelDescriptor } from "@multi-ai-router/core"
 import type { OpenRouterPriceList } from "../../src/services/dataplane/price-ceiling"
-import { account, jsonResponse } from "../unit/dataplane/fixtures"
+import { account, apiKeyRow, jsonResponse, newRouterKey } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness } from "./harness"
 
 /**
@@ -14,6 +14,8 @@ import { bearer, CRYPTOR, harness } from "./harness"
 /** The harness's router key (`fixtures.ts`, `apiKeyRow`). */
 const HARNESS_KEY_ID = "11111111-1111-4111-8111-111111111111"
 const OTHER_KEY_ID = "22222222-2222-4222-8222-222222222222"
+/** A key from the console login, which no ceiling below names. */
+const HANDED_OUT = newRouterKey()
 
 const DEAR = "anthropic/claude-opus-5.6"
 const CHEAP = "deepseek/deepseek-v4.1-flash"
@@ -65,15 +67,29 @@ function router(cappedKey: string, accounts = [openrouter()]) {
     },
     priceCeiling: { keyIds: new Set([cappedKey]), ceiling: { prompt: 1, completion: 5 } },
     openRouterPrices: PRICES,
+    otherKeys: [apiKeyRow(HANDED_OUT, CRYPTOR, { id: OTHER_KEY_ID, viaConnect: true })],
   })
-  const get = async (path: string) => {
-    const res = await app.request(path, { headers: bearer() })
+  const get = async (path: string, key?: string) => {
+    const res = await app.request(path, { headers: bearer(key) })
     return { status: res.status, body: await res.json() }
   }
-  const ids = async (path: string) =>
-    ((await get(path)).body as { data: { id: string }[] }).data.map((entry) => entry.id)
-  return { get, ids, upstream }
+  const ids = async (path: string, key?: string) =>
+    ((await get(path, key)).body as { data: { id: string }[] }).data.map((entry) => entry.id)
+  return { app, get, ids, upstream }
 }
+
+test("a key the console login handed out is under the ceiling without being named by it", async () => {
+  const { app, ids, upstream } = router(HARNESS_KEY_ID)
+  expect(await ids("/v1/catalog", HANDED_OUT)).toEqual([CHEAP, UNPRICED])
+  const refused = await app.request("/v1/chat/completions", {
+    method: "POST",
+    headers: { ...bearer(HANDED_OUT), "content-type": "application/json" },
+    body: JSON.stringify({ model: DEAR, messages: [{ role: "user", content: "hi" }] }),
+  })
+  expect(refused.status).toBe(400)
+  expect(JSON.stringify(await refused.json())).toContain("price ceiling")
+  expect(upstream.calls).toHaveLength(0)
+})
 
 describe("a key under an OpenRouter price ceiling", () => {
   test("/v1/catalog names what the ceiling lets through, and what has no known price", async () => {

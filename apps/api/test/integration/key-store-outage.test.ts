@@ -19,7 +19,7 @@ test("a store outage serves a warm key stale and refuses an unknown one 503 + Re
   let down = false
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         if (down) throw new Error("getaddrinfo ENOTFOUND pg-production-0.pg-production")
         return [{ key: apiKeyRow(key, cipher()), poolIds: [], accountIds: [] }]
       },

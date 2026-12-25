@@ -44,8 +44,8 @@ curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" 
 ## Log in by URL instead of pasting a key
 
 Anyone who can sign in to the console can give a client its key from the router's address alone. The
-client asks, prints a link and a code, and a person approves it at `/connect` and picks what the key
-may reach. [`lol`](#lol) does all of it in one command. For any other client, two calls do it, from
+client asks, prints a link and a code, and a person approves it at `/connect`, where one click grants
+everything for 90 days and less can be picked. [`lol`](#lol) does all of it in one command. For any other client, two calls do it, from
 any machine, one reached over ssh included:
 
 ```bash
@@ -74,6 +74,10 @@ Building this into a client:
 - Poll every `interval` seconds until `expires_in` runs out. `authorization_pending` means keep
   going; `slow_down` means add 5 seconds to the interval; a `5xx` or a dropped connection means try
   again. `access_denied`, `expired_token` and `invalid_grant` are final: start over.
+- Send `profile` with the first call when your client keeps routers under names (`profile=work`): the
+  person approving sees it, and it goes into the key's name.
+- The answer's `expires_in` is how many seconds the key lives; no `expires_in` means it never expires.
+  Past that every call is a `401` whose message says the key expired: log in again.
 - The answer's `scope` is `all`, `pools` or `accounts`, and `key_name` is the key's name in the
   console: show it, so its owner can find the key again.
 - Show the `user_code` beside the link even when you print `verification_uri_complete`. Comparing the

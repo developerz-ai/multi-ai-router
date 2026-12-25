@@ -26,7 +26,7 @@ for (const invalidateAll of [false, true]) {
     let revoked = false
     const verifier = createRouterKeyVerifier({
       loadCandidates: repositoryCandidateLoader({
-        findUsableWithTargetsByPrefix: async () => {
+        findUnrevokedWithTargetsByPrefix: async () => {
           const rows = revoked ? [] : [loaded(row)]
           entered.release()
           await gate.promise
@@ -55,7 +55,7 @@ test("a scope narrowed during a pending load is never served or cached wide", as
   let targets = ["pool-a", "pool-b"]
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         const rows = [loaded(row, targets)]
         entered.release()
         await gate.promise
@@ -83,7 +83,7 @@ test("an unrelated invalidation reloads a pending load once for all waiters", as
   let verified = 0
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         calls++
         entered.release()
         await gate.promise
@@ -115,7 +115,7 @@ test("continuous invalidation during a load is bounded and retryable", async () 
   let invalidate = () => {}
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         calls++
         if (churning) invalidate()
         return [loaded(row)]
@@ -143,7 +143,7 @@ test("concurrent identical cache misses share one bounded lookup", async () => {
   let calls = 0
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         calls++
         await gate.promise
         return [loaded(apiKeyRow(key, cipher()))]
@@ -169,7 +169,7 @@ test("a key expiring during its load is refused", async () => {
   let at = NOW.getTime()
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         const row = apiKeyRow(key, cipher(), { expiresAt: new Date(at + 1) })
         at += 2
         return [loaded(row)]

@@ -81,9 +81,13 @@ export function connectRoutes(deps: ConnectRoutesDeps): Hono<AppEnv> {
     const body = validate(deviceAuthorizationBody, await readOAuthParams(c.req.raw, deps))
     if (!body.ok) return refuse(c, "invalid_request", body.failure.message)
 
-    const { client_id: clientId, client_name: clientName, device_name: deviceName } = body.value
-    const address = requestClientIp(c, deps.trustedHops)
-    const started = deps.service.start({ clientId, clientName, deviceName, address })
+    const started = deps.service.start({
+      clientId: body.value.client_id,
+      clientName: body.value.client_name,
+      deviceName: body.value.device_name,
+      profile: body.value.profile,
+      address: requestClientIp(c, deps.trustedHops),
+    })
     if (started.kind === "full") {
       c.header("Retry-After", String(started.retryAfterSeconds))
       return refuse(c, "slow_down", "too many logins are waiting for an approval", 429)
@@ -110,6 +114,8 @@ export function connectRoutes(deps: ConnectRoutesDeps): Hono<AppEnv> {
       return c.json({
         access_token: outcome.key,
         token_type: "Bearer",
+        // RFC 6749 §5.1: seconds from now. Left out for a key that never expires.
+        ...(outcome.expiresInSeconds === null ? {} : { expires_in: outcome.expiresInSeconds }),
         scope: outcome.scope,
         key_name: outcome.name,
       })

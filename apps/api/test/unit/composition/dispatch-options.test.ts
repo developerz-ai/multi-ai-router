@@ -107,13 +107,25 @@ describe("dispatchOptionsFromEnv", () => {
 
     test("unset is today's behaviour: no rule reaches any request", () => {
       const options = dispatchOptionsFromEnv(parseEnv(base))
-      expect(priceCeilingFor(options.priceCeiling, DEV)).toBeUndefined()
+      expect(priceCeilingFor(options.priceCeiling, { id: DEV })).toBeUndefined()
     })
 
     test("a listed key is capped, an unlisted one is not", () => {
       const options = dispatchOptionsFromEnv(parseEnv(capped))
-      expect(priceCeilingFor(options.priceCeiling, DEV)).toEqual({ prompt: 1, completion: 5 })
-      expect(priceCeilingFor(options.priceCeiling, APP)).toBeUndefined()
+      expect(priceCeilingFor(options.priceCeiling, { id: DEV })).toEqual({
+        prompt: 1,
+        completion: 5,
+      })
+      expect(priceCeilingFor(options.priceCeiling, { id: APP })).toBeUndefined()
+      expect(priceCeilingFor(options.priceCeiling, { id: APP, viaConnect: false })).toBeUndefined()
+    })
+
+    test("a key the console login handed out is capped unlisted, and only where a ceiling is set", () => {
+      const handedOut = { id: APP, viaConnect: true }
+      const on = dispatchOptionsFromEnv(parseEnv(capped))
+      expect(priceCeilingFor(on.priceCeiling, handedOut)).toEqual({ prompt: 1, completion: 5 })
+      const off = dispatchOptionsFromEnv(parseEnv(base))
+      expect(priceCeilingFor(off.priceCeiling, handedOut)).toBeUndefined()
     })
 
     test("one half of the ceiling alone is a ceiling on that half", () => {

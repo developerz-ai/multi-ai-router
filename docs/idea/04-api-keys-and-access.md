@@ -276,7 +276,7 @@ Every key carries a **scope** — the set of Accounts it may reach — in one of
 | Tool | slug, optional | What the key is used from (`claude-code`, `ci`). Same slug rule |
 | Purpose | free text, optional | Trimmed, at most 500 characters; blank stores as unset; must not contain U+0000 (`400`) |
 | Rate limit | requests per window | Enforced as an **exact sliding window** over accepted requests, in memory, before the request body is read — a refusal must cost less than the request it refuses. Over the ceiling → `429` `key_rate_limited` + `Retry-After`, and never `quota_exhausted`: one key spending its allowance is not the pool running out. **Per replica**, deliberately: a shared counter would put a round trip on the request path, so two replicas admit up to twice the ceiling |
-| Expiry | timestamp, optional | a key past expiry is rejected exactly like a revoked one. A new or **changed** expiry must lie in the future (`expiry_in_past`); an edit that resends the stored one is accepted, so an expired key can still be renamed or re-scoped; the console shows it as `expired`, not `active`, and does not count it among active keys |
+| Expiry | timestamp, optional | a key past expiry is rejected like a revoked one, `401` `key_revoked`, and whoever presents its exact value is told the day it expired. A new or **changed** expiry must lie in the future (`expiry_in_past`); an edit that resends the stored one is accepted, so an expired key can still be renamed or re-scoped; the console shows it as `expired`, not `active`, and does not count it among active keys |
 | Revoked | flag | one-way |
 
 All four attribution fields are nullable (a key minted before they existed is unlabelled) and `PATCH null` clears each. `GET /api/admin/keys` takes exact-match `?owner=` and `?tool=` filters, which combine; a value that is not a valid slug answers `400`, and so does any other query parameter. The convention is to name keys `<owner>/<tool>`; it is documentation, not validation, and `name` stays free text.
@@ -383,9 +383,9 @@ ssh, where no browser can call back to `localhost`.
 | Step | Request | Answer |
 |---|---|---|
 | Find | `GET /.well-known/oauth-authorization-server` | the two endpoints below, under `PUBLIC_URL`'s origin, or the origin the request came to when that is unset |
-| Ask | `POST /v1/connect/device`: `client_id` (a slug, it becomes the key's `tool`), optional `client_name` and `device_name` (80 characters each, no control or invisible ones) | `device_code`, `user_code`, `verification_uri` (`<origin>/connect`), `verification_uri_complete`, `expires_in`, `interval` |
-| Approve | the person opens `/connect` signed in, compares the code with the one in the terminal, picks the scope | `GET /api/admin/connect/:userCode`, then `POST …/approve` or `…/deny` |
-| Fetch | `POST /v1/connect/token`: `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code`, `client_id` | `400` `authorization_pending` until then; once, `200` `{access_token, token_type: "Bearer", scope: "all" \| "pools" \| "accounts", key_name}` |
+| Ask | `POST /v1/connect/device`: `client_id` (a slug, it becomes the key's `tool`), optional `client_name`, `device_name` and `profile`, the name the client files this router under (80 characters each, no control or invisible ones). A field the router does not know is ignored | `device_code`, `user_code`, `verification_uri` (`<origin>/connect`), `verification_uri_complete`, `expires_in`, `interval` |
+| Approve | the person opens `/connect` signed in, compares the code with the one in the terminal, and approves what the page opens with or narrows it | `GET /api/admin/connect/:userCode`, then `POST …/approve` or `…/deny` |
+| Fetch | `POST /v1/connect/token`: `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code`, `client_id` | `400` `authorization_pending` until then; once, `200` `{access_token, token_type: "Bearer", expires_in, scope: "all" \| "pools" \| "accounts", key_name}`; `expires_in` is the seconds the key has left, absent when it never expires |
 
 Both `POST`s take a form, as the RFC has it, or JSON. They answer errors in OAuth's own shape,
 `{error, error_description}`, and not in a dialect's; only a body over `ADMIN_LOGIN_JSON_MAX_BYTES`
@@ -404,10 +404,22 @@ is the router's ordinary `413`.
 - **The key is an ordinary key.** Approving mints through the same service as **Mint key**: named,
   listed, scoped, editable, revocable, its value retrievable from the console at any time. `tool` is
   the `client_id`, whatever the body says.
+- **One click is enough.** The page opens on **Everything** for the router's default lifetime, and says
+  so beside the button; pools, accounts, another lifetime and another name are there to pick. Whoever
+  starts a login from their own terminal wants to go back to it. Why that is acceptable:
+  [07-security.md](07-security.md#connecting-a-client-by-url). `all` never leases a key out of a vend
+  pool ([14-key-vending.md](14-key-vending.md)); that takes a `pools` scope, and the page says it.
+- **The key ends.** `lifetimeDays` in the approval: 1 to 3650, `null` for never, and left out it is
+  `CONNECT_KEY_TTL_DAYS` (90). A length and not an instant, so the router's clock counts it;
+  `expiresAt` is a `400` there. A client that logs in again gets a new key.
+- **It is under the OpenRouter price ceiling** wherever one is configured (`OPENROUTER_MAX_PRICE_*`,
+  [03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles)),
+  though `OPENROUTER_MAX_PRICE_KEYS` cannot name a key that does not exist yet. `api_keys.via_connect`
+  marks such a key. A key minted on the Keys page is capped only when it is named.
 - **The approver states the scope.** Leaving `scope` out of `POST /api/admin/keys` means `all`;
   leaving it out of an approval is a `400`, because nobody typed this key's request themselves.
 - **A name already taken is a `409` and the request goes on waiting**, so the person picks another.
-  The suggested one is `<person>/<client_id>@<machine>`, suffixed until it is free.
+  The suggested one is `<person>/<client_id>[/<profile>]@<machine>`, suffixed until it is free.
 - **The value goes to the client alone, in one answer.** The approval's own answer carries the key's
   view. Between the two only the key's id is held; the poll decrypts the stored value.
 - **Requests live in process memory**, bounded in total and per address (`CONNECT_*`,
@@ -501,7 +513,7 @@ Paths and purpose only. Handler detail belongs in [01-architecture.md](01-archit
 | `/api/admin/accounts/**` | upstream account CRUD, health, re-check, test, model discovery, connect/reconnect | yes — CRUD + disable + re-check + test + `POST /:id/models/discover` + `PATCH`/`PUT /:id/models`, and connect/reconnect for both flows (the `claude` CLI's login, and the authorization-code flow the router drives) |
 | `/api/admin/pools/**` | pool CRUD, membership, policy, weights, priority order, overflow account | yes — CRUD, plus `POST /:id/members` and `DELETE /:id/members/:accountId` for one membership at a time; a `PATCH` is refused when stale only if it carries `revision` (see [Pool membership writes](#pool-membership-writes)) |
 | `/api/admin/keys/**` | list, create, reveal, edit limits and bindings, revoke | yes |
-| `/api/admin/connect/:userCode` | a client waiting for a key: who asks and from where (`GET`), `POST …/approve` with a create-key body whose `scope` is required, `POST …/deny`. Unknown, decided and expired codes are one `404`, `connect_request_not_found` ([Connecting a client by URL](#connecting-a-client-by-url)) | yes |
+| `/api/admin/connect/:userCode` | a client waiting for a key: who asks and from where (`GET`), `POST …/approve` with a create-key body whose `scope` is required and whose end is `lifetimeDays`, `POST …/deny`. Unknown, decided and expired codes are one `404`, `connect_request_not_found` ([Connecting a client by URL](#connecting-a-client-by-url)) | yes |
 | `/api/admin/egress-proxies` | every vendor's proxies, the accounts using each, and each assigned proxy's health (`GET /`); try one (`POST /test`, `POST /accounts/:id/test`); assign, clear, and set the replace mode (`PATCH` / `DELETE /accounts/:id`, `PATCH /accounts/:id/replace`). No answer carries a proxy password or a vendor key | yes |
 | `/api/admin/providers` | the static provider registry, so the console's account form is never a second copy of it | yes |
 | `GET /api/admin/usage` | totals, series and breakdowns by key, account, pool, model, over a window; optional repeated `owner`, `tool`, `model`, `keyId`, `poolId`, `accountId` filters (`400` on invalid filters or unknown query keys; see [08-observability](08-observability.md#filters)) | yes |

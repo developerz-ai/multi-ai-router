@@ -57,7 +57,7 @@ describe.skipIf(!runnable)("api key attribution against a live database", () => 
     expect(legacy?.tool).toBeNull()
     expect(legacy?.purpose).toBeNull()
 
-    const usable = await repository.findUsableWithTargetsByPrefix(prefix, new Date())
+    const usable = await repository.findUnrevokedWithTargetsByPrefix(prefix)
     expect(usable.map((row) => row.key.name)).toEqual(["legacy-laptop"])
 
     // A NULL label is not an empty string: the owner filter must not match it.

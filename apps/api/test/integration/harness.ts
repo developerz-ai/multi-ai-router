@@ -254,8 +254,8 @@ export function post(body = MESSAGE, headers: Record<string, string> = {}): Requ
   }
 }
 
-export function bearer(): Record<string, string> {
-  return { authorization: `Bearer ${KEY}` }
+export function bearer(key = KEY): Record<string, string> {
+  return { authorization: `Bearer ${key}` }
 }
 
 export async function settle(): Promise<void> {

@@ -10,8 +10,8 @@ import {
 } from "../../src/lib/connect-access"
 import { KEY_SCOPE_MAX_TARGETS, scopeInput } from "../../src/lib/key-scope"
 
-// What a person can grant on /connect, and in what words. The rule the whole file holds: nothing is
-// granted that was not ticked, and what is ticked is what is sent.
+// What a person can grant on /connect, and in what words. The rule the whole file holds: what is said
+// is what is sent, and a narrower choice grants nothing that was not ticked.
 
 function account(
   id: string,
@@ -124,8 +124,7 @@ describe("scopeInput", () => {
 describe("accessBlocker", () => {
   const sub = account("sub", "anthropic-oauth")
 
-  test("nothing chosen, or a choice with nothing ticked, cannot be approved", () => {
-    expect(accessBlocker(null, [])).toContain("Choose what it may use")
+  test("a choice with nothing ticked cannot be approved", () => {
     expect(accessBlocker("pools", [])).toContain("at least one pool")
     expect(accessBlocker("accounts", [])).toContain("at least one account")
   })

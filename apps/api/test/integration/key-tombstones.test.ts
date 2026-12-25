@@ -228,7 +228,7 @@ describe.skipIf(!historyUrl)("a purged key keeps its attribution", () => {
 
       // Positive control: the lookup and the list DO find the key before it goes, so the empty
       // results below mean "gone", not "wrong prefix".
-      const usable = await keys.findUsableWithTargetsByPrefix(prefix, new Date())
+      const usable = await keys.findUnrevokedWithTargetsByPrefix(prefix)
       expect(usable.map((row) => row.key.id)).toEqual([id])
       const before = await keysService.list()
       if (!before.ok) throw new Error("list failed")
@@ -243,7 +243,7 @@ describe.skipIf(!historyUrl)("a purged key keeps its attribution", () => {
       // The tombstone exists, and still nothing but the label loader can see it.
       expect((await tombstones.listAll()).some((row) => row.id === id)).toBe(true)
 
-      expect(await keys.findUsableWithTargetsByPrefix(prefix, new Date())).toEqual([])
+      expect(await keys.findUnrevokedWithTargetsByPrefix(prefix)).toEqual([])
       const revealed = await keysService.reveal(id)
       expect(revealed.ok).toBe(false)
       if (!revealed.ok)

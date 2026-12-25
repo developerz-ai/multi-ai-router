@@ -35,18 +35,15 @@ export interface KeyCandidate {
   readonly scope: KeyScopeSnapshot
 }
 
-/** Every usable row sharing a display prefix, each with its scope. Runs on a cache miss only. */
-export type KeyCandidateLoader = (prefix: string, now: Date) => Promise<readonly KeyCandidate[]>
+/** Every unrevoked row sharing a display prefix, each with its scope. Runs on a cache miss only. */
+export type KeyCandidateLoader = (prefix: string) => Promise<readonly KeyCandidate[]>
 
 /**
  * The loader: one statement returns the candidate rows *and* their scope targets, so a
- * scoped key's miss is one indexed query instead of three (`findUsableWithTargetsByPrefix`).
+ * scoped key's miss is one indexed query instead of three (`findUnrevokedWithTargetsByPrefix`).
  */
 export function repositoryCandidateLoader(source: {
-  findUsableWithTargetsByPrefix(
-    prefix: string,
-    now: Date,
-  ): Promise<
+  findUnrevokedWithTargetsByPrefix(prefix: string): Promise<
     readonly {
       readonly key: ApiKeyRow
       readonly poolIds: readonly string[]
@@ -54,11 +51,9 @@ export function repositoryCandidateLoader(source: {
     }[]
   >
 }): KeyCandidateLoader {
-  return async (prefix, now) =>
-    (await source.findUsableWithTargetsByPrefix(prefix, now)).map(
-      ({ key, poolIds, accountIds }) => ({
-        row: key,
-        scope: keyScopeSnapshot(key.scope, { poolIds, accountIds }),
-      }),
-    )
+  return async (prefix) =>
+    (await source.findUnrevokedWithTargetsByPrefix(prefix)).map(({ key, poolIds, accountIds }) => ({
+      row: key,
+      scope: keyScopeSnapshot(key.scope, { poolIds, accountIds }),
+    }))
 }

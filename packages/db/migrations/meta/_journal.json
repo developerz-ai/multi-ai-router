@@ -498,6 +498,13 @@
       "when": 1797001049652,
       "tag": "0070_openrouter_model_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798178503387,
+      "tag": "0071_api_keys_via_connect",
+      "breakpoints": true
     }
   ]
 }

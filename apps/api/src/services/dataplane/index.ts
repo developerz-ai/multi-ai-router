@@ -142,7 +142,7 @@ export {
   type SdkServableCandidate,
   type ServableCandidate,
 } from "./plan"
-export type { OverCeiling } from "./price-ceiling"
+export type { CeilingKey, OverCeiling } from "./price-ceiling"
 export { admitHalfOpenProbe, type HalfOpenProbe } from "./probe"
 export {
   type CatalogProvider,

@@ -60,6 +60,8 @@ export interface RevealedKey {
 /** What the client an operator approved is handed: the value, and what it may tell its user. */
 export interface DeliveredKey extends RevealedKey {
   readonly scope: KeyScope
+  /** `null` never expires. */
+  readonly expiresAt: Date | null
 }
 
 export function toKeyView(row: ApiKeyListRow, targets: KeyScopeTargets): ApiKeyView {

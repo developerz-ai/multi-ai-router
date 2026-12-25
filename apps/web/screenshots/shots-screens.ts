@@ -77,13 +77,6 @@ export const SCREENS: readonly Screen[] = [
     fullPage: true,
   },
   {
-    name: "connect-everything",
-    path: CONNECT,
-    ready: ASKED,
-    act: (page) => page.getByRole("radio", { name: /^Everything/ }).check(),
-    fullPage: true,
-  },
-  {
     name: "connect-done",
     path: CONNECT,
     ready: ASKED,

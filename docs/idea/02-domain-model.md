@@ -292,6 +292,7 @@ Verification path: indexed lookup by display prefix → decrypt → constant-tim
 | `purpose` | string, optional | Free text, trimmed, at most 500 characters |
 | `rateLimit` | config | Per-key request/token ceiling |
 | `expiresAt` | timestamp, optional | |
+| `viaConnect` | bool | Handed to a client by the console login, not minted on the Keys page. Such a key is under the OpenRouter price ceiling wherever one is configured (0071). Set at mint, never edited |
 | `revoked` | bool | Excluded from verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS` (up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` longer while Postgres does not answer) |
 
 ### Key scope — full vs. limited

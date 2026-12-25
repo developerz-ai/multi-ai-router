@@ -1,3 +1,4 @@
+import type { KeyLifetime } from "../key-lifetime"
 import { request } from "./client"
 import { isApiError, isConflict } from "./errors"
 import type { CreateKeyInput, KeyScopeInput } from "./router-keys"
@@ -17,15 +18,23 @@ export interface ConnectRequestView {
   readonly clientName: string | null
   /** `user@host` of the machine it runs on. */
   readonly deviceName: string | null
+  /** The name the client files this router under. */
+  readonly profile: string | null
   readonly address: string | null
   readonly requestedAt: string
   readonly expiresAt: string
   readonly suggestedName: string
+  /** What the key gets when the answer names no `lifetimeDays`. */
+  readonly defaultLifetimeDays: number
 }
 
-/** The mint's body with the scope required, and no `tool`: that is the client's own id. */
-export type ApproveConnectInput = Omit<CreateKeyInput, "scope" | "tool"> & {
+/**
+ * The mint's body with the scope required, and no `tool`: that is the client's own id. Its end is a
+ * length, counted by the router's clock.
+ */
+export type ApproveConnectInput = Omit<CreateKeyInput, "scope" | "tool" | "expiresAt"> & {
   readonly scope: KeyScopeInput
+  readonly lifetimeDays: KeyLifetime
 }
 
 export function fetchConnectRequest(code: string): Promise<ConnectRequestView> {

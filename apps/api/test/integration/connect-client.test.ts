@@ -202,6 +202,8 @@ describe.skipIf(ownDatabaseUrl === "")("what the client is refused", () => {
       // A right-to-left override reorders what stands beside it on the approval page.
       { client_id: "lol", device_name: "seb@\u202Exobved" },
       { client_id: "lol", device_name: "seb\nApproved by security" },
+      { client_id: "lol", profile: "work\nApproved by security" },
+      { client_id: "lol", profile: "x".repeat(81) },
     ] as Record<string, string>[])
       expect(await errorOf(await send("/v1/connect/device", params))).toEqual({
         status: 400,
@@ -313,6 +315,17 @@ describe.skipIf(ownDatabaseUrl === "")("the operator's side", () => {
     ).not.toContain(name)
   })
 
+  test("a lifetime of nothing, of a fraction or past ten years is refused", async () => {
+    const { user_code } = await start()
+    const body = { name: unique("lifetime"), scope: EVERYTHING }
+    for (const lifetimeDays of [0, 1.5, 3_651, "90"])
+      expect((await approve(user_code, { ...body, lifetimeDays })).status).toBe(400)
+    // An instant is read off the approver's clock, so the end is a length alone.
+    const expiresAt = "2099-01-01T00:00:00.000Z"
+    expect((await approve(user_code, { ...body, expiresAt })).status).toBe(400)
+    expect((await approve(user_code, body)).status).toBe(200)
+  })
+
   test("a taken name is a 409 that leaves the request waiting for another one", async () => {
     const { user_code, device_code } = await start()
     const taken = unique("taken")
@@ -371,7 +384,8 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
       service_documentation: "https://github.com/developerz-ai/multi-ai-router",
     })
 
-    const asked = await start({}, "203.0.113.7")
+    // `future` is a field this router does not know: a newer client's request still works.
+    const asked = await start({ profile: "work", future: "1" }, "203.0.113.7")
     expect(asked).toMatchObject({
       verification_uri: `${router.base}/connect`,
       verification_uri_complete: `${router.base}/connect?code=${asked.user_code}`,
@@ -391,8 +405,10 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
         clientId: "lol",
         clientName: "lol 1.7",
         deviceName: "seb@devbox",
+        profile: "work",
         address: "203.0.113.7",
-        suggestedName: "admin/lol@devbox",
+        suggestedName: "admin/lol/work@devbox",
+        defaultLifetimeDays: 90,
       },
     })
 
@@ -401,10 +417,11 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
       name: shown.body.suggestedName,
       scope: { kind: "accounts", accountIds: [account.id] },
       tool: "something-else",
+      lifetimeDays: 30,
     })
     expect(approved).toMatchObject({
       status: 200,
-      body: { name: "admin/lol@devbox", tool: "lol", revoked: false },
+      body: { name: "admin/lol/work@devbox", tool: "lol", revoked: false },
     })
     expect(approved.body).not.toHaveProperty("value")
     const keyId = String(approved.body.id)
@@ -416,10 +433,14 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
       {
         access_token: expect.stringMatching(/^mar_live_/),
         token_type: "Bearer",
+        expires_in: expect.any(Number),
         scope: "accounts",
-        key_name: "admin/lol@devbox",
+        key_name: "admin/lol/work@devbox",
       },
     ])
+    const left = 30 * 86_400 - Number(granted[0]?.body.expires_in)
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(left).toBeLessThan(60)
     expect((await poll(asked.device_code)).body.error).toBe("invalid_grant")
 
     const key = String(granted[0]?.body.access_token)
@@ -431,9 +452,9 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
     // An ordinary key: listed, and its next suggestion makes room for it.
     const listed = await admin("GET", `/keys/${keyId}`)
     expect(listed.body).toMatchObject({ scope: { kind: "accounts", accountIds: [account.id] } })
-    const again = await start()
+    const again = await start({ profile: "work" })
     expect((await admin("GET", `/connect/${again.user_code}`)).body.suggestedName).toBe(
-      "admin/lol@devbox-2",
+      "admin/lol/work@devbox-2",
     )
 
     const trail = await auditOf(keyId)
@@ -444,8 +465,45 @@ describe.skipIf(ownDatabaseUrl === "")("a login, end to end", () => {
     expect(trail[0]).toMatchObject({ clientIp: "203.0.113.7", userAgent: "lol/1.7" })
     expect(trail[1]?.detail).toMatchObject({
       tool: "lol",
-      requestedBy: { clientName: "lol 1.7", deviceName: "seb@devbox", address: "203.0.113.7" },
+      requestedBy: {
+        clientName: "lol 1.7",
+        profile: "work",
+        deviceName: "seb@devbox",
+        address: "203.0.113.7",
+      },
     })
+    expect(await createApiKeyRepository(fixture.db()).findById(keyId)).toMatchObject({
+      viaConnect: true,
+    })
+  })
+
+  test("a key that never expires says so by no `expires_in`", async () => {
+    const { device_code, user_code } = await start()
+    const approved = await approve(user_code, {
+      name: unique("forever"),
+      scope: EVERYTHING,
+      lifetimeDays: null,
+    })
+    expect(approved.body.expiresAt).toBeNull()
+    const { status, body } = await poll(device_code)
+    expect(status).toBe(200)
+    expect(body).not.toHaveProperty("expires_in")
+  })
+
+  test("a key whose time is over is a 401 that says so", async () => {
+    const { device_code, user_code } = await start()
+    const approved = await approve(user_code, { name: unique("over"), scope: EVERYTHING })
+    const { body } = await poll(device_code)
+    await createApiKeyRepository(fixture.db()).update(
+      String(approved.body.id),
+      { expiresAt: new Date("2026-01-01T00:00:00.000Z") },
+      new Date(),
+    )
+    const answer = await fetch(`${router.base}/v1/models`, {
+      headers: bearerHeaders(String(body.access_token)),
+    })
+    expect(answer.status).toBe(401)
+    expect(JSON.stringify(await answer.json())).toContain("expired on 2026-01-01")
   })
 
   test("a key revoked before the client fetched it is not handed out", async () => {

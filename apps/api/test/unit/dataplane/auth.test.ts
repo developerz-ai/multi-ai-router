@@ -114,11 +114,29 @@ describe("router key verification", () => {
     await expect(subject.verify(key)).rejects.toThrow(KeyRevokedError)
   })
 
-  test("rejects an expired key exactly like a revoked one", async () => {
+  test("an expired key is refused with the day it expired, and asked of the store once", async () => {
+    const key = newRouterKey()
+    const expiresAt = new Date(NOW.getTime() - 1_000)
+    const { subject, repository } = verifier([apiKeyRow(key, cipher(), { expiresAt })])
+    for (let time = 0; time < 2; time += 1) {
+      const refusal = await subject.verify(key).catch((error: unknown) => error)
+      expect(refusal).toBeInstanceOf(KeyRevokedError)
+      expect(refusal).toMatchObject({
+        status: 401,
+        message:
+          "This router API key expired on 2026-01-01: log in again, or ask the operator for a new one",
+      })
+    }
+    expect(repository.queries).toBe(1)
+  })
+
+  test("only the exact value is told so: a guess at an expired key's prefix learns nothing", async () => {
     const key = newRouterKey()
     const expiresAt = new Date(NOW.getTime() - 1_000)
     const { subject } = verifier([apiKeyRow(key, cipher(), { expiresAt })])
-    await expect(subject.verify(key)).rejects.toThrow(KeyRevokedError)
+    await expect(subject.verify(`${key.slice(0, 17)}${"Z".repeat(24)}`)).rejects.toThrow(
+      "The presented router API key is unknown, revoked, or expired",
+    )
   })
 
   test("rejects a malformed value without ever querying", async () => {
@@ -193,7 +211,7 @@ describe("router key verification", () => {
     await subject.verify(key)
     testClock.advance(31_000)
 
-    await expect(subject.verify(key)).rejects.toThrow(KeyRevokedError)
+    await expect(subject.verify(key)).rejects.toThrow("expired on 2026-01-01")
   })
 
   test("re-queries once the cache TTL lapses", async () => {

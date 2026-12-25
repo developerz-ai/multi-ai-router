@@ -137,6 +137,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       requestId: input.requestId,
       clientRequestId: input.identity.clientRequestId,
       apiKeyId: input.key.id,
+      viaConnect: input.key.viaConnect,
       sessionKey: session.key,
       model,
       ingressDialect: input.ingress,

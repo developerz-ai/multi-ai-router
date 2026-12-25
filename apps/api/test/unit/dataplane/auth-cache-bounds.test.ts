@@ -20,10 +20,10 @@ function subject(
   let failing: Error | null = null
   let hold: Promise<void> | null = null
   const wrapped = {
-    async findUsableWithTargetsByPrefix(prefix: string, now: Date) {
+    async findUnrevokedWithTargetsByPrefix(prefix: string) {
       if (hold !== null) await hold
       if (failing !== null) throw failing
-      return repository.findUsableWithTargetsByPrefix(prefix, now)
+      return repository.findUnrevokedWithTargetsByPrefix(prefix)
     },
   }
   return {
@@ -209,7 +209,7 @@ test("the combined loader resolves a scoped key from one statement", async () =>
   let statements = 0
   const verifier = createRouterKeyVerifier({
     loadCandidates: repositoryCandidateLoader({
-      findUsableWithTargetsByPrefix: async () => {
+      findUnrevokedWithTargetsByPrefix: async () => {
         statements++
         return [{ key: row, poolIds: ["pool-b", "pool-a"], accountIds: [] }]
       },

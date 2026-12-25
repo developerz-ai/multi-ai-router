@@ -15,12 +15,17 @@ describe("CONNECT_*", () => {
     ).toMatchObject({ ttlSeconds: 60, pollIntervalSeconds: 60 })
   })
 
+  test("a key lifetime of no days is refused: it would hand out dead keys", () => {
+    expect(() => read({ CONNECT_KEY_TTL_DAYS: "0" })).toThrow("CONNECT_KEY_TTL_DAYS")
+  })
+
   test("the defaults, and every one of them set", () => {
     expect(read()).toEqual({
       ttlSeconds: 600,
       pollIntervalSeconds: 5,
       maxPending: 1_000,
       maxPendingPerAddress: 10,
+      keyLifetimeDays: 90,
     })
     expect(
       read({
@@ -28,7 +33,14 @@ describe("CONNECT_*", () => {
         CONNECT_POLL_INTERVAL_SECONDS: "2",
         CONNECT_MAX_PENDING: "20",
         CONNECT_MAX_PENDING_PER_ADDRESS: "3",
+        CONNECT_KEY_TTL_DAYS: "7",
       }),
-    ).toEqual({ ttlSeconds: 300, pollIntervalSeconds: 2, maxPending: 20, maxPendingPerAddress: 3 })
+    ).toEqual({
+      ttlSeconds: 300,
+      pollIntervalSeconds: 2,
+      maxPending: 20,
+      maxPendingPerAddress: 3,
+      keyLifetimeDays: 7,
+    })
   })
 })

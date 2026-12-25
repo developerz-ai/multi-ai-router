@@ -17,8 +17,9 @@ import {
 import { fire, typeInto } from "../support/dom"
 
 /**
- * `/connect`: a client asked for a key, and a person decides. What must hold: nothing is granted
- * that was not ticked, what is ticked is what is sent, and every end says what to do next.
+ * `/connect`: a client asked for a key, and a person decides. What must hold: the page says what
+ * Approve grants before it is pressed, what it says is what is sent, and every end says what to do
+ * next.
  */
 
 const originalFetch = globalThis.fetch
@@ -49,6 +50,12 @@ const target = (root: HTMLElement, label: string): HTMLButtonElement => {
   return found
 }
 
+const lifetime = (root: HTMLElement): HTMLSelectElement => {
+  const select = root.querySelector<HTMLSelectElement>('select[name="lifetime"]')
+  if (select === null) throw new Error("no lifetime")
+  return select
+}
+
 const answer = (root: HTMLElement) =>
   root.querySelector("[data-connect-answer]")?.textContent?.replace(/\s+/g, " ") ?? ""
 
@@ -62,44 +69,68 @@ const sent = (calls: readonly Call[], verb: string) =>
   calls.filter((call) => call.method === "POST" && call.path.endsWith(`/${verb}`))
 
 describe("the question", () => {
-  test("shows who asks and the code, and grants nothing by itself", async () => {
-    stubAdmin()
+  test("shows who asks and the code, says what one click grants, and sends nothing by itself", async () => {
+    const calls = stubAdmin()
     await visit(LINK, ({ root }) => {
       expect(root.querySelector("h1")?.textContent).toBe("Let lol use this router?")
-      for (const fact of [CODE, "lol 1.7 (lol)", "dev@buildbox", "203.0.113.7", "2m ago"]) {
+      for (const fact of [CODE, "lol 1.7 (lol)", "dev@buildbox", "team", "203.0.113.7", "2m ago"]) {
         expect(root.textContent).toContain(fact)
       }
       expect(root.textContent).toContain("Signed in as dev")
       expect(root.textContent).toContain(
         "Approve only if you started this yourself. Check that your terminal shows this same code.",
       )
-      expect(root.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0)
       expect(root.querySelectorAll('input[type="radio"]')).toHaveLength(3)
-      expect(button(root, "Approve").disabled).toBe(true)
-      expect(answer(root)).toContain("Choose what it may use.")
+      const checked = root.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')
+      expect([...checked].map((radio) => radio.value)).toEqual(["all"])
+      expect(lifetime(root).value).toBe("90")
+      expect(answer(root)).toContain(
+        "lol will be able to use every account on this router for 90 days.",
+      )
+      expect(button(root, "Approve").disabled).toBe(false)
+      expect(calls.filter((call) => call.method === "POST")).toEqual([])
       expect(field(root, "name").value).toBe("dev/lol@buildbox")
     })
   })
 
-  test("Everything says whose accounts that is, and sends exactly that", async () => {
+  test("approving as it opens is one click, and Everything says whose accounts that is", async () => {
     const calls = stubAdmin()
     await visit(LINK, async ({ root }) => {
       expect(root.textContent).toContain(
-        "Every account on this router: other people's too, and accounts added later.",
+        "Every account on this router: other people's too, and accounts added later. Not the API keys it holds to hand out",
       )
-      await choose(root, "all")
-      expect(answer(root)).toContain("lol will be able to use every account on this router.")
       await approve(root)
       expect(sent(calls, "approve")).toEqual([
         {
           method: "POST",
           path: `/connect/${CODE}/approve`,
-          body: { name: "dev/lol@buildbox", scope: { kind: "all" } },
+          body: { name: "dev/lol@buildbox", scope: { kind: "all" }, lifetimeDays: 90 },
         },
       ])
       expect(root.querySelector("h1")?.textContent).toBe("Done. Go back to your terminal.")
       expect(document.activeElement).toBe(root.querySelector("h1"))
+      expect(root.textContent).toContain(
+        "lol can now use every account on this router for 90 days.",
+      )
       expect(root.textContent).toContain("dev/lol@buildbox")
+    })
+  })
+
+  test("the key ends when the person says, or never", async () => {
+    const calls = stubAdmin()
+    await visit(LINK, async ({ root }) => {
+      expect([...lifetime(root).options].map((option) => option.text)).toEqual([
+        "30 days",
+        "90 days",
+        "1 year",
+        "Never",
+      ])
+      lifetime(root).value = "never"
+      fire(lifetime(root), "change")
+      await settle()
+      expect(answer(root)).toContain("every account on this router until you revoke it.")
+      await approve(root)
+      expect(sent(calls, "approve")[0]?.body).toMatchObject({ lifetimeDays: null })
     })
   })
 
@@ -123,7 +154,7 @@ describe("the question", () => {
       target(root, "gpt-2").click()
       await settle()
       expect([box.checked, box.indeterminate]).toEqual([false, true])
-      expect(answer(root)).toContain("lol will be able to use 1 account.")
+      expect(answer(root)).toContain("lol will be able to use 1 account for 90 days.")
 
       target(root, "router-key").click()
       await settle()
@@ -131,8 +162,9 @@ describe("the question", () => {
       expect(sent(calls, "approve")[0]?.body).toEqual({
         name: "dev/lol@buildbox",
         scope: { kind: "accounts", accountIds: ["gpt-1", "router-key"] },
+        lifetimeDays: 90,
       })
-      expect(root.textContent).toContain("lol can now use 2 accounts.")
+      expect(root.textContent).toContain("lol can now use 2 accounts for 90 days.")
     })
   })
 
@@ -231,6 +263,7 @@ describe("the question", () => {
       expect(sent(calls, "approve")[1]?.body).toEqual({
         name: "dev/lol@buildbox-2",
         scope: { kind: "accounts", accountIds: ["gpt-1"] },
+        lifetimeDays: 90,
       })
       expect(root.querySelector("h1")?.textContent).toBe("Done. Go back to your terminal.")
     })
@@ -256,7 +289,7 @@ describe("the question", () => {
       await settle()
       expect(answer(root)).toContain("gpt-1 was deleted")
       expect(field(root, "name").getAttribute("aria-invalid")).toBeNull()
-      expect(answer(root)).toContain("lol will be able to use 1 account.")
+      expect(answer(root)).toContain("lol will be able to use 1 account for 90 days.")
       await approve(root)
       expect(sent(calls, "approve")[1]?.body).toMatchObject({
         scope: { kind: "accounts", accountIds: ["gpt-2"] },

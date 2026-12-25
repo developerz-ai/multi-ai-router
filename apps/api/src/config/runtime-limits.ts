@@ -48,6 +48,7 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   CONNECT_POLL_INTERVAL_SECONDS: atLeastOne.optional(),
   CONNECT_MAX_PENDING: atLeastOne.optional(),
   CONNECT_MAX_PENDING_PER_ADDRESS: atLeastOne.optional(),
+  CONNECT_KEY_TTL_DAYS: atLeastOne.optional(),
   // Scheduler.
   SCHEDULER_TASK_MAX_RUN_MINUTES: atLeastOne.optional(),
   MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS: wholeNumber.optional(),
@@ -116,6 +117,8 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
       maxPending: raw.CONNECT_MAX_PENDING ?? 1_000,
       // An office behind one address logs in a handful of machines at a time, not a hundred.
       maxPendingPerAddress: raw.CONNECT_MAX_PENDING_PER_ADDRESS ?? 10,
+      // How long the key lives when the approver picks nothing else.
+      keyLifetimeDays: raw.CONNECT_KEY_TTL_DAYS ?? 90,
     },
     schedulerLimits: {
       taskMaxRunMinutes: raw.SCHEDULER_TASK_MAX_RUN_MINUTES ?? 60,

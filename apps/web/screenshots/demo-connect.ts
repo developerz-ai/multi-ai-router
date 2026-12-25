@@ -15,10 +15,12 @@ export const connectRequest: ConnectRequestView = {
   clientId: "lol",
   clientName: "lol",
   deviceName: "alice@devbox-1",
+  profile: "team",
   address: "203.0.113.24",
   requestedAt: iso(-MINUTE),
   expiresAt: iso(9 * MINUTE),
-  suggestedName: "alice/lol@devbox-1",
+  suggestedName: "alice/lol/team@devbox-1",
+  defaultLifetimeDays: 90,
 }
 
 /** `POST /connect/:userCode/approve`. */
@@ -32,7 +34,7 @@ export const approvedKey: ApiKeyView = {
   purpose: null,
   scope: { kind: "accounts", poolIds: [], accountIds: ["demo-claude-1", "demo-openrouter"] },
   rateLimit: null,
-  expiresAt: null,
+  expiresAt: iso(90 * 24 * 60 * MINUTE),
   revoked: false,
   revokedAt: null,
   lastUsedAt: null,

@@ -33,6 +33,8 @@ export const deviceAuthorizationBody = z.object({
   client_id: CLIENT_ID,
   client_name: SHOWN_TEXT,
   device_name: SHOWN_TEXT,
+  /** The name the client files this router under (`lol connect <url> work`). */
+  profile: SHOWN_TEXT,
 })
 
 export const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -43,6 +45,16 @@ export const deviceTokenBody = z.object({
   client_id: z.string("is required"),
 })
 
-/** The mint's own body, with the scope stated: leaving it out there means every account. */
-export const approveConnectBody = createKeyBody.extend({ scope: keyScopeInput })
+/** Ten years. A longer life is `null`, which says what it means. */
+export const KEY_LIFETIME_MAX_DAYS = 3_650
+
+/**
+ * The mint's own body, with the scope stated: leaving it out there means every account. Its end is a
+ * length and not an instant, so the router's clock counts it and not the approver's.
+ */
+export const approveConnectBody = createKeyBody.omit({ expiresAt: true }).extend({
+  scope: keyScopeInput,
+  /** `null` never expires. Omitted: `CONNECT_KEY_TTL_DAYS`. */
+  lifetimeDays: z.number().int().min(1).max(KEY_LIFETIME_MAX_DAYS).nullable().optional(),
+})
 export type ApproveConnectBody = z.infer<typeof approveConnectBody>
