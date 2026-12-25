@@ -17,6 +17,7 @@ import type { Env } from "./config/env"
 import { listenOptions } from "./config/listen"
 import { createLogger, type Logger } from "./logging/logger"
 import { captureException, initSentry } from "./observability"
+import { renewalsInProgress } from "./providers/claude-sdk/login/renewal"
 import { createAccountProbe } from "./services/health/accountProbe"
 import { createClaudeCliProbe } from "./services/health/claudeCliProbe"
 import { createDatabaseProbe } from "./services/health/databaseProbe"
@@ -24,7 +25,13 @@ import { installCrashHandlers } from "./services/shutdown/crash-handlers"
 import { createLifecycle } from "./services/shutdown/lifecycle"
 import { shutdownPhases } from "./services/shutdown/phases"
 import { runShutdownPhases } from "./services/shutdown/run-phases"
-import { announceUnready, drain, installShutdownHandlers } from "./services/shutdown/transport"
+import { createServing } from "./services/shutdown/serving"
+import {
+  announceUnready,
+  drain,
+  finishHandOver,
+  installShutdownHandlers,
+} from "./services/shutdown/transport"
 
 /**
  * The only module that boots: it reads the environment, migrates, builds the app, and opens the
@@ -159,7 +166,8 @@ async function main(): Promise<void> {
   // the 15 s heartbeat a quiet SDK stream sends to stay alive — see `Env.serverIdleTimeoutSeconds`.
   // Inference requests are held off it per request (`middleware/idleClock.ts`); `fetch` hands the
   // server to Hono as `c.env`, which is how that middleware reaches `server.timeout`.
-  const server = Bun.serve({ ...listenOptions(env), fetch: app.fetch })
+  const serving = createServing<unknown>(app.fetch, lifecycle.shuttingDown)
+  const server = Bun.serve({ ...listenOptions(env), fetch: serving.fetch })
   logger.info("router listening", {
     component: "transport",
     version: VERSION,
@@ -173,12 +181,22 @@ async function main(): Promise<void> {
 
   // Readiness and HTTP draining precede runtime producer, auxiliary-pool and writer phases.
   // The orchestrator must cover their complete configured bounds plus the final main-pool close.
+  let handingOver = Promise.resolve()
   const shutdown = () =>
     runShutdownPhases(
       shutdownPhases({
         announceUnready: () => announceUnready(env, logger),
+        endEventStreams: () => runtime.endEventStreams(),
+        drainHttp: () => {
+          const drained = drain(server, env, logger)
+          // The successor serves by now and waits for the Claude accounts. They go once the last
+          // accepted request has its response, however long the open ones still stream. The grace is
+          // what the orchestrator needs to notice; a request that takes longer gets no longer.
+          handingOver = serving.answered(env.shutdownReadyGraceMs).then(() => runtime.handOver())
+          return drained
+        },
+        finishHandOver: () => finishHandOver(handingOver, env, logger),
         closeAdmission: () => runtime.closeAdmission(),
-        drainHttp: () => drain(server, env, logger),
         stopRuntime: () => runtime.stop(),
         closeDatabase: () => database.close(),
       }),
@@ -190,7 +208,9 @@ async function main(): Promise<void> {
           error,
         }),
     )
-  installShutdownHandlers(lifecycle, logger, shutdown)
+  installShutdownHandlers(lifecycle, logger, shutdown, () =>
+    renewalsInProgress(runtime.catalog.accounts().flatMap(({ configDir }) => configDir ?? [])),
+  )
   crashShutdown = () => {
     // A signal-driven shutdown already under way owns the exit.
     if (!lifecycle.begin()) return

@@ -13,7 +13,7 @@ import { createReplicaLeaseManager } from "../../src/providers/claude-sdk/replic
 import { createReplicaStorage } from "../../src/providers/claude-sdk/replica-storage"
 import { createStorageAttachmentHelper } from "../../src/providers/claude-sdk/replica-storage-helper"
 import { healthRoutes } from "../../src/routes/health"
-import type { ReadinessProbes } from "../../src/services/health/readiness"
+import type { ReadinessProbes, StartupOwnership } from "../../src/services/health/readiness"
 
 /**
  * Controlled two-pod rehearsal. One node, one shared RWO volume path, two processes modelled as two
@@ -35,10 +35,7 @@ const PROBE_EVERY_MS = 200
 /** Ten seconds of probes: a successor still not ready by then fails the assertions below. */
 const HANDOFF_MAX_PROBES = 50
 
-function probesFor(
-  startup: () => "none" | "pending" | "acquired",
-  shuttingDown: () => boolean,
-): ReadinessProbes {
+function probesFor(startup: () => StartupOwnership, shuttingDown: () => boolean): ReadinessProbes {
   return {
     database: () => Promise.resolve(true),
     ownership: () => Promise.resolve(startup()),
@@ -116,7 +113,7 @@ function runtimeFor(
       breakerWriter: writer,
     },
     { replicaLease, ownership: { closeAdmission: noop, stop: () => replicaLease.stop(asyncNoop) } },
-    { usage: writer },
+    { usage: writer, unownedAccounts: { check: noop } },
     {
       activeRequests: { closeAdmission: noop, stop: stopRequest },
       closeBackgroundAdmission: noop,

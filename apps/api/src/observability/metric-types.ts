@@ -88,6 +88,8 @@ export interface RouterMetrics {
   setProbeAdmissions(sample: ProbeAdmissionSample): void
   /** Per scrape: resident memory and event-loop delay since the previous scrape. */
   setProcess(sample: ProcessSample): void
+  /** Per scrape: Claude accounts another process still owns (`composition/unowned-accounts.ts`). */
+  setClaudeAccountsUnowned(count: number): void
   /** One client release lookup for a gated model listing (`services/models/client-release.ts`). */
   observeClientReleaseLookup(release: string, outcome: "success" | "failed"): void
   /** Creates each release's series at 0, so an alert on `increase` sees the first failure. */

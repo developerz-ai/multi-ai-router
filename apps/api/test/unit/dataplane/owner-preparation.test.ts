@@ -39,6 +39,8 @@ for (const designated of [false, true]) {
           withMetadataOwner: async () => {
             throw new UpstreamAdmissionRefused()
           },
+          working: () => false,
+          drain: async () => {},
           closeAdmission: () => {},
           stop: async () => {},
         },

@@ -18,9 +18,11 @@ function guardedFiles(): string[] {
     .sort()
 }
 
+const read = (file: string): string => readFileSync(`${folder}/${file}`, "utf8")
+
 /** Statements with their comment lines removed, one per drizzle breakpoint. */
-function statements(file: string): string[] {
-  return readFileSync(`${folder}/${file}`, "utf8")
+function statements(sql: string): string[] {
+  return sql
     .split("--> statement-breakpoint")
     .map((part) =>
       part
@@ -63,7 +65,7 @@ describe("migration replay guards", () => {
 
   for (const file of guardedFiles()) {
     test(`${file}: every statement is replay-safe`, () => {
-      const all = statements(file)
+      const all = statements(read(file))
       const violations = all.flatMap((statement) =>
         RULES.filter((rule) => rule.unsafe(statement)).map((rule) => `${rule.name}: ${statement}`),
       )
@@ -81,9 +83,59 @@ describe("migration replay guards", () => {
   }
 
   test("0044 builds its indexes before it takes any ACCESS EXCLUSIVE lock", () => {
-    const all = statements("0044_index_hygiene.sql")
+    const all = statements(read("0044_index_hygiene.sql"))
     const lastCreate = all.findLastIndex((s) => /CREATE INDEX/i.test(s))
     const firstExclusive = all.findIndex((s) => /DROP INDEX|ADD CONSTRAINT/i.test(s))
     expect(lastCreate).toBeLessThan(firstExclusive)
+  })
+})
+
+/**
+ * A release runs two versions on one schema: the new process migrates at boot while the old one
+ * still serves, and the old one then finishes its streams and writes their usage rows. So a
+ * migration only adds. What takes something away waits for a release whose predecessor no longer
+ * uses it, and says so in a comment line: `-- previous release: <why it does not miss this>`.
+ */
+const FIRST_OVERLAPPED = 72
+const TAKES_AWAY: readonly RegExp[] = [
+  /\bDROP (TABLE|COLUMN|TYPE|VIEW|FUNCTION)\b/i,
+  /\bRENAME\b/i,
+  /\bSET NOT NULL\b/i,
+  /\bALTER COLUMN "?\w+"? (SET DATA )?TYPE\b/i,
+  /\bADD CONSTRAINT\b/i,
+  // The old version's INSERT does not name the column, so it needs a value of its own.
+  /\bADD COLUMN (?!.*\bDEFAULT\b).*\bNOT NULL\b/i,
+]
+const EXPLAINED = /^\s*-- previous release: \S/m
+
+function unexplained(sql: string): string[] {
+  if (EXPLAINED.test(sql)) return []
+  return statements(sql).filter((statement) => TAKES_AWAY.some((form) => form.test(statement)))
+}
+
+describe("the version before runs on this schema too", () => {
+  for (const file of guardedFiles().filter((name) => Number(name.slice(0, 4)) >= FIRST_OVERLAPPED))
+    test(file, () => expect(unexplained(read(file))).toEqual([]))
+
+  test("taking something away needs its reason; adding does not", () => {
+    for (const statement of [
+      'ALTER TABLE "a" DROP COLUMN IF EXISTS "b";',
+      'DROP TABLE IF EXISTS "a";',
+      'ALTER TABLE "a" RENAME COLUMN "b" TO "c";',
+      'ALTER TABLE "a" ALTER COLUMN "b" SET NOT NULL;',
+      'ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE bigint;',
+      'ALTER TABLE "a" ADD CONSTRAINT "c" CHECK ("b" > 0);',
+      'ALTER TABLE "a" ADD COLUMN IF NOT EXISTS "b" text NOT NULL;',
+    ]) {
+      expect(unexplained(statement)).toEqual([statement])
+      expect(unexplained(`-- previous release: stopped reading it\n${statement}`)).toEqual([])
+    }
+    for (const statement of [
+      'ALTER TABLE "a" ADD COLUMN IF NOT EXISTS "b" boolean DEFAULT false NOT NULL;',
+      'ALTER TABLE "a" ADD COLUMN IF NOT EXISTS "b" text;',
+      'CREATE TABLE IF NOT EXISTS "a" ("b" text PRIMARY KEY NOT NULL);',
+      'DROP INDEX IF EXISTS "a_idx";',
+    ])
+      expect(unexplained(statement)).toEqual([])
   })
 })

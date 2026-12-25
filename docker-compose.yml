@@ -58,10 +58,11 @@ services:
     # Survive host reboots and crashes, but stay down after an explicit `docker compose stop`.
     restart: unless-stopped
 
-    # Covers all default shutdown phases: readiness 0s + HTTP 15s + concurrent producers 15s
-    # + concurrent auxiliary pool closes 5s + concurrent writer drains 15s + main pool close 5s.
-    # The 55s bound leaves 5s for scheduling/cleanup. Raise grace alongside custom drain limits.
-    stop_grace_period: 60s
+    # Covers all default shutdown phases: readiness 0s + HTTP 15s + hand-over 15s + concurrent
+    # producers 15s + concurrent auxiliary pool closes 5s + concurrent writer drains 15s + main pool
+    # close 5s. The 70s bound leaves 5s for scheduling/cleanup. Raise grace alongside custom drain
+    # limits.
+    stop_grace_period: 75s
 
     # Resource limits (09-deployment.md §Sizing). Budget 512 MB baseline + ~245 MB per
     # concurrent claude subprocess: ~2.96 GB at the CLAUDE_SDK_MAX_CONCURRENCY default of 10.

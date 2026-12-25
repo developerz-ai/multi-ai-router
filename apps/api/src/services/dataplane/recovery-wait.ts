@@ -81,6 +81,11 @@ export interface RecoveryWaiter {
    * without sleeping, once `probeBudgetMs` since the first pause is spent.
    */
   pauseForProbe(): Promise<boolean>
+  /**
+   * Sleeps one interval while another process owns the account; false once its own budget is spent.
+   * It takes nothing from the recovery budget: an account that changed owner may want a permit next.
+   */
+  pauseForOwner(): Promise<boolean>
   /** Wall-clock instant the model-throttle budget reaches, read from `now`. */
   modelDeadline(now: Date): Date
   /** Sleeps one interval within the model-throttle budget; false, without sleeping, once spent. */
@@ -101,26 +106,34 @@ export function createRecoveryWaiter(deps: {
   const modelBudgetMs = deps.options?.modelThrottleBudgetMs ?? 0
   let modelWaitedMs = 0
   const probeBudgetMs = Math.max(budgetMs, deps.options?.probeBudgetMs ?? 0)
+  const ownerBudgetMs = Math.max(budgetMs, deps.options?.ownerBudgetMs ?? 0)
+  let ownerWaitedMs = 0
   const intervalMs = Math.max(1, deps.options?.intervalMs ?? 250)
   let started: number | undefined
   const left = (total: number) =>
     started === undefined ? total : Math.max(0, total - (deps.clock.elapsed() - started))
   const logged = new Set<string>()
-  /** One interval inside `total`, measured from the request's first pause; logged once per kind. */
+  /** Sleeps, logged once per kind, and answers how long it took. */
+  const sleepFor = async (ms: number, message: string, budget: number): Promise<number> => {
+    if (!logged.has(message)) {
+      logged.add(message)
+      deps.log?.info(message, { budgetMs: budget })
+    }
+    const before = deps.clock.elapsed()
+    const took = () => Math.max(0, deps.clock.elapsed() - before)
+    try {
+      await deps.sleep(ms, deps.signal)
+    } finally {
+      deps.onWaited?.(took())
+    }
+    return took()
+  }
+  /** One interval inside `total`, measured from the request's first pause. */
   const sleepWithin = async (total: number, message: string): Promise<boolean> => {
     const remaining = left(total)
     if (remaining <= 0) return false
     started ??= deps.clock.elapsed()
-    if (!logged.has(message)) {
-      logged.add(message)
-      deps.log?.info(message, { budgetMs: total })
-    }
-    const before = deps.clock.elapsed()
-    try {
-      await deps.sleep(Math.min(intervalMs, remaining), deps.signal)
-    } finally {
-      deps.onWaited?.(Math.max(0, deps.clock.elapsed() - before))
-    }
+    await sleepFor(Math.min(intervalMs, remaining), message, total)
     return true
   }
   return {
@@ -128,24 +141,25 @@ export function createRecoveryWaiter(deps: {
     deadline: (now) => new Date(now.getTime() + left(budgetMs)),
     pause: () => sleepWithin(budgetMs, "waiting for a recovery permit"),
     pauseForProbe: () => sleepWithin(probeBudgetMs, "riding a recovery probe in flight"),
+    pauseForOwner: async () => {
+      const interval = Math.min(intervalMs, ownerBudgetMs - ownerWaitedMs)
+      if (interval <= 0) return false
+      const message = "waiting for an account another process owns"
+      const took = await sleepFor(interval, message, ownerBudgetMs)
+      // Never less than the interval asked for, so the loop ends on any clock.
+      ownerWaitedMs += Math.max(interval, took)
+      if (started !== undefined) started += took
+      return true
+    },
     // Its own budget, measured in time asleep, so a recovery wait before it does not spend it.
     modelDeadline: (now) => new Date(now.getTime() + Math.max(0, modelBudgetMs - modelWaitedMs)),
     pauseForModel: async () => {
       const remaining = modelBudgetMs - modelWaitedMs
       if (remaining <= 0) return false
-      if (!logged.has("model")) {
-        logged.add("model")
-        deps.log?.info("waiting out a model throttle hold", { budgetMs: modelBudgetMs })
-      }
       const interval = Math.min(intervalMs, remaining)
       // Spent by the interval asked for, not the clock read, so the loop ends on any clock.
       modelWaitedMs += interval
-      const before = deps.clock.elapsed()
-      try {
-        await deps.sleep(interval, deps.signal)
-      } finally {
-        deps.onWaited?.(Math.max(0, deps.clock.elapsed() - before))
-      }
+      await sleepFor(interval, "waiting out a model throttle hold", modelBudgetMs)
       return true
     },
   }
@@ -164,7 +178,7 @@ function heldByProbe({ binding, rejected }: SelectionDecision): readonly string[
  * the router's own it gives way instead, once per request: one permit is all a request can use.
  */
 export async function selectThroughRecovery(
-  select: () => SelectionResult,
+  select: (last?: boolean) => SelectionResult,
   waiter: RecoveryWaiter,
   now: () => Date,
   probing?: (accountId: string) => boolean,
@@ -178,8 +192,8 @@ export async function selectThroughRecovery(
       selection.error.detail.signal === "account-owner-unavailable" ||
       selection.error.detail.signal === "session-owner-unavailable"
     ) {
-      if (await waiter.pause()) continue
-      return selection
+      if (await waiter.pauseForOwner()) continue
+      return select(true)
     }
     const held = heldByProbe(selection.decision)
     if (waiter.canAwaitPermit()) gaveWay ??= held.find((id) => yieldProbe?.(id) === true)
@@ -232,7 +246,7 @@ export function createRequestRecovery(deps: {
   const rows = { attempted: false }
   const probing = (accountId: string) => deps.probes?.probing?.(accountId) ?? false
   return {
-    select: (select: () => SelectionResult) =>
+    select: (select: (last?: boolean) => SelectionResult) =>
       selectThroughRecovery(select, waiter, deps.clock.now, probing, deps.probes?.yieldProbe),
     /** `accountIds`: the chain's candidates — a refusal rides a probe only on one of them. */
     chain: (

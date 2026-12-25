@@ -332,6 +332,39 @@ by configuration. Downstream, a cold Account is its own answer rather than an ab
 lister reports `{ kind: "cold" }` and the catalog refresh writes nothing (the previous rows stand,
 `agent-sdk:credential-cold`); the usage-gauge probe answers `"cold"` and the reading is not taken.
 
+<a id="never-ended-while-it-renews"></a>
+
+**And one that is renewing is not ended until the login is saved.** The rule above keeps turn-free
+queries out of the window; a real turn inside it can still be ended by a client that hangs up, a
+timeout, a shutdown. Measured with the bundled CLI (2.1.x) against a provider that takes a refresh
+token once: told to end (`SIGTERM`) while the token endpoint has its request, it waits two seconds for
+the answer and then exits without it; the endpoint itself gets 30. What it holds from before it spends
+the token until the new login is on disk is a lock in its config directory, `.oauth_refresh.lock`.
+
+| What ends a CLI in between | What keeps the login |
+|---|---|
+| A hang-up, a timeout, closing admission, the SDK's own `SIGTERM` and `SIGKILL` | All of them reach the CLI through its guardian (`native/config-owner.c`), which passes nothing on while a fresh lock is there: no `SIGTERM`, no `SIGKILL`, at most 35 s. `login-renewal.test.ts` also fails when a new CLI stops using that lock |
+| A second `SIGTERM` or `SIGINT` to the router, which stops waiting for the rest of the shutdown | The exit waits for a renewal in progress and for nothing else (`login/renewal.ts`), at most 35 s. A third signal exits at once |
+| A shutdown with no traffic left | The runtime stops only after the hand-over, which waits for background turns (`services/shutdown/phases.ts`), up to `BACKGROUND_SHUTDOWN_DRAIN_MS` |
+| A volume with no room, over its quota, or read-only | The CLI spends the token, cannot save, and answers as if nothing had happened. So the refresh window opens only after a megabyte was written and flushed in that directory (`login/savable.ts`); otherwise no CLI is started, the login stays good, and `claude login not renewed: a new one could not be saved` is logged at `error` |
+| A sign-in cancelled while the provider has the pasted code | The code is good once, too: the exchange is let finish (`login/spawn.ts`), up to `CLAUDE_LOGIN_EXCHANGE_TIMEOUT_SECONDS` |
+
+What can still cost a login, when it happens in the seconds between spending the token and saving:
+
+- **Postgres out of reach for longer than the lease lives.** Another process may own the login by
+  then, so the guardian ends the CLI at the deadline.
+- **The container killed outright**: `--force`, `--grace-period=0`, a node that dies.
+- **A stop grace shorter than the whole shutdown budget**
+  ([09-deployment.md](09-deployment.md#shutdown--draining)), which ends the same way.
+- **The router process dying alone**, by a crash of the runtime or the OOM killer. The image runs it
+  under `tini`, which exits with it, and the kernel then ends everything in the container. Outside a
+  container the guardian outlives the router and holds on.
+- **The OOM killer taking only the CLI.** Nobody can hold that signal back.
+- **A third signal to the router**, and Ctrl-C where the router runs in the foreground of a terminal
+  without a container: the terminal signals the CLI itself, past its guardian.
+- **A provider that needs longer than the CLI's own 30 s.** The CLI gives up on an answer that may
+  carry the new login.
+
 **The keepalive, re-cut to what it can actually do.** A real turn refreshes only when the CLI
 would — inside that same lead — so 2.12.x's "warm anything expiring before the next sweep" spent
 turns that refreshed nothing (the 10:51 keepalive turns on `426a1d04` and `27ae4129` ran with

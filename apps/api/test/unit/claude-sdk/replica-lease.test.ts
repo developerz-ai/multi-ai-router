@@ -315,16 +315,19 @@ describe("replica-lease conservative local authority", () => {
     )
     const acquiring = f.manager.ensure("a")
     await started
-    let drained = false
-    const stopped = f.manager.stop(async () => {
-      drained = true
-    })
-    expect(drained).toBe(false)
+    let stopped = false
+    const stopping = f.manager
+      .stop(async () => {})
+      .then(() => {
+        stopped = true
+      })
+    await Bun.sleep(1)
+    expect(stopped).toBe(false)
     attached()
     expect(await acquiring).toBeUndefined()
-    await stopped
-    expect(drained).toBe(true)
+    await stopping
     expect(f.calls).not.toContain("ready")
+    expect(f.calls).not.toContain("release")
   })
 })
 

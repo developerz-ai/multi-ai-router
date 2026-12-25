@@ -1,5 +1,6 @@
 import type { Env } from "../../config/env"
 import type { Logger } from "../../logging/logger"
+import { settlesWithin } from "../../providers/claude-sdk/turn-lifecycle"
 import { type DrainableServer, drainServer } from "./drain"
 import type { Lifecycle } from "./lifecycle"
 import { installFailureAwareShutdownHandlers } from "./run-phases"
@@ -54,12 +55,31 @@ export async function drain(server: DrainableServer, env: Env, logger: Logger): 
 }
 
 /**
+ * Waits for the hand-over (`composition/runtime-lifecycle.ts`), and no longer than a drain of the
+ * background work may take. What is still running after that is ended by the runtime's own stop.
+ */
+export async function finishHandOver(
+  handingOver: Promise<void>,
+  env: Pick<Env, "background">,
+  logger: Pick<Logger, "warn">,
+): Promise<void> {
+  const timeoutMs = env.background.shutdownDrainMs
+  if (await settlesWithin(handingOver, timeoutMs)) return
+  logger.warn("claude accounts still in use after the drain — ending what uses them", {
+    component: "transport",
+    timeoutMs,
+  })
+}
+
+/**
  * One shutdown, however many signals arrive.
  *
  * The drain is deliberately long, which makes a second signal likely: an orchestrator escalating,
  * or an operator pressing Ctrl-C again. Re-entering would run the flush twice and close the pool
  * underneath the first pass, so the second signal does the only thing it can honestly mean —
- * stop waiting, now — and exits non-zero, because work was abandoned.
+ * stop waiting, now — and exits non-zero, because work was abandoned. One thing it still waits for,
+ * a few seconds and only when it is happening: a Claude login being renewed, which an exit would
+ * lose for good. The signal after that one waits for nothing.
  *
  * `lifecycle.begin()` is what recognises the second one, and it latches before a byte of the
  * shutdown runs: the same instant makes `/readyz` answer `503`, which is the point of doing it
@@ -69,10 +89,12 @@ export function installShutdownHandlers(
   lifecycle: Lifecycle,
   logger: Logger,
   shutdown: () => Promise<boolean>,
+  renewals: () => Promise<void> | undefined,
 ): void {
   installFailureAwareShutdownHandlers({
     lifecycle,
     shutdown,
+    renewals,
     signals: {
       on: (signal, callback) => {
         process.on(signal, callback)
@@ -81,8 +103,14 @@ export function installShutdownHandlers(
     },
     log(kind, signal) {
       if (kind === "starting") logger.info("shutting down", { component: "transport", signal })
+      else if (kind === "renewing")
+        logger.warn("second signal while a claude login is renewed — exiting once it is saved", {
+          component: "transport",
+          signal,
+          remedy: "signal once more to exit now and lose that login",
+        })
       else if (kind === "repeated")
-        logger.warn("second signal while shutting down — exiting without finishing the drain", {
+        logger.warn("signalled again while shutting down — exiting without finishing the drain", {
           component: "transport",
           signal,
         })

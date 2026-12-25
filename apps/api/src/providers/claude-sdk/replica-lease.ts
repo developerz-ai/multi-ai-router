@@ -3,6 +3,7 @@ import { describeError } from "@multi-ai-router/core"
 import type { AccountReplicaLeaseRepository } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
+import { createLeaseClock } from "./replica-clock"
 import { validateReplicaLeasePolicy } from "./replica-lease-policy"
 import type {
   ReplicaAttachment,
@@ -10,6 +11,7 @@ import type {
   ReplicaLeaseConfig,
   ReplicaLeaseEntry,
 } from "./replica-lease-types"
+import { releaseAccounts } from "./replica-release"
 import { createStartupLatch } from "./replica-startup"
 import { createStorageGate } from "./replica-storage-gate"
 
@@ -28,54 +30,28 @@ export function createReplicaLeaseManager(
   quiesceAccount: (id: string) => Promise<void> = async () => {
     throw new Error("account handoff drain unavailable")
   },
-  logger?: Pick<Logger, "info" | "warn">,
+  logger?: Pick<Logger, "info" | "warn" | "error">,
 ) {
   const safetyMarginMs = validateReplicaLeasePolicy(config)
   const owner = randomUUID()
   const entries = new Map<string, ReplicaLeaseEntry>()
   const pending = new Map<string, Promise<ReplicaGenerationHandle | undefined>>()
-  /**
-   * Accounts handed to a successor. They are claimed back only when that successor's row lapses,
-   * never by asking for them: two live replicas asking each other would trade one lease forever.
-   */
+  /** Accounts handed to a successor, claimed back only when its row lapses and never by asking: two
+   *  live replicas asking each other would trade one lease forever. */
   const yielded = new Set<string>()
-  const storageHeld = createStorageGate(storage, logger)
+  const storageGate = createStorageGate(storage, logger)
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let renewing: Promise<void> | undefined
-  let lastClock = clock()
-  let clockFailed = !Number.isFinite(lastClock)
+  const { now, valid, watchDeadline } = createLeaseClock(clock, entries)
   let cursor = 0
-  const startup = createStartupLatch((id) => entries.get(id)?.handle.valid() ?? false)
-  const now = () => {
-    const value = clock()
-    if (clockFailed || !Number.isFinite(value) || value < lastClock) {
-      clockFailed = true
-      for (const entry of entries.values()) entry.abort.abort()
-      return Number.POSITIVE_INFINITY
-    }
-    lastClock = value
-    return value
-  }
-  const valid = (entry: ReplicaLeaseEntry) => {
-    if (now() >= entry.deadline) entry.abort.abort()
-    return !entry.abort.signal.aborted
-  }
-  /**
-   * Ends authority at the deadline, not at the next thing to ask: in-flight fetches hold only the
-   * signal, and a heartbeat that fails or hangs asks nothing. One timer per entry; a renewal only
-   * moves the deadline, so firing early re-arms. Every end of the entry aborts, which clears it.
-   */
-  const watchDeadline = (entry: ReplicaLeaseEntry) => {
-    let deadline: ReturnType<typeof setTimeout>
-    const check = () => {
-      if (!valid(entry)) return
-      deadline = setTimeout(check, Math.max(1, Math.ceil(entry.deadline - lastClock)))
-      deadline.unref?.()
-    }
-    entry.abort.signal.addEventListener("abort", () => clearTimeout(deadline), { once: true })
-    check()
-  }
+  const eligible = (id: string) => entries.get(id)?.handle.valid() ?? false
+  let leasedElsewhere = false
+  const startup = createStartupLatch(
+    eligible,
+    () => (storageGate.heldElsewhere() ? "volume" : leasedElsewhere ? "lease" : undefined),
+    { withinMs: config.ownerWaitMs ?? 0, clock },
+  )
   async function acquire(
     id: string,
     provision = false,
@@ -90,12 +66,14 @@ export function createReplicaLeaseManager(
       // A drained entry leaves too, or a successor that died would keep the account out for good.
       entries.delete(id)
     }
-    if (storage.prepare && !(await storageHeld())) return undefined
+    if (storage.prepare && !(await storageGate.held())) return undefined
     const started = now()
     // Shutdown may have begun meanwhile; a row claimed now would sit leased until it expired.
     if (closed || !Number.isFinite(started)) return undefined
     const row = await repository.acquire(id, owner, config.ttlMs)
     if (!row) {
+      // On a volume only one process can hold, whoever has the row has left the volume already.
+      leasedElsewhere ||= storage.prepare !== undefined
       // The incumbent is still alive. Ask it to drain voluntarily so a rollout does not have to
       // wait for TTL expiry or for Kubernetes to terminate it first. A refused request is a
       // no-op: expiry, a released row, or a newer successor already owns the decision.
@@ -216,10 +194,12 @@ export function createReplicaLeaseManager(
         valid(entry)
       }
       // Check for a successor after renewing: an extra round trip before the heartbeat would
-      // shift the renewal margin measured at the start of this beat.
-      if (valid(entry) && entry.draining && !closed) {
+      // shift the renewal margin measured at the start of this beat. A leaving process gives its
+      // accounts back by itself (`handOver`), cutting nothing.
+      if (closed || !valid(entry)) continue
+      if (entry.draining) {
         void honorHandoff(entry)
-      } else if (valid(entry) && !entry.draining) {
+      } else {
         const handoff = await repository.handoffOf(entry.handle).catch(() => undefined)
         if (
           handoff &&
@@ -245,13 +225,28 @@ export function createReplicaLeaseManager(
       })
     }, config.heartbeatMs)
   }
+  const closeAdmission = () => {
+    closed = true
+    for (const entry of entries.values()) entry.draining = true
+  }
+  const handOver = async (
+    ended: (id: string) => Promise<void>,
+    which: (id: string) => boolean = () => true,
+  ) => {
+    closed = true
+    await Promise.all(pending.values())
+    const meant = [...entries.values()].filter((entry) => which(entry.handle.accountId))
+    return releaseAccounts(meant, ended, { repository, valid, logger })
+  }
   return {
     owner,
     ensure,
     renew,
-    eligible: (id: string) => entries.get(id)?.handle.valid() ?? false,
+    eligible,
     trackStartupAccounts: startup.track,
     startupOwnership: startup.ownership,
+    /** Accounts not owned here are on their way from the process before this one. */
+    arriving: startup.arriving,
     /** Non-throwing counterpart to `handle`: a caller gating a login needs absence, not an exception. */
     token(id: string) {
       const handle = entries.get(id)?.handle
@@ -273,22 +268,19 @@ export function createReplicaLeaseManager(
     start() {
       if (timer === undefined && !closed) schedule()
     },
-    closeAdmission() {
-      closed = true
-      for (const entry of entries.values()) entry.draining = true
-    },
-    async stop(quiesce: () => Promise<void>) {
-      closed = true
-      for (const entry of entries.values()) entry.draining = true
-      // Renewals remain active until all pending attachment and operation scopes have retired.
+    closeAdmission,
+    /**
+     * Takes nothing new and gives accounts back, each once `ended` resolves for it. Answers with
+     * those it kept, renewed until `stop`. `which` names the ones meant; every one by default.
+     */
+    handOver,
+    /** The end of every lease here: `handOver`, and what it kept is abandoned to its deadline. */
+    async stop(ended: (id: string) => Promise<void>) {
+      closeAdmission()
       try {
-        await Promise.all(pending.values())
-        await quiesce()
-        await renewing
-        for (const entry of entries.values()) {
-          if (valid(entry) && (await repository.drain(entry.handle)))
-            await repository.release(entry.handle)
-        }
+        const kept = await handOver(ended)
+        if (kept.length > 0)
+          throw new Error(`leases of uncertain accounts kept: ${kept.join(", ")}`)
       } finally {
         clearTimeout(timer)
         timer = undefined

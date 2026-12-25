@@ -61,7 +61,6 @@ export function createOwnerLaunch(
   void ready.catch(() => {})
   const cancel = () => {
     cancelled = true
-    clearInterval(renewalTimer)
     rejectPrepared(new Error("credential owner cancelled"))
     rejectStarted(new Error("credential owner cancelled"))
     if (child) child.kill("SIGTERM")
@@ -70,8 +69,8 @@ export function createOwnerLaunch(
       resolveExit()
     }
   }
+  /** The lease as the guardian checks it: a deadline, whether or not new work is still admitted. */
   const authority = () => {
-    assertGeneration()
     if (!generation) return []
     const sampled = ownerMonotonicMilliseconds()
     const remaining = Math.floor(generation.remainingMs())
@@ -115,7 +114,11 @@ export function createOwnerLaunch(
       return prepared
     },
     release() {
-      if (metadata && activated) start?.end("D")
+      if (!metadata || !activated) return
+      // Before the pipe ends, not when the guardian confirms: retiring takes as long as the lock and
+      // the disk take, and a renewal written meanwhile fails on the ended pipe and cancels it.
+      clearInterval(renewalTimer)
+      start?.end("D")
     },
     assertReady() {
       assertGeneration()
@@ -155,6 +158,7 @@ export function createOwnerLaunch(
       else start.end("S")
     },
     spawn(input) {
+      assertGeneration()
       const fence = authority()
       const directory = join(config.root, accountId)
       const workspace = join(config.root, WORKSPACE_DIR)
@@ -209,6 +213,8 @@ export function createOwnerLaunch(
       const status = guardian.stdio[3] as Readable
       start = guardian.stdio[4] as Writable
       if (generation) {
+        // Until the guardian is gone, also past a cancel: it lets a CLI finish saving a new login
+        // first, and only a lease that is still this process's lets it wait for that.
         let sentDeadline = BigInt(fence[2] ?? "0")
         renewalTimer = setInterval(() => {
           try {
@@ -219,6 +225,7 @@ export function createOwnerLaunch(
               start?.write(`U ${owner} ${token} ${deadline}\n`)
             }
           } catch {
+            clearInterval(renewalTimer)
             cancel()
           }
         }, config.pollMs)

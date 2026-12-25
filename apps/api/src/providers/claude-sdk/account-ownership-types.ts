@@ -22,6 +22,13 @@ export interface AccountCliOwnership {
   drainMetadata?(accountId: string): Promise<void>
   /** Permanent revocation also invalidates credentials cached under this Account's fence. */
   isRevoked?(accountId: string): boolean
+  /** Whether anything here still runs in this Account's directory, or ended without proof of it. */
+  working(accountId: string): boolean
+  /**
+   * Admits nothing new for this Account and waits, without a deadline, for what runs to end by
+   * itself. Rejects when one did not end cleanly: something may still write there.
+   */
+  drain(accountId: string): Promise<void>
   closeAdmission(): void
   stop(): Promise<void>
 }

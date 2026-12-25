@@ -18,6 +18,17 @@ export function createAccountCliOwnership(
   const callbacks = new Map<string, Set<Promise<unknown>>>()
   const failedRetirements = new Set<string>()
   let uncertain = false
+  /** Counts `work` as running for the Account; the returned function says it has ended. */
+  const track = (id: string, work: Promise<unknown>) => {
+    const pending = callbacks.get(id) ?? new Set<Promise<unknown>>()
+    callbacks.set(id, pending.add(work))
+    operations.add(work)
+    return () => {
+      operations.delete(work)
+      pending.delete(work)
+      if (!pending.size) callbacks.delete(id)
+    }
+  }
   const operation = async (
     config: AccountOwnershipConfig,
     mode: string,
@@ -51,15 +62,10 @@ export function createAccountCliOwnership(
             reject(new Error("ownership operation exit uncertain"))
           })
         })
-        operations.add(retired)
-        const pending = callbacks.get(id) ?? new Set<Promise<unknown>>()
-        callbacks.set(id, pending)
-        pending.add(retired)
+        const over = track(id, retired)
         void retired
           .finally(() => {
-            operations.delete(retired)
-            pending.delete(retired)
-            if (!pending.size) callbacks.delete(id)
+            over()
             generation?.signal.removeEventListener("abort", cancel)
           })
           .catch(() => {})
@@ -72,17 +78,19 @@ export function createAccountCliOwnership(
     return code
   }
   let closed = false
+  const left = new Set<string>()
   const live = new Map<string, Set<OwnerLaunch>>()
-  const scopes = new Set<OwnerLaunch>()
+  /** Every owner not known to be gone, and its account: one whose exit is uncertain stays. */
+  const scopes = new Map<OwnerLaunch, string>()
   const metadata = new Set<OwnerLaunch>()
   const revoked = new Set<string>()
   const managedOwner = (id: string, metadataOwner = false): OwnerLaunch => {
-    if (closed) throw new Error("credential owner admission is closed")
+    if (closed || left.has(id)) throw new Error("credential owner admission is closed")
     if (failedRetirements.has(id)) throw new Error("credential owner retirement uncertain")
     const generation = config.generation?.(id)
     generation?.assert()
     const scope = createOwnerLaunch(config, id, metadataOwner, generation)
-    scopes.add(scope)
+    scopes.set(scope, id)
     void scope.exited.then(
       () => scopes.delete(scope),
       () => {
@@ -116,7 +124,7 @@ export function createAccountCliOwnership(
   }
   const closeAdmission = () => {
     closed = true
-    for (const scope of scopes) if (!metadata.has(scope)) scope.cancel()
+    for (const scope of scopes.keys()) if (!metadata.has(scope)) scope.cancel()
   }
   return {
     ownerLaunch,
@@ -153,30 +161,22 @@ export function createAccountCliOwnership(
         throw new Error("credential directory provision unavailable or retired")
       return configDir
     },
+    working: (id) => [...scopes.values()].includes(id) || callbacks.has(id),
+    async drain(id) {
+      left.add(id)
+      const exits = [...scopes].filter(([, account]) => account === id).map(([one]) => one.exited)
+      await Promise.all([...exits, ...(callbacks.get(id) ?? [])])
+      if (failedRetirements.has(id)) throw new Error("credential owner retirement uncertain")
+    },
     async stop() {
       closeAdmission()
-      let timer: ReturnType<typeof setTimeout> | undefined
+      const ends = [...[...scopes.keys()].map((scope) => scope.exited), ...operations]
+      const late = Promise.withResolvers<never>()
+      const timer = setTimeout(() => {
+        late.reject(new Error("credential owner shutdown timed out; ownership remains uncertain"))
+      }, config.shutdownDrainMs)
       try {
-        const settled = await Promise.race([
-          Promise.allSettled(
-            [...scopes]
-              .map((scope) => scope.exited)
-              .concat(
-                [...operations].map(async (operation) => {
-                  await operation
-                }),
-              ),
-          ),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () =>
-                reject(
-                  new Error("credential owner shutdown timed out; ownership remains uncertain"),
-                ),
-              config.shutdownDrainMs,
-            )
-          }),
-        ])
+        const settled = await Promise.race([Promise.allSettled(ends), late.promise])
         if (uncertain || settled.some((result) => result.status === "rejected"))
           throw new Error("credential owner shutdown uncertain")
       } finally {
@@ -255,18 +255,17 @@ export function createAccountCliOwnership(
         }
         generation?.assert()
         const work = Promise.resolve().then(task)
-        operations.add(work)
-        const pending = callbacks.get(id) ?? new Set<Promise<unknown>>()
-        callbacks.set(id, pending)
-        pending.add(work)
+        // What a drain waits for is the end of the work. A read that found no file has ended too.
+        const over = track(
+          id,
+          work.catch(() => {}),
+        )
         try {
           const result = await work
           generation?.assert()
           return result
         } finally {
-          operations.delete(work)
-          pending.delete(work)
-          if (!pending.size) callbacks.delete(id)
+          over()
         }
       } finally {
         owner.release()

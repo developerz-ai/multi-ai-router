@@ -16,7 +16,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-/* Exit73 = deleted/refused;75 = safely deferred/capacity;70 = authority unavailable. */
+/* Exit73 = deleted/refused;75 = safely deferred/capacity;76 = volume held by a live process;
+ * 70 = authority unavailable. */
 static volatile sig_atomic_t requested;
 static void request_stop(int signal) { requested = signal; }
 #include "config-owner-state.h"
@@ -61,8 +62,9 @@ int main(int argc, char **argv) {
     struct stat state;
     /* Same lock-file authority as the account state lock below: ours, unshared, mode 0600. */
     if (lock < 0 || fstat(lock, &state) || !S_ISREG(state.st_mode) ||
-        state.st_uid != geteuid() || state.st_nlink != 1 || (state.st_mode & 077) ||
-        flock(lock, LOCK_EX | LOCK_NB)) return 75;
+        state.st_uid != geteuid() || state.st_nlink != 1 || (state.st_mode & 077)) return 75;
+    /* 76 is only "a live process holds this volume": the one refusal that ends by itself. */
+    if (flock(lock, LOCK_EX | LOCK_NB)) return errno == EWOULDBLOCK ? 76 : 75;
     if (write(3, "R", 1) != 1) return 70;
     /* Local persistence only. This lock is not remote storage exclusion. */
     char byte;
@@ -191,8 +193,8 @@ int main(int argc, char **argv) {
   }
   if (write(3, "B", 1) != 1 || flock(lock, LOCK_UN) < 0) requested = SIGUSR2;
   int primary = 0, status;
-  long long deadline = -1;
-  int killing = 0;
+  long long deadline = -1, hold_until = -1;
+  int killing = 0, stop = 0;
   for (;;) {
     if (fenced) {
       /* Drain a bounded control burst so renewal framing does not cost one poll per byte. */
@@ -208,13 +210,20 @@ int main(int argc, char **argv) {
       }
     }
     if (requested) {
-      if (requested == SIGUSR2) killing = 1;
+      /* The first request starts the clock for all of them, and a kill is never taken back. */
+      if (!stop && deadline < 0) hold_until = milliseconds() + RENEWAL_HOLD_MS;
+      if (stop != SIGUSR2) stop = requested;
+      requested = 0;
+    }
+    int hold = hold_until > milliseconds() && lease_live() && renewing_login(config);
+    if (stop && !hold) {
+      if (stop == SIGUSR2) killing = 1;
       if (deadline < 0) {
         long long now = milliseconds();
         if (now < 0) return 70;
         deadline = now + grace;
       }
-      requested = 0;
+      stop = 0;
       signal_children(killing ? SIGKILL : SIGTERM, max_children);
     }
     pid_t got;
@@ -224,7 +233,7 @@ int main(int argc, char **argv) {
     if (got < 0 && errno != EINTR) return 70;
     long long now = milliseconds();
     if (now < 0) return 70;
-    if (deadline >= 0 && now >= deadline) killing = 1;
+    if (deadline >= 0 && now >= deadline && !hold) killing = 1;
     if (killing) signal_children(SIGKILL, max_children);
     int wait_ms = poll_ms;
     if (fenced && !killing) {

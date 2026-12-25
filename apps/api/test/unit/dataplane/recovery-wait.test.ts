@@ -41,6 +41,7 @@ function harness(
   initial: readonly RoutableAccount[],
   options: {
     budgetMs: number
+    ownerBudgetMs?: number
     refuseAdmissions?: number
     answer?: (request: Request) => Response
   },
@@ -52,6 +53,9 @@ function harness(
   let onSleep: (count: number) => void = () => {}
   let refusals = options.refuseAdmissions ?? 0
   let owned = true
+  let ownedAlone: string | undefined
+  let arriving = false
+  const owns = (id: string) => owned || id === ownedAlone
   let loseAtInvoke = false
   let failAfterStart = false
   const catalog = { accounts: () => accounts, pools: () => [] }
@@ -83,15 +87,15 @@ function harness(
   const dispatcher = createDispatcher({
     catalog,
     activeRequests,
-    accountEligible: () => owned,
+    accountOwners: { eligible: owns, arriving: () => arriving },
     invokeSdk: ownedInvoker(
       {
-        handle: () => {
+        handle: (id: string) => {
           if (loseAtInvoke) {
             loseAtInvoke = false
             owned = false
           }
-          if (!owned) throw new UpstreamAdmissionRefused("account replica ownership unavailable")
+          if (!owns(id)) throw new UpstreamAdmissionRefused("account replica ownership unavailable")
           return { assert() {}, signal: new AbortController().signal } as never
         },
       },
@@ -120,7 +124,13 @@ function harness(
       onSleep(sleeps.length)
       signal.throwIfAborted()
     },
-    options: { recoveryWait: { budgetMs: options.budgetMs, intervalMs: 250 } },
+    options: {
+      recoveryWait: {
+        budgetMs: options.budgetMs,
+        ...(options.ownerBudgetMs === undefined ? {} : { ownerBudgetMs: options.ownerBudgetMs }),
+        intervalMs: 250,
+      },
+    },
   })
   const dispatch = (signal?: AbortSignal) =>
     dispatcher.dispatch({
@@ -153,6 +163,13 @@ function harness(
     activeRequests,
     setOwned(value: boolean) {
       owned = value
+    },
+    /** The one subscription this process owns while the others are away. */
+    ownAlone(id: string) {
+      ownedAlone = id
+    },
+    setArriving(value: boolean) {
+      arriving = value
     },
     loseAtInvoke() {
       loseAtInvoke = true
@@ -221,6 +238,43 @@ describe("recovery wait", () => {
     expect(expired.calls).toHaveLength(0)
   })
 
+  test("an owner being replaced is waited for past the recovery budget, up to its lease", async () => {
+    const h = harness([subscriptionAccount("a")], { budgetMs: 250, ownerBudgetMs: 1000 })
+    h.setOwned(false)
+    h.whenSlept((count) => {
+      if (count === 3) h.setOwned(true)
+    })
+    await (await h.dispatch()).text()
+    expect(h.sleeps).toEqual([250, 250, 250])
+    expect(h.calls).toEqual(["sdk"])
+  })
+
+  // An account that changed owner may be settling a recovery: a second, short wait after the first.
+  test("the wait for an owner takes nothing from the wait for a permit, in either order", async () => {
+    const states = {
+      foreign: { owned: false, recovery: recovery("issued", true) },
+      gated: { owned: true, recovery: recovery("pending", false) },
+      ready: { owned: true, recovery: recovery("issued", true) },
+    }
+    const foreign = Array.from({ length: 6 }, () => "foreign" as const)
+    for (const steps of [
+      [...foreign, "gated", "gated"],
+      ["gated", ...foreign, "gated"],
+    ] as const) {
+      const h = harness([], { budgetMs: 1000, ownerBudgetMs: 2000 })
+      const enter = (step: number) => {
+        const state = states[steps[step] ?? "ready"]
+        h.setOwned(state.owned)
+        h.replace([subscriptionAccount("a", { snapshot: { recovery: state.recovery } })])
+      }
+      enter(0)
+      h.whenSlept(enter)
+      await (await h.dispatch()).text()
+      expect(h.calls).toEqual(["sdk"])
+      expect(h.sleeps).toHaveLength(steps.length)
+    }
+  })
+
   test("an eligible alternate account runs without waiting for a foreign owner", async () => {
     const h = harness([subscriptionAccount("a"), account("b")], { budgetMs: 1000 })
     h.setOwned(false)
@@ -228,6 +282,47 @@ describe("recovery wait", () => {
     await response.text()
     expect(h.sleeps).toEqual([])
     expect(h.calls).toEqual(["sk-b"])
+  })
+
+  // The first seconds after a release: the subscription is a moment away, the other account bills
+  // every token.
+  test("a request waits for the subscription it would have had while a release hands it over", async () => {
+    const h = harness([subscriptionAccount("a"), account("b")], {
+      budgetMs: 250,
+      ownerBudgetMs: 2_000,
+    })
+    h.setOwned(false)
+    h.setArriving(true)
+    h.whenSlept((count) => {
+      if (count === 4) h.setOwned(true)
+    })
+    await (await h.dispatch()).text()
+    expect(h.sleeps).toHaveLength(4)
+    expect(h.calls).toEqual(["sdk"])
+  })
+
+  test("the wait has an end: then the account that can serve does, whatever its kind", async () => {
+    const h = harness([subscriptionAccount("a"), account("b")], {
+      budgetMs: 250,
+      ownerBudgetMs: 1_000,
+    })
+    h.setOwned(false)
+    h.setArriving(true)
+    await (await h.dispatch()).text()
+    expect(h.sleeps).toEqual([250, 250, 250, 250])
+    expect(h.calls).toEqual(["sk-b"])
+  })
+
+  test("another subscription that already arrived is as good as the one still away", async () => {
+    const h = harness([subscriptionAccount("a"), subscriptionAccount("c"), account("b")], {
+      budgetMs: 1_000,
+    })
+    h.setOwned(false)
+    h.setArriving(true)
+    h.ownAlone("c")
+    await (await h.dispatch()).text()
+    expect(h.sleeps).toEqual([])
+    expect(h.calls).toEqual(["sdk"])
   })
 
   test("disabled (budget 0): the router's own hold still answers 429 at once", async () => {

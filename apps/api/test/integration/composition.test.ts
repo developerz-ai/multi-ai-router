@@ -451,10 +451,10 @@ describe("the build's identity reaches the exposition", () => {
   })
 })
 
-test("closing admission ends the key-vending event streams the HTTP drain would wait for", () => {
-  const { vend, closeAdmission } = runtimeWith({})
+test("the key-vending event streams the HTTP drain would wait for end before it", () => {
+  const { vend, endEventStreams } = runtimeWith({})
   expect(vend.events.closed.aborted).toBe(false)
-  closeAdmission()
+  endEventStreams()
   expect(vend.events.closed.aborted).toBe(true)
 })
 

@@ -20,6 +20,11 @@ import type { FastCredential } from "./credential"
  * an Account {@link FastCredentialCache.forget} was called for (a `401`/`403` answer), and an
  * Account whose directory was revoked on delete. A `stat` that fails drops the entry and goes to the fenced read, which decides.
  *
+ * Requests that need the same read share one. Each used to start its own, and the reads of one Account
+ * queue on its lock: when a process took the Accounts over with requests already waiting for them, 80
+ * of those at once, on a busy node some reads outlasted the guardian's admission timeout and the
+ * requests behind them were refused.
+ *
  * The token lives in process memory only, beside the identity fields the request needs; nothing
  * here logs or returns it anywhere else. `stat` reads metadata, never content, and only of the
  * `configDir` the caller already validated for this Account.
@@ -48,10 +53,38 @@ interface Entry {
   readonly credential: FastCredential
 }
 
+/** A fenced read under way, and the file it was started for. */
+interface Reading {
+  readonly configDir: string
+  readonly stamp: string | null
+  readonly credential: Promise<FastCredential | null>
+}
+
 export function createFastCredentialCache(deps: FastCredentialCacheDeps): FastCredentialCache {
   const stampOf = deps.stamp ?? credentialFileStamp
   const now = deps.now ?? Date.now
   const entries = new Map<string, Entry>()
+  const reading = new Map<string, Reading>()
+
+  const start = (accountId: string, configDir: string, stamp: string | null): Reading => {
+    const own: Reading = {
+      configDir,
+      stamp,
+      credential: deps.read(accountId, configDir).then((credential) => {
+        // Not when it was forgotten or overtaken by a newer file meanwhile.
+        if (reading.get(accountId) === own && credential !== null && stamp !== null)
+          entries.set(accountId, { configDir, stamp, credential })
+        return credential
+      }),
+    }
+    const done = () => {
+      if (reading.get(accountId) === own) reading.delete(accountId)
+    }
+    own.credential.then(done, done)
+    reading.set(accountId, own)
+    return own
+  }
+
   return {
     async read(accountId, configDir) {
       if (deps.admitted?.(accountId) === false) {
@@ -71,13 +104,13 @@ export function createFastCredentialCache(deps: FastCredentialCacheDeps): FastCr
       entries.delete(accountId)
       // Stamp taken before the read: a rewrite between the two stores new content under the old
       // stamp, and the next request's `stat` differs and re-reads. Never the other way round.
-      const credential = await deps.read(accountId, configDir)
-      if (credential !== null && stamp !== null)
-        entries.set(accountId, { configDir, stamp, credential })
-      return credential
+      const shared = reading.get(accountId)
+      if (shared?.configDir === configDir && shared.stamp === stamp) return shared.credential
+      return start(accountId, configDir, stamp).credential
     },
     forget(accountId) {
       entries.delete(accountId)
+      reading.delete(accountId)
     },
   }
 }

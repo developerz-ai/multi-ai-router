@@ -297,6 +297,19 @@ describe("completing the login", () => {
     expect(h.child.stats.kills).toBeGreaterThan(0)
   })
 
+  // A shutdown cancels every sign-in it finds. The provider takes a code once, so ending this one
+  // would send the operator back to the browser for a login that was already granted.
+  test("a cancel while the provider has the code lets the CLI save the login", async () => {
+    const h = harness()
+    const handle = await started(h)
+
+    const pending = handle.submit("ac_123#s-9f2c1")
+    handle.cancel()
+    expect(h.child.stats.kills).toBe(0)
+    h.child.exit(0)
+    await pending
+  })
+
   test("cancelling terminates the subprocess and stays cancelled", async () => {
     const h = harness()
     const handle = await started(h)

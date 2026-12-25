@@ -51,6 +51,7 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
       budgetMs: env.recovery.requestWaitMs,
       probeBudgetMs: env.recovery.probeWaitMs,
       modelThrottleBudgetMs: failover.modelThrottleWaitMs,
+      ownerBudgetMs: env.cliOwnership.replicaLease.ownerWaitMs,
       intervalMs: env.recovery.intervalMs,
     },
     bufferedBodyMaxBytes: env.upstreamBufferedBodyMaxBytes,

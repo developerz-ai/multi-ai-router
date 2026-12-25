@@ -1,5 +1,4 @@
 import { createSdkInvoker, createSdkModelLister, createSdkUsageGaugeProbe } from "../providers"
-import { fastProfileState } from "../providers/claude-fast/availability"
 import { readFastCredential } from "../providers/claude-fast/credential"
 import { createFastCredentialCache } from "../providers/claude-fast/credential-cache"
 import { fastUnavailable } from "../providers/claude-fast/fallback"
@@ -28,7 +27,9 @@ import { createWarmBackgroundStartGuard } from "./background-admission"
 import type { createCliResources } from "./cli-resources"
 import { createClientReleaseLookupFromEnv } from "./client-release"
 import { generationOwnedCredentials } from "./credential-ownership"
+import { createDirectoryTurns } from "./directory-turns"
 import { dispatchOptionsFromEnv } from "./dispatch-options"
+import { announceFastProfile } from "./fast-profile"
 import { ownedInvoker } from "./owned-invoker"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 import type { createRuntimeTelemetry } from "./runtime-telemetry"
@@ -98,6 +99,8 @@ export function createRequestServices(
   const cooldownRecheckGuard = (expected: Parameters<typeof createWarmBackgroundStartGuard>[1]) =>
     createWarmBackgroundStartGuard({ ...backgroundAdmission, admitCooling: true }, expected)
 
+  // Which turns still need an Account's directory, read by the hand-over of a leaving process.
+  const directoryTurns = createDirectoryTurns()
   // The Claude subscription transport, over the semaphore pair above. Its quota store is built
   // with the rest of the warm state, since `HealthStore.reset` has to be able to clear it.
   const invokeSdk = ownedInvoker(
@@ -121,21 +124,9 @@ export function createRequestServices(
           value: detail.value,
         }),
     }),
+    { turns: directoryTurns },
   )
-  const fastRequested = env.claudeFastMode || env.claudeFastOnly
-  const fastProfile = fastRequested ? fastProfileState(env.claudeCliPath) : "disabled"
-  const fastEnabled = fastProfile === "verified"
-  if (fastRequested && !fastEnabled)
-    logger.warn("Claude fast mode profile is unverified for this CLI/runtime", {
-      sdkFallback: !env.claudeFastOnly,
-      component: "claude-fast",
-      reason: fastProfile,
-    })
-  if (fastEnabled)
-    logger.info("Claude subscription inference uses direct HTTP", {
-      component: "claude-fast",
-      profile: fastProfile,
-    })
+  const fastProfile = announceFastProfile(env, logger)
   // The fenced read spawns two processes; it runs only when `.credentials.json` changed (05.2).
   const fastCredentials = generationOwnedCredentials(
     createFastCredentialCache({
@@ -146,36 +137,41 @@ export function createRequestServices(
     }),
     cli.replicaLease,
   )
-  const fastInvoker = fastEnabled
-    ? createFastInvoker({
-        ...(env.claudeFastOnly ? {} : { sdk: invokeSdk }),
-        concurrency: sdkConcurrency,
-        errorMaxBytes: env.failover.upstreamErrorMaxBytes,
-        now: () => now().getTime(),
-        credential: (accountId, configDir) => {
-          if (configDir !== cli.configDirs.pathFor(accountId)) throw new UpstreamAdmissionRefused()
-          return fastCredentials.read(accountId, configDir)
-        },
-        forgetCredential: (accountId) => fastCredentials.forget(accountId),
-        nativeSchemaTimeoutMs: env.claudeSdkPacing.fastNativeSchemaTimeoutMs,
-        nativeSchemaMemoSize: env.claudeSdkPacing.fastNativeSchemaMemoSize,
-        dropLogWindowMs: env.translation.dropLogWindowSeconds * 1_000,
-        logger,
-        resolveModel: (accountId, model) => {
-          if (model.startsWith("claude-")) return model
-          const tag = model.endsWith("[1m]") ? "[1m]" : ""
-          const alias = tag ? model.slice(0, -4) : model
-          const descriptor = modelCatalogStore.describe(accountId, alias)
-          return descriptor?.listingSource === "live" && descriptor.resolvedModel
-            ? `${descriptor.resolvedModel}${tag}`
-            : null
-        },
-        // Counted; the invoker itself warns once per account and reason (05.12).
-        onFallback: (reason) => metrics.observeFastFallback(reason),
-      })
-    : undefined
+  const fastInvoker =
+    fastProfile === "verified"
+      ? createFastInvoker({
+          ...(env.claudeFastOnly ? {} : { sdk: invokeSdk }),
+          concurrency: sdkConcurrency,
+          errorMaxBytes: env.failover.upstreamErrorMaxBytes,
+          now: () => now().getTime(),
+          credential: (accountId, configDir) => {
+            if (configDir !== cli.configDirs.pathFor(accountId))
+              throw new UpstreamAdmissionRefused()
+            return fastCredentials.read(accountId, configDir)
+          },
+          forgetCredential: (accountId) => fastCredentials.forget(accountId),
+          nativeSchemaTimeoutMs: env.claudeSdkPacing.fastNativeSchemaTimeoutMs,
+          nativeSchemaMemoSize: env.claudeSdkPacing.fastNativeSchemaMemoSize,
+          dropLogWindowMs: env.translation.dropLogWindowSeconds * 1_000,
+          logger,
+          resolveModel: (accountId, model) => {
+            if (model.startsWith("claude-")) return model
+            const tag = model.endsWith("[1m]") ? "[1m]" : ""
+            const alias = tag ? model.slice(0, -4) : model
+            const descriptor = modelCatalogStore.describe(accountId, alias)
+            return descriptor?.listingSource === "live" && descriptor.resolvedModel
+              ? `${descriptor.resolvedModel}${tag}`
+              : null
+          },
+          // Counted; the invoker itself warns once per account and reason (05.12).
+          onFallback: (reason) => metrics.observeFastFallback(reason),
+        })
+      : undefined
   const invokeSubscription = fastInvoker
-    ? ownedInvoker(cli.replicaLease, fastInvoker)
+    ? ownedInvoker(cli.replicaLease, fastInvoker, {
+        turns: directoryTurns,
+        until: "upstream-start",
+      })
     : env.claudeFastOnly
       ? async () => fastUnavailable("profile")
       : invokeSdk
@@ -241,7 +237,7 @@ export function createRequestServices(
   // One tested mapping from parsed env to dispatcher behavior — see `dispatch-options.ts`.
   const dispatchOptions = dispatchOptionsFromEnv(env)
   const dispatcher = createDispatcher({
-    accountEligible: cli.replicaLease.eligible,
+    accountOwners: cli.replicaLease,
     modelMetadata: modelCatalogStore,
     // Derived once from ENCRYPTION_KEY under its own HKDF label; never the encryption key itself.
     reasoningSealer: createReasoningSealer(env.encryptionKey),
@@ -283,6 +279,7 @@ export function createRequestServices(
     backgroundStartGuard,
     cooldownRecheckGuard,
     invokeSdk,
+    directoryTurns,
     usageGaugeProbe,
     catalogRefreshDeps,
     clientRelease,
