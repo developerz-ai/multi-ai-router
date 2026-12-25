@@ -22,7 +22,7 @@ static int lease_live(void) {
    provider takes each refresh token once, so a CLI ended in between leaves a login that only a
    person can replace, and on SIGTERM it waits about two seconds for the answer, not longer. It
    holds this lock for exactly that time and gives up on the provider after 30 seconds (CLI 2.1.x,
-   bundled with Agent SDK 0.3.354). An older lock was left by a CLI that is gone. */
+   bundled with Agent SDK 0.3.358). An older lock was left by a CLI that is gone. */
 #define RENEWAL_HOLD_MS 35000
 static int renewing_login(int config) {
   struct stat lock;

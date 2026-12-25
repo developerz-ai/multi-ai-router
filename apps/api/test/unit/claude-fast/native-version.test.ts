@@ -112,16 +112,16 @@ function setup(responseModel = "claude-haiku-5-5") {
   }
 }
 
-describe("native Claude Code requests on the 2.1.354 pin", () => {
+describe("native Claude Code requests on the 2.1.358 pin", () => {
   test("a suffix that does not verify under 2.1.345 falls back once as profile, with no HTTP", async () => {
     const h = setup()
-    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.354")))).text()).toBe("sdk")
+    expect(await (await h.invoke(native(versionSuffix(prompt, "2.1.358")))).text()).toBe("sdk")
     expect(h.requests).toHaveLength(0)
     expect(h.sdk).toBe(1)
     expect(h.fallbacks).toEqual(["profile"])
   })
 
-  test("a verified suffix is served direct as 2.1.354, structured output intact", async () => {
+  test("a verified suffix is served direct as 2.1.358, structured output intact", async () => {
     const h = setup()
     const response = await h.invoke(native(versionSuffix(prompt, "2.1.345")))
     expect(await response.text()).toBe(wire("claude-haiku-5-5"))
@@ -130,18 +130,18 @@ describe("native Claude Code requests on the 2.1.354 pin", () => {
     expect(h.fallbacks).toEqual([])
     const request = h.requests[0]
     if (!request) throw new Error("missing direct request")
-    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.354 ")
+    expect(request.headers.get("user-agent")).toStartWith("claude-cli/2.1.358 ")
     const sent = JSON.parse(await request.text())
     expect(sent.model).toBe("claude-haiku-5-5")
     expect(sent.output_config.format).toEqual(format)
     expect(sent.system[0].text).toStartWith(
-      `x-anthropic-billing-header: cc_version=2.1.354.${versionSuffix(prompt, "2.1.354")};`,
+      `x-anthropic-billing-header: cc_version=2.1.358.${versionSuffix(prompt, "2.1.358")};`,
     )
   })
 
   test("explicit Opus 5.6 stays on direct HTTP with its model id intact", async () => {
     const model = "claude-opus-5-6"
-    const version = "2.1.354"
+    const version = "2.1.358"
     const h = setup(model)
     const input = native(versionSuffix(prompt, version), model, version)
     if (!input.body) throw new Error("missing native request body")
@@ -157,7 +157,7 @@ describe("native Claude Code requests on the 2.1.354 pin", () => {
     expect(h.requests).toHaveLength(1)
     const request = h.requests[0]
     if (!request) throw new Error("missing Opus request")
-    expect(request.headers.get("user-agent")).toBe("claude-cli/2.1.354 (external, cli)")
+    expect(request.headers.get("user-agent")).toBe("claude-cli/2.1.358 (external, cli)")
     expect(request.headers.get("anthropic-beta")?.split(",")).toContain(beta)
     expect(await request.json()).toMatchObject({ model, thinking })
   })
@@ -174,7 +174,7 @@ describe("native Claude Code requests on the 2.1.354 pin", () => {
           component: "claude-fast",
           accountId: "account",
           nativeVersion: "2.1.345",
-          calibratedVersion: "2.1.354",
+          calibratedVersion: "2.1.358",
         },
       },
     ])
