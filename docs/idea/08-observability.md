@@ -1164,7 +1164,7 @@ wait for an exit that waits for this answer. It stays `waiting` when an account 
 nothing else listens by then: `router_claude_accounts_unowned` is the alarm for that, not readiness. Under `exclusive-reattach` a replacement must own every
 config-dir account before it takes traffic. While its voluntary handoff is in progress it reports `503 not_ready` with reason `account ownership handoff pending`; the incumbent
 stays ready under an ever-ready latch until shutdown, so Kubernetes cannot remove the last ready
-endpoint during a `maxUnavailable: 0` rollout (`09-deployment.md#a-release-under-local-same-node-shared-rwo-volume`).
+endpoint during a `maxUnavailable: 0` rollout (`09-deployment.md#two-pod-handoff-with-exclusive-reattach`).
 A fresh install has no local accounts (`none`) and stays ready. The ownership probe throws are
 reported as `pending`, never as `ok`. This is implemented in `services/health/readiness.ts` and
 pinned by `apps/api/test/unit/health/readiness.test.ts` and
