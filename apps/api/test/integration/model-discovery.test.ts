@@ -42,9 +42,9 @@ const gateway = accountRow({
   authMaterial: "sealed",
   supportedModels: ["anthropic/claude-sonnet-5.6"],
 })
-const listing = {
-  data: [{ id: "anthropic/claude-sonnet-5.6" }, { id: "anthropic/claude-sonnet-5.7" }],
-}
+const listed = (...versions: string[]) => ({
+  data: ["claude-sonnet-5.6", ...versions].map((id) => ({ id: `anthropic/${id}` })),
+})
 
 const pool = (accountId: string): PoolSnapshot => ({
   id: `pool-${accountId}`,
@@ -59,6 +59,8 @@ function rig(options: {
   readonly serving: readonly string[]
   /** A live fact of an account that keeps it from being asked. */
   readonly live?: Readonly<Record<string, Partial<AccountSnapshot>>>
+  /** What the gateway lists beside the models this image knows. */
+  readonly released?: readonly string[]
 }) {
   const rows = ["sub-a", "sub-b"].map((id) =>
     accountRow({ id, label: id, provider: "anthropic-oauth", configDir: `/data/accounts/${id}` }),
@@ -117,7 +119,7 @@ function rig(options: {
     catalog: store.catalog,
     cipher: { decrypt: () => "unused" },
     timeoutMs: 1_000,
-    fetch: async () => jsonResponse(200, listing),
+    fetch: async () => jsonResponse(200, listed(...(options.released ?? ["claude-sonnet-5.7"]))),
     // No live handshake: the shipped table stands in, as on a replica whose CLI cannot be asked.
     subscription: {
       lister: { list: async () => null },
@@ -209,6 +211,8 @@ function rig(options: {
     store,
     probed,
     triggers,
+    operatorTests: (id: string) =>
+      testNow.test(id, { model: "claude-sonnet-5-6", confirmed: true }),
     restart: async () => {
       models = warm()
       await models.refresh()
@@ -288,6 +292,37 @@ describe("a model released after this image", () => {
     r.hourLater()
     await r.sweep()
     expect(await r.offered("sub-a")).toBe(false)
+  })
+
+  test("several at once are all asked for in one sweep: a try is not an operator's press", async () => {
+    const r = rig({
+      serving: ["sub-a", "sub-b"],
+      released: ["claude-sonnet-5.7", "claude-opus-5.7"],
+    })
+    await r.sweep()
+    expect(r.probed.toSorted()).toEqual([
+      "sub-a claude-opus-5-7",
+      `sub-a ${NEW}`,
+      "sub-b claude-opus-5-7",
+      `sub-b ${NEW}`,
+    ])
+  })
+
+  test("a press seconds before the sweep holds the account's tries back, and counts none", async () => {
+    const r = rig({
+      serving: ["sub-a", "sub-b"],
+      released: ["claude-sonnet-5.7", "claude-opus-5.7"],
+    })
+    await r.operatorTests("sub-a")
+    r.probed.length = 0
+    await r.sweep()
+    expect(r.probed.toSorted()).toEqual(["sub-b claude-opus-5-7", `sub-b ${NEW}`])
+    for (const model of [NEW, "claude-opus-5-7"])
+      expect(r.store.tried("sub-a", model)).toMatchObject({ tries: 0, triedAt: null })
+
+    r.hourLater()
+    await r.sweep()
+    expect(r.store.answered("sub-a").toSorted()).toEqual(["claude-opus-5-7", NEW])
   })
 
   test.each<[why: string, live: Partial<AccountSnapshot>]>([

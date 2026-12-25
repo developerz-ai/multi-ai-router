@@ -35,6 +35,10 @@ import { shippedSubscriptionModels } from "./subscription"
  *    it (`discovery-candidates.ts`). It is asked for once, with "Test now"'s smallest request. A
  *    failure of any kind leaves it unlisted and waits: a day, then twice as long each time.
  *
+ * An answer proves the id: a name the account does not serve is refused, not answered by another
+ * model. Seen on 2026-12-25 with a made-up id on a real subscription, asked by "Test now" and by a
+ * client's request; the account stayed active.
+ *
  * It leaves again when the provider refuses it by name to anyone.
  *
  * Only for providers with no listing: one that has a listing has already said what it serves, and an
@@ -98,13 +102,15 @@ export function createModelDiscovery(
   /** What the account's traffic and the tick's listings say. Spends nothing. */
   async function read(
     account: AccountRow,
-    verdicts: readonly ModelVerdict[],
+    verdicts: ReadonlyMap<string, ModelVerdict>,
     { listings, logger }: ModelDiscoveryInput,
   ): Promise<{ readonly subject: Subject; readonly changed: boolean }> {
     const fields = { accountId: account.id, provider: account.provider }
     const rows = await catalog.listForAccount(account.id)
 
-    const refused = rows.filter((row) => isRefused(row, verdicts)).map((row) => row.modelId)
+    const refused = rows
+      .filter((row) => isRefused(row, verdicts.get(row.modelId)))
+      .map((row) => row.modelId)
     if (refused.length > 0) {
       // Its wait is set first: the reverse, interrupted, would ask for it again on the next tick.
       const again = new Date(now().getTime() + limits.retryFirstMs)
@@ -119,17 +125,13 @@ export function createModelDiscovery(
     const serves = (id: string) => family !== undefined && inModelFamily(family, id)
     const isNews = (id: string) => check(id) !== null && serves(id)
 
-    const learned = new Set(
-      verdicts
-        .filter(
-          ({ answeredAt, refusedAt }) => answeredAt !== null && !isLater(refusedAt, answeredAt),
-        )
-        .map((verdict) => untagged(verdict.modelId))
-        .filter(isNews),
-    )
+    const learned = [...verdicts.values()]
+      .filter(({ answeredAt, refusedAt }) => answeredAt !== null && !isLater(refusedAt, answeredAt))
+      .map((verdict) => verdict.modelId)
+      .filter(isNews)
     for (const id of learned) await catalog.addAnswered(account.id, answered(account, id), now())
-    if (learned.size > 0)
-      logger.info("models learned from traffic", { ...fields, models: [...learned] })
+    if (learned.length > 0)
+      logger.info("models learned from traffic", { ...fields, models: learned })
 
     const known = new Set([...shipped, ...listed, ...learned])
     const candidates = new Set([
@@ -146,7 +148,7 @@ export function createModelDiscovery(
     )
     return {
       subject: { account, check: releaseCheck(shipped, [...listed, ...learned]) },
-      changed: refused.length + learned.size > 0,
+      changed: refused.length + learned.length > 0,
     }
   }
 
@@ -200,7 +202,7 @@ export function createModelDiscovery(
     let changed = false
     for (const account of accounts) {
       if (input.signal.aborted) break
-      const own = verdicts.filter((verdict) => verdict.accountId === account.id)
+      const own = byModel(verdicts.filter((verdict) => verdict.accountId === account.id))
       const result = await read(account, own, input)
       subjects.set(account.id, result.subject)
       changed ||= result.changed
@@ -230,11 +232,29 @@ function isDiscoverable(account: AccountRow): boolean {
   )
 }
 
+/**
+ * One account's verdicts by model. `x[1m]` is the model `x`: the tag is the client's word to the CLI
+ * about the context window, so the newest answer and the newest refusal of either name hold for both.
+ */
+function byModel(verdicts: readonly ModelVerdict[]): ReadonlyMap<string, ModelVerdict> {
+  const merged = new Map<string, ModelVerdict>()
+  for (const { accountId, modelId: name, answeredAt, refusedAt } of verdicts) {
+    const modelId = untagged(name)
+    const held = merged.get(modelId)
+    merged.set(modelId, {
+      accountId,
+      modelId,
+      answeredAt: later(answeredAt, held?.answeredAt ?? null),
+      refusedAt: later(refusedAt, held?.refusedAt ?? null),
+    })
+  }
+  return merged
+}
+
 /** Refused by name after it was listed, and not answered since. */
-function isRefused(row: ModelCatalogRow, verdicts: readonly ModelVerdict[]): boolean {
-  if (row.listingSource !== "answered") return false
-  const verdict = verdicts.find(({ modelId }) => modelId === row.modelId)
+function isRefused(row: ModelCatalogRow, verdict: ModelVerdict | undefined): boolean {
   return (
+    row.listingSource === "answered" &&
     verdict !== undefined &&
     isLater(verdict.refusedAt, row.refreshedAt) &&
     isLater(verdict.refusedAt, verdict.answeredAt)
@@ -243,6 +263,10 @@ function isRefused(row: ModelCatalogRow, verdicts: readonly ModelVerdict[]): boo
 
 function isLater(at: Date | null, than: Date | null): boolean {
   return at !== null && (than === null || at.getTime() > than.getTime())
+}
+
+function later(a: Date | null, b: Date | null): Date | null {
+  return isLater(a, b) ? a : b
 }
 
 /** Sized from the shipped table where it knows the model, unknown where it does not. */

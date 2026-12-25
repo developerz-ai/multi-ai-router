@@ -10,8 +10,9 @@ import { accounts } from "./accounts"
  * `model_catalog` label because a replica of the version before would read an unknown label as a
  * listed model, and a refused one must never be.
  *
- * Never swept: the rows are bounded by the accounts times the releases of their vendor, a refused
- * model stops being due by itself, and the cascade takes them with the account.
+ * Never swept: the rows are bounded by the accounts times the releases of their vendor, and the
+ * cascade takes them with the account. A refused model does not stop being due: its waits grow to the
+ * longest one, and it is asked for until an image ships it or a newer one of its line.
  */
 export const modelTries = pgTable(
   "model_tries",

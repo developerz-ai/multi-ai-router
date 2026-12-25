@@ -309,8 +309,13 @@ released later was served and never listed. So the hourly sweep ends by looking 
   a line nobody knows that the listing dates after every model it proves. A gateway also lists the
   vendor's retired models.
 - **The request is "Test now"'s**, behind the background start guard: an account that is disabled,
-  cooling down, spent, recovering or signed out is not asked and keeps its turn. Its `account.tested`
-  row has `trigger: model_discovery`.
+  cooling down, spent, recovering or signed out is not asked, keeps its turn, and is charged no try.
+  The same holds for one an operator pressed "Test now" on within its cooldown. A sweep's own request
+  starts no such cooldown, so one sweep can ask an account for several new models. The
+  `account.tested` row has `trigger: model_discovery`.
+- **An answer proves the id**: a name the account does not serve is refused, not answered by another
+  model. Seen on 2026-12-25 with a made-up id on a Claude subscription, asked by "Test now" and by a
+  client's `/v1/messages` (404); the account stayed active.
 - **Anything but an answer leaves the model unlisted**, and the account is asked again after
   `MODEL_DISCOVERY_RETRY_FIRST_DAYS` (1), then after twice as long each time, up to
   `MODEL_DISCOVERY_RETRY_MAX_DAYS` (30). `MODEL_DISCOVERY_TRIES_PER_DAY` (100) bounds a rolling day

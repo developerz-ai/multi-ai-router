@@ -242,6 +242,29 @@ describe("a listed model the provider refuses by name", () => {
     expect(r.store.answered("a")).toEqual([NEW])
   })
 
+  test("is one model with its tagged name: the newest word on either stands for both", async () => {
+    const r = rig()
+    r.store.clientAnswered("a", `${NEW}[1m]`, r.now())
+    await r.tick([])
+    expect(r.store.answered("a")).toEqual([NEW])
+
+    // Refused under the tagged name it was learned from.
+    r.later(HOUR)
+    r.store.clientRefused("a", `${NEW}[1m]`, r.now())
+    await r.tick([])
+    expect(r.store.answered("a")).toEqual([])
+
+    // Answered again, then refused under its plain name: the older tagged answer revives nothing.
+    r.later(HOUR)
+    r.store.clientAnswered("a", `${NEW}[1m]`, r.now())
+    await r.tick([])
+    expect(r.store.answered("a")).toEqual([NEW])
+    r.later(HOUR)
+    r.store.clientRefused("a", NEW, r.now())
+    await r.tick([])
+    expect(r.store.answered("a")).toEqual([])
+  })
+
   test("stays when the refusal is older than its answer", async () => {
     const r = rig()
     r.store.clientRefused("a", NEW, r.now())

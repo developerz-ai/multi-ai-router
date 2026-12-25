@@ -102,10 +102,10 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
       intervalMs: intervals.admin_session_purge,
       batchSize,
     }),
-    // The only task here that spends money, and the one that asks every subscription whether
-    // it is still logged in: the free `claude auth status` check runs over every CLI-managed
-    // account each tick, the billed keepalive only over the idle ones — see the module header,
-    // including what a keepalive cannot do about a refresh token's 30-day expiry.
+    // Spends money, and is the one that asks every subscription whether it is still logged in: the
+    // free `claude auth status` check runs over every CLI-managed account each tick, the billed
+    // keepalive only over the idle ones — see the module header, including what a keepalive cannot
+    // do about a refresh token's 30-day expiry.
     //
     // Built only when there is something to spend: a deployment with no test service wired gets no
     // task at all rather than one that ticks and does nothing.
