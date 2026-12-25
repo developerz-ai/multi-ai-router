@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, gt, inArray, isNull, or, type SQL, sql } from "drizzle-orm"
+import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from "drizzle-orm"
 import type { DatabaseExecutor } from "../client"
 import { apiKeyAccounts, apiKeyPools } from "../schema/api-key-scope"
 import { apiKeys } from "../schema/api-keys"
@@ -53,7 +53,7 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
     // unique index. Spelled with explicit aliases because drizzle renders columns inside a select
     // field unqualified, which would turn the correlation into `api_key_id = id`. Cast to text so
     // the driver hands back plain strings.
-    findUsableWithTargetsByPrefix: (prefix, now) =>
+    findUnrevokedWithTargetsByPrefix: (prefix) =>
       db
         .select({
           key: apiKeys,
@@ -65,13 +65,7 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
           >`array(select a.account_id::text from api_key_accounts a where a.api_key_id = api_keys.id)`,
         })
         .from(apiKeys)
-        .where(
-          and(
-            eq(apiKeys.prefix, prefix),
-            eq(apiKeys.revoked, false),
-            or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
-          ),
-        ),
+        .where(and(eq(apiKeys.prefix, prefix), eq(apiKeys.revoked, false))),
 
     findById: async (id) => {
       const rows = await db.select().from(apiKeys).where(eq(apiKeys.id, id)).limit(1)
@@ -106,6 +100,7 @@ export function createApiKeyRepository(db: DatabaseExecutor): ApiKeyRepository {
             rateLimitRequests: input.rateLimitRequests ?? null,
             rateLimitWindowSeconds: input.rateLimitWindowSeconds ?? null,
             expiresAt: input.expiresAt ?? null,
+            viaConnect: input.viaConnect ?? false,
           })
           .returning(),
       )

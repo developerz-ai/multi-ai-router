@@ -9,6 +9,7 @@ import type { RoutingCatalogStore } from "../services/catalog"
 import type { PriceBook } from "../services/cost"
 import type {
   AccountStatusWriter,
+  CeilingKey,
   Dispatcher,
   HealthStore,
   OverCeiling,
@@ -60,7 +61,7 @@ export interface Runtime {
   readonly models: ModelCatalogStore
   readonly prices: PriceBook
   /** What a router key's OpenRouter price ceiling refuses, for the listings. */
-  readonly overCeiling: (apiKeyId: string) => OverCeiling | undefined
+  readonly overCeiling: (key: CeilingKey) => OverCeiling | undefined
   /** What one router key used today, for `GET /v1/providers`. Off every request path. */
   readonly keyUsage: KeyDayReader
   /** Exposed for the admin plane's "run now" and for shutdown ordering; the timers are internal. */

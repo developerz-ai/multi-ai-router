@@ -38,6 +38,7 @@ export function memoryKeys(
         rateLimitRequests: input.rateLimitRequests ?? null,
         rateLimitWindowSeconds: input.rateLimitWindowSeconds ?? null,
         expiresAt: input.expiresAt ?? null,
+        viaConnect: input.viaConnect ?? false,
         revoked: false,
         revokedAt: null,
         lastUsedAt: null,
@@ -65,15 +66,10 @@ export function memoryKeys(
             (filter?.tool === undefined || row.tool === filter.tool),
         )
         .map(({ value: _ciphertext, ...summary }) => summary),
-    // The repository's usable predicate: prefix match, not revoked, unexpired at `now`.
-    findUsableWithTargetsByPrefix: async (prefix, now) =>
+    // The repository's predicate: prefix match, not revoked. An expired row is returned.
+    findUnrevokedWithTargetsByPrefix: async (prefix) =>
       keys
-        .filter(
-          (row) =>
-            row.prefix === prefix &&
-            !row.revoked &&
-            (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()),
-        )
+        .filter((row) => row.prefix === prefix && !row.revoked)
         .map((key) => ({
           key,
           poolIds: keyPools

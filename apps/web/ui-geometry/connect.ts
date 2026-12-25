@@ -18,10 +18,12 @@ export const connectRequest: ConnectRequestView = {
   clientId: "a-client-with-a-slug-as-long-as-the-router-allows-it-to-be-64-ch",
   clientName: "a client that uses every one of the eighty characters it has for its own name ok",
   deviceName: "a-user-with-a-long-name@a-build-host-with-a-longer-name.internal.example.com-ok!",
+  profile: "a-name-for-this-router-that-uses-every-one-of-the-eighty-characters-it-has-for-i",
   address: "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
   requestedAt: iso(-60_000),
   expiresAt: iso(540_000),
   suggestedName: "a-user/a-client@a-build-host-with-a-longer-name.internal",
+  defaultLifetimeDays: 90,
 }
 
 export async function assertConnect(
@@ -51,10 +53,12 @@ export async function assertConnect(
   })
 
   const approve = page.getByRole("button", { name: "Approve" })
-  checker.check(await approve.isDisabled(), `${where}: Approve works before anything is chosen`)
+  checker.check(await approve.isEnabled(), `${where}: approving as it opens is not one click`)
   checker.check(
-    (await page.locator("input:checked").count()) === 0,
-    `${where}: something is chosen before the person chose it`,
+    (await page
+      .locator("input:checked")
+      .evaluateAll((all) => all.map((box) => box.getAttribute("value")).join())) === "all",
+    `${where}: it does not open on Everything alone`,
   )
 
   // The keyboard alone from here on: the radio, a provider, one of its accounts, the name, Enter.
@@ -112,6 +116,7 @@ export async function assertConnect(
           kind: "accounts",
           accountIds: [ID.accApiKey, ID.accLongLabel, ID.accExhausted],
         },
+        lifetimeDays: connectRequest.defaultLifetimeDays,
       }),
     `${where}: approving sent ${JSON.stringify(sent)}`,
   )

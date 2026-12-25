@@ -11,7 +11,7 @@ import { ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
 const fixture = ownDatabaseFixture("key_targets")
 const NOW = new Date("2026-11-10T12:00:00.000Z")
 
-describe.skipIf(ownDatabaseUrl === "")("findUsableWithTargetsByPrefix", () => {
+describe.skipIf(ownDatabaseUrl === "")("findUnrevokedWithTargetsByPrefix", () => {
   test("folds pool order and account targets into the prefix read, and hides unusable rows", async () => {
     const db = fixture.db()
     const keys = createApiKeyRepository(db)
@@ -32,9 +32,10 @@ describe.skipIf(ownDatabaseUrl === "")("findUsableWithTargetsByPrefix", () => {
     await keys.markRevoked(revoked.id, NOW)
     await keys.create({ name: "expired", value: "v5", prefix, expiresAt: NOW })
 
-    const rows = await keys.findUsableWithTargetsByPrefix(prefix, NOW)
+    const rows = await keys.findUnrevokedWithTargetsByPrefix(prefix)
     const byName = new Map(rows.map((row) => [row.key.name, row]))
-    expect([...byName.keys()].sort()).toEqual(["direct", "open", "pooled"])
+    // The expired one too: the verifier refuses it, and says that it expired.
+    expect([...byName.keys()].sort()).toEqual(["direct", "expired", "open", "pooled"])
     expect(byName.get("pooled")?.poolIds).toEqual([second.id, first.id])
     expect(byName.get("pooled")?.accountIds).toEqual([])
     expect(byName.get("direct")?.accountIds).toEqual([account.id])
@@ -43,7 +44,7 @@ describe.skipIf(ownDatabaseUrl === "")("findUsableWithTargetsByPrefix", () => {
 
     // Each candidate is the whole row: the verifier reads its ciphertext, limits and expiry.
     for (const row of rows) expect(await keys.findById(row.key.id)).toEqual(row.key)
-    expect(await keys.findUsableWithTargetsByPrefix("mar_live_nothing0", NOW)).toEqual([])
+    expect(await keys.findUnrevokedWithTargetsByPrefix("mar_live_nothing0")).toEqual([])
   })
 })
 

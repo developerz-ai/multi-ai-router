@@ -17,10 +17,12 @@ export const REQUEST: ConnectRequestView = {
   clientId: "lol",
   clientName: "lol 1.7",
   deviceName: "dev@buildbox",
+  profile: "team",
   address: "203.0.113.7",
   requestedAt: new Date(Date.now() - 120_000).toISOString(),
   expiresAt: new Date(Date.now() + 480_000).toISOString(),
   suggestedName: "dev/lol@buildbox",
+  defaultLifetimeDays: 90,
 }
 
 export function connectAccount(

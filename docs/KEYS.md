@@ -47,11 +47,13 @@ asks for its own key, so nobody pastes one:
 2. Open the link, sign in to the console, and check that the code on the page is the one in **your**
    terminal. The page also shows the client, the machine it says it is, and the address it asked
    from. Approve only a login you started yourself; **Deny** anything else.
-3. Pick what the key may reach and keep or change its name. Nothing is preselected.
+3. Press **Approve**. The page opens with everything on this router, for 90 days
+   (`CONNECT_KEY_TTL_DAYS`); pick pools, single accounts, another lifetime or another name first if you
+   want less.
 4. The client fetches the key by itself within seconds.
 
 The result is an ordinary key: it is on the Keys page with its `tool` set, and you edit, rotate and
-revoke it like any other. A request nobody approves within `CONNECT_REQUEST_TTL_SECONDS` (default 10
+revoke it like any other. After its last day it gets a `401` that says it expired: log in again. A request nobody approves within `CONNECT_REQUEST_TTL_SECONDS` (default 10
 minutes) expires. A key that was approved but shows no **Last used** may never have reached its
 client: revoke it and start again. The contract:
 [Connecting a client by URL](idea/04-api-keys-and-access.md#connecting-a-client-by-url).
@@ -154,7 +156,7 @@ error class table is in
 
 | Status | Meaning |
 |---|---|
-| 401 `key_revoked` | revoked, unknown, expired, malformed or missing key, or Bearer and `x-api-key` disagree |
+| 401 `key_revoked` | revoked, unknown, expired (the message names the day), malformed or missing key, or Bearer and `x-api-key` disagree |
 | 402 `credits_exhausted` | an account is out of credits. Do not retry: it stays this way until the operator tops it up |
 | 403 `scope_violation` | the key's scope reaches no account (a narrow scope, or a pool with no members). Do not retry: ask the operator |
 | 429 `key_rate_limited` / `quota_exhausted` | the key's rate limit, or accounts cooling (clock-recoverable); with `Retry-After` |

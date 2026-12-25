@@ -59,6 +59,13 @@ export const apiKeys = pgTable(
 
     expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
 
+    /**
+     * Handed to a client by the console login (`/v1/connect`) instead of minted on the Keys page.
+     * Such a key is under the OpenRouter price ceiling wherever one is configured: nobody chose its
+     * id, so no `OPENROUTER_MAX_PRICE_KEYS` can name it before it is in use (0071).
+     */
+    viaConnect: boolean("via_connect").notNull().default(false),
+
     /** Excluded from verification immediately; the row is purged later by the janitor. */
     revoked: boolean("revoked").notNull().default(false),
     revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),

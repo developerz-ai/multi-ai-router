@@ -58,11 +58,10 @@ export function toggleAll(selected: readonly string[], ids: readonly string[]): 
 
 /** Why this choice cannot be approved yet, or null when it can. `chosen` names existing targets. */
 export function accessBlocker(
-  kind: KeyScope | null,
+  kind: KeyScope,
   chosen: readonly string[],
   pools: readonly PoolView[] = [],
 ): string | null {
-  if (kind === null) return "Choose what it may use."
   const noun = kind === "pools" ? "pool" : "account"
   if (scopeInput(kind, chosen) === undefined) return `Choose at least one ${noun}.`
   if (chosen.length > KEY_SCOPE_MAX_TARGETS) {

@@ -7,6 +7,7 @@ const suggest = (over: Partial<Parameters<typeof suggestKeyName>[0]> = {}): stri
     username: "sebastian@example.test",
     clientId: "lol",
     deviceName: "seb@devbox",
+    profile: null,
     taken: new Set(),
     ...over,
   })
@@ -22,6 +23,7 @@ describe("suggestKeyName", () => {
       username: `${"p".repeat(200)}@example.test`,
       clientId: "c".repeat(64),
       deviceName: "d".repeat(80),
+      profile: "r".repeat(80),
     }
     const first = suggest(long)
     const second = suggest({ ...long, taken: new Set([first]) })
@@ -34,6 +36,11 @@ describe("suggestKeyName", () => {
   test("the person, the tool and the machine", () => {
     expect(suggest()).toBe("sebastian/lol@devbox")
     expect(suggest({ deviceName: "devbox" })).toBe("sebastian/lol@devbox")
+  })
+
+  test("the profile the client files this router under tells one machine's logins apart", () => {
+    expect(suggest({ profile: "work" })).toBe("sebastian/lol/work@devbox")
+    expect(suggest({ profile: "work", deviceName: null })).toBe("sebastian/lol/work")
   })
 
   test("a caller with no email is admin, and a client that named no machine gets no @", () => {

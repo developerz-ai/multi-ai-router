@@ -31,7 +31,7 @@ function Outcome(props: {
 export function ConnectApproved(props: {
   readonly client: string
   readonly keyName: string
-  /** The end of "… can use": "3 accounts". */
+  /** The end of "… can use": "3 accounts for 90 days". */
   readonly summary: string
 }) {
   return (

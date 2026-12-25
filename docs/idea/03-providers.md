@@ -682,11 +682,13 @@ untouched. Fallbacks stay enabled, so price sort is not a narrower provider filt
 **Price ceiling per router key.** `OPENROUTER_MAX_PRICE_PROMPT` and `OPENROUTER_MAX_PRICE_COMPLETION`
 (USD per million tokens, non-negative decimals, each optional) with `OPENROUTER_MAX_PRICE_KEYS` (router
 key ids, `api_keys.id`) put OpenRouter's own `provider.max_price` on every OpenRouter egress of a
-request authenticated by a listed key — passthrough and translated, streamed or not, whichever
+request authenticated by a listed key, **or by any key the console login handed out**
+([04](04-api-keys-and-access.md#connecting-a-client-by-url), `api_keys.via_connect`: nobody can list the
+id of a key a client is about to get) — passthrough and translated, streamed or not, whichever
 OpenRouter account in the key's scope serves it. Scoped by key rather than by account on purpose: a
 dev key reaches both its own OpenRouter account and a shared production one, and a cap on the account
 alone would let a refused request fail over to the uncapped one. Resolved once per request from the
-in-memory option (`dataplane/price-ceiling.ts`, a `Set.has` on the key id); no store is read. Unlike
+in-memory option (`dataplane/price-ceiling.ts`, a `Set.has` on the key id and the verified key's flag); no store is read. Unlike
 every preference above, it is a **ceiling**: per field the body carries the lower of the ceiling and
 the client's own `max_price` value, so a client may tighten it and never loosen it; a client value
 that is not a finite, non-negative number, and a client `provider` that is not an object (`null`, a

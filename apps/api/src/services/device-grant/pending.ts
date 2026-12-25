@@ -30,6 +30,7 @@ export interface GrantRequest {
   readonly clientId: string
   readonly clientName: string | null
   readonly deviceName: string | null
+  readonly profile: string | null
   readonly address: string | null
   /** The address as the per-address cap counts it (`ipThrottleKey`). */
   readonly addressKey: string

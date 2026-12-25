@@ -5,6 +5,7 @@ import { countUndispatched, markDispatched } from "../../middleware/requestCount
 import { type RouterKeyEnv, routerKeyAuth } from "../../middleware/routerKeyAuth"
 import type {
   CatalogListingDeps,
+  CeilingKey,
   Dispatcher,
   HealthStore,
   OverCeiling,
@@ -83,10 +84,10 @@ export interface DataPlaneRoutesDeps {
   readonly models?: Pick<ModelCatalogStore, "describe" | "modelsOf">
   readonly prices?: CatalogListingDeps["prices"]
   /**
-   * What a key's OpenRouter price ceiling refuses, by router key id, so no listing offers it.
+   * What a key's OpenRouter price ceiling refuses, so no listing offers it.
    * Optional: without it every key is listed as uncapped.
    */
-  readonly overCeiling?: (apiKeyId: string) => OverCeiling | undefined
+  readonly overCeiling?: (key: CeilingKey) => OverCeiling | undefined
   /**
    * What the presenting key used today, for `GET /v1/providers` alone: the one listing that reads
    * Postgres, bounded and never failing. Optional: without it the listing says `usage: null`.
@@ -167,7 +168,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
         c.get("routerKey"),
         now(),
         deps.models,
-        deps.overCeiling?.(c.get("routerKey").id),
+        deps.overCeiling?.(c.get("routerKey")),
       ),
       now(),
     ),
@@ -185,7 +186,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
       c.req.param("id"),
       at,
       deps.models,
-      deps.overCeiling?.(c.get("routerKey").id),
+      deps.overCeiling?.(c.get("routerKey")),
     )
     return renderModel(c, model, at)
   })
@@ -199,7 +200,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
         health: deps.health,
         models,
         prices,
-        overCeiling: deps.overCeiling?.(key.id),
+        overCeiling: deps.overCeiling?.(key),
       },
       key,
       now(),

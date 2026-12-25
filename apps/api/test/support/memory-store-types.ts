@@ -53,7 +53,7 @@ export type MemoryKeys = Pick<
   | "create"
   | "list"
   | "listSummaries"
-  | "findUsableWithTargetsByPrefix"
+  | "findUnrevokedWithTargetsByPrefix"
   | "findById"
   | "update"
   | "markRevoked"

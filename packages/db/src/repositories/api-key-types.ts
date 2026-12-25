@@ -18,13 +18,14 @@ import type { ApiKeyRow } from "../schema/api-keys"
  */
 export interface ApiKeyRepository {
   /**
-   * Rows whose display prefix matches and that are still usable at `now`, each with its scope
-   * targets folded in, as one statement. A prefix is not unique by construction, so the caller
+   * Rows whose display prefix matches and that nobody revoked, each with its scope targets folded
+   * in, as one statement. An **expired** row is among them: the caller refuses it, and tells whoever
+   * holds the value that it expired rather than that it is unknown. A prefix is not unique by construction, so the caller
    * decrypts each candidate and compares in constant time — the index narrows, it never decides.
    * Pool ids keep the scope's listed order (`position`, then id); account ids are unordered. Both
    * arrays are empty for a key whose scope is `all`.
    */
-  findUsableWithTargetsByPrefix(prefix: string, now: Date): Promise<ApiKeyWithTargets[]>
+  findUnrevokedWithTargetsByPrefix(prefix: string): Promise<ApiKeyWithTargets[]>
   findById(id: string): Promise<ApiKeyRow | undefined>
   markRevoked(id: string, now: Date): Promise<void>
   touchLastUsed(id: string, now: Date): Promise<void>
@@ -99,6 +100,8 @@ export interface CreateApiKeyInput {
   readonly rateLimitRequests?: number | null
   readonly rateLimitWindowSeconds?: number | null
   readonly expiresAt?: Date | null
+  /** Handed to a client by the console login. Default false. */
+  readonly viaConnect?: boolean
 }
 
 export interface UpdateApiKeyInput {

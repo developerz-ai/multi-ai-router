@@ -96,13 +96,20 @@ describe("create", () => {
 
   test("a key a client asked for says so on its audit row; one the operator typed does not", async () => {
     const { service, store } = harness()
-    const requestedBy = { clientName: "lol 1.7", deviceName: "seb@devbox", address: "203.0.113.7" }
+    const requestedBy = {
+      clientName: "lol 1.7",
+      profile: "work",
+      deviceName: "seb@devbox",
+      address: "203.0.113.7",
+    }
     await service.create({ name: "seb/lol@devbox", tool: "lol" }, requestedBy)
     await minted(service)
 
     const [asked, typed] = store.rows.audit
     expect(asked).toMatchObject({ kind: "key.created", detail: { tool: "lol", requestedBy } })
     expect(typed?.detail).not.toHaveProperty("requestedBy")
+    // What puts the first under the OpenRouter price ceiling, and the second not.
+    expect(store.rows.keys.map((row) => row.viaConnect)).toEqual([true, false])
   })
 
   test("names are unique per deployment", async () => {
@@ -165,7 +172,13 @@ describe("deliver, the hand-over to a client an operator approved", () => {
 
     expect(await service.deliver(key.id)).toEqual({
       ok: true,
-      value: { id: key.id, name: "sebastian-laptop", value: key.value, scope: "all" },
+      value: {
+        id: key.id,
+        name: "sebastian-laptop",
+        value: key.value,
+        scope: "all",
+        expiresAt: null,
+      },
     })
     expect(store.rows.audit.map((row) => row.kind)).toEqual(["key.created", "key.delivered"])
     expect(store.rows.audit.at(-1)).toMatchObject({ subjectId: key.id })

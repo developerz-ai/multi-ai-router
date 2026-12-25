@@ -5,6 +5,7 @@ import {
   type RouterError,
 } from "@multi-ai-router/core"
 import { exceedsCeiling, type ModelPrice } from "../openrouter-prices/over-ceiling"
+import type { VerifiedKey } from "./auth/verifier"
 import { describe, priceCeilingSentence } from "./chain-price-ceiling"
 
 /**
@@ -17,12 +18,36 @@ export interface PriceCeilingOptions {
   readonly ceiling: ProviderPriceCeiling
 }
 
-/** This request's ceiling: the configured one for a key it names, `undefined` for any other. */
+/** What decides whether a router key is under the ceiling. */
+export type CeilingKey = Pick<VerifiedKey, "id" | "viaConnect">
+
+/**
+ * This request's ceiling, `undefined` for a key that has none: the configured one for a key it names,
+ * and for every key the console login handed out, whose id nobody could have named beforehand.
+ */
 export function priceCeilingFor(
   options: PriceCeilingOptions | undefined,
-  apiKeyId: string,
+  key: CeilingKey,
 ): ProviderPriceCeiling | undefined {
-  return options?.keyIds.has(apiKeyId) === true ? options.ceiling : undefined
+  if (options === undefined) return undefined
+  return key.viaConnect === true || options.keyIds.has(key.id) ? options.ceiling : undefined
+}
+
+/** What one request carries of its key's ceiling: the body's cap, and the pre-check where prices are known. */
+export function requestCeiling(input: {
+  readonly apiKeyId: string
+  readonly viaConnect?: boolean | undefined
+  readonly priceCeilings?: PriceCeilingOptions
+  readonly openRouterPrices?: OpenRouterPriceList
+}): {
+  readonly priceCeiling?: ProviderPriceCeiling
+  readonly overCeiling?: ReturnType<typeof overCeilingRefusal>
+} {
+  const { apiKeyId: id, viaConnect, priceCeilings, openRouterPrices } = input
+  const priceCeiling = priceCeilingFor(priceCeilings, { id, viaConnect: viaConnect === true })
+  if (priceCeiling === undefined) return {}
+  if (openRouterPrices === undefined) return { priceCeiling }
+  return { priceCeiling, overCeiling: overCeilingRefusal(priceCeiling, openRouterPrices) }
 }
 
 /** The warm list of OpenRouter's prices (`services/openrouter-prices/store.ts`). */
@@ -37,13 +62,13 @@ export interface OpenRouterPriceList {
  */
 export type OverCeiling = (provider: ProviderId, upstreamModel: string) => boolean
 
-/** Per router key id; `undefined` for a key no ceiling names. */
+/** Per router key; `undefined` for one that has no ceiling. */
 export function overCeilingOf(
   options: PriceCeilingOptions | undefined,
   prices: OpenRouterPriceList | undefined,
-): (apiKeyId: string) => OverCeiling | undefined {
-  return (apiKeyId) => {
-    const ceiling = priceCeilingFor(options, apiKeyId)
+): (key: CeilingKey) => OverCeiling | undefined {
+  return (key) => {
+    const ceiling = priceCeilingFor(options, key)
     if (ceiling === undefined || prices === undefined) return undefined
     return (provider, upstreamModel) => priceOver(ceiling, prices, provider, upstreamModel) !== null
   }

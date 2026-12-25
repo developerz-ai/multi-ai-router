@@ -21,7 +21,7 @@ your providers' terms for shared and programmatic access.
 | **Any router key holder, against the Agent-SDK path** | Induce the model to call a host-executing built-in tool (`bash`, `read`, `write`, `edit`, `glob`, `grep`) and run commands on the router host — reading `ENCRYPTION_KEY` and the Postgres credentials out of the environment, and every Account's `CLAUDE_CONFIG_DIR` off the volume | The SDK is invoked in **passthrough-only tool mode**: host-executing built-ins are disabled by an **explicit allowlist naming them**, and tool calls are forwarded to the client to execute. See [Tool execution on the Agent-SDK path](#tool-execution-on-the-agent-sdk-path) — this is the highest-severity item in this document |
 | **Compromised agent** (its key is stolen) | Burn subscription quota; exfiltrate the upstream credential it is using | Revoke that one key — no upstream credential rotates. The agent never holds one: credentials exist only inside the driver's outbound request, or inside the SDK subprocess's own config directory. Per-key rate limits bound the burn |
 | **Router key scoped to a vend pool** (stolen, or a careless app) | Lease every key in that pool and use it directly against the platform, outside the router's view | See [Key vending](#key-vending): only `pools` scope may lease, only that pool's keys are reachable, every lease is audited; revoking the router key stops new leases, and rotating the platform key is the only way to take back one already handed out |
-| **A stranger with no credential** | Get an operator to approve a key for them; fill the router with requests that wait for one | The approval page shows who asks and from where and preselects no access; every approval is a named, revocable, audited key; requests are bounded in total and per address. See [Connecting a client by URL](#connecting-a-client-by-url) |
+| **A stranger with no credential** | Get an operator to approve a key for them; fill the router with requests that wait for one | The approval page shows the code to compare, who asks and from where, and what approving grants; every approval is a named, revocable, audited key; requests are bounded in total and per address. See [Connecting a client by URL](#connecting-a-client-by-url) |
 | **Read access to the Postgres database** (dump, replica, stolen volume) | Lift upstream tokens and router keys | Every credential column and every key value is AES-256-GCM ciphertext. The key is `ENCRYPTION_KEY` from the environment, never in the database, never in a dump |
 | **Read access to the `CLAUDE_CONFIG_DIR` volume** | Lift live Claude subscription credentials | This is the one credential store the database does *not* hold. It is secret material: restricted file mode, non-root owner, backed up and permissioned like the DB dump. See below |
 | **Read access to logs** | Harvest secrets from request/error output | Redaction is on by default and is a tested unit. Bodies are not logged. No credential appears in any error returned to a client |
@@ -476,7 +476,12 @@ Threat notes:
   operator its link; the operator's own sign-in then makes the approval genuine
   ([RFC 8628 §5.4](https://www.rfc-editor.org/rfc/rfc8628#section-5.4)). So `/connect` shows the code
   to compare with the terminal, the client and machine **as claimed**, the address the router itself
-  saw, and when; it says to approve only a login you started, and no scope is preselected. The names
+  saw, and when; it says to approve only a login you started. **The page opens with everything chosen**
+  (owner decision 2026-12-25; 2.100.0 preselected nothing). A forced choice is not what stops this
+  attack: an operator who did not start a login and approves it anyway picks a scope as readily as they
+  press a button. Comparing the code is, so that stays first on the page. What a mistake costs is bounded
+  instead: the key ends after `CONNECT_KEY_TTL_DAYS` unless the approver says otherwise, is under the
+  OpenRouter price ceiling where one is configured, and cannot lease a vend pool's keys. The names
   are the stranger's to choose: 80 characters, none of them control, invisible, blank or text-reordering, so
   they cannot dress up the page around them. A key approved by mistake is on the Keys page and on the
   audit log, and revoking it ends it.

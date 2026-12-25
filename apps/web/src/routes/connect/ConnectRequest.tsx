@@ -3,6 +3,7 @@ import { ErrorState } from "../../components/ErrorState"
 import { Skeleton } from "../../components/Skeleton"
 import { isConnectRequestGone } from "../../lib/api/client-connect"
 import { accessSummary } from "../../lib/connect-access"
+import { lifetimeSummary } from "../../lib/key-lifetime"
 import { loadedData } from "../../lib/loaded"
 import {
   useApproveConnect,
@@ -57,7 +58,7 @@ export function ConnectRequest(props: ConnectRequestProps) {
           kind: "approved",
           client,
           keyName: key.name,
-          summary: accessSummary(answer.scope),
+          summary: `${accessSummary(answer.scope)} ${lifetimeSummary(answer.lifetimeDays)}`,
         }),
       )
       .catch(() => {}) // Rendered from the mutation's own `error`.

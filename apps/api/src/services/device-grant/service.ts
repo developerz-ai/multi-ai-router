@@ -37,6 +37,7 @@ export interface ConnectingClient {
   readonly clientId: string
   readonly clientName: string | null
   readonly deviceName: string | null
+  readonly profile: string | null
   /** As `middleware/clientIp.ts` resolved it. */
   readonly address: string
 }
@@ -55,6 +56,8 @@ export type TokenOutcome =
       readonly key: string
       readonly name: string
       readonly scope: KeyScope
+      /** `null`: the key never expires. */
+      readonly expiresInSeconds: number | null
     }
   /** The approved key could not be read just now. Nothing is lost: the next poll may have it. */
   | { readonly kind: "temporarily_unavailable"; readonly retryAfterSeconds: number }
@@ -66,10 +69,13 @@ export interface ConnectRequestView {
   readonly clientId: string
   readonly clientName: string | null
   readonly deviceName: string | null
+  readonly profile: string | null
   readonly address: string | null
   readonly requestedAt: string
   readonly expiresAt: string
   readonly suggestedName: string
+  /** What an approval that names no `lifetimeDays` gives the key (`CONNECT_KEY_TTL_DAYS`). */
+  readonly defaultLifetimeDays: number
 }
 
 export interface DeviceGrantServiceDeps {
@@ -83,8 +89,11 @@ export interface DeviceGrantServiceDeps {
     readonly pollIntervalSeconds: number
     readonly maxPending: number
     readonly maxPendingPerAddress: number
+    readonly keyLifetimeDays: number
   }
 }
+
+const DAY_MS = 86_400_000
 
 /** One answer for unknown, decided and expired: an operator's typo learns nothing from it. */
 const UNKNOWN_REQUEST = notFound(
@@ -132,8 +141,10 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
         outcome.settle()
         // Revoked or deleted since the approval: the operator took the answer back.
         if (!delivered.ok) return { kind: "access_denied" }
-        const { value, name, scope } = delivered.value
-        return { kind: "granted", key: value, name, scope }
+        const { value, name, scope, expiresAt } = delivered.value
+        const expiresInSeconds =
+          expiresAt === null ? null : Math.floor((expiresAt.getTime() - now()) / 1_000)
+        return { kind: "granted", key: value, name, scope, expiresInSeconds }
       } catch (error) {
         outcome.release()
         deps.logger.error("an approved key could not be handed to its client", {
@@ -153,12 +164,13 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
       if (grant === undefined) return UNKNOWN_REQUEST
       const listed = await keys.list()
       if (!listed.ok) return listed
-      const { clientId, clientName, deviceName, address } = grant
+      const { clientId, clientName, deviceName, profile, address } = grant
       return ok({
         userCode: grant.userCode,
         clientId,
         clientName,
         deviceName,
+        profile,
         address,
         requestedAt: new Date(grant.requestedAt).toISOString(),
         expiresAt: new Date(grant.expiresAt).toISOString(),
@@ -166,17 +178,25 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
           username,
           clientId,
           deviceName,
+          profile,
           taken: new Set(listed.value.map((key) => key.name)),
         }),
+        defaultLifetimeDays: limits.keyLifetimeDays,
       })
     },
 
-    approve: async (userCode, body) => {
-      const claim = grants.claim(readUserCode(userCode) ?? "", now())
+    approve: async (userCode, { lifetimeDays = limits.keyLifetimeDays, ...body }) => {
+      const at = now()
+      const claim = grants.claim(readUserCode(userCode) ?? "", at)
       if (claim === undefined) return UNKNOWN_REQUEST
-      const { clientId, clientName, deviceName, address } = claim.request
+      const { clientId, clientName, deviceName, profile, address } = claim.request
+      const expiry =
+        lifetimeDays === null ? {} : { expiresAt: new Date(at + lifetimeDays * DAY_MS) }
       const minted = await keys
-        .create({ ...body, tool: clientId }, { clientName, deviceName, address })
+        .create(
+          { ...body, ...expiry, tool: clientId },
+          { clientName, profile, deviceName, address },
+        )
         .catch((error: unknown) => {
           claim.release()
           throw error
@@ -193,14 +213,14 @@ export function createDeviceGrantService(deps: DeviceGrantServiceDeps): DeviceGr
     deny: async (userCode) => {
       const claim = grants.claim(readUserCode(userCode) ?? "", now())
       if (claim === undefined) return UNKNOWN_REQUEST
-      const { clientId, clientName, deviceName, address } = claim.request
+      const { clientId, clientName, deviceName, profile, address } = claim.request
       // Written down first: a denial with no row would be one nobody can account for.
       try {
         await deps.audit.record({
           kind: AUDIT_KINDS.connectDenied,
           subjectType: AUDIT_SUBJECTS.connectRequest,
           subjectId: claim.request.userCode,
-          detail: { tool: clientId, requestedBy: { clientName, deviceName, address } },
+          detail: { tool: clientId, requestedBy: { clientName, profile, deviceName, address } },
         })
       } catch (error) {
         claim.release()

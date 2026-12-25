@@ -49,6 +49,14 @@ export function ConnectWho(props: ConnectWhoProps) {
         <dd>{client()}</dd>
         <dt>Machine</dt>
         <dd>{props.request.deviceName ?? "It did not say"}</dd>
+        <Show when={props.request.profile}>
+          {(profile) => (
+            <>
+              <dt>Saves this router as</dt>
+              <dd>{profile()}</dd>
+            </>
+          )}
+        </Show>
         <dt>Address</dt>
         <dd>{props.request.address ?? "Not known"}</dd>
         <dt>Asked</dt>
@@ -56,10 +64,8 @@ export function ConnectWho(props: ConnectWhoProps) {
         <dt>Code valid for</dt>
         <dd class={styles.left}>{left()}</dd>
       </dl>
-      <Show when={props.request.deviceName ?? props.request.clientName}>
-        <p class={styles.hint}>
-          The client and the machine are what the program says about itself.
-        </p>
+      <Show when={props.request.deviceName ?? props.request.clientName ?? props.request.profile}>
+        <p class={styles.hint}>The names above are what the program says about itself.</p>
       </Show>
     </section>
   )

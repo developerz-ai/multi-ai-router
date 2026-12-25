@@ -19,9 +19,13 @@ import { type ApiKeyView, type DeliveredKey, type RevealedKey, toKeyView } from 
  * gets core's `generateRouterKey`, which is the only source of key values.
  */
 
-/** The client a key was minted for, when one asked for it and an operator approved. Audit only. */
+/**
+ * The client a key was minted for, when one asked for it and an operator approved. The names are for
+ * the audit row; that there is one at all marks the key (`api_keys.via_connect`).
+ */
 export interface KeyRequester {
   readonly clientName: string | null
+  readonly profile: string | null
   readonly deviceName: string | null
   readonly address: string | null
 }
@@ -123,7 +127,7 @@ export function createKeysService(deps: KeysServiceDeps): KeysService {
     deliver: async (id) => {
       const found = await load(id)
       if (!found.ok) return found
-      const { name, scope, revoked } = found.value
+      const { name, scope, revoked, expiresAt } = found.value
       if (revoked) return conflict(`key "${name}" is revoked`, "already_revoked")
 
       // Decrypted first: a value that cannot be read was not delivered, and its row must not say so.
@@ -134,7 +138,7 @@ export function createKeysService(deps: KeysServiceDeps): KeysService {
         subjectId: id,
         detail: { name },
       })
-      return ok({ id, name, scope, value })
+      return ok({ id, name, scope, value, expiresAt })
     },
 
     ...createKeyMutations(deps),

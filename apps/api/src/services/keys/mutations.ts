@@ -39,6 +39,7 @@ export function createKeyMutations(deps: KeysServiceDeps): Pick<KeysService, Key
             rateLimitRequests: body.rateLimit?.requests ?? null,
             rateLimitWindowSeconds: body.rateLimit?.windowSeconds ?? null,
             expiresAt: body.expiresAt ?? null,
+            viaConnect: requestedBy !== undefined,
           })
           await tx.keys.replaceScopeTargets(row.id, scope.value)
           await createAuditRecorder(tx.audit, deps.logger).record({

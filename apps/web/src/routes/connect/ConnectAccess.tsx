@@ -13,8 +13,7 @@ import styles from "./ConnectAccess.module.scss"
 import { ConnectAccountPicker } from "./ConnectAccountPicker"
 
 export interface ConnectAccessProps {
-  /** Null until the person chooses: nothing here widens access by itself. */
-  readonly kind: KeyScope | null
+  readonly kind: KeyScope
   readonly pools: UseQueryResult<readonly PoolView[], Error>
   readonly accounts: UseQueryResult<readonly AccountView[], Error>
   readonly groups: readonly ConnectAccountGroup[]
@@ -34,7 +33,7 @@ export function ConnectAccess(props: ConnectAccessProps) {
 
       <Choice
         {...props}
-        detail="Every account on this router: other people's too, and accounts added later."
+        detail="Every account on this router: other people's too, and accounts added later. Not the API keys it holds to hand out: only their pool gives those."
         title="Everything"
         value="all"
       />
@@ -100,7 +99,7 @@ function Choice(props: {
   readonly value: KeyScope
   readonly title: string
   readonly detail: string
-  readonly kind: KeyScope | null
+  readonly kind: KeyScope
   readonly onKind: (kind: KeyScope) => void
   /** Shown only while this is the choice. */
   readonly children?: JSX.Element
