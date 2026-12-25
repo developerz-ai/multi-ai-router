@@ -184,7 +184,7 @@ describe("the hourly model-catalog sweep", () => {
     const { run, refreshed } = harness({
       accounts: [
         account("sub", { provider: "anthropic-oauth", status: "needs_reauth" }),
-        account("aggregator", { provider: "openrouter" }),
+        account("off", { status: "disabled" }),
         account("real"),
       ],
       batchSize: 2,

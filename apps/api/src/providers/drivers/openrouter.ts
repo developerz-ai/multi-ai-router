@@ -111,9 +111,11 @@ export const openRouterDriver: ProviderDriver = {
   ...driver,
   modelFamily: { patterns: [NAMESPACED_MODEL_ID] },
   routingVariants: ROUTING_VARIANTS,
-  // An aggregator of several hundred models it does not itself serve: mirroring its catalog hourly
-  // would make this router's listing mostly a copy of someone else's. The models an account names
-  // keep their live sizes; the discover button still shows the whole listing.
+  // An aggregator of several hundred models it does not itself serve: an account that names some
+  // keeps only their rows, at their live sizes, and the discover button still shows the whole
+  // listing. One that names none serves them all, so all are kept. Asked with the account's key,
+  // OpenRouter lists what the key's guardrails and privacy settings leave (459 of 489 ids on
+  // 2026-12-25, the same as `/models/user`).
   catalogSweep: "declared",
   freeTier: {
     access: "free-key",

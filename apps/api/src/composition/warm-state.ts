@@ -227,7 +227,8 @@ export function createWarmState(
   // the same kind of value — a table another replica may have rewritten — and one knob for all
   // three is one fewer to explain.
   const modelCatalogStore = createModelCatalogStore({
-    load: () => modelCatalog.list(),
+    ages: () => modelCatalog.lastRefreshedAt(),
+    load: (accountId) => modelCatalog.listForAccount(accountId),
     refreshIntervalMs: env.dataPlane.catalogRefreshSeconds * 1_000,
     onRefreshError: refreshFailed("model-catalog"),
     now,

@@ -1,4 +1,7 @@
 import {
+  type AccountBilling,
+  DEFAULT_ACCOUNT_BILLING,
+  type Dialect,
   isStandingBlock,
   type ModelContextSource,
   type ModelDescriptor,
@@ -11,6 +14,10 @@ import { type ModelCatalogStore, shippedSubscriptionModels } from "../models"
 import { advertisedModels, resolveModel, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
+import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing"
+import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
+import { servesNow } from "./models"
+import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -65,6 +72,10 @@ export interface CatalogModel {
   readonly offers: readonly CatalogOffer[]
   /** The upstream listing's word on thinking modes. Absent when no serving account stated one. */
   readonly reasoning?: ModelReasoning
+  /** As on `GET /v1/models` (`ReachableModel`), over the accounts of this row. */
+  readonly billingClass: AccountBilling
+  readonly billingClasses: readonly AccountBilling[]
+  readonly preferredDialect?: Dialect
 }
 
 export interface CatalogListingDeps {
@@ -73,6 +84,8 @@ export interface CatalogListingDeps {
   readonly models: Pick<ModelCatalogStore, "describe" | "modelsOf">
   /** The warm book, so an operator's price override shows up here as it does in a usage report. */
   readonly prices: (provider: ProviderId, model: string) => ModelRates | null
+  /** What the presenting key's price ceiling refuses. Absent: no ceiling names the key. */
+  readonly overCeiling?: OverCeiling | undefined
 }
 
 export function catalogListing(
@@ -87,23 +100,30 @@ export function catalogListing(
   // `exhausted` thirty seconds ago. `cooling_down` accounts still contribute — that block clears on
   // a clock, and a model that blinked out of a catalog for the length of a cooldown would look to a
   // client like the router had lost it.
-  const liveStatus = new Map(snapshot.accounts.map((account) => [account.id, account.status]))
+  const live = new Map(snapshot.accounts.map((account) => [account.id, account]))
 
   const merged = new Map<string, Mutable>()
 
   for (const account of deps.catalog.accounts()) {
     if (!inScope.has(account.id)) continue
-    if (isStandingBlock(liveStatus.get(account.id) ?? account.snapshot.status)) continue
+    const view = live.get(account.id) ?? account.snapshot
+    if (isStandingBlock(view.status)) continue
+    const { provider } = account.driver
+    const wire = dialectOffered(account)
 
     for (const name of requestableNames(deps, account.id, account.snapshot)) {
       const upstream = resolveModel(account.snapshot, name).upstreamModel
-      absorb(
+      if (deps.overCeiling?.(provider, upstream) === true) continue
+      const row = absorb(
         merged,
         name,
-        account.driver.provider,
+        provider,
         deps.models.describe(account.id, upstream),
-        deps.prices(account.driver.provider, upstream),
+        deps.prices(provider, upstream),
       )
+      row.cheapest = foldClass(row.cheapest, account.billing, servesNow(view, name, now))
+      row.classes.add(account.billing)
+      row.wire = foldDialect(row.wire, wire)
     }
   }
 
@@ -164,6 +184,9 @@ interface Mutable extends Sizes {
   readonly offers: Map<ProviderId, Sizes>
   /** First known answer wins: a thinking mode is a property of the model, not a size. */
   reasoning?: ModelReasoning
+  cheapest?: Cheapest
+  readonly classes: Set<AccountBilling>
+  wire?: DialectPreference | undefined
 }
 
 /**
@@ -181,8 +204,13 @@ function absorb(
   provider: ProviderId,
   described: ModelDescriptor | null,
   pricing: ModelRates | null,
-): void {
-  const row = merged.get(id) ?? { id, offers: new Map<ProviderId, Sizes>(), ...emptySizes() }
+): Mutable {
+  const row: Mutable = merged.get(id) ?? {
+    id,
+    offers: new Map<ProviderId, Sizes>(),
+    classes: new Set(),
+    ...emptySizes(),
+  }
   const offer = row.offers.get(provider) ?? emptySizes()
   for (const sizes of [row, offer]) fold(sizes, described, pricing)
   row.offers.set(provider, offer)
@@ -190,6 +218,7 @@ function absorb(
     row.reasoning = described.reasoning
   }
   merged.set(id, row)
+  return row
 }
 
 function emptySizes(): Sizes {
@@ -231,5 +260,8 @@ function finish(row: Mutable): CatalogModel {
     pricing: row.pricing,
     offers,
     ...(row.reasoning === undefined ? {} : { reasoning: row.reasoning }),
+    billingClass: row.cheapest === undefined ? DEFAULT_ACCOUNT_BILLING : classOf(row.cheapest),
+    billingClasses: spendOrdered(row.classes),
+    ...(row.wire === undefined ? {} : { preferredDialect: row.wire.dialect }),
   }
 }

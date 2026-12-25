@@ -17,6 +17,7 @@ import {
   stampLastUsed,
 } from "../services/dataplane"
 import { createActiveRequestRegistry } from "../services/dataplane/active-requests"
+import { overCeilingOf } from "../services/dataplane/price-ceiling"
 import {
   type CatalogRefreshDeps,
   createSubscriptionModelRefresh,
@@ -237,6 +238,8 @@ export function createRequestServices(
     minGapMs: env.egressProxy.nudgeMinGapSeconds * 1_000,
     logger,
   })
+  // One tested mapping from parsed env to dispatcher behavior — see `dispatch-options.ts`.
+  const dispatchOptions = dispatchOptionsFromEnv(env)
   const dispatcher = createDispatcher({
     accountEligible: cli.replicaLease.eligible,
     modelMetadata: modelCatalogStore,
@@ -265,8 +268,7 @@ export function createRequestServices(
     onRequest: (sample) => metrics.observeRequest(sample),
     onBindingWait: (milliseconds) => metrics.observeBindingWait(milliseconds),
     onProxyUnanswered: (accountId) => egressCheckNudge.nudge(accountId),
-    // One tested mapping from parsed env to dispatcher behavior — see `dispatch-options.ts`.
-    options: dispatchOptionsFromEnv(env),
+    options: dispatchOptions,
   })
 
   return {
@@ -287,6 +289,8 @@ export function createRequestServices(
     refreshSubscriptionModels,
     activeRequests,
     dispatcher,
+    // The dispatcher's own ceiling and price list, so a listing and a request agree.
+    overCeiling: overCeilingOf(dispatchOptions.priceCeiling, warm.openRouterPriceStore),
     egressCheckNudge,
     closeBackgroundAdmission: () => {
       backgroundAdmissionOpen = false

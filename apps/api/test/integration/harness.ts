@@ -18,9 +18,10 @@ import {
   type RoutableAccount,
   repositoryCandidateLoader,
 } from "../../src/services/dataplane"
-import type {
-  OpenRouterPriceList,
-  PriceCeilingOptions,
+import {
+  type OpenRouterPriceList,
+  overCeilingOf,
+  type PriceCeilingOptions,
 } from "../../src/services/dataplane/price-ceiling"
 import type { StreamDeadlines } from "../../src/services/dataplane/upstream-deadline"
 import type { PoolSnapshot, SelectionOptions } from "../../src/services/routing"
@@ -182,6 +183,7 @@ export function harness(options: HarnessOptions) {
       now: testClock.now,
       serverIdleTimeoutSeconds: options.serverIdleTimeoutSeconds ?? 60,
       ...(options.keyUsage === undefined ? {} : { keyUsage: options.keyUsage }),
+      overCeiling: overCeilingOf(options.priceCeiling, options.openRouterPrices),
       // As `main.ts` wires it: a request refused before dispatch still counts.
       onUndispatched: (sample) => metrics.observeRequest(sample),
       ...(options.models === undefined

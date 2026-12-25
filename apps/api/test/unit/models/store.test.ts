@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ModelCatalogRow } from "@multi-ai-router/db"
 import { createModelCatalogStore } from "../../../src/services/models"
+import { catalogTable } from "../../support/catalog-table"
 
 /**
  * The warm model catalog: read synchronously by the listing endpoint, replaced off the request
@@ -29,7 +30,7 @@ function row(overrides: Partial<ModelCatalogRow> = {}): ModelCatalogRow {
 }
 
 const store = (load: () => Promise<readonly ModelCatalogRow[]>) =>
-  createModelCatalogStore({ load, refreshIntervalMs: 60_000, now: () => NOW })
+  createModelCatalogStore({ ...catalogTable(load), refreshIntervalMs: 60_000, now: () => NOW })
 
 describe("the warm model catalog", () => {
   test("answers nothing before its first load rather than throwing", () => {
@@ -111,6 +112,39 @@ describe("the warm model catalog", () => {
     // Serving a slightly stale catalog beats serving none — an empty one reads as "this router
     // serves nothing".
     expect(warm.describe("acc-1", "glm-4.6")).not.toBeNull()
+  })
+
+  // 14 aggregator accounts of 459 rows cost 10 to 80 ms of event loop per tick when every tick
+  // indexed the whole table (measured 2026-12-25); the budget beside it is 5 ms per request.
+  test("a refresh reads the rows of the accounts whose age moved, and keeps the others'", async () => {
+    const written = new Map([
+      ["quiet", NOW],
+      ["swept", NOW],
+      ["deleted", NOW],
+    ])
+    const loads: string[] = []
+    const warm = createModelCatalogStore({
+      ages: async () =>
+        [...written].map(([accountId, refreshedAt]) => ({ accountId, refreshedAt })),
+      load: async (accountId) => {
+        loads.push(accountId)
+        return [row({ accountId, modelId: `model-${loads.length}` })]
+      },
+      refreshIntervalMs: 60_000,
+    })
+    await warm.refresh()
+    const quiet = warm.modelsOf("quiet")
+    expect(loads).toEqual(["quiet", "swept", "deleted"])
+
+    written.set("swept", new Date(NOW.getTime() + 1))
+    written.delete("deleted")
+    await warm.refresh()
+
+    expect(loads).toEqual(["quiet", "swept", "deleted", "swept"])
+    // The same array: what is memoized on it (`listableModels`) stays warm too.
+    expect(warm.modelsOf("quiet")).toBe(quiet)
+    expect(warm.modelsOf("swept").map((model) => model.id)).toEqual(["model-4"])
+    expect(warm.modelsOf("deleted")).toEqual([])
   })
 
   test("concurrent refreshes share one query", async () => {

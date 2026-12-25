@@ -62,14 +62,20 @@ export type CatalogRefreshOutcome =
 type SweptAccount = Pick<AccountRow, "provider" | "status" | "supportedModels" | "modelAliases">
 
 /**
- * The upstream ids whose rows are kept, for a `declared` provider; null keeps the whole listing. A
- * routing variant (`x:floor`) is never listed itself, so it keeps its base's row.
+ * The upstream ids whose rows are kept; null keeps the whole listing. For a `declared` provider (an
+ * aggregator such as OpenRouter) they are the models the account names, so its listing is what the
+ * operator chose rather than a copy of someone else's. An account that declares **no** model set
+ * serves every one of them, and only these rows can say so (`GET /v1/catalog`): through 2.100.0 it
+ * was skipped, and its models were on no listing at all. An alias map declares no set: it renames.
+ * A routing variant (`x:floor`) is never listed itself, so it keeps its base's row.
  */
 function keptModels(account: SweptAccount): ReadonlySet<string> | null {
   if (providerCatalogSweep(account.provider) !== "declared") return null
+  const declared = account.supportedModels ?? []
+  if (declared.length === 0) return null
   const variants = { routingVariants: providerRoutingVariants(account.provider) }
   return new Set(
-    [...(account.supportedModels ?? []), ...Object.values(account.modelAliases ?? {})].map(
+    [...declared, ...Object.values(account.modelAliases ?? {})].map(
       (id) => routingVariantBase(variants, id) ?? id,
     ),
   )
@@ -85,11 +91,6 @@ function keptModels(account: SweptAccount): ReadonlySet<string> | null {
  *   and `needs_reauth` accounts still have a catalog, and a listing costs no tokens and spends no
  *   quota window, so there is nothing to save by skipping them and a recovered credential shows up
  *   sooner.
- * - **A `declared` provider's account that names no model** (`ProviderDriver.catalogSweep`, an
- *   aggregator such as OpenRouter): only the rows of models an account names are kept, since
- *   mirroring the whole listing would make this router's mostly a copy of someone else's. With
- *   none named there is nothing to keep. The driver says so; this file names no provider
- *   (non-negotiable 12).
  * - **A `needs_reauth` subscription** is excluded where a `needs_reauth` HTTP account is not,
  *   because asking it is not free: it spawns the `claude` CLI against a directory whose credential
  *   is already known to be dead, to be told so again. The catalog it has stands until a human
@@ -97,7 +98,6 @@ function keptModels(account: SweptAccount): ReadonlySet<string> | null {
  */
 export function isRefreshable(account: SweptAccount): boolean {
   if (account.status === "disabled") return false
-  if (keptModels(account)?.size === 0) return false
   const { transport } = describeProvider(account.provider)
   if (transport === "agent-sdk") return account.status !== "needs_reauth"
   return transport === "http"
@@ -170,7 +170,6 @@ export async function refreshAccountCatalog(
 function skipReason(account: SweptAccount): string {
   if (account.status === "disabled") return "account:disabled"
   const { transport } = describeProvider(account.provider)
-  if (keptModels(account)?.size === 0) return `${transport}:no-declared-models`
   if (transport === "agent-sdk") return "agent-sdk:needs-reauth"
   return `${transport}:no-driver`
 }

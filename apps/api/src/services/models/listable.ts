@@ -86,6 +86,9 @@ function buildListable(
   account: AccountSnapshot,
   catalogRows: readonly ModelDescriptor[],
 ): ListedModel[] {
+  const names = advertisedModels(account)
+  // A passthrough that names nothing: an aggregator's hundreds of rows are not indexed for no name.
+  if (names.length === 0 && !listsCatalog(account)) return []
   const subscription = PROVIDER_REGISTRY[account.provider].transport === "agent-sdk"
   // Live rows first, so the subscription's own word on an alias wins; the shipped table then adds
   // the family aliases and canonical ids the handshake does not spell out (`opus`, `fable`,
@@ -108,7 +111,7 @@ function buildListable(
   })
   const listed = new Map<string, ListedModel>()
 
-  for (const name of advertisedModels(account)) {
+  for (const name of names) {
     listed.set(name, describe(name, aliasTarget(account, name)))
   }
 

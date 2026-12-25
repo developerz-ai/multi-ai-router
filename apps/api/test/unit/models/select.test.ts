@@ -61,7 +61,6 @@ describe("choosing the accounts one catalog tick refreshes", () => {
   test("accounts that can never be refreshed do not consume the batch", () => {
     const accounts = [
       account("locked-sub", { provider: "anthropic-oauth", status: "needs_reauth" }),
-      account("aggregator", { provider: "openrouter" }),
       account("off", { status: "disabled" }),
       account("real"),
     ]

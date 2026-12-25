@@ -9,6 +9,7 @@ import { listableModels, type ModelCatalogStore, mergeResolution } from "../mode
 import {
   type AccountSnapshot,
   evaluateCandidate,
+  resolveModel,
   resolveScope,
   type ScopeGroup,
   servesNamedModel,
@@ -19,6 +20,7 @@ import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing
 import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { servingResolution } from "./model-resolution"
 import { smallest } from "./model-sizes"
+import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -50,6 +52,9 @@ import type { RoutingCatalog } from "./types"
  * have been spared. A `cooling_down` Account still contributes, deliberately — that block clears
  * on a clock, and a model that blinked out of the catalog for the length of a cooldown would look
  * to a client like the router had lost it.
+ *
+ * A key under an OpenRouter price ceiling is not listed what the ceiling refuses ({@link OverCeiling}):
+ * a request for it is a `400` before anything is called, so that account does not offer it.
  */
 
 export interface ReachableModel {
@@ -101,6 +106,7 @@ export function reachableModels(
   key: VerifiedKey,
   now: Date,
   models: ReachableModelsCatalog = undefined,
+  overCeiling: OverCeiling | undefined = undefined,
 ): readonly ReachableModel[] {
   const snapshot = buildSnapshot(catalog, health, now)
   const { groups } = resolveScope(snapshot, {
@@ -126,6 +132,8 @@ export function reachableModels(
     if (isStandingBlock(view.status)) continue
     const offered = dialectOffered(account)
     for (const model of listableModels(account.snapshot, models?.modelsOf(account.id) ?? [])) {
+      const { upstreamModel } = resolveModel(account.snapshot, model.id)
+      if (overCeiling?.(account.driver.provider, upstreamModel) === true) continue
       const cheapest = foldClass(
         classes.get(model.id),
         account.billing,
@@ -158,7 +166,7 @@ export function reachableModels(
 
   for (const [id, row] of merged) {
     if (row.resolvedModel === null) continue
-    const serving = servingResolution(snapshot, key, id, words)
+    const serving = servingResolution(snapshot, key, id, words, overCeiling)
     if (serving !== undefined) merged.set(id, { ...row, resolvedModel: serving })
   }
 
@@ -184,7 +192,7 @@ export function namedServers(groups: readonly ScopeGroup[]): ReadonlySet<string>
 }
 
 /** Would this account take a request for `model` at this instant — health, quota, holds. */
-function servesNow(account: AccountSnapshot, model: string, now: Date): boolean {
+export function servesNow(account: AccountSnapshot, model: string, now: Date): boolean {
   const member = {
     account,
     poolId: null,

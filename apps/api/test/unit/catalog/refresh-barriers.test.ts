@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createRoutingCatalog } from "../../../src/services/catalog"
 import { createPriceBook } from "../../../src/services/cost"
 import { createModelCatalogStore } from "../../../src/services/models"
+import { catalogTable } from "../../support/catalog-table"
 
 interface Store {
   refresh(): Promise<void>
@@ -60,19 +61,23 @@ const factories: Record<string, Factory> = {
   },
   models: (load, now) => {
     const store = createModelCatalogStore({
-      load: async () => [
-        {
-          accountId: "account",
-          modelId: "test-model",
-          contextTokens: await load(),
-          maxOutputTokens: null,
-          contextSource: "upstream",
-          listingSource: "upstream",
-          resolvedModel: null,
-          reasoning: null,
-          refreshedAt: now(),
-        },
-      ],
+      ...catalogTable(async () => {
+        const value = await load()
+        return [
+          {
+            accountId: "account",
+            modelId: "test-model",
+            contextTokens: value,
+            maxOutputTokens: null,
+            contextSource: "upstream",
+            listingSource: "upstream",
+            resolvedModel: null,
+            reasoning: null,
+            // Every write moves it, and here every read finds a new one.
+            refreshedAt: new Date(value),
+          },
+        ]
+      }),
       now,
       refreshIntervalMs: 60_000,
     })

@@ -76,7 +76,7 @@ async function seedAccount() {
 
 /** One account's rows out of the listing the router reads, in its order. */
 async function rowsOf(accountId: string) {
-  return (await catalog.list()).filter((row) => row.accountId === accountId)
+  return catalog.listForAccount(accountId)
 }
 
 describe.skipIf(!runnable)("the model catalog against a live database", () => {
