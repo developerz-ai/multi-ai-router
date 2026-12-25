@@ -202,6 +202,8 @@ describe("reading a provider's model listing", () => {
   test("Anthropic's listing states both numbers as max_input_tokens and max_tokens", async () => {
     // Shape of `ModelInfo` in @anthropic-ai/sdk 0.131 (`resources/models.d.ts`): both fields are
     // always present and `number | null`.
+    // Its `created_at`, in the epoch seconds OpenAI's `created` uses.
+    const listedAt = Date.parse("2026-05-01T00:00:00Z") / 1_000
     const listed = await entries(
       {
         data: [
@@ -232,8 +234,8 @@ describe("reading a provider's model listing", () => {
     )
 
     expect(listed).toEqual([
-      { id: "claude-opus-5", contextTokens: 1_000_000, maxOutputTokens: 128_000 },
-      { id: "claude-unsized", contextTokens: null, maxOutputTokens: null },
+      { id: "claude-opus-5", contextTokens: 1_000_000, maxOutputTokens: 128_000, listedAt },
+      { id: "claude-unsized", contextTokens: null, maxOutputTokens: null, listedAt },
     ])
   })
 

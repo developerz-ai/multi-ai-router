@@ -144,7 +144,11 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
     expectCard("anthropic-api", "claude-fable-5-1", [10, 50, 0.25, 12.5])
     expectCard("anthropic-api", "claude-fable-5", [10, 50, 1, 12.5])
     expectCard("anthropic-api", "claude-mythos-5", [10, 50, 1, 12.5])
-    // Footnote 2, read 2026-11-24: cache hits on Opus 5.5 and Sonnet 5.5 are 0.05x the input price.
+    // Read 2026-12-25: Mythos is priced as the Fable of the same version, and now has a model id.
+    expectCard("anthropic-api", "claude-mythos-5-2", [8, 40, 0.2, 10])
+    expectCard("anthropic-api", "claude-mythos-5-1", [10, 50, 0.25, 12.5])
+    // Footnote 2: cache hits on Opus and Sonnet 5.5 and 5.6 are 0.05x the input price.
+    expectCard("anthropic-api", "claude-sonnet-5-6", [2, 10, 0.1, 2.5])
     expectCard("anthropic-api", "claude-sonnet-5-5", [2, 10, 0.1, 2.5])
     expectCard("anthropic-api", "claude-sonnet-5", [2, 10, 0.2, 2.5])
   })
@@ -166,7 +170,7 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
   test("the larger Anthropic models have no long-context premium", () => {
     // Anthropic's 4.6-and-later models carry a 1M context window at standard pricing, so there is
     // no second card to state.
-    for (const model of ["claude-opus-5-5", "claude-sonnet-5", "claude-fable-5-1"]) {
+    for (const model of ["claude-opus-5-5", "claude-sonnet-5-6", "claude-fable-5-1"]) {
       expectNoTier("anthropic-api", model)
     }
   })
@@ -174,6 +178,7 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
   test("the subscription surface prices identically to the metered one", () => {
     expectCard("anthropic-oauth", "claude-opus-5-6", [4, 20, 0.2, 5])
     expectCard("anthropic-oauth", "claude-opus-5-5", [4, 20, 0.2, 5])
+    expectCard("anthropic-oauth", "claude-sonnet-5-6", [2, 10, 0.1, 2.5])
     expectCard("anthropic-oauth", "claude-sonnet-5", [2, 10, 0.2, 2.5])
   })
 
@@ -193,17 +198,6 @@ describe("anthropic — platform.claude.com pricing, read 2026-11-03", () => {
     ]) {
       expect(lookupRates("anthropic-api", model), `${model} must not be priced`).toBeNull()
     }
-  })
-
-  /**
-   * Mythos 5.1 is priced on the page but published under no model id: the id appears in no
-   * catalog, on no context-window table, and nowhere else the router serves a model by name. A
-   * row for it would price a name Anthropic does not serve, so it lives in the offerings registry
-   * instead and a request naming it prices as unknown.
-   */
-  test("Mythos 5.1 has no published model id, so it has no row", () => {
-    expect(lookupRates("anthropic-api", "claude-mythos-5-1")).toBeNull()
-    expect(lookupRates("anthropic-oauth", "claude-mythos-5-1")).toBeNull()
   })
 })
 
@@ -527,19 +521,15 @@ describe("offerings that have no published model id", () => {
    * name and its exact published figure.
    *
    * The figures are the vendor's own, written out — never a multiple of a base rate. Opus 5.5
-   * fast is $8 / $40 and Opus 5 and Opus 4.8 fast are $10 / $50 *as Anthropic states them*, and
-   * Mythos 5.1 is $10 / $50 with the 0.025x cached-read footnote. A registry entry that carried a
-   * derived multiple would read as a published price and be wrong in a way nobody can audit.
+   * fast is $8 / $40 and Opus 5 and Opus 4.8 fast are $10 / $50 *as Anthropic states them*. A
+   * registry entry that carried a derived multiple would read as a published price and be wrong in
+   * a way nobody can audit. Mythos 5.1 left it when its own page published an id (2026-12-25).
    */
   test("the registry names every offering and states the vendor's own published price", () => {
     const expected = new Map<string, string>([
       ["Claude Opus 5.5 fast mode", "$8 / MTok input, $40 / MTok output"],
       ["Claude Opus 5 fast mode", "$10 / MTok input, $50 / MTok output"],
       ["Claude Opus 4.8 fast mode", "$10 / MTok input, $50 / MTok output"],
-      [
-        "Claude Mythos 5.1",
-        "$10 / MTok input, $50 / MTok output, cached read 0.025x ($0.25 / MTok)",
-      ],
     ])
     expect(PRICED_OFFERINGS_WITHOUT_PUBLISHED_ID.length).toBe(expected.size)
     // Iterate the *expected* map, not the registry: a registry that dropped an offering would
@@ -568,7 +558,6 @@ describe("offerings that have no published model id", () => {
         "claude-opus-4-8-fast",
         "claude-opus-4-7-fast",
         "claude-mythos-5-1-fast",
-        "claude-mythos-5-1",
       ]) {
         expect(lookupRates(offering.provider, model), `${model} has no published id`).toBeNull()
       }

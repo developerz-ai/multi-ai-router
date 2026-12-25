@@ -308,14 +308,11 @@ describe("the container init", () => {
 })
 
 describe("the shutdown grace", () => {
-  test("compose allows more time than the router's drain takes", () => {
-    // The router stops accepting, waits up to SHUTDOWN_DRAIN_MS for in-flight responses, and only
-    // then flushes its usage rows, quota readings and account statuses. A stop grace shorter than
-    // that wait is a SIGKILL landing mid-drain: streams truncated *and* the bookkeeping lost.
-    // Docker's default is 10s, which is under the drain's default — hence the explicit setting.
-    const grace = COMPOSE.match(/^\s*stop_grace_period:\s*(?<seconds>\d+)s\s*$/m)?.groups?.seconds
-    expect(grace).toMatch(/^\d+$/)
-
+  /**
+   * The longest a clean shutdown takes, in seconds. The steps run one after the other
+   * (`services/shutdown/phases.ts`, `composition/runtime-lifecycle.ts`); peers within one run together.
+   */
+  function budgetSeconds(overrides: Record<string, string> = {}): number {
     const env = parseEnv({
       DATABASE_URL: "postgres://router:router@postgres:5432/router",
       ADMIN_OIDC_ISSUER_URL: "https://sso.test",
@@ -323,19 +320,39 @@ describe("the shutdown grace", () => {
       ADMIN_OIDC_REDIRECT_URI: "https://router.test/api/admin/auth/oidc/callback",
       ADMIN_OIDC_ADMIN_EMAIL: "admin@test",
       ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+      ...overrides,
     })
-    // Producers and auxiliary lock closes precede the writer drains; only peers within a phase
-    // run in parallel. Account for every sequential phase before the final main-pool close.
-    const budgetMs =
-      env.shutdownReadyGraceMs +
-      env.shutdownDrainMs +
-      env.background.shutdownDrainMs +
-      Math.max(env.background.shutdownDrainMs, env.recovery.shutdownDrainMs, env.shutdownDrainMs) +
-      env.databasePool.closeTimeoutSeconds * 1_000 +
-      env.background.shutdownDrainMs +
-      env.databasePool.closeTimeoutSeconds * 1_000
+    const background = env.background.shutdownDrainMs
+    const poolClose = env.databasePool.closeTimeoutSeconds * 1_000
+    const steps = [
+      env.shutdownReadyGraceMs,
+      env.shutdownDrainMs,
+      background, // the hand-over of the config-dir accounts
+      Math.max(background, env.recovery.shutdownDrainMs), // producers
+      background, // the CLIs an unfinished hand-over left
+      poolClose, // auxiliary lock pools
+      background, // writers
+      poolClose, // the main pool
+    ]
+    return steps.reduce((sum, ms) => sum + ms, 0) / 1_000
+  }
 
-    expect(Number(grace) * 1_000).toBeGreaterThan(budgetMs)
+  test("compose allows more time than the router's shutdown takes", () => {
+    // The router stops accepting, waits up to SHUTDOWN_DRAIN_MS for in-flight responses, and only
+    // then flushes its usage rows, quota readings and account statuses. A stop grace shorter than
+    // that wait is a SIGKILL landing mid-drain: streams truncated *and* the bookkeeping lost.
+    // Docker's default is 10s, which is under the drain's default — hence the explicit setting.
+    const grace = COMPOSE.match(/^\s*stop_grace_period:\s*(?<seconds>\d+)s\s*$/m)?.groups?.seconds
+    expect(grace).toMatch(/^\d+$/)
+    expect(Number(grace)).toBeGreaterThan(budgetSeconds())
+  })
+
+  test("the deployment page states the same sum, for the defaults and for its example", () => {
+    const page = readFileSync(join(ROOT, "docs/idea/09-deployment.md"), "utf8")
+    const stated = (pattern: RegExp) => Number(page.match(pattern)?.[1])
+    expect(stated(/The defaults add up to \*\*(\d+) seconds\*\*/)).toBe(budgetSeconds())
+    const example = { SHUTDOWN_READY_GRACE_MS: "5000", SHUTDOWN_DRAIN_MS: "150000" }
+    expect(stated(/a drain of 150 s make it \*\*(\d+) seconds\*\*/)).toBe(budgetSeconds(example))
   })
 })
 

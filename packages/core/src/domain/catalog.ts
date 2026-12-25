@@ -36,10 +36,13 @@ export type ModelContextSource = z.infer<typeof ModelContextSource>
  * - `upstream` — the provider's own HTTP model listing, read by the hourly sweep.
  * - `live` — the Claude Agent SDK's `system/init` handshake for one subscription's own
  *   `CLAUDE_CONFIG_DIR`: what that subscription can actually be asked for today, aliases included.
+ * - `answered` — no listing names it, but this Account answered a request for it: a client's, or the
+ *   one the router spent to find out. How a model newer than this image is known on an Account whose
+ *   provider has no listing endpoint.
  * - `shipped` — {@link CLAUDE_SUBSCRIPTION_MODELS}, the fallback for a subscription whose live read
  *   was unavailable. A real published list, but one that ages with the image.
  */
-export const ModelListingSource = z.enum(["upstream", "live", "shipped"])
+export const ModelListingSource = z.enum(["upstream", "live", "answered", "shipped"])
 export type ModelListingSource = z.infer<typeof ModelListingSource>
 
 /**
@@ -126,6 +129,7 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
   "claude-opus-4-8",
   "claude-opus-4-7",
   "claude-opus-4-6",
+  "claude-sonnet-5-6",
   "claude-sonnet-5-5",
   "claude-sonnet-5",
   "claude-sonnet-4-6",
@@ -138,7 +142,8 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
  * of the same date. A live listing's own `resolvedModel` wins over this map whenever it states
  * one; this is only what the shipped fallback claims.
  *
- * CLI 2.1.354 resolved opus to claude-opus-5-6 on loopback (2026-12-21).
+ * CLI 2.1.354 resolved opus to claude-opus-5-6 on loopback (2026-12-21). The handshake of 2.1.354 and
+ * of 2.1.358 names claude-sonnet-5-6 for sonnet (read offline with no login, 2026-12-25).
  * Provenance: the CLI 2.1.331 handshake (2026-11-24) and the published current family models. It is a
  * **label**, never a rewrite: the client's `opus` goes upstream as `opus` and the CLI resolves it.
  * Blast radius of a stale entry: the `resolved_model` shown beside an alias, and the context window
@@ -147,6 +152,6 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] = Object.freeze([
 export const CLAUDE_SUBSCRIPTION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   fable: "claude-fable-5-2",
   opus: "claude-opus-5-6",
-  sonnet: "claude-sonnet-5-5",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
 })

@@ -40,6 +40,12 @@ export function noteFailure(
   return noteModelThrottle(overload, account.id, throttleDelayMs)
 }
 
+/**
+ * The row's `error_class` when the provider refused the model by its name. One word whatever the
+ * provider's own signal, because model discovery reads it back (`services/models/discovery.ts`).
+ */
+export const MODEL_REFUSED_CLASS = "model_unsupported"
+
 /** Keep recognized request refusals distinct from generic status-only upstream errors. */
 function refusalClass(outcome: Extract<AttemptOutcome, { kind: "failure" }>): string | null {
   const signal =
@@ -48,7 +54,8 @@ function refusalClass(outcome: Extract<AttemptOutcome, { kind: "failure" }>): st
       : outcome.classification?.providerScoped === true
         ? outcome.classification.signal
         : undefined
-  return signal !== undefined && HOOK_SIGNAL.test(signal) ? signal : null
+  if (signal !== undefined && HOOK_SIGNAL.test(signal)) return signal
+  return outcome.failure.kind === "model-unsupported" ? MODEL_REFUSED_CLASS : null
 }
 
 /** Preserve the most actionable provider verdict while recording every failed attempt. */

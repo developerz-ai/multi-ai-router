@@ -473,7 +473,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `SCHEDULER_LOCK_POOL_MAX_CONNECTIONS` | no | `1` | Dedicated scheduler advisory sessions, separate from the main pool. Positive and at most 100; local capacity is bounded. A locally full pool reports `skipped_capacity` and retries soon; a held task lock reports `skipped_locked` and keeps its normal interval. A main pool of one remains supported. |
 | `SCHEDULER_LOCAL_CAPACITY_RETRY_MS` | no | `1000` | Positive delay, at most 60000 ms, before retrying a due task denied by local scheduler session capacity. Ordinary remote lock contention retains the task interval. |
 | `OAUTH_REFRESH_LOCK_POOL_MAX_CONNECTIONS` | no | `1` | Dedicated credential-refresh advisory sessions, separate from both scheduler and main pools. **Shared by two callers with very different holding times**: the OAuth refresher holds a session for the length of one token exchange, while the Claude SDK refresh-window gate holds its lease for the **whole turn** — from admission until the spawning turn ends ([11-anthropic-agent-sdk.md §3](11-anthropic-agent-sdk.md)). Size the ceiling for the number of refresh windows that can be open at once, not for one: at the default of `1`, a single open window takes the only session, and the OAuth refresher's `tryRun` then finds the pool at local capacity, which the lock reports as `busy` — so **every** account's OAuth refresh is deferred to its next timer tick (`OAUTH_REFRESH_MIN_DELAY_SECONDS`, default 30) rather than lost. Raise it when subscription traffic can hold several windows at once; a window that cannot get a session degrades fail-open with a `warn` and the gate falls back to its local entry. Count all three pool ceilings per replica against the server connection budget. |
-| `BACKGROUND_SHUTDOWN_DRAIN_MS` | no | `15000` | Positive timer-safe budget for scheduler and usage/quota/status drains. A writer closes admission, joins its current batch and attempts one final pending pass. Deadline expiry reports uncertain acknowledgement and prevents starting additional rows/batches; it does not claim persistence. |
+| `BACKGROUND_SHUTDOWN_DRAIN_MS` | no | `15000` | Positive timer-safe budget for each background step of a shutdown: the hand-over, the producers (scheduler, credential refresher, pending logins), the CLIs left, the writers (usage/quota/status). They run one after the other, so it counts four times in the [whole budget](#shutdown--draining). A writer closes admission, joins its current batch and attempts one final pending pass. Deadline expiry reports uncertain acknowledgement and prevents starting additional rows/batches; it does not claim persistence. |
 | `DB_POOL_IDLE_TIMEOUT_SECONDS` | no | `30` | How long an idle pooled connection is kept before it is closed. `0` is legal and means *never* close one — postgres.js reads a falsy interval as a timer that never fires, not as "immediately". |
 | `DB_POOL_CONNECT_TIMEOUT_SECONDS` | no | `10` | How long a dial waits to be accepted before it fails. Raise it for a managed instance that is slow to accept; the boot migration uses the same value, so a raise covers the connection that runs before the pool exists. **`0` refused at boot**: by the rule above it would mean *wait forever*, turning an unreachable database from a failure into a hang. |
 | `DB_POOL_MAX_LIFETIME_SECONDS` | no | `1800` | Age at which a pooled connection is recycled, so a failover behind a connection proxy drains onto the new primary instead of pinning to the old one. `0` is legal and never recycles. |
@@ -624,6 +624,9 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `SCHEDULER_JITTER_FRACTION` | no | `0.2` | Jitter applied to task intervals as a fraction of the interval. E.g., `0.2` means ±20% around the base value, spreading load after a restart. `0` is legal: every task runs exactly on its interval. |
 | `SCHEDULER_TASK_MAX_RUN_MINUTES` | no | `60` | Deadline on one background task run. Past it the run is aborted, recorded `failed`, and its advisory lock released, so one wedged task cannot stop every other sweep on the replica. |
 | `MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS` | no | `30` | Delay before the first model-catalog refresh after boot (capped at the interval). `0` is legal: list every account's models at boot. |
+| `MODEL_DISCOVERY_TRIES_PER_DAY` | no | `100` | Requests a rolling day may spend, over all accounts, asking a subscription for a model newer than the image that something else names ([03-providers.md](03-providers.md#a-model-newer-than-this-image)). Each is one smallest turn, and only a new model causes any: a release costs one per subscription. One sweep sends at most `IDLE_ACCOUNT_PROBE_BATCH_SIZE`. `0` is legal: send none, and list only the new models clients already used. |
+| `MODEL_DISCOVERY_RETRY_FIRST_DAYS` | no | `1` | Days before an account that did not answer for a model is asked for it again. Doubles with each request. |
+| `MODEL_DISCOVERY_RETRY_MAX_DAYS` | no | `30` | The longest of those waits; never shorter than the first. |
 | `OAUTH_REFRESH_LEAD_FRACTION` | no | `0.75` | Share of a router-held OAuth token's remaining lifetime allowed to elapse before it is refreshed — `0.75` refreshes with a quarter of the lifetime in hand. Not an interval: refresh is per account and expiry-driven, never a poll. Claude subscriptions are unaffected; the Agent SDK owns those tokens. |
 | `OAUTH_REFRESH_MIN_DELAY_SECONDS` | no | `30` | Floor on any refresh delay, and the first step of the retry backoff. What stops an already-expired token from re-arming at zero and hammering the provider. |
 | `OAUTH_REFRESH_MAX_ATTEMPTS` | no | `5` | Attempts against an unreachable token endpoint before the account is parked at `needs_reauth`. A *refused* refresh is never retried — only a clock fixes an outage. |
@@ -1013,7 +1016,7 @@ the encryption key itself:
 | 3. Stop accepting | The pool event streams end and the listener closes: new connections are refused, idle ones are closed. Every request already accepted is served, one still uploading its body included. | immediate |
 | 4. Drain | In-flight responses — including a completion that is still streaming — get time to finish, while the config-dir accounts go to the next process ([above](#a-release-under-local-same-node-shared-rwo-volume)). Only then does data-plane admission close, so nothing accepted is refused (`services/shutdown/phases.ts`). | `SHUTDOWN_DRAIN_MS` |
 | 5. Finish the hand-over | Traffic can end long before a background turn does, and what follows ends every CLI still running. So the config-dir accounts get this long to be given up in peace (`claude accounts still in use after the drain` when it was not enough). | `BACKGROUND_SHUTDOWN_DRAIN_MS` |
-| 6. Stop producers and flush | Stop timers/pending logins, drain scheduler/recovery/refresher concurrently (recovery first writes queued verdicts and settles this boot's remaining issued permits `uncertain`, within `RECOVERY_SHUTDOWN_DRAIN_MS`), close both auxiliary lock pools, then drain usage/quota/status concurrently while the main pool remains available. A failure in one shutdown component is reported and does not skip later phases. | Producer-specific drain budgets, auxiliary `DB_POOL_CLOSE_TIMEOUT_SECONDS`, then `BACKGROUND_SHUTDOWN_DRAIN_MS` for writers |
+| 6. Stop producers and flush | Stop timers/pending logins, drain scheduler/recovery/refresher concurrently (recovery first writes queued verdicts and settles this boot's remaining issued permits `uncertain`, within `RECOVERY_SHUTDOWN_DRAIN_MS`; the refresher sends no new token request, and one already sent is answered and saved), end the CLIs an unfinished step 5 left and release their accounts, close the auxiliary lock pools, then drain usage/quota/status concurrently while the main pool remains available. A failure in one shutdown component is reported and does not skip later phases. | The longer of `BACKGROUND_SHUTDOWN_DRAIN_MS` and `RECOVERY_SHUTDOWN_DRAIN_MS` for producers, `BACKGROUND_SHUTDOWN_DRAIN_MS` for the CLIs, `DB_POOL_CLOSE_TIMEOUT_SECONDS` for the lock pools, then `BACKGROUND_SHUTDOWN_DRAIN_MS` for writers |
 | 7. Close | The Postgres pool closes. Exit is `0` when cleanup phases succeed, `1` when any reports failure. Later cleanup still runs after a listener or runtime phase fails. A query still running is destroyed at the deadline rather than holding the exit open until the kill lands. | `DB_POOL_CLOSE_TIMEOUT_SECONDS` |
 
 `/healthz` is unaffected and stays `200` throughout. Liveness is not readiness: the process is up
@@ -1046,14 +1049,35 @@ a connection wedged in a long query would hold the exit open past everything the
 with nothing left to gain. `DB_POOL_CLOSE_TIMEOUT_SECONDS` (default `5`) caps it; past that the pool
 is destroyed and whatever was still running is rejected.
 
-So **the container's stop grace must exceed the whole budget** — `SHUTDOWN_READY_GRACE_MS` +
-`SHUTDOWN_DRAIN_MS` + `BACKGROUND_SHUTDOWN_DRAIN_MS` for the hand-over + the maximum producer drain budget + auxiliary pool-close budget + `BACKGROUND_SHUTDOWN_DRAIN_MS` + main `DB_POOL_CLOSE_TIMEOUT_SECONDS` — or the kill arrives mid-shutdown and you are
-back to losing the flush. The producer phase uses the maximum of scheduler/background, recovery, and credential-refresh drain limits; the two auxiliary pools close concurrently. Default phases total **70 seconds**, and the bundled Compose grace is **75 seconds**. A test checks that complete bound:
+So **the container's stop grace must exceed the whole budget**, or the kill arrives mid-shutdown and
+you are back to losing the flush. These run one after the other:
+
+| Part of the budget | Setting | Default |
+|---|---|---|
+| The window in which the balancer notices | `SHUTDOWN_READY_GRACE_MS` | 0 s |
+| Open responses | `SHUTDOWN_DRAIN_MS` | 15 s |
+| The hand-over of the config-dir accounts | `BACKGROUND_SHUTDOWN_DRAIN_MS` | 15 s |
+| Producers, together: scheduler, pending logins, credential refresher, recovery | the longer of `BACKGROUND_SHUTDOWN_DRAIN_MS` and `RECOVERY_SHUTDOWN_DRAIN_MS` | 15 s |
+| The CLIs an unfinished hand-over left; nothing when it finished | `BACKGROUND_SHUTDOWN_DRAIN_MS` | 15 s |
+| The auxiliary lock pools, together | `DB_POOL_CLOSE_TIMEOUT_SECONDS` | 5 s |
+| Writers, together: usage, quota, status, breaker | `BACKGROUND_SHUTDOWN_DRAIN_MS` | 15 s |
+| The main pool | `DB_POOL_CLOSE_TIMEOUT_SECONDS` | 5 s |
+
+The defaults add up to **85 seconds**, and the bundled Compose grace is **90 seconds**. A ready grace
+of 5 s and a drain of 150 s make it **225 seconds**, so allow 230. A test holds this page and the
+Compose file to the sum (`test/integration/image-pins.test.ts`).
+
+**A token refresh is not cut at shutdown.** ChatGPT and other router-held logins take a refresh token
+once: a request ended on the wire can have spent it while the answer that replaces it is thrown away,
+and the account then needs a person. So from the first moment of step 6 no refresh is started, and one
+already sent gets the producers' budget to be answered and saved. Its own HTTP timeout
+(`UPSTREAM_TIMEOUT_MS`) is minutes and would hold every release for a dead issuer, so past the budget
+it is given up with `credential refresh drain timed out; grant persistence is uncertain`.
 
 | Runtime | Setting | Default | Ours |
 |---|---|---|---|
-| Docker / Compose | `stop_grace_period` | 10s — **shorter than the drain** | `75s`, set in the bundled `docker-compose.yml` |
-| Kubernetes | `terminationGracePeriodSeconds` | 30s | set above the complete configured budget; use at least 80s with the default drains and a 5s readiness window |
+| Docker / Compose | `stop_grace_period` | 10s — **shorter than the drain** | `90s`, set in the bundled `docker-compose.yml` |
+| Kubernetes | `terminationGracePeriodSeconds` | 30s | set above the complete configured budget; use at least 95s with the default drains and a 5s readiness window |
 
 **Size the drain against the calls you actually serve, not the default.** `SHUTDOWN_DRAIN_MS` is the
 longest a call in flight survives a roll; anything longer is cut. Measure your clients' call length

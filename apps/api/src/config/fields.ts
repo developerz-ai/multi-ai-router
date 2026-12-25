@@ -255,6 +255,10 @@ export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
     "MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS",
     "list every account's models at boot instead of after a delay",
   ],
+  [
+    "MODEL_DISCOVERY_TRIES_PER_DAY",
+    "send no request to find a new model — one a client already used is still listed",
+  ],
   ["SESSION_CACHE_NEGATIVE_TTL_SECONDS", "do not cache an absent session binding at all"],
   ["SCHEDULER_JITTER_FRACTION", "run every task exactly on its interval, unspread"],
   [

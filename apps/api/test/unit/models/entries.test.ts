@@ -116,14 +116,17 @@ describe("the shipped context table", () => {
 
   test("a model with no row is unknown — a sibling's window is never borrowed", () => {
     expect(lookupContextWindow("anthropic-api", "claude-opus-5-7")).toBeNull()
-    expect(lookupContextWindow("anthropic-oauth", "claude-sonnet-5-6")).toBeNull()
+    expect(lookupContextWindow("anthropic-oauth", "claude-sonnet-5-7")).toBeNull()
   })
 
   test("the current lineup is sized, on both Anthropic surfaces", () => {
     for (const model of [
       "claude-fable-5-1",
+      "claude-mythos-5-2",
+      "claude-mythos-5-1",
       "claude-opus-5-6",
       "claude-opus-5-5",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
     ]) {
       for (const provider of ["anthropic-api", "anthropic-oauth"] as const) {

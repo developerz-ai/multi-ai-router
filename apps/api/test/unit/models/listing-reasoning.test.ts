@@ -58,6 +58,9 @@ function model(id: string, caps: unknown) {
   }
 }
 
+/** `created_at` of every row above. */
+const CREATED_AT = Date.parse("2026-05-01T00:00:00Z") / 1_000
+
 describe("a malformed capabilities block costs the reasoning fact, never the row", () => {
   test.each([
     ["capabilities is a string", "all"],
@@ -67,7 +70,12 @@ describe("a malformed capabilities block costs the reasoning fact, never the row
   ])("%s: the row keeps its id and sizes, and states no reasoning", (_label, caps) => {
     const [entry] = read({ data: [model("claude-x", caps)], has_more: false })
 
-    expect(entry).toEqual({ id: "claude-x", contextTokens: 1_000_000, maxOutputTokens: 128_000 })
+    expect(entry).toEqual({
+      id: "claude-x",
+      contextTokens: 1_000_000,
+      maxOutputTokens: 128_000,
+      listedAt: CREATED_AT,
+    })
   })
 
   test("a malformed effort block keeps thinking, drops only the levels", () => {
@@ -112,6 +120,7 @@ describe("Anthropic's stated thinking modes", () => {
       id: "claude-opus-5",
       contextTokens: 1_000_000,
       maxOutputTokens: 128_000,
+      listedAt: CREATED_AT,
       reasoning: { supported: true, effort: ["low", "medium", "high", "xhigh", "max"] },
     })
   })
@@ -184,11 +193,17 @@ describe("an anthropic-api account's listing carries the thinking modes to the c
 
     expect(asked[0]).toBe("https://api.anthropic.com/v1/models?limit=1000")
     expect(result.entries).toEqual([
-      { id: "claude-legacy", contextTokens: 1_000_000, maxOutputTokens: 128_000 },
+      {
+        id: "claude-legacy",
+        contextTokens: 1_000_000,
+        maxOutputTokens: 128_000,
+        listedAt: CREATED_AT,
+      },
       {
         id: "claude-opus-5",
         contextTokens: 1_000_000,
         maxOutputTokens: 128_000,
+        listedAt: CREATED_AT,
         reasoning: { supported: true, effort: ["low", "medium", "high", "xhigh", "max"] },
       },
     ])

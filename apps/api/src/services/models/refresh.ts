@@ -45,8 +45,9 @@ export type CatalogRefreshOutcome =
        */
       readonly listed?: readonly string[]
       /**
-       * When the upstream published each of them. Only for a `declared` provider, whose accounts
-       * are extended with newer versions of what they name and nothing else.
+       * When the upstream published each of them. Absent when it dates none. Read for a `declared`
+       * provider, whose accounts gain newer versions of what they name and nothing else, and to tell
+       * a new line of models from an old one (`discovery-candidates.ts`).
        */
       readonly listedAt?: ListedAt
     }
@@ -165,19 +166,18 @@ export async function refreshAccountCatalog(
     kind: "refreshed",
     models: entries.length,
     listed: listed.entries.map((entry) => entry.id),
-    ...(providerCatalogSweep(account.provider) === "declared"
-      ? { listedAt: listedAtOf(listed.entries) }
-      : {}),
+    ...listedAtOf(listed.entries),
     ...(listed.truncated === true ? { detail: "listing truncated at one page" } : {}),
   }
 }
 
-function listedAtOf(entries: readonly UpstreamModelEntry[]): ListedAt {
-  return new Map(
+function listedAtOf(entries: readonly UpstreamModelEntry[]): { readonly listedAt?: ListedAt } {
+  const listedAt = new Map(
     entries.flatMap(({ id, listedAt }): [string, number][] =>
       listedAt === undefined ? [] : [[id, listedAt]],
     ),
   )
+  return listedAt.size === 0 ? {} : { listedAt }
 }
 
 /** In the same order {@link isRefreshable} checks, so the reason names the rule that actually fired. */

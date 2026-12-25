@@ -56,7 +56,8 @@ export const modelCatalog = pgTable(
     contextSource: text("context_source").$type<ModelContextSource>(),
 
     /**
-     * `upstream` | `live` | `shipped` — which voice listed the row (`ModelListingSource`). Distinct
+     * `upstream` | `live` | `answered` | `shipped` — which voice listed the row
+     * (`ModelListingSource`). Distinct
      * from `context_source`, which labels only the numbers: a live SDK listing states no size, so
      * its rows read `live` here and `shipped` there. `text`, by the same rule as above. Defaults to
      * `upstream` because every row written before this column existed came from an HTTP listing.

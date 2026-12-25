@@ -67,11 +67,6 @@ function anthropicRates(
  * A fast rate is therefore never derived from a base rate here. The published fast figures are
  * recorded in `offerings.ts` as vendor-priced offerings with no published model id, where a reader
  *  can see the number without the table asserting an id that does not exist.
- *
- * The same holds for **Mythos 5.1**: the pricing page publishes its figure ($10 / $50, cached read
- * 0.025x / $0.25) but publishes no model id for it, so it is a registry entry in `offerings.ts`
- *  rather than a row here. A request naming `claude-mythos-5-1` prices as unknown, which is the
- *  truth: the router cannot route to an offering it cannot name.
  */
 export const ANTHROPIC_MODELS: ModelTable = {
   /** Published model pages, read 2026-11-24: Fable 5.2 cache reads remain 0.025x. */
@@ -94,6 +89,13 @@ export const ANTHROPIC_MODELS: ModelTable = {
   "claude-fable-5-1": anthropicRates(10, 50, 0.025),
   /** Claude Fable 5 — $10 in / $50 out. */
   "claude-fable-5": anthropicRates(10, 50),
+  /**
+   * Claude Mythos 5.2 and 5.1 — the verified-access twins of Fable 5.2 and 5.1, priced as they are,
+   * cached reads at 0.025x included. Pricing page and each model's own page (`models/mythos-5-2`,
+   * `models/mythos-5-1`), which now publish an id, read 2026-12-25.
+   */
+  "claude-mythos-5-2": anthropicRates(8, 40, 0.025),
+  "claude-mythos-5-1": anthropicRates(10, 50, 0.025),
   /** Claude Mythos 5 — the Project Glasswing twin of Fable 5, priced identically. */
   "claude-mythos-5": anthropicRates(10, 50),
   /** Claude Opus 4.8 — $5 / $25. */
@@ -109,7 +111,13 @@ export const ANTHROPIC_MODELS: ModelTable = {
   /** Claude Opus 4 — $15 / $75. */
   "claude-opus-4": anthropicRates(15, 75),
   /**
-   * Claude Sonnet 5.5 — $2 / $10, the current Sonnet tier. Cache reads are footnoted at 0.05x
+   * Claude Sonnet 5.6 — $2 / $10, cached reads at 0.05x ($0.10): "Cache hits and refreshes on Claude
+   * Opus 5.6, Claude Opus 5.5, Claude Sonnet 5.6, and Claude Sonnet 5.5 are priced at 0.05x the base
+   * input price" (pricing page, read 2026-12-25).
+   */
+  "claude-sonnet-5-6": anthropicRates(2, 10, 0.05),
+  /**
+   * Claude Sonnet 5.5 — $2 / $10, as Sonnet 5.6. Cache reads are footnoted at 0.05x
    * ($0.10) with Opus 5.5, not the standard 0.1x: read 2026-11-24 from the pricing page's model
    * table ("Cache hits and refreshes on Claude Opus 5.5 and Claude Sonnet 5.5 are priced at 0.05x
    * the base input price"). The row carried 0.1x until then and priced every cached token double.

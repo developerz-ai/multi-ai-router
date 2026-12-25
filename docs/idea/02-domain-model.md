@@ -455,7 +455,7 @@ answer.
 | `contextTokens` | int, optional | Total window. NULL is **unknown**, never zero and never unlimited: a client reading a missing window as "no limit" builds a request the upstream rejects |
 | `maxOutputTokens` | int, optional | Largest completion the model will produce. NULL where nothing published one |
 | `contextSource` | text, optional | `upstream` (the provider's own listing) or `shipped` (this image's table). Rendered wherever the number is: both are real published figures, but only one can know about a model released after the image was built. NULL exactly when both numbers are |
-| `listingSource` | text | Which voice listed the **row**: `upstream` (an HTTP model listing), `live` (a Claude subscription's Agent SDK handshake), or `shipped` (the fallback table for a subscription that could not be asked). Distinct from `contextSource`, which labels only the numbers — a live SDK row states no size, so it reads `live` here and `shipped` there. Defaults to `upstream`: every row written before the column existed came from an HTTP listing |
+| `listingSource` | text | Which voice listed the **row**: `upstream` (an HTTP model listing), `live` (a Claude subscription's Agent SDK handshake), `answered` (no listing names it, but this Account answered a request for it, [03-providers.md](03-providers.md#a-model-newer-than-this-image)), or `shipped` (the fallback table for a subscription that could not be asked). Distinct from `contextSource`, which labels only the numbers — a live SDK row states no size, so it reads `live` here and `shipped` there. Defaults to `upstream`: every row written before the column existed came from an HTTP listing |
 | `resolvedModel` | text, optional | For an alias row (`sonnet`, `opus`, `fable`, `haiku`), the canonical id it resolves to today — the SDK's own word, or the shipped alias map's. NULL for a concrete id. Rendered as `resolved_model` on `GET /v1/models`; never a rename on the request path |
 | `refreshedAt` | timestamp | Rendered beside the catalog — a listing with no timestamp cannot be told apart from one that has quietly stopped refreshing |
 
@@ -464,11 +464,29 @@ listing's, output ceiling included; otherwise it is the shipped table's entirely
 `contextSource` a question with no answer.
 
 Rows are replaced per Account as a set rather than upserted, so a model the upstream stopped
-listing actually leaves. Many upstreams state no size at all — verified against the live endpoints:
+listing actually leaves. An `answered` row is the exception: the listing's silence is why it exists,
+so it stays until the provider refuses the model by name. Many upstreams state no size at all — verified against the live endpoints:
 z.ai, MiniMax and OpenAI answer `/v1/models` with an id, an object type and an owner and nothing
 else — so those rows carry `shipped`. Anthropic's listing states `max_input_tokens` / `max_tokens`
 and is read as `upstream`; the per-provider table is in
 [03-providers.md](03-providers.md#model-sizes--what-each-listing-states).
+
+## ModelTry
+
+One row per (Account, model) the router asked for, or is about to ask for, because something named a
+new model the Account's provider has no listing to confirm (`model_tries`, migration 0072). It holds
+the wait and nothing else: whether the model is *listed* is an `answered` row of `ModelCatalog`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `accountId` | ref | Cascades on delete |
+| `modelId` | text | In the spelling the Account's provider answers to |
+| `tries` | int | Requests spent asking. Each doubles the wait |
+| `triedAt` | timestamp, optional | When the last one was sent. `MODEL_DISCOVERY_TRIES_PER_DAY` counts these |
+| `nextTryAt` | timestamp, optional | When it may be asked for. NULL once it answered |
+
+A replica claims a row, wait included, before it sends the request: of two replicas one sends, and a
+crash costs a wait instead of a second request.
 
 ## ScheduledTaskRun
 

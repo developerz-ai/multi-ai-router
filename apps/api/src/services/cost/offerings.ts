@@ -56,11 +56,4 @@ export const PRICED_OFFERINGS_WITHOUT_PUBLISHED_ID: readonly PricedOfferingWitho
     reason:
       'fast mode is a request flag (speed: "fast") on the ordinary claude-opus-4-8 id, not a separate model; Anthropic publishes no fast-mode model id to key a row by, and the mode is deprecated for removal on 2026-11-30',
   },
-  {
-    provider: "anthropic-api",
-    offering: "Claude Mythos 5.1",
-    publishedPrice: "$10 / MTok input, $50 / MTok output, cached read 0.025x ($0.25 / MTok)",
-    reason:
-      "the pricing page publishes Mythos 5.1's figure but no model id for it — the id appears in no catalog and on no context-window table — so there is no name to key a shipped row by",
-  },
 ]

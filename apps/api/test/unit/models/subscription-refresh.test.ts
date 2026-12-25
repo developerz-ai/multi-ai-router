@@ -9,6 +9,7 @@ import {
   shippedSubscriptionCatalog,
 } from "../../../src/services/models"
 import { accountRow as durableAccountRow } from "../../support/account-row"
+import { modelDiscoveryStore } from "../../support/model-discovery-store"
 
 /**
  * One subscription's catalog refresh, through the same `refreshAccountCatalog` the sweep calls:
@@ -104,6 +105,32 @@ describe("refreshing a Claude subscription's catalog", () => {
         (line) => line.msg === "subscription model listing unavailable; shipped table stands in",
       ),
     ).toMatchObject({ level: "info", accountId: "sub-1" })
+  })
+
+  // Neither voice names a model it does not know, so its silence is no word against one that answered.
+  test.each<[voice: string, answer: SdkModelListing | null]>([
+    [
+      "a live handshake",
+      { kind: "listed", models: [{ id: "opus", resolvedModel: null, displayName: null }] },
+    ],
+    ["the shipped table", null],
+  ])("%s leaves a model the account answered for on the listing", async (_voice, answer) => {
+    const { deps } = harness(answer)
+    const store = modelDiscoveryStore()
+    const [opus] = shippedSubscriptionCatalog()
+    if (opus === undefined) throw new Error("the shipped table is empty")
+    const learned = { ...opus, modelId: "claude-opus-9", listingSource: "answered" as const }
+    await store.catalog.addAnswered("sub-1", learned, NOW)
+    await store.catalog.replaceForAccount("sub-1", [{ ...opus, modelId: "gone" }], NOW, {
+      keepAnswered: true,
+    })
+
+    await refreshAccountCatalog({ ...deps, catalog: store.catalog }, sub(), NOW)
+
+    const ids = store.rows().map((row) => row.modelId)
+    expect(ids).toContain("claude-opus-9")
+    expect(ids).toContain("opus")
+    expect(ids).not.toContain("gone")
   })
 
   test("an auth failure writes nothing — the rows it had stand until a human reconnects it", async () => {

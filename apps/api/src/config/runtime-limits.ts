@@ -56,6 +56,11 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   // Scheduler.
   SCHEDULER_TASK_MAX_RUN_MINUTES: atLeastOne.optional(),
   MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS: wholeNumber.optional(),
+  // Asking a subscription for a model nothing lists yet (`services/models/discovery.ts`). Zero is a
+  // setting: spend nothing. The waits are whole days, so no model is asked for twice in one.
+  MODEL_DISCOVERY_TRIES_PER_DAY: wholeNumber.optional(),
+  MODEL_DISCOVERY_RETRY_FIRST_DAYS: atLeastOne.optional(),
+  MODEL_DISCOVERY_RETRY_MAX_DAYS: atLeastOne.optional(),
 }
 
 type RuntimeLimitEnv = { readonly [K in keyof typeof RUNTIME_LIMIT_ENV_FIELDS]?: number }
@@ -64,6 +69,7 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
   // Ten minutes: long enough to sign in through an IdP, short enough that a code read over a
   // shoulder is soon worth nothing.
   const connectTtlSeconds = raw.CONNECT_REQUEST_TTL_SECONDS ?? 600
+  const discoveryRetryFirstDays = raw.MODEL_DISCOVERY_RETRY_FIRST_DAYS ?? 1
   return {
     keyVerification: {
       // Its own bound, so a flood of unknown keys can never evict a verified one.
@@ -127,6 +133,13 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
     schedulerLimits: {
       taskMaxRunMinutes: raw.SCHEDULER_TASK_MAX_RUN_MINUTES ?? 60,
       modelCatalogRefreshStartupDelaySeconds: raw.MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS ?? 30,
+      modelDiscovery: {
+        // One request per account and new model: a release costs as many as there are accounts.
+        triesPerDay: raw.MODEL_DISCOVERY_TRIES_PER_DAY ?? 100,
+        retryFirstDays: discoveryRetryFirstDays,
+        // Never shorter than the first wait, or a refusal would bring the next request closer.
+        retryMaxDays: Math.max(raw.MODEL_DISCOVERY_RETRY_MAX_DAYS ?? 30, discoveryRetryFirstDays),
+      },
     },
   }
 }

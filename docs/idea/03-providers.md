@@ -226,7 +226,7 @@ patched.
 | Credential probe | `claude auth status --json` against the Account's directory, carried by **Re-check now**. Local, unbilled, and the only thing that makes a silently revoked login visible before every request has failed |
 | Runtime requirement | the `claude` CLI present in the image |
 | Quota signal | the SDK's `rate_limit_event` stream events (below) |
-| Model catalog | the SDK's `initialize` handshake — `Query.supportedModels()` on a query that never sends a turn (below). Falls back to the shipped table |
+| Model catalog | the SDK's `initialize` handshake — `Query.supportedModels()` on a query that never sends a turn (below). Falls back to the shipped table. A model newer than both is listed once the account [answers for it](#a-model-newer-than-this-image) |
 | Usage endpoint | `GET https://api.anthropic.com/api/oauth/usage` — **optional and secondary**, never the primary source |
 
 **Which to run:** fast mode avoids a subprocess per request and relays Anthropic's own bytes. SDK-only
@@ -287,6 +287,48 @@ told a credential is dead is not free, and one dead subscription must not turn t
 
 Resolution is information for a picker, nothing more. The client's model string still goes upstream
 unchanged (the core rule in [06-protocol-translation.md](06-protocol-translation.md#model-names)).
+
+### A model newer than this image
+
+The handshake is the bundled CLI talking, so it knows what the CLI knew on the day the image was
+built. It also names a model by its alias only: `sonnet`, never the concrete id behind it. A model
+released later was served and never listed. So the hourly sweep ends by looking for one
+(`services/models/discovery.ts`), and **lists a model because the account answered for it**:
+
+| Where the id comes from | What it costs | When it is listed |
+|---|---|---|
+| A client asked for it and got tokens back (`usage_records`) | nothing | next sweep, for the account that answered |
+| An alias of the CLI resolves to an id nothing lists | one request per account | next sweep, for each account that answers |
+| Another account's own endpoint lists it, a gateway or an API key | one request per account | next sweep, for each account that answers |
+
+- **No id is guessed.** Each is one somebody wrote. A gateway's spelling (`vendor/model-5.6`) becomes
+  the vendor's (`model-5-6`) only if the same listing proves the edit: under that prefix, with that
+  way of writing versions, an id already translates to a model the account lists. A variant (`:free`)
+  is never translated.
+- **Only what is newer than the shipped table is asked for**: a higher version of a line it holds, or
+  a line nobody knows that the listing dates after every model it proves. A gateway also lists the
+  vendor's retired models.
+- **The request is "Test now"'s**, behind the background start guard: an account that is disabled,
+  cooling down, spent, recovering or signed out is not asked, keeps its turn, and is charged no try.
+  The same holds for one an operator pressed "Test now" on within its cooldown. A sweep's own request
+  starts no such cooldown, so one sweep can ask an account for several new models. The
+  `account.tested` row has `trigger: model_discovery`.
+- **An answer proves the id**: a name the account does not serve is refused, not answered by another
+  model. Seen on 2026-12-25 with a made-up id on a Claude subscription, asked by "Test now" and by a
+  client's `/v1/messages` (404); the account stayed active.
+- **Anything but an answer leaves the model unlisted**, and the account is asked again after
+  `MODEL_DISCOVERY_RETRY_FIRST_DAYS` (1), then after twice as long each time, up to
+  `MODEL_DISCOVERY_RETRY_MAX_DAYS` (30). `MODEL_DISCOVERY_TRIES_PER_DAY` (100) bounds a rolling day
+  over every account; `0` sends nothing and still lists what clients used.
+- **It leaves the listing when the provider refuses it by name** to a client, on the next sweep, and is
+  asked for again a day later.
+- The row is `listingSource: "answered"`. Its size, and its price, are unknown until a release ships
+  them. An account with `supportedModels` is left alone: its operator said what it lists.
+- An alias keeps the CLI's meaning, and no request is renamed or moved.
+
+This is written for any provider with no listing. Today that is `anthropic-oauth` alone: every HTTP
+provider has one, and an endpoint an operator pointed at may answer any name at all, so its answer
+would prove nothing.
 
 Full mechanics — SDK invocation shape, config-directory layout, subprocess lifecycle, and the
 re-synthesis contract — live in [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md). This page
@@ -1096,7 +1138,7 @@ spelling), labels the row `upstream`, and falls back to the shipped table (`serv
 | Provider | Listing | Window field | Output field | Thinking modes |
 |---|---|---|---|---|
 | `anthropic-api` | `GET /v1/models` | `max_input_tokens` | `max_tokens` (both `number \| null`, @anthropic-ai/sdk 0.131 `ModelInfo`) | `capabilities.thinking.supported`, levels from `capabilities.effort` |
-| `anthropic-oauth` | SDK handshake (no size) | shipped table, by resolved id | shipped table | — |
+| `anthropic-oauth` | SDK handshake (no size), and models it [answered for](#a-model-newer-than-this-image) | shipped table, by resolved id | shipped table | — |
 | `openai-oauth` | Codex `GET /models?client_version=<latest @openai/codex>` | `max_context_window`, then `context_window` — see below | — (none stated; `null`) | `supported_reasoning_levels`, `default_reasoning_level` |
 | `openrouter` | `GET /models` | `top_provider.context_length`, then `context_length` | `top_provider.max_completion_tokens` | — |
 | `together` | `GET /models` | `context_length` | — | — |

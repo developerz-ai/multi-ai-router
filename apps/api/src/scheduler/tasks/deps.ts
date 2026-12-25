@@ -16,6 +16,7 @@ import type { AccountConfigDirs } from "../../providers/claude-sdk/config-dir"
 import type { SdkTranscripts } from "../../providers/claude-sdk/transcripts"
 import type { HealthStore } from "../../services/dataplane"
 import type { AccountAuthProbe } from "../../services/health/claudeAuthProbe"
+import type { ModelDiscoveryPorts } from "../../services/models"
 import type { AdminSessionStoreForPurge } from "./admin-session-purge"
 import type { BalanceReadPorts } from "./balance-read"
 import type { CooldownRecheckPorts } from "./cooldown-recheck"
@@ -125,6 +126,8 @@ export interface ScheduledTaskDeps
   readonly refreshCatalog?: ModelCatalogRefreshDeps["refresh"]
   /** The sweep's add-only `supported_models` extension. Absent: the sweep never touches routing. */
   readonly autoAddModels?: ModelCatalogRefreshDeps["autoAdd"]
+  /** Finding models newer than the image on accounts with no listing. Absent: the sweep does not. */
+  readonly modelDiscovery?: ModelDiscoveryPorts
   /** The hourly look at accounts on a long cooldown. Absent means no task is built. */
   readonly cooldownRecheck?: CooldownRecheckPorts
   /** The background read of plans that report usage on their own endpoint. Absent: no task. */

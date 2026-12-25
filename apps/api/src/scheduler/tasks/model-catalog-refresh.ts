@@ -2,7 +2,13 @@ import { describeError } from "@multi-ai-router/core"
 import type { AccountRepository, AccountRow, ModelCatalogRepository } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import type { ModelAutoAdder } from "../../services/accounts/auto-add-models"
-import { type CatalogRefreshOutcome, type ListedAt, selectForRefresh } from "../../services/models"
+import {
+  type CatalogRefreshOutcome,
+  type ListedAt,
+  type ModelDiscovery,
+  type NeighbourListing,
+  selectForRefresh,
+} from "../../services/models"
 import type { ScheduledTask } from "../types"
 
 /**
@@ -22,6 +28,10 @@ import type { ScheduledTask } from "../types"
  * windows move on the order of weeks, and a listing costs no tokens and spends no quota window, so
  * the sweep is nearly free. Contrast the idle-account keepalive next door, which bills a real turn
  * and therefore runs daily against a seven-day threshold.
+ *
+ * Last, it looks for models newer than this image on the Accounts that have no listing to read
+ * (`services/models/discovery.ts`). That step alone can spend: a few smallest requests a day, only
+ * when a new model is named somewhere.
  *
  * **Bounded, idempotent, resumable**, like every task here: one batch per tick, abort checked
  * between accounts, each Account's catalog replaced in its own transaction so a shutdown halfway
@@ -50,6 +60,8 @@ export interface ModelCatalogRefreshDeps {
    * Absent: the sweep describes and never touches routing (a test, or a runtime built without it).
    */
   readonly autoAdd?: ModelAutoAdder
+  /** New models on Accounts with no listing. Absent: they list what the image and the CLI name. */
+  readonly discover?: ModelDiscovery
   /** `MODEL_CATALOG_REFRESH_INTERVAL_MINUTES`, in milliseconds. The runner jitters it. */
   readonly intervalMs: number
   /**
@@ -97,6 +109,7 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
       // consulted — and the row itself goes with the account, the FK cascade seeing to it.
       const due = selectForRefresh(accounts, ages, deps.batchSize, attemptsById)
       const tally = { refreshed: 0, models: 0, skipped: 0, failed: 0, autoAdded: 0 }
+      const listings: NeighbourListing[] = []
 
       for (const account of due) {
         if (signal.aborted) {
@@ -122,6 +135,8 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
           tally.refreshed += 1
           tally.models += outcome.models
           const { listed, listedAt } = outcome
+          if (listed !== undefined)
+            listings.push({ listed, ...(listedAt === undefined ? {} : { listedAt }) })
           if (deps.autoAdd !== undefined && listed !== undefined)
             tally.autoAdded += await autoAdd(deps.autoAdd, account, { listed, listedAt }, logger)
           // A truncated listing still refreshed, but the operator should know rows may be missing.
@@ -168,6 +183,14 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
           detail: outcome.detail,
         })
       }
+
+      // Every Account, not the batch: what one listing names is news for all of them. Its failure
+      // is a warn line: the catalogs above are written, and the next tick looks again.
+      await deps.discover?.({ accounts, listings, signal, logger }).catch((error: unknown) => {
+        logger.warn("model discovery failed", {
+          error: describeError(error, Number.POSITIVE_INFINITY),
+        })
+      })
 
       const outcome = tally.failed > 0 ? "partial" : "success"
       // `due` beside `accounts` so a batch that is capping every tick is visible rather than

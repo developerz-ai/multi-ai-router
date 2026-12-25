@@ -35,7 +35,7 @@ export interface RefresherFromEnvDeps {
   >
   readonly cipher: Pick<CredentialCipher, "encrypt" | "decrypt">
   readonly audit: AuditRecorder
-  readonly env: Pick<Env, "oauthRefresh" | "failover" | "shutdownDrainMs">
+  readonly env: Pick<Env, "oauthRefresh" | "failover" | "background">
   readonly logger: Logger
   readonly now: () => Date
   readonly catalog: Pick<RoutingCatalogStore, "refreshAfterMutation">
@@ -56,7 +56,9 @@ export function refresherFromEnv(deps: RefresherFromEnvDeps): CredentialRefreshe
       minDelayMs: deps.env.oauthRefresh.minDelaySeconds * 1_000,
       maxAttempts: deps.env.oauthRefresh.maxAttempts,
       timeoutMs: deps.env.failover.upstreamTimeoutMs,
-      shutdownDrainMs: deps.env.shutdownDrainMs,
+      // The bound of every background producer, not the HTTP drain: that one is as long as the
+      // longest stream worth keeping, and a token endpoint answers in seconds.
+      shutdownDrainMs: deps.env.background.shutdownDrainMs,
     },
     refreshCatalogAfterMutation: () => deps.catalog.refreshAfterMutation(),
   })

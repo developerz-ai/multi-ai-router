@@ -59,6 +59,28 @@ test("runtime limits read their variables and refuse zero where zero is no setti
     expect(() => parseEnv({ ...base, [name]: "0" })).toThrow(EnvValidationError)
 })
 
+test("asking for a new model is bounded per day, and zero asks for nothing", () => {
+  expect(parseEnv(base).schedulerLimits.modelDiscovery).toEqual({
+    triesPerDay: 100,
+    retryFirstDays: 1,
+    retryMaxDays: 30,
+  })
+  const env = parseEnv({
+    ...base,
+    MODEL_DISCOVERY_TRIES_PER_DAY: "0",
+    MODEL_DISCOVERY_RETRY_FIRST_DAYS: "45",
+  })
+  // The longest wait is never shorter than the first.
+  expect(env.schedulerLimits.modelDiscovery).toEqual({
+    triesPerDay: 0,
+    retryFirstDays: 45,
+    retryMaxDays: 45,
+  })
+  expect(() => parseEnv({ ...base, MODEL_DISCOVERY_RETRY_FIRST_DAYS: "0" })).toThrow(
+    EnvValidationError,
+  )
+})
+
 test("CLAUDE_SDK_QUEUE_WAIT_MS refuses a wait that defeats its own purpose", () => {
   expect(parseEnv(base).claudeSdkQueueWaitMs).toBe(60_000)
   expect(parseEnv({ ...base, CLAUDE_SDK_QUEUE_WAIT_MS: "240000" }).claudeSdkQueueWaitMs).toBe(

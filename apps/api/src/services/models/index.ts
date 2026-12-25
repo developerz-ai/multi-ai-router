@@ -21,6 +21,14 @@ export type {
   ClientReleaseVersion,
 } from "./client-release"
 export { createClientReleaseLookup } from "./client-release"
+export type {
+  ModelDiscovery,
+  ModelDiscoveryInput,
+  ModelDiscoveryLimits,
+  ModelDiscoveryPorts,
+} from "./discovery"
+export { createModelDiscovery } from "./discovery"
+export type { NeighbourListing } from "./discovery-candidates"
 export { catalogEntry } from "./entries"
 export type { FreeModelRow } from "./free-ranking"
 export { FREE_MODEL_RANKING, FREE_RANKING_AS_OF, ownsFreeId } from "./free-ranking"
