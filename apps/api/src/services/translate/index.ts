@@ -39,6 +39,7 @@ export type { OpenAiChatToAnthropicResponseOptions } from "./openai-chat-to-anth
 export { openAiChatToAnthropicResponse } from "./openai-chat-to-anthropic/response"
 export type { OpenAiChatToAnthropicStreamOptions } from "./openai-chat-to-anthropic/stream"
 export { openAiChatToAnthropicStream } from "./openai-chat-to-anthropic/stream"
+export type { ChatConversation } from "./openai-chat-to-openai-responses/request"
 export { openAiChatToOpenAiResponsesRequest } from "./openai-chat-to-openai-responses/request"
 export type { OpenAiChatToOpenAiResponsesResponseOptions } from "./openai-chat-to-openai-responses/response"
 export { openAiChatToOpenAiResponsesResponse } from "./openai-chat-to-openai-responses/response"

@@ -202,4 +202,11 @@ export interface TranslationConfig {
   readonly maxSseFrameBytes: number
   /** `TRANSLATION_DROP_LOG_WINDOW_SECONDS`: one `translation dropped fields` warn per key and field per window. */
   readonly dropLogWindowSeconds: number
+  /**
+   * `TRANSLATION_REUSE_MAX_BYTES`: what the conversations whose last turn is kept, so the next one
+   * translates its new messages only, may hold in memory together. `0` keeps none.
+   */
+  readonly reuseMaxBytes: number
+  /** `TRANSLATION_REUSE_IDLE_SECONDS`: a conversation silent this long is forgotten. */
+  readonly reuseIdleSeconds: number
 }

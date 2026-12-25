@@ -64,9 +64,11 @@ export { UsageReportDeliveryStatus } from "./domain/usage-report"
 export { LeaseReportState, VendAccountState, VendProfile } from "./domain/vend"
 export type {
   AdminAuthInit,
+  KeyRevokedInit,
   NoHealthyAccountInit,
   NoHealthyAccountWall,
   QuotaExhaustedInit,
+  RefusedKey,
   RetryableInit,
   RouterErrorCode,
 } from "./errors"

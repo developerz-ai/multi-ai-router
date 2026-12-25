@@ -107,3 +107,58 @@ export function transcriptBody(input: {
   const body = frame(messages)
   return body
 }
+
+/** Steps one agent session is driven for before the next one opens. */
+const SESSION_STEPS = 40
+
+/**
+ * What an OpenAI-chat agent posts on its `index`th step: a transcript of `bytes` bytes and one more
+ * tool round each time, a new session every {@link SESSION_STEPS}. The messages of a step are the
+ * bytes of the step before it, as they are from a client that keeps its history as objects.
+ */
+export function agentSteps(input: {
+  readonly model: string
+  readonly bytes: number
+  readonly stream: boolean
+}): (index: number) => string {
+  const rounds: string[] = []
+  const round = (index: number): string => {
+    const id = `call_${index.toString(16).padStart(8, "0")}`
+    const edit = {
+      file_path: `/workspace/src/routes/handler-${index}.ts`,
+      old_string: codeText(2, index),
+      new_string: codeText(3, index),
+    }
+    const call = { name: "Edit", arguments: JSON.stringify(edit) }
+    return [
+      { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: call }] },
+      { role: "tool", tool_call_id: id, content: codeText(6, index) },
+    ]
+      .map((message) => JSON.stringify(message))
+      .join(",")
+  }
+  for (let size = 0; size < input.bytes; size += rounds.at(-1)?.length ?? 0) {
+    rounds.push(round(rounds.length))
+  }
+  const opening = rounds.length
+  while (rounds.length < opening + SESSION_STEPS) rounds.push(round(rounds.length))
+
+  const system = JSON.stringify({
+    role: "system",
+    content: `You are a coding agent.\n${codeText(4, 0)}`,
+  })
+  const rest = JSON.stringify({
+    model: input.model,
+    tools: TOOLS.map(({ input_schema: parameters, ...tool }) => ({
+      type: "function",
+      function: { ...tool, parameters },
+    })),
+    ...(input.stream ? { stream: true } : {}),
+  }).slice(1)
+  return (index) => {
+    const task = `Task ${Math.floor(index / SESSION_STEPS)}: add trace propagation to every route.`
+    const user = JSON.stringify({ role: "user", content: task })
+    const history = rounds.slice(0, opening + (index % SESSION_STEPS)).join(",")
+    return `{"messages":[${system},${user},${history}],${rest}`
+  }
+}

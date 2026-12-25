@@ -288,3 +288,37 @@ describe("router_credential_rejected", () => {
     expect(metrics.expose()).not.toContain("router_credential_rejected{")
   })
 })
+
+describe("router_account_needs_reauth", () => {
+  const scrape = (accounts: Parameters<typeof catalog>[0]) =>
+    createRuntimeMetrics({
+      catalog: catalog(accounts),
+      health: createHealthStore(),
+      usage: () => ({
+        stats: () => ({
+          depth: 0,
+          dropped: 0,
+          written: 0,
+          writeFailures: 0,
+          writeDiscarded: 0,
+          rejectedAfterStop: 0,
+        }),
+      }),
+      logger: SILENT,
+      now: () => NOW,
+    }).expose()
+
+  test("names the account that needs a sign-in, and reads 0 for every other", () => {
+    const body = scrape([
+      account("a", { snapshot: { status: "needs_reauth", label: 'first "seat"' } }),
+      account("b", { snapshot: { status: "active", label: "second" } }),
+      account("c", { snapshot: { status: "disabled", label: "third" } }),
+    ])
+    const provider = account("a").snapshot.provider
+    const series = (id: string, label: string) =>
+      `router_account_needs_reauth{account_id="${id}",provider="${provider}",account_label="${label}"}`
+    expect(body).toContain(`${series("a", 'first \\"seat\\"')} 1`)
+    expect(body).toContain(`${series("b", "second")} 0`)
+    expect(body).toContain(`${series("c", "third")} 0`)
+  })
+})

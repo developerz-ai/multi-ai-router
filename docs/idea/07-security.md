@@ -126,6 +126,12 @@ Missing/near-expiry credentials trigger SDK fallback or, with fast-only enabled,
 The router replaces raw provider errors with its own messages. Only the CLI rotates refresh tokens.
 The config-directory volume remains live credential material. See [fast mode](claude-fast-mode.md).
 
+**A conversation's last translated turn stays in memory after its request**, for at most
+`TRANSLATION_REUSE_IDLE_SECONDS`, so the next turn does not translate the transcript again. It is
+never written or logged, and it serves only a request that already carries the same content itself
+([06-protocol-translation.md](06-protocol-translation.md#the-next-turn-of-a-conversation)).
+`TRANSLATION_REUSE_MAX_BYTES=0` keeps nothing.
+
 ### Subscription storage ownership
 
 Production constructs the configured storage adapter, not just an injected test adapter. Every

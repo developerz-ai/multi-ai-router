@@ -40,6 +40,12 @@ export interface Scenario {
    * (`transcript.ts`). The `"x"` body is the scanner's one fast path; this is what prod posts.
    */
   readonly transcriptBytes?: number
+  /**
+   * An OpenAI-chat agent at work instead of one body sent again and again: each request is the
+   * transcript of the one before it and a tool round more (`transcript.ts`). One at a time, as an
+   * agent sends them.
+   */
+  readonly agent?: true
   /** A non-streamed answer padded to this many bytes, so response observation is measured too. */
   readonly answerBytes?: number
   /** SSE chunks for this scenario, overriding `--chunks`: a long answer, not a 16-chunk one. */
@@ -151,6 +157,29 @@ export const SCENARIOS: readonly Scenario[] = [
     dialect: "openai-responses",
     transcriptBytes: TRANSCRIPT_BYTES,
     ...HEAVY,
+  },
+  {
+    // A coding agent on chat completions over a Responses account: the history grows every step.
+    name: "translate an agent's steps to responses, 350 KB",
+    path: "translate",
+    stream: false,
+    provider: "openai-api",
+    dialect: "openai-responses",
+    transcriptBytes: TRANSCRIPT_BYTES,
+    agent: true,
+    ...HEAVY,
+    maxConcurrency: 1,
+  },
+  {
+    name: "translate an agent's steps to responses, 1 MB",
+    path: "translate",
+    stream: false,
+    provider: "openai-api",
+    dialect: "openai-responses",
+    transcriptBytes: 1_000_000,
+    agent: true,
+    ...HEAVY,
+    maxConcurrency: 1,
   },
   {
     name: "passthrough under 32 long streams, 31 accounts",

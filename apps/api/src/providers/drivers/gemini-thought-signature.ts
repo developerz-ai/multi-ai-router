@@ -1,13 +1,17 @@
 import { Buffer } from "node:buffer"
 import {
+  type Edit,
   eachElement,
   eachMember,
+  editMessages,
   isEmpty,
   QUOTE,
   quoted,
+  ROLE,
   skipValue,
+  statesAssistant,
   stringIs,
-} from "./gemini-signature-json"
+} from "./body-walk"
 
 /**
  * A tool call Gemini did not make, signed so Gemini 3 takes it.
@@ -46,20 +50,10 @@ const GOOGLE_VALUE = enc.encode(`{${SIGNATURE}}`)
 const MARKER = enc.encode('"tool_calls"')
 /** The only escape that can spell `tool_calls` another way (it has no `/` or control byte). */
 const UNICODE_ESCAPE = enc.encode("\\u")
-const MESSAGES = quoted("messages")
-const ROLE = quoted("role")
-const ASSISTANT = quoted("assistant")
 const TOOL_CALLS = quoted("tool_calls")
 const EXTRA_CONTENT = quoted("extra_content")
 const GOOGLE = quoted("google")
 const THOUGHT_SIGNATURE = quoted("thought_signature")
-
-interface Edit {
-  /** Replaced span; `start === end` is an insertion. */
-  readonly start: number
-  readonly end: number
-  readonly text: Uint8Array
-}
 
 interface Span {
   readonly start: number
@@ -106,20 +100,7 @@ interface CallRead extends ObjectRead {
 export function signForeignToolCalls(bytes: Uint8Array): Uint8Array {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (!buffer.includes(MARKER) && !buffer.includes(UNICODE_ESCAPE)) return bytes
-  let i = 0
-  while (bytes[i] === 0x20 || bytes[i] === 0x0a || bytes[i] === 0x0d || bytes[i] === 0x09) i++
-  if (bytes[i] !== 0x7b) return bytes
-  let edits: Edit[] = []
-  const end = eachMember(bytes, i, (keyStart, keyEnd, value) => {
-    if (!stringIs(bytes, keyStart, keyEnd, MESSAGES)) return skipValue(bytes, value)
-    const found: Edit[] = []
-    edits = found
-    if (bytes[value] !== 0x5b) return skipValue(bytes, value)
-    return eachElement(bytes, value, (_, element) =>
-      bytes[element] === 0x7b ? readMessage(bytes, element, found) : skipValue(bytes, element),
-    )
-  })
-  return end < 0 || edits.length === 0 ? bytes : splice(bytes, edits)
+  return editMessages(bytes, (open, edits) => readMessage(bytes, open, edits))
 }
 
 function readMessage(bytes: Uint8Array, open: number, found: Edit[]): number {
@@ -128,7 +109,7 @@ function readMessage(bytes: Uint8Array, open: number, found: Edit[]): number {
   const end = eachMember(bytes, open, (keyStart, keyEnd, value) => {
     if (stringIs(bytes, keyStart, keyEnd, ROLE)) {
       const end = skipValue(bytes, value)
-      assistant = bytes[value] === QUOTE && stringIs(bytes, value, end, ASSISTANT)
+      assistant = statesAssistant(bytes, value, end)
       return end
     }
     if (!stringIs(bytes, keyStart, keyEnd, TOOL_CALLS)) return skipValue(bytes, value)
@@ -204,22 +185,4 @@ function signatureEdit(call: CallRead): Edit | null {
 
 function insert(into: ObjectRead, texts: readonly [Uint8Array, Uint8Array]): Edit {
   return { start: into.open + 1, end: into.open + 1, text: texts[into.empty ? 0 : 1] }
-}
-
-/** Edits, already in offset order from the forward walk, spliced into one unzeroed copy. */
-function splice(bytes: Uint8Array, edits: readonly Edit[]): Uint8Array {
-  let size = bytes.length
-  for (const edit of edits) size += edit.text.length - (edit.end - edit.start)
-  const out = Buffer.allocUnsafe(size)
-  let from = 0
-  let to = 0
-  for (const edit of edits) {
-    out.set(bytes.subarray(from, edit.start), to)
-    to += edit.start - from
-    out.set(edit.text, to)
-    to += edit.text.length
-    from = edit.end
-  }
-  out.set(bytes.subarray(from), to)
-  return out
 }

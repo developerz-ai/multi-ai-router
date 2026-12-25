@@ -1476,7 +1476,8 @@ requirements, not preferences — a violation is a bug, not a tuning opportunity
 | **Full parse only on demand** | A complete parse and re-serialization happens **only** when cross-dialect translation is genuinely required. "We might need it later" is not a reason to parse, and Zod validates the router's own boundary (auth, routing inputs), never a body we are not rewriting |
 | **Translation is incremental** | One upstream event in, zero or more client events out, flushed immediately. The translator holds only the state needed to reconstruct block boundaries |
 | **SSE parsing is linear** | The translate-path SSE reader (`sse/parse.ts`) visits each code unit once: a partial line is held as its chunks and joined once when its end arrives. Rescanning the held line per chunk was quadratic — 637 ms of event loop for one 1 MiB line in 4 KiB chunks, and a Responses `response.completed` restates the whole output. An optional `maximumFrameLength` bounds one frame; past it the parser reports `translation_pending_overflow` through `failure()` and emits nothing more |
-| **Request parsing dispatches on type** | Block, part and item unions are `discriminatedUnion("type")` with the catch-all last, so a block pays for its own parser only; a plain union ran every failing branch first (~4 ms of Zod on an 800-message transcript, the whole budget). A malformed known block still names its deepest field in the `400`. The parse is spent once per request: `parseIngressRequest` validates the body, and each target shape converts from that value through the pair's `requestFromParsed` (`dataplane/translate-body.ts`) |
+| **Request parsing dispatches on type** | Block, part and item unions are `discriminatedUnion("type")` with the catch-all last, so a block pays for its own parser only; a plain union ran every failing branch first (~4 ms of Zod on an 800-message transcript, the whole budget). A malformed known block still names its deepest field in the `400`. The parse is spent once per request: `parseIngressRequest` validates the body, and each target shape converts from that value through the pair's `requestFromParsed` (`dataplane/body-converter.ts`) |
+| **A message is translated once** | An agent resends its whole transcript on every step. Where the pair allows it, only the messages after the last turn are parsed and converted ([below](#the-next-turn-of-a-conversation)) |
 | **The Agent-SDK path is the labeled exception** | A subprocess per request is inherently heavier than an HTTP hop. Document the cost; do not pretend the budget applies uniformly ([11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md)) |
 
 **Translation cost is proportional to body size, and a large translated body is over the 5 ms
@@ -1490,6 +1491,29 @@ every HTTP path; only the Agent-SDK path is the labeled exception. These figures
 measured overage on large bodies, and a regression in `router_overhead_seconds` on the translate
 path is a bug like any other: read it against request size to tell a regression from a larger
 body. Stream translation is outside that metric: 5–12 µs of CPU per upstream delta.
+
+### The next turn of a conversation
+
+`openai-chat` → `openai-responses` states `continueFromParsed`: its translation of message *i* reads
+messages `0..i` alone. For such a pair the router keeps the last translated turn of each
+conversation (`dataplane/translation-memory.ts`): the bytes of the client's `messages` and the
+serialized `input` items they became. When the next body begins with exactly those bytes, its new
+messages are parsed, validated and converted, and the kept items are spliced in front of them
+(`dataplane/continued-body.ts`). Everything beside the messages is read from the new body.
+
+- **The upstream gets the same bytes either way.** An edited, shortened or repeated history, an
+  unknown conversation and a refused message all take the whole translation, so a `400` names the
+  field by its place in the transcript the client sent.
+- **The conversation is the session key**, under the router key. An entry serves only a request that
+  already carries all of its content, so it can tell nobody anything.
+- **Bounded**: `TRANSLATION_REUSE_MAX_BYTES` over all conversations (64 MB), and
+  `TRANSLATION_REUSE_IDLE_SECONDS` of silence (10 min). `0` bytes turns it off.
+
+Every other pair translates every turn whole.
+
+Router time of an agent's next step, chat completions to a Responses account (`bin/bench`, median,
+Bun 1.5, 2026-12-25): 6.9 → 5.1 ms at 350 KB and 11.9 → 8.4 ms at 1 MB, where a passthrough body of
+1 MB takes 5.7 ms. What is left is reading the body, the routing scan and the copies to the socket.
 
 ## Design rules
 

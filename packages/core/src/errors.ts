@@ -134,6 +134,30 @@ export class ScopeViolationError extends RouterError {
 export class KeyRevokedError extends RouterError {
   readonly code = "key_revoked"
   readonly status = 401
+  /**
+   * Operator-only: which key was refused, for the log line. Never rendered. The client is told only
+   * that its key was refused. Absent when what was presented is not shaped like a router key.
+   */
+  readonly key: RefusedKey | undefined
+
+  constructor(message: string, init: KeyRevokedInit = {}) {
+    super(message, init)
+    this.key = init.key
+  }
+}
+
+/** What an operator may be shown of a refused key: never more than the console's key list shows. */
+export interface RefusedKey {
+  /** The clear display prefix (`routerKeyDisplayPrefix`). A revoked or deleted key keeps it. */
+  readonly prefix: string
+  /** Set only when the value matched a stored key, which an expired one does. */
+  readonly id?: string
+  readonly name?: string
+}
+
+export interface KeyRevokedInit extends RouterErrorInit {
+  /** See {@link KeyRevokedError.key}. */
+  readonly key?: RefusedKey
 }
 
 /**

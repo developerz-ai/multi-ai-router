@@ -27,6 +27,8 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
     duplicateModel = false,
     model: string | null = null,
     modelSpan: ScanResult["modelSpan"] = null,
+    conversationStart = 0,
+    conversationSpan: ScanResult["conversationSpan"] = null,
     modelTooLong = false,
     stream = false,
     depthExceeded = false
@@ -73,11 +75,7 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
     const isConversation =
       p?.kind === "object" && stack.length === 1 && (p.key === "messages" || p.key === "input")
     if (isConversation && conversationSeen) invalid = true
-    const conversation =
-      p?.kind === "object" &&
-      stack.length === 1 &&
-      (p.key === "messages" || p.key === "input") &&
-      !conversationSeen
+    const conversation = isConversation && !conversationSeen
     if (conversation) conversationSeen = true
     const item = p?.kind === "array" && p.conversation && !opening.done
     if (item && byte === 123) opening.begin(byte, stack.length + 1)
@@ -106,6 +104,7 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
         skim.begin(byte, stack.length)
         return
       }
+      if (conversation) conversationStart = offset + 1
       stack.push(createFrame(byte, !!conversation, !!conversation && p?.key === "input"))
       return
     }
@@ -240,6 +239,8 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
           opening.closeContainer(stack.length, p.empty)
           if (opening.bytes !== null && stack.length === opening.depth && byte === 125)
             opening.finish()
+          if (p.conversation && byte === 93)
+            conversationSpan = { start: conversationStart, end: offset }
           stack.pop()
           valueDone()
           continue
@@ -286,6 +287,7 @@ export function createRoutingScanner(options: ScannerOptions = {}) {
         modelTooLong,
         stream,
         conversationPrefix: opening.snapshot(),
+        conversationSpan,
         invalid,
         duplicateModel,
         depthExceeded,

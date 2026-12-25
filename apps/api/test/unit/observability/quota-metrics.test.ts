@@ -8,6 +8,7 @@ const NOW = new Date("2026-12-21T12:00:00.000Z")
 function spent(id: string, provider: ProviderId) {
   return {
     id,
+    label: id,
     provider,
     status: "active",
     breakerPhase: "closed",

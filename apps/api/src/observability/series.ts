@@ -1,8 +1,10 @@
+import { createAccountSeries } from "./account-series"
 import { createRegistry, type Registry, type RegistryOptions } from "./registry"
 import { LATENCY_BUCKETS, OVERHEAD_BUCKETS, TASK_BUCKETS } from "./series-buckets"
 
 /**
- * Every series this router exports, declared in one place.
+ * Every series this router exports, declared in one place; the per-account gauges in
+ * `account-series.ts`.
  *
  * The list is the table in docs/idea/08-observability.md#metrics plus the five task series under
  * "Scheduled task visibility", and it is kept apart from the code that feeds it so that adding a
@@ -149,60 +151,12 @@ export function createSeries(options: RegistryOptions = {}) {
       labels: ["pool_id", "from_provider", "reason"],
     }),
 
-    accounts: registry.gauge({
-      name: "router_accounts",
-      help: "Accounts by status. cooling_down and exhausted are distinct and are never summed.",
-      labels: ["provider", "status"],
-    }),
-
-    quotaUtilization: registry.gauge({
-      name: "router_quota_utilization",
-      help: "Fraction of a quota window consumed. Absent while the source reports nothing.",
-      labels: ["account_id", "provider", "window"],
-    }),
-
-    quotaReset: registry.gauge({
-      name: "router_quota_reset_seconds",
-      help: "Seconds until a window resets. Absent for exhausted accounts — there is no reset.",
-      labels: ["account_id", "window", "source"],
-    }),
-
-    quotaLastChecked: registry.gauge({
-      name: "router_quota_last_checked_timestamp_seconds",
-      help: "When the utilization above was last refreshed. Read the two together.",
-      labels: ["account_id"],
-    }),
+    ...createAccountSeries(registry),
 
     usageQueueDepth: registry.gauge({
       name: "router_usage_queue_depth",
       help: "Usage records awaiting batch write. Rising depth is reporting lag, not request lag.",
       labels: [],
-    }),
-
-    /**
-     * The breaker's own `phase()` (docs/idea/05-routing-and-failover.md), not the stored `status` —
-     * `router_accounts{status="cooling_down"}` only implies whether a timer or a human recovers an
-     * account, never whether it is still counting down or already eligible for a probe. One series
-     * per account per phase, zeroed for the phases it is not in, so an alert on `phase="blocked"`
-     * falling to zero is a fact about the account, not a vanished series.
-     */
-    breakerState: registry.gauge({
-      name: "router_breaker_state",
-      help: "1 for an account's current circuit-breaker phase (closed, open, half-open, blocked), 0 for the others.",
-      labels: ["account_id", "phase"],
-    }),
-
-    /**
-     * Why a cooldown is not a spent window. A key the provider refused cools down and is re-tested
-     * on a clock (`routing/breaker.ts`), so in the two series above it reads exactly like a limit:
-     * `cooling_down`, `open`. This is the half an alert needs — a human has to fix these. Read from
-     * the same health-overlaid snapshot as `router_accounts`, so an account the operator disabled
-     * reads 0 here as it does in routing. One series per account, zeroed, cleared per scrape.
-     */
-    credentialRejected: registry.gauge({
-      name: "router_credential_rejected",
-      help: "1 while an account is cooling down because the provider refused its credential (a human should check the key), 0 otherwise.",
-      labels: ["account_id"],
     }),
 
     /**

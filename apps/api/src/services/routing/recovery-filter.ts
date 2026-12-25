@@ -22,11 +22,18 @@ export function recoveryBlocksBackground(account: AccountSnapshot, now: Date): b
   )
 }
 /**
- * An expired cooldown or a failed or uncertain recovery whose own `nextAllowedAt` has passed, on an account nothing else
- * holds out: usable status, no breaker clock still running, no spent window. Only a new probe clears
- * that gate, and with no client traffic none arrives, so the router opens one itself
- * (`dataplane/recovery-probe.ts`). A spent window or a running clock is left to that clock: probing
- * through it would spend a request the provider already said it will refuse.
+ * Whether only a new probe brings this account back, so the router opens one itself
+ * (`dataplane/recovery-probe.ts`). Two holds are of that kind, on an account nothing else holds out
+ * (usable status, no breaker clock still running, no spent window):
+ *
+ * - a `failed` or `uncertain` recovery, which gates every request;
+ * - an expired cooldown with no recovery gating it, whether the account never had one or its last one
+ *   settled (`succeeded`, `cancelled`). A client's request would probe it, but a half-open account
+ *   ranks behind every healthy one, so in a pool with a healthy member that request never arrives.
+ *
+ * A recovery's own `nextAllowedAt` bounds both, so a sweep never probes faster than it allows. A spent
+ * window or a running clock is left to that clock: probing through it would spend a request the
+ * provider already said it will refuse.
  */
 export function recoveryAwaitsProbe(
   account: AccountSnapshot,
@@ -34,13 +41,12 @@ export function recoveryAwaitsProbe(
   threshold: number,
 ): boolean {
   const recovery = account.recovery
-  if (recovery === undefined) {
+  if (recovery?.state === "pending" || recovery?.state === "issued") return false
+  if (recovery !== undefined && recovery.nextAllowedAt.getTime() > now.getTime()) return false
+  if (!recoveryIsGated(account)) {
     if (account.status !== "cooling_down" || account.health.cooldownUntil === undefined)
       return false
     if (account.health.cooldownReason === "credential-rejected") return false
-  } else {
-    if (recovery.state !== "failed" && recovery.state !== "uncertain") return false
-    if (recovery.nextAllowedAt.getTime() > now.getTime()) return false
   }
   if (account.status !== "active" && account.status !== "cooling_down") return false
   const until = account.health.cooldownUntil

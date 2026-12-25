@@ -182,6 +182,8 @@ export function benchApp(options: BenchAppOptions): BenchApp {
         // The streamed attempt's clocks at their production defaults, so a streamed scenario pays
         // what a deployment pays (`dataplane/upstream-deadline.ts`).
         options: {
+          // At its production default, as the stream clocks below.
+          translation: { reuse: { maxBytes: 67_108_864, idleMs: 600_000 } },
           upstreamStream: {
             firstByteMs: 300_000,
             idleMs: 55_000,

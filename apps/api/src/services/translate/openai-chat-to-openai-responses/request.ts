@@ -68,20 +68,42 @@ export function openAiChatToOpenAiResponsesRequest(body: unknown): OpenAiRespons
 export function openAiChatToOpenAiResponsesRequestFromParsed(
   request: ParsedOpenAiChatRequest,
 ): OpenAiResponsesRequest {
+  return continueOpenAiChatToOpenAiResponses(request).body
+}
+
+/** All that a message's translation reads of the messages before it. */
+export interface ChatConversation {
+  readonly messages: number
+  /** No message of another role yet: a system turn still belongs to `instructions`. */
+  readonly leading: boolean
+  readonly instructions: readonly string[]
+  /** Ids an assistant message stated, so a result naming a call that never happened is refused. */
+  readonly calls: ReadonlySet<string>
+}
+const OPENING = { messages: 0, leading: true, instructions: [], calls: new Set<string>() }
+
+/**
+ * The same conversion for a request whose first messages were translated on an earlier turn.
+ * `request` holds only the messages after them, and so does the returned `input`; everything else of
+ * the body is whole. `conversation` is what the turn after this one carries on from.
+ */
+export function continueOpenAiChatToOpenAiResponses(
+  request: ParsedOpenAiChatRequest,
+  earlier: ChatConversation = OPENING,
+): { readonly body: OpenAiResponsesRequest; readonly conversation: ChatConversation } {
   assertTranslatableToOpenAiResponses(request)
   assertNoLegacyFunctions(request)
 
-  const instructions: string[] = []
+  const instructions = [...earlier.instructions]
   const input: OpenAiResponsesItem[] = []
   // Ends at the first message of any other role, by position — whether or not that message
   // translated to an item — so one transcript always splits at the same place.
-  let leading = true
-  // Ids seen on an assistant message, so a result naming a call that never happened is refused
-  // rather than handed upstream to fail there with a message about a body we wrote.
-  const calls = new Set<string>()
+  let leading = earlier.leading
+  // Refused here rather than handed upstream to fail there with a message about a body we wrote.
+  const calls = new Set(earlier.calls)
 
   for (const [index, message] of request.messages.entries()) {
-    const at = `messages[${index}]`
+    const at = `messages[${earlier.messages + index}]`
     switch (message.role) {
       case "system":
       case "developer": {
@@ -122,7 +144,7 @@ export function openAiChatToOpenAiResponsesRequestFromParsed(
     }
   }
 
-  return {
+  const body: OpenAiResponsesRequest = {
     model: request.model,
     input,
     instructions: instructions.length === 0 ? undefined : instructions.join(TEXT_JOIN),
@@ -151,6 +173,8 @@ export function openAiChatToOpenAiResponsesRequestFromParsed(
     // next turn, so one left behind is litter on the provider that nobody can reference or delete.
     store: false,
   }
+  const messages = earlier.messages + request.messages.length
+  return { body, conversation: { messages, leading, instructions, calls } }
 }
 
 const NO_COUNTERPART =

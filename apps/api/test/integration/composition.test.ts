@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { VERSION } from "@multi-ai-router/core"
 import { createDatabase, type DatabaseHandle } from "@multi-ai-router/db"
 import { createApp } from "../../src/app"
@@ -8,6 +8,7 @@ import { createLogger } from "../../src/logging/logger"
 import type { RateLimitSignal } from "../../src/providers"
 import type { VerifiedKey } from "../../src/services/dataplane"
 import { JITTER_FRACTION } from "../../src/services/routing"
+import { account, subscriptionAccount } from "../unit/dataplane/fixtures"
 
 /**
  * The production wiring, exercised through `createRuntime` itself.
@@ -374,7 +375,7 @@ describe("the body ceiling reaches the reader", () => {
   })
 })
 
-describe("the build's identity reaches the exposition", () => {
+describe("the composed runtime reaches the exposition", () => {
   /**
    * `ROUTER_REVISION` is parsed at boot and documented in the environment reference — the same
    * shape as the three routing knobs above, which were read by nothing at all until a composition
@@ -386,8 +387,13 @@ describe("the build's identity reaches the exposition", () => {
    * mounted from the composed runtime the way `main.ts` mounts it, and the two are separate
    * wires. Nothing else in this file boots the app, so the app is built here.
    */
-  async function scrape(overrides: Record<string, string>): Promise<string> {
+  async function scrape(
+    overrides: Record<string, string>,
+    accounts: ReturnType<Runtime["catalog"]["accounts"]> = [],
+  ): Promise<string> {
     const { env, runtime } = composed(overrides)
+    // What a loaded catalog holds; there is no database here to load one from.
+    spyOn(runtime.catalog, "accounts").mockReturnValue(accounts)
     const app = createApp({
       logger,
       probes: {
@@ -415,6 +421,26 @@ describe("the build's identity reaches the exposition", () => {
 
   test("the version label is the constant every other surface reports", async () => {
     expect(await scrape({})).toContain(`router_build_info{version="${VERSION}",revision=`)
+  })
+
+  // Two alarms rest on these, and a series that is missing never fires one: a wire that goes away
+  // has to fail here, because nothing would say so in production.
+  test("the Claude accounts this process does not own, and each account that needs a sign-in", async () => {
+    const lines = (
+      await scrape({}, [
+        subscriptionAccount("claude-1", { snapshot: { status: "needs_reauth" } }),
+        subscriptionAccount("claude-2"),
+        account("api-key"),
+      ])
+    ).split("\n")
+
+    // Nothing is owned before the runtime starts, and an API key needs no owner.
+    expect(lines).toContain("router_claude_accounts_unowned 2")
+    expect(lines.filter((line) => line.startsWith("router_account_needs_reauth{"))).toEqual([
+      `router_account_needs_reauth{account_id="claude-1",provider="anthropic-oauth",account_label="claude-1"} 1`,
+      `router_account_needs_reauth{account_id="claude-2",provider="anthropic-oauth",account_label="claude-2"} 0`,
+      `router_account_needs_reauth{account_id="api-key",provider="anthropic-api",account_label="api-key"} 0`,
+    ])
   })
 
   test("a scrape carries the token the operator set, and is refused without it", async () => {

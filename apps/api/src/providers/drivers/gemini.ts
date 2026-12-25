@@ -257,7 +257,7 @@ const driver = createHttpDriver({
 export const geminiDriver: ProviderDriver = {
   ...driver,
   modelListing: geminiModelListing,
-  signForeignToolCalls,
+  adaptHistory: signForeignToolCalls,
   // ai.google.dev/gemini-api/docs/pricing ("Free Tier" column) and /terms.
   freeTier: {
     access: "free-key",

@@ -1,7 +1,7 @@
 import { addedTtftMs, overheadMs, type RequestClocks, tokensIn } from "./clocks"
 import type { BenchApp } from "./harness"
 import type { DriveOptions, Scenario } from "./scenarios"
-import { transcriptBody } from "./transcript"
+import { agentSteps, transcriptBody } from "./transcript"
 import { TRIP_HEADER, type Trip } from "./upstream"
 
 /**
@@ -12,6 +12,7 @@ import { TRIP_HEADER, type Trip } from "./upstream"
  */
 
 export const INGRESS_PATH = "/v1/messages"
+const AGENT_PATH = "/v1/chat/completions"
 export const MODEL = "claude-opus-5"
 
 export interface Built {
@@ -114,10 +115,8 @@ export async function drive(
   options: DriveOptions,
   count: number,
 ): Promise<Driven> {
-  const body =
-    scenario.transcriptBytes === undefined
-      ? requestBody(scenario.stream, options.promptBytes)
-      : transcriptBody({ model: MODEL, bytes: scenario.transcriptBytes, stream: scenario.stream })
+  const bodyFor = bodies(scenario, options)
+  const path = scenario.agent === true ? AGENT_PATH : INGRESS_PATH
   const driven: Driven = {
     failures: 0,
     overheadMs: [],
@@ -131,9 +130,10 @@ export async function drive(
   await pool(count, options.concurrency, async (index) => {
     const id = `${scenario.name}-${index}`
     const trip = built.open(id)
+    const body = bodyFor(index)
 
     const startedAt = performance.now()
-    const response = await built.bench.app.request(INGRESS_PATH, {
+    const response = await built.bench.app.request(path, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -216,6 +216,17 @@ async function pool(
     for (let index = next++; index < count; index = next++) await run(index)
   })
   await Promise.all(workers)
+}
+
+function bodies(scenario: Scenario, options: DriveOptions): (index: number) => string {
+  const { transcriptBytes: bytes, stream } = scenario
+  if (bytes !== undefined && scenario.agent === true)
+    return agentSteps({ model: MODEL, bytes, stream })
+  const body =
+    bytes === undefined
+      ? requestBody(stream, options.promptBytes)
+      : transcriptBody({ model: MODEL, bytes, stream })
+  return () => body
 }
 
 function requestBody(stream: boolean, promptBytes: number): string {
