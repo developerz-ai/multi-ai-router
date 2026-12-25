@@ -219,15 +219,25 @@ describe("refreshing one account's catalog", () => {
     expect(writes).toEqual([])
   })
 
-  test("an aggregator's account that names no model is skipped, and says which rule fired", async () => {
-    const { deps, calls } = harness({ data: [] })
-
+  // Prod 2026-12-25: an OpenRouter account that declares no models served `anthropic/claude-opus-5.6`
+  // when asked by name, and no listing had ever named one of its models: the sweep skipped it.
+  test("an aggregator's account that declares no models serves them all, so all are kept", async () => {
     expect(httpDriver("openrouter")?.catalogSweep).toBe("declared")
-    expect(await refreshAccountCatalog(deps, accountRow({ provider: "openrouter" }), NOW)).toEqual({
-      kind: "skipped",
-      reason: "http:no-declared-models",
-    })
-    expect(calls()).toBe(0)
+    const listing = {
+      data: [{ id: "vendor/one", context_length: 1_000 }, { id: "vendor/two" }],
+    }
+    for (const modelAliases of [null, { cheap: "vendor/one" }]) {
+      const { deps, writes, calls } = harness(listing)
+      const outcome = await refreshAccountCatalog(
+        deps,
+        accountRow({ provider: "openrouter", modelAliases }),
+        NOW,
+      )
+
+      expect(outcome).toMatchObject({ kind: "refreshed", models: 2 })
+      expect(writes[0]?.rows.map((row) => row.modelId)).toEqual(["vendor/one", "vendor/two"])
+      expect(calls()).toBe(1)
+    }
   })
 
   test("an aggregator's account keeps only the models it names, at their live sizes", async () => {
@@ -327,19 +337,15 @@ describe("an account holding nothing to ask with", () => {
 })
 
 describe("which accounts are refreshable at all", () => {
-  test("an ordinary HTTP account is", () => {
+  test("an ordinary HTTP account is, and so is an aggregator's that names no model", () => {
     expect(isRefreshable(accountRow({ provider: "zai", status: "active" }))).toBe(true)
+    expect(isRefreshable(accountRow({ provider: "openrouter", status: "active" }))).toBe(true)
   })
 
   test("a blocked credential still has a catalog — only `disabled` is excluded", () => {
     expect(isRefreshable(accountRow({ provider: "zai", status: "exhausted" }))).toBe(true)
     expect(isRefreshable(accountRow({ provider: "zai", status: "needs_reauth" }))).toBe(true)
     expect(isRefreshable(accountRow({ provider: "zai", status: "cooling_down" }))).toBe(true)
-    expect(isRefreshable(accountRow({ provider: "zai", status: "disabled" }))).toBe(false)
-  })
-
-  test("the exclusions", () => {
-    expect(isRefreshable(accountRow({ provider: "openrouter", status: "active" }))).toBe(false)
     expect(isRefreshable(accountRow({ provider: "zai", status: "disabled" }))).toBe(false)
   })
 

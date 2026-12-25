@@ -14,6 +14,7 @@ import {
   refreshAccountCatalog,
 } from "../../src/services/models"
 import type { PoolSnapshot } from "../../src/services/routing"
+import { catalogTable } from "../support/catalog-table"
 import { jsonResponse, subscriptionAccount } from "../unit/dataplane/fixtures"
 import { bearer, harness, KEY } from "./harness"
 
@@ -135,7 +136,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
     // A live listing naming a model no table sizes: the Anthropic shape says null (its documented
     // `number | null`), the OpenAI shape has no documented field, so it says nothing.
     const store = createModelCatalogStore({
-      load: async () => [
+      ...catalogTable(async () => [
         {
           accountId: "sub-a",
           modelId: "claude-unreleased-9",
@@ -147,7 +148,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
           reasoning: null,
           refreshedAt: new Date(),
         },
-      ],
+      ]),
       refreshIntervalMs: 60_000,
     })
     await store.refresh()
@@ -170,7 +171,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
   test("thinking modes a listing states reach both wire shapes, and stay absent when unstated", async () => {
     const reasoning = { supported: true, effort: ["low", "high", "max"] }
     const store = createModelCatalogStore({
-      load: async () => [
+      ...catalogTable(async () => [
         {
           accountId: "sub-a",
           modelId: "claude-unreleased-9",
@@ -182,7 +183,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
           reasoning,
           refreshedAt: new Date(),
         },
-      ],
+      ]),
       refreshIntervalMs: 60_000,
     })
     await store.refresh()
@@ -275,7 +276,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
     expect(spawned).toBe(2)
 
     const store = createModelCatalogStore({
-      load: async () => [...table.values()].flat(),
+      ...catalogTable(async () => [...table.values()].flat()),
       refreshIntervalMs: 60_000,
     })
     await store.refresh()

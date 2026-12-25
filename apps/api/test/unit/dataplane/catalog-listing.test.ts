@@ -117,6 +117,57 @@ describe("the rich catalog listing", () => {
             pricing: null,
           },
         ],
+        billingClass: "metered",
+        billingClasses: ["metered"],
+        preferredDialect: "anthropic",
+      },
+    ])
+  })
+
+  // What a client reads to say who pays for a row and how to ask for it, in `/v1/models`' words.
+  test("a row says how it is billed and in which dialect to ask, over the accounts behind it", () => {
+    const list = catalogListing(
+      {
+        catalog: catalog([
+          account("plan", { provider: "zai", billing: "subscription" }),
+          account("credit", { provider: "openrouter" }),
+          account("spent", {
+            provider: "zai",
+            billing: "free",
+            snapshot: { status: "exhausted" },
+          }),
+        ]),
+        health: health(),
+        models: models({
+          plan: { shared: {} },
+          credit: { shared: {}, "vendor/only-metered": {} },
+          spent: { shared: {} },
+        }),
+        prices: noPrices,
+      },
+      fullScope(),
+      NOW,
+    )
+    const billing = list.map(({ id, billingClass, billingClasses, preferredDialect }) => ({
+      id,
+      billingClass,
+      billingClasses,
+      preferredDialect,
+    }))
+
+    expect(billing).toEqual([
+      // The plan is spent first, so it decides the dialect; the exhausted account counts nowhere.
+      {
+        id: "shared",
+        billingClass: "subscription",
+        billingClasses: ["subscription", "metered"],
+        preferredDialect: "anthropic",
+      },
+      {
+        id: "vendor/only-metered",
+        billingClass: "metered",
+        billingClasses: ["metered"],
+        preferredDialect: "openai-chat",
       },
     ])
   })

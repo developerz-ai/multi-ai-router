@@ -20,6 +20,8 @@ function model(id: string, providers: readonly ProviderId[], contextTokens = 1_0
       contextSource: "upstream",
       pricing: null,
     })),
+    billingClass: "metered",
+    billingClasses: ["metered"],
   }
 }
 

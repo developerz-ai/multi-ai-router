@@ -25,17 +25,17 @@ export interface ModelCatalogRepository {
     refreshedAt: Date,
   ): Promise<void>
 
-  /** Every row, account then model. The catalog listing's one query. */
-  list(): Promise<ModelCatalogRow[]>
+  /** One Account's rows, by model. What the warm store reads when that Account's age moved. */
+  listForAccount(accountId: string): Promise<ModelCatalogRow[]>
 
   /**
    * The newest `refreshed_at` per Account. Accounts with no catalog at all are **absent** rather
    * than carrying a null date, because "never refreshed" and "refreshed and found nothing" are
    * different facts and the sweep orders on the difference.
    *
-   * An aggregate rather than a read of {@link ModelCatalogRepository.list}: the sweep needs one
-   * timestamp per Account and the full table can run to thousands of rows once an aggregator-shaped
-   * upstream is in it.
+   * An aggregate rather than a read of the rows: the sweep and the warm store need one timestamp
+   * per Account, and the full table runs to thousands of rows once an aggregator-shaped upstream is
+   * in it.
    */
   lastRefreshedAt(): Promise<readonly AccountCatalogAge[]>
 
@@ -90,8 +90,6 @@ export interface ModelCatalogEntry {
 export type { ModelCatalogRow }
 
 export function createModelCatalogRepository(db: Database): ModelCatalogRepository {
-  const order = [asc(modelCatalog.accountId), asc(modelCatalog.modelId)] as const
-
   return {
     // Upsert the listing and delete only what left it, rather than delete-all + insert: a sweep
     // that re-lists the same models is then an in-place (HOT-eligible, no PK churn) update
@@ -140,11 +138,12 @@ export function createModelCatalogRepository(db: Database): ModelCatalogReposito
           })
       }),
 
-    list: () =>
+    listForAccount: (accountId) =>
       db
         .select()
         .from(modelCatalog)
-        .orderBy(...order),
+        .where(eq(modelCatalog.accountId, accountId))
+        .orderBy(asc(modelCatalog.modelId)),
 
     lastRefreshedAt: () =>
       db

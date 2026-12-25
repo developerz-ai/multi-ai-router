@@ -32,6 +32,36 @@ export interface OpenRouterPriceList {
 }
 
 /**
+ * Whether this key's ceiling refuses an account's model, asked by the listings: a model a request
+ * would be refused for is not one the key can reach. The pre-check's own answer, so the two agree.
+ */
+export type OverCeiling = (provider: ProviderId, upstreamModel: string) => boolean
+
+/** Per router key id; `undefined` for a key no ceiling names. */
+export function overCeilingOf(
+  options: PriceCeilingOptions | undefined,
+  prices: OpenRouterPriceList | undefined,
+): (apiKeyId: string) => OverCeiling | undefined {
+  return (apiKeyId) => {
+    const ceiling = priceCeilingFor(options, apiKeyId)
+    if (ceiling === undefined || prices === undefined) return undefined
+    return (provider, upstreamModel) => priceOver(ceiling, prices, provider, upstreamModel) !== null
+  }
+}
+
+/** OpenRouter's listed price where it is above the ceiling; `null` for any other candidate. */
+function priceOver(
+  ceiling: ProviderPriceCeiling,
+  prices: OpenRouterPriceList,
+  provider: ProviderId,
+  upstreamModel: string,
+): ModelPrice | null {
+  if (provider !== "openrouter") return null
+  const price = prices.priceOf(upstreamModel)
+  return price !== null && exceedsCeiling(price, ceiling) ? price : null
+}
+
+/**
  * The pre-check: an OpenRouter candidate whose model OpenRouter lists above this key's ceiling is
  * refused before it is called, with the same `400` the upstream's own max-price refusal becomes
  * (`chain-price-ceiling.ts`). Every other candidate — another vendor, a subscription serving the
@@ -43,9 +73,8 @@ export function overCeilingRefusal(
   prices: OpenRouterPriceList,
 ): (provider: ProviderId, upstreamModel: string) => RouterError | null {
   return (provider, upstreamModel) => {
-    if (provider !== "openrouter") return null
-    const price = prices.priceOf(upstreamModel)
-    if (price === null || !exceedsCeiling(price, ceiling)) return null
+    const price = priceOver(ceiling, prices, provider, upstreamModel)
+    if (price === null) return null
     return new InvalidRequestError(
       `${priceCeilingSentence(upstreamModel, ceiling)}: OpenRouter lists it at ${describe({
         ...(price.promptPerMtok === null ? {} : { prompt: price.promptPerMtok }),

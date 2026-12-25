@@ -1,4 +1,4 @@
-import type { ModelReasoning } from "@multi-ai-router/core"
+import type { AccountBilling, Dialect, ModelReasoning } from "@multi-ai-router/core"
 import type { Context } from "hono"
 import type { RouterKeyEnv } from "../../middleware/routerKeyAuth"
 import type { RateCard } from "../../services/cost"
@@ -52,6 +52,10 @@ interface CatalogEntry {
    * tells "this model does not think" (`supported: false`) from "nobody said".
    */
   readonly reasoning?: ModelReasoning
+  /** These three mean what they mean on `GET /v1/models` (`models.ts`), over this row's accounts. */
+  readonly billing_class: AccountBilling
+  readonly billing_classes: readonly AccountBilling[]
+  readonly preferred_dialect?: Dialect
   /**
    * Each in-scope provider's own answer, in provider order. The fields above are the smallest
    * known across every account behind the name — the size any of them can take — so a client
@@ -172,6 +176,9 @@ function toEntry(model: CatalogModel): CatalogEntry {
     context_source: model.contextSource,
     pricing: toPricing(model.pricing),
     ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+    billing_class: model.billingClass,
+    billing_classes: model.billingClasses,
+    ...(model.preferredDialect === undefined ? {} : { preferred_dialect: model.preferredDialect }),
     offers: model.offers.map((offer) => ({
       provider: offer.provider,
       accounts: offer.accounts,

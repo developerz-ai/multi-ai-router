@@ -1,5 +1,6 @@
 import { selectAccounts } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
+import type { OverCeiling } from "./price-ceiling"
 import type { buildSnapshot } from "./snapshot"
 
 /** Per model id, what each account listing it says the id resolves to. */
@@ -17,8 +18,13 @@ export function servingResolution(
   key: VerifiedKey,
   id: string,
   words: ResolutionWords,
+  overCeiling?: OverCeiling,
 ): string | null | undefined {
   const selection = selectAccounts(snapshot, { sessionKey: "", model: id, keyScope: key.scope })
-  const head = selection.ok ? selection.candidates[0]?.account : undefined
+  const head = selection.ok
+    ? selection.candidates.find(
+        (candidate) => overCeiling?.(candidate.account.provider, candidate.upstreamModel) !== true,
+      )?.account
+    : undefined
   return head === undefined ? undefined : (words.get(id)?.get(head.id) ?? null)
 }

@@ -80,6 +80,11 @@ request's total prompt (input + cache read + cache write) reaches that size; abs
 whatever the prompt. These are the numbers the router's own usage records are priced by, so a client
 pricing its own usage from them gets the router's answer.
 
+**`billing_class`, `billing_classes` and `preferred_dialect`** mean here what they mean on
+`/v1/models` (below), over the accounts behind the row. Additive in 2.101.0: a passthrough account's
+models are on this listing alone, so a client that shows who pays for a model, and asks for it in the
+right dialect, reads both here.
+
 **`reasoning`** is the upstream listing's own `{ supported, toggle?, effort?, default? }` for the
 model, read into `model_catalog` by the hourly sweep and absent where no serving account's listing
 stated one. `default` is the level the upstream's own client uses when none is asked for; additive
@@ -175,7 +180,19 @@ having both. An account declaring no `supportedModels` serves any name and there
 nothing enumerable — while its upstream has told the hourly sweep exactly which models it serves. The
 catalog publishes those; the wire listing cannot, because it has no way to say "and also anything
 else you ask for". The operator has the discover button to promote them into `supportedModels` if
-that is what they mean.
+that is what they mean. That holds for an OpenRouter account too: the sweep keeps only the rows of
+the models an account declares, and one that declares none serves them all, so all are kept (about
+450 rows and 200 kB of `/v1/catalog`, 2026-12-25). OpenRouter is asked with the account's key and
+leaves out what the key's guardrails refuse. Through 2.100.0 the sweep skipped such an account, and
+its models were on no listing.
+
+**No listing names what the key's price ceiling refuses.** A key under an OpenRouter ceiling
+([03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles), `OPENROUTER_MAX_PRICE_*`) gets a
+`400` for a model OpenRouter lists above it, before anything is called. So for that key an OpenRouter
+account does not offer the model: not on `/v1/models`, `/v1/models/:id` (a `404` that names the
+ceiling), `/v1/catalog` or `/v1/free-models`. Another in-scope account that serves the same name
+still does, on its own terms. It is the pre-check's own answer (`dataplane/price-ceiling.ts`), read
+from the same warm price list: a model with no known price is listed, and `max_price` decides.
 
 **A flat-plan account lists what its provider's listing names** (`billing: subscription`, such as a
 ChatGPT subscription): its plan decides what it serves, and the sweep reads that every hour, so a

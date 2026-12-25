@@ -4,7 +4,7 @@ import {
   ModelListingSource,
   ModelReasoning,
 } from "@multi-ai-router/core"
-import type { ModelCatalogRow } from "@multi-ai-router/db"
+import type { AccountCatalogAge, ModelCatalogRow } from "@multi-ai-router/db"
 import { createSnapshotRefresh } from "../snapshots/refresh"
 import { createJitteredRefreshTimer } from "../snapshots/timer"
 
@@ -22,6 +22,12 @@ import { createJitteredRefreshTimer } from "../snapshots/timer"
  * sweep run by *another* replica lands here without a broker, and after discovery writes such as
  * a newly completed subscription login. Post-write refreshes wait for a new read; they never join
  * a query that could have started before the discovery committed.
+ *
+ * **A refresh reads only what changed**: the age of every Account's rows, then the rows of the
+ * Accounts whose age moved, one Account at a time. The timer fires every `CATALOG_REFRESH_SECONDS`
+ * and the sweep writes hourly, so re-reading the table each time was nearly always for nothing, and
+ * not free: 14 aggregator accounts of 459 rows held the event loop for 10 to 80 ms per tick, against
+ * a 5 ms budget for the requests beside it.
  *
  * A failed refresh keeps the previous snapshot: a slightly stale catalog beats an empty one, and an
  * empty one reads as "this router serves nothing". On the timer the failure goes to
@@ -55,7 +61,9 @@ export interface ModelCatalogStore {
 }
 
 export interface ModelCatalogStoreDeps {
-  readonly load: () => Promise<readonly ModelCatalogRow[]>
+  /** Per Account that has rows, when they were written. Every write of an Account's rows moves it. */
+  readonly ages: () => Promise<readonly AccountCatalogAge[]>
+  readonly load: (accountId: string) => Promise<readonly ModelCatalogRow[]>
   /** Staleness bound for a sweep run by another replica. Config, never a constant. */
   readonly refreshIntervalMs: number
   readonly now?: () => Date
@@ -66,6 +74,8 @@ export interface ModelCatalogStoreDeps {
 }
 
 interface AccountModels {
+  /** The age these rows were read under, in epoch ms. */
+  readonly refreshedAt: number
   /** Upstream model, lower-cased -> what is known. */
   readonly byModel: ReadonlyMap<string, ModelDescriptor>
   /** The same rows in sweep order, built once per load: `modelsOf` allocates nothing per call. */
@@ -82,8 +92,18 @@ export function createModelCatalogStore(deps: ModelCatalogStoreDeps): ModelCatal
   const now = deps.now ?? (() => new Date())
   let snapshot: Snapshot = EMPTY
   let loadedAt: Date | null = null
-  const { refresh, refreshAfterMutation } = createSnapshotRefresh(deps.load, (rows) => {
-    snapshot = index(rows)
+  const read = async (): Promise<Snapshot> => {
+    const held = snapshot
+    const next = new Map<string, AccountModels>()
+    for (const { accountId, refreshedAt } of await deps.ages()) {
+      const at = refreshedAt.getTime()
+      const same = held.get(accountId)
+      next.set(accountId, same?.refreshedAt === at ? same : index(await deps.load(accountId), at))
+    }
+    return next
+  }
+  const { refresh, refreshAfterMutation } = createSnapshotRefresh(read, (next) => {
+    snapshot = next
     loadedAt = now()
   })
 
@@ -112,11 +132,10 @@ export function createModelCatalogStore(deps: ModelCatalogStoreDeps): ModelCatal
  * client sent through an alias map. `MiniMax-M2` and `minimax-m2` are one model, and a catalog that
  * rendered an unknown window for the second spelling would look like a gap in the sweep.
  */
-function index(rows: readonly ModelCatalogRow[]): Snapshot {
-  const tables = new Map<string, Map<string, ModelDescriptor>>()
+function index(rows: readonly ModelCatalogRow[], refreshedAt: number): AccountModels {
+  const byModel = new Map<string, ModelDescriptor>()
   for (const row of rows) {
-    const table = tables.get(row.accountId) ?? new Map<string, ModelDescriptor>()
-    table.set(row.modelId.trim().toLowerCase(), {
+    byModel.set(row.modelId.trim().toLowerCase(), {
       id: row.modelId,
       contextTokens: row.contextTokens,
       maxOutputTokens: row.maxOutputTokens,
@@ -125,13 +144,8 @@ function index(rows: readonly ModelCatalogRow[]): Snapshot {
       resolvedModel: row.resolvedModel,
       ...normalizeReasoning(row.reasoning),
     })
-    tables.set(row.accountId, table)
   }
-  const byAccount = new Map<string, AccountModels>()
-  for (const [accountId, byModel] of tables) {
-    byAccount.set(accountId, { byModel, list: Object.freeze([...byModel.values()]) })
-  }
-  return byAccount
+  return { refreshedAt, byModel, list: Object.freeze([...byModel.values()]) }
 }
 
 /**

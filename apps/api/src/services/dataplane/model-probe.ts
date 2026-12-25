@@ -15,6 +15,7 @@ import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
 import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { smallest } from "./model-sizes"
 import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
+import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import { accountLookup, type RoutableAccount, type RoutingCatalog } from "./types"
 
@@ -31,6 +32,9 @@ import { accountLookup, type RoutableAccount, type RoutingCatalog } from "./type
  * window) still makes the id reachable: the listing keeps such a model and a request for it is a
  * `429` with its reset, so a `404` here would be the third and wrong answer about one model.
  *
+ * An account the key's price ceiling refuses is no server of the id ({@link OverCeiling}): the request
+ * would be a `400` naming the ceiling, so an id with no other account is a miss that names it too.
+ *
  * A miss throws {@link ModelNotFoundError} (`404`) carrying the same scope-aware reason
  * `services/routing/no-candidates.ts` would have put on a failed inference attempt, so an
  * operator debugging "why can't my key reach model X" gets one explanation either way.
@@ -42,6 +46,7 @@ export function reachableModel(
   id: string,
   now: Date,
   models: ReachableModelsCatalog = undefined,
+  overCeiling: OverCeiling | undefined = undefined,
 ): ReachableModel {
   const snapshot = buildSnapshot(catalog, health, now)
   const request = { sessionKey: "", model: id, keyScope: key.scope }
@@ -49,11 +54,17 @@ export function reachableModel(
   const selection = free
     ? selectFree(snapshot, request, undefined, FREE_MODEL_RANKING)
     : selectAccounts(snapshot, request)
-  const servers = selection.ok ? selection.candidates : waitingOn(snapshot, selection, id)
+  const affordable = (server: Server) =>
+    overCeiling?.(server.account.provider, server.upstreamModel) !== true
+  const ready = selection.ok ? selection.candidates.filter(affordable) : []
+  const servers =
+    ready.length > 0 ? ready : waitingOn(snapshot, selection.decision, id).filter(affordable)
 
   const head = servers[0]
   if (head === undefined) {
-    const reason = selection.ok ? "no eligible account" : selection.error.message
+    const reason = selection.ok
+      ? "OpenRouter lists it above this router key's price ceiling"
+      : selection.error.message
     throw new ModelNotFoundError(`model "${id}" is not reachable: ${reason}`, {
       cause: selection.ok ? undefined : selection.error,
     })
@@ -63,7 +74,7 @@ export function reachableModel(
   // ranked id the selection put first: what a request for it would send now.
   const { listed, said } = knownOf(head, id, models)
   const reasoning = said?.reasoning
-  const listing = listingAccounts(catalog, snapshot, key, id, models)
+  const listing = listingAccounts(catalog, snapshot, key, id, models, overCeiling)
   // Every account the request may land on, a cooling one included, as the listing folds them.
   const sizes = [
     ...servers.map((server) => knownOf(server, id, models).said),
@@ -140,16 +151,16 @@ const NOT_WAITING: ReadonlySet<FilterReason> = new Set<FilterReason>([
 ])
 
 /**
- * The accounts a failed selection turned away only for a clock. The filter checks the model before
+ * The accounts a selection turned away only for a clock. The filter checks the model before
  * any clock (`routing/filter.ts`), so a clock reason is also proof the account serves the id.
  */
 function waitingOn(
   snapshot: ReturnType<typeof buildSnapshot>,
-  selection: Extract<SelectionResult, { ok: false }>,
+  decision: SelectionResult["decision"],
   id: string,
 ): Server[] {
   const byId = new Map(snapshot.accounts.map((account) => [account.id, account]))
-  return selection.decision.rejected.flatMap((entry) => {
+  return decision.rejected.flatMap((entry) => {
     const account = byId.get(entry.accountId)
     if (account === undefined || NOT_WAITING.has(entry.reason)) return []
     return [{ account, upstreamModel: resolveModel(account, id).upstreamModel }]
@@ -166,6 +177,7 @@ function listingAccounts(
   key: VerifiedKey,
   id: string,
   models: ReachableModelsCatalog,
+  overCeiling: OverCeiling | undefined,
 ): { readonly account: RoutableAccount; readonly model: ListedModel }[] {
   const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
   const inScope = namedServers(groups)
@@ -173,6 +185,8 @@ function listingAccounts(
   return catalog.accounts().flatMap((account) => {
     if (!inScope.has(account.id)) return []
     if (isStandingBlock((live.get(account.id) ?? account.snapshot).status)) return []
+    const { upstreamModel } = resolveModel(account.snapshot, id)
+    if (overCeiling?.(account.driver.provider, upstreamModel) === true) return []
     const model = listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).find(
       (row) => row.id === id,
     )

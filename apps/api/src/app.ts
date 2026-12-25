@@ -131,6 +131,8 @@ export interface DataPlaneDeps {
    */
   readonly models?: DataPlaneRoutesDeps["models"]
   readonly prices?: DataPlaneRoutesDeps["prices"]
+  /** See `DataPlaneRoutesDeps.overCeiling`. */
+  readonly overCeiling?: DataPlaneRoutesDeps["overCeiling"]
   /** See `DataPlaneRoutesDeps.keyUsage`. */
   readonly keyUsage?: DataPlaneRoutesDeps["keyUsage"]
   /** `Env.serverIdleTimeoutSeconds` — see `DataPlaneRoutesDeps`. */

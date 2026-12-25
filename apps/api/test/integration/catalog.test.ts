@@ -112,6 +112,9 @@ describe("GET /v1/catalog", () => {
             },
           },
         ],
+        billing_class: "metered",
+        billing_classes: ["metered"],
+        preferred_dialect: "anthropic",
       },
     ])
     // The shipped table's own date rides the response: a `shipped` window is only as current as

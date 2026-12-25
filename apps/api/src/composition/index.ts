@@ -177,6 +177,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     statusWriter,
     models: modelCatalogStore,
     prices,
+    overCeiling: request.overCeiling,
     keyUsage: createKeyDayReader({
       history: createUsageHistoryRepository(database, {
         snapshotStatementTimeoutMs: env.usageRead.keyDayTimeoutMs,

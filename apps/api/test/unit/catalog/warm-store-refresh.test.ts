@@ -3,6 +3,7 @@ import type { ModelCatalogRow } from "@multi-ai-router/db"
 import type { CatalogData } from "../../../src/services/catalog"
 import { createRoutingCatalog } from "../../../src/services/catalog"
 import { createModelCatalogStore } from "../../../src/services/models"
+import { catalogTable } from "../../support/catalog-table"
 import { account } from "../dataplane/fixtures"
 
 /**
@@ -80,11 +81,11 @@ describe("model catalog", () => {
     const outcomes: (readonly ModelCatalogRow[] | Error)[] = [[row("a1", "m")], failure]
     const errors: unknown[] = []
     const store = createModelCatalogStore({
-      load: async () => {
+      ...catalogTable(async () => {
         const next = outcomes.shift() ?? failure
         if (next instanceof Error) throw next
         return next
-      },
+      }),
       refreshIntervalMs: 1,
       jitter: () => 1,
       onRefreshError: (error) => errors.push(error),
@@ -101,7 +102,7 @@ describe("model catalog", () => {
 
   test("modelsOf returns the array built at load, not a fresh copy per call", async () => {
     const store = createModelCatalogStore({
-      load: async () => [row("a1", "m1"), row("a1", "m2")],
+      ...catalogTable(async () => [row("a1", "m1"), row("a1", "m2")]),
       refreshIntervalMs: 60_000,
     })
     await store.refresh()
