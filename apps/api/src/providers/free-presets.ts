@@ -21,14 +21,16 @@ export interface FreePreset {
 }
 
 /**
- * Provenance: ids and prices read off each service's own `GET /models` or pricing page, 2026-12-25;
- * Agnes, Merkium, Scaledown and Token Harbor list nothing without a key, so theirs come from the
- * vendor's pages and mvalentsev/awesome-free-ai-coding. No inference was sent to any of them.
+ * Provenance: ids and prices read off each service's own `GET /models` or pricing page, 2026-12-25.
+ * Agnes and Scaledown list nothing without a key, so theirs come from the vendor's pages and
+ * mvalentsev/awesome-free-ai-coding; Alibaba's row is as read on 2026-12-16. No inference was sent to
+ * any of them.
  *
  * Left out: an identity document or a card to sign up; terms that forbid a server, a proxy or sharing
- * the allowance (Vaaya); a size cap that answers `400`, which ends a request here (OrcaRouter); silent model substitution; anonymous lanes; AIHubMix, which
- * answers a spent account `200` with the refusal as the message; and a service with a driver of its
- * own (NVIDIA, Gemini), which an `openai-compatible` Account would strip of that driver's failure rules.
+ * the allowance (Vaaya); a size cap that answers `400`, which ends a request here (OrcaRouter); silent
+ * model substitution; anonymous lanes; AIHubMix, which answers a spent account `200` with the refusal
+ * as the message; and a service with a driver of its own (NVIDIA, Gemini), which an
+ * `openai-compatible` Account would strip of that driver's failure rules.
  */
 export const FREE_PRESETS: readonly FreePreset[] = [
   {
