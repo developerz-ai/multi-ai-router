@@ -54,6 +54,17 @@ describe("dispatchOptionsFromEnv", () => {
     expect(dispatchOptionsFromEnv(env).maxReportedResetSeconds).toBe(3_600)
   })
 
+  test("what a conversation's last turn may hold reaches translation, and 0 keeps nothing", () => {
+    const reuse = (extra: Record<string, string>) =>
+      dispatchOptionsFromEnv(parseEnv({ ...base, ...extra })).translation?.reuse
+
+    expect(reuse({})).toEqual({ maxBytes: 67_108_864, idleMs: 600_000 })
+    expect(
+      reuse({ TRANSLATION_REUSE_MAX_BYTES: "1024", TRANSLATION_REUSE_IDLE_SECONDS: "5" }),
+    ).toEqual({ maxBytes: 1_024, idleMs: 5_000 })
+    expect(reuse({ TRANSLATION_REUSE_MAX_BYTES: "0" })).toBeUndefined()
+  })
+
   test("the dropped-connection retry reaches the chain, its gateway bound included", () => {
     expect(dispatchOptionsFromEnv(parseEnv(base)).failover).toMatchObject({
       connectionRetries: 1,

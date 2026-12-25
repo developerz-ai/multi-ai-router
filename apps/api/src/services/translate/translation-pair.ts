@@ -72,6 +72,14 @@ export interface TranslationContext {
   readonly reasoningSeal?: ReasoningSeal | undefined
 }
 
+/**
+ * What a continued conversion may read: nothing a message's own translation could take from the
+ * selected account. A message is kept as it was converted and sent again to whichever account serves
+ * the next turn, and the memory's key names no account (`dataplane/body-converter.ts`). A pair that
+ * needs a seal or cache breakpoints inside its messages cannot be continued under that key.
+ */
+export type ContinuedContext = Omit<TranslationContext, "reasoningSeal" | "cacheControl">
+
 export interface TranslationPair {
   /** The dialect the client speaks — the ingress surface it called. */
   readonly ingress: Dialect
@@ -96,12 +104,13 @@ export interface TranslationPair {
   /**
    * {@link requestFromParsed} carried on from an earlier turn of the same conversation. Stated only
    * by a pair whose translation of message *i* reads messages `0..i` alone: `parsed` then holds the
-   * messages after `earlier`, and the `input` of the returned body their items and no others.
+   * messages after `earlier`, and the `input` of the returned body their items and no others. Those
+   * items follow from the messages alone, never from `context`: they outlive the attempt.
    */
   readonly continueFromParsed?:
     | ((
         parsed: ParsedIngressRequest,
-        context: TranslationContext,
+        context: ContinuedContext,
         earlier: ChatConversation | undefined,
       ) => { readonly body: unknown; readonly conversation: ChatConversation })
     | undefined

@@ -75,6 +75,8 @@ export function createBodyConverter(bytes: Uint8Array, reuse?: ConversationReuse
             : pair.requestFromParsed(whole.request(pair.ingress), shape)
         return { body: asBody(body, pair) }
       }
+      // No account in it: the kept items follow from the messages alone (`ContinuedContext`), and
+      // what an account's rules, seal or model change stands beside them, written anew each time.
       const key = `${reuse.key}|${pair.ingress}|${pair.egress}`
       let earlier = reuse.memory.recall(key)
       let next = carryOn(pair, shape, earlier, reuse.span)

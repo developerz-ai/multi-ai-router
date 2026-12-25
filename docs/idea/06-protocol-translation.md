@@ -1506,6 +1506,11 @@ messages are parsed, validated and converted, and the kept items are spliced in 
   field by its place in the transcript the client sent.
 - **The conversation is the session key**, under the router key. An entry serves only a request that
   already carries all of its content, so it can tell nobody anything.
+- **An account is no part of it.** An item follows from the client's messages alone. What the
+  account's surface rules or the model change stands beside the items and is written anew for every
+  attempt, so a conversation goes on from its last turn whichever account serves the next. A pair
+  whose messages take something from the account, such as a reasoning seal, cannot state
+  `continueFromParsed`: the type it is handed has no such field.
 - **Bounded**: `TRANSLATION_REUSE_MAX_BYTES` over all conversations (64 MB), and
   `TRANSLATION_REUSE_IDLE_SECONDS` of silence (10 min). `0` bytes turns it off.
 

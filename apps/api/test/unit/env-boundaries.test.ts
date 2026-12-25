@@ -37,6 +37,8 @@ describe("numeric configuration boundaries", () => {
     ["RETENTION_USAGE_DAYS", "24856"],
     ["ADMIN_SESSION_IDLE_MINUTES", "35791395"],
     ["UPSTREAM_ERROR_MAX_BYTES", "33554433"],
+    // Armed by `translation-memory.ts`: past this the sweep would run without a pause.
+    ["TRANSLATION_REUSE_IDLE_SECONDS", "2147484"],
   ] as const) {
     test(`rejects overflow in ${variable}`, () => rejects(variable, value))
   }
