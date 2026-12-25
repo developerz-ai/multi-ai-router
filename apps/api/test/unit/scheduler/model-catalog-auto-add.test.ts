@@ -3,7 +3,7 @@ import type { AccountRow } from "@multi-ai-router/db"
 import { createLogger } from "../../../src/logging/logger"
 import { createModelCatalogRefreshTask } from "../../../src/scheduler"
 import type { ModelAutoAdder } from "../../../src/services/accounts"
-import type { CatalogRefreshOutcome } from "../../../src/services/models"
+import type { CatalogRefreshOutcome, ListedAt } from "../../../src/services/models"
 import { accountRow } from "../../support/account-row"
 
 /**
@@ -45,9 +45,9 @@ function run(options: {
 }
 
 function recorder(answer: Awaited<ReturnType<ModelAutoAdder>>) {
-  const calls: { account: AccountRow; listed: readonly string[] }[] = []
-  const autoAdd: ModelAutoAdder = async (account, listed) => {
-    calls.push({ account, listed })
+  const calls: { account: AccountRow; listed: readonly string[]; listedAt?: ListedAt }[] = []
+  const autoAdd: ModelAutoAdder = async (account, listed, listedAt) => {
+    calls.push({ account, listed, listedAt })
     return answer
   }
   return { calls, autoAdd }
@@ -93,6 +93,16 @@ describe("the catalog sweep's auto-add hand-off", () => {
     await result
     expect(calls.map((call) => call.listed)).toEqual([["glm-4.6"]])
     expect(logs.some((line) => line.msg === "account models auto-added")).toBe(false)
+  })
+
+  test("an aggregator's days are handed over with its ids", async () => {
+    const { calls, autoAdd } = recorder({ ok: true, value: [] })
+    const listedAt = new Map([["vendor/x-4", 1_794_838_706]])
+    await run({
+      outcome: { kind: "refreshed", models: 1, listed: ["vendor/x-4"], listedAt },
+      autoAdd,
+    }).result
+    expect(calls.map((call) => call.listedAt)).toEqual([listedAt])
   })
 
   test("the listed ids are handed over, and a gain is one info line with the count", async () => {

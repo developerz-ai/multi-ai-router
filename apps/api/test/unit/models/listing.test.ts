@@ -127,7 +127,7 @@ describe("a listing whose endpoint refuses query parameters", () => {
 })
 
 describe("reading a provider's model listing", () => {
-  test("the ordinary case: an id and nothing else, which is what most vendors send", async () => {
+  test("the ordinary case: an id and its day, which is what most vendors send", async () => {
     // Verbatim shape of z.ai's live answer.
     const listed = await entries({
       object: "list",
@@ -138,8 +138,8 @@ describe("reading a provider's model listing", () => {
     })
 
     expect(listed).toEqual([
-      { id: "glm-4.6", contextTokens: null, maxOutputTokens: null },
-      { id: "glm-5.2", contextTokens: null, maxOutputTokens: null },
+      { id: "glm-4.6", contextTokens: null, maxOutputTokens: null, listedAt: 1_759_276_800 },
+      { id: "glm-5.2", contextTokens: null, maxOutputTokens: null, listedAt: 1_781_625_600 },
     ])
   })
 

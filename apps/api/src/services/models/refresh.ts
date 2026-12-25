@@ -4,7 +4,8 @@ import { httpDriver, providerCatalogSweep, providerRoutingVariants } from "../..
 import { describeProvider } from "../accounts/providers"
 import { routingVariantBase } from "../routing"
 import { catalogEntry } from "./entries"
-import { listUpstreamModels, type UpstreamListingDeps } from "./listing"
+import { listUpstreamModels, type UpstreamListingDeps, type UpstreamModelEntry } from "./listing"
+import type { ListedAt } from "./model-line"
 import { refreshSubscriptionCatalog, type SubscriptionListingDeps } from "./subscription-refresh"
 
 /**
@@ -43,6 +44,11 @@ export type CatalogRefreshOutcome =
        * `supported_models`. Absent on the subscription path, which the auto-add never touches.
        */
       readonly listed?: readonly string[]
+      /**
+       * When the upstream published each of them. Only for a `declared` provider, whose accounts
+       * are extended with newer versions of what they name and nothing else.
+       */
+      readonly listedAt?: ListedAt
     }
   /** Nothing was asked: this Account has no listing to read right now. Not a failure. */
   | { readonly kind: "skipped"; readonly reason: string; readonly detail?: string }
@@ -155,15 +161,23 @@ export async function refreshAccountCatalog(
     .map((entry) => catalogEntry(account.provider, entry))
   await deps.catalog.replaceForAccount(account.id, entries, now)
 
-  const ids = listed.entries.map((entry) => entry.id)
-  return listed.truncated === true
-    ? {
-        kind: "refreshed",
-        models: entries.length,
-        listed: ids,
-        detail: "listing truncated at one page",
-      }
-    : { kind: "refreshed", models: entries.length, listed: ids }
+  return {
+    kind: "refreshed",
+    models: entries.length,
+    listed: listed.entries.map((entry) => entry.id),
+    ...(providerCatalogSweep(account.provider) === "declared"
+      ? { listedAt: listedAtOf(listed.entries) }
+      : {}),
+    ...(listed.truncated === true ? { detail: "listing truncated at one page" } : {}),
+  }
+}
+
+function listedAtOf(entries: readonly UpstreamModelEntry[]): ListedAt {
+  return new Map(
+    entries.flatMap(({ id, listedAt }): [string, number][] =>
+      listedAt === undefined ? [] : [[id, listedAt]],
+    ),
+  )
 }
 
 /** In the same order {@link isRefreshable} checks, so the reason names the rule that actually fired. */

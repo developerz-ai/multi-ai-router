@@ -43,6 +43,11 @@ export interface UpstreamModelEntry {
   readonly contextTokens: number | null
   readonly maxOutputTokens: number | null
   /**
+   * When the upstream says it published the model, epoch seconds (`created`). Read by the sweep to
+   * tell a later release from a second name for an older one (`model-line.ts`); absent is unknown.
+   */
+  readonly listedAt?: number
+  /**
    * Stated by a driver with its own listing (OpenCode, ChatGPT/Codex), or by the stock reader from
    * Anthropic's `ModelInfo.capabilities`. Absent is unknown, never "does not think".
    */

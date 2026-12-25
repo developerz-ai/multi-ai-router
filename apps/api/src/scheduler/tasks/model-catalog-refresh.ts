@@ -2,7 +2,7 @@ import { describeError } from "@multi-ai-router/core"
 import type { AccountRepository, AccountRow, ModelCatalogRepository } from "@multi-ai-router/db"
 import type { Logger } from "../../logging/logger"
 import type { ModelAutoAdder } from "../../services/accounts/auto-add-models"
-import { type CatalogRefreshOutcome, selectForRefresh } from "../../services/models"
+import { type CatalogRefreshOutcome, type ListedAt, selectForRefresh } from "../../services/models"
 import type { ScheduledTask } from "../types"
 
 /**
@@ -13,9 +13,10 @@ import type { ScheduledTask } from "../types"
  * Then, owner decision 2026-11-30, it **extends** an Account's non-empty `supported_models` with
  * the ids the provider newly lists (`services/accounts/auto-add-models.ts`), so a new model is
  * routable without anyone pressing "Discover models". It never removes an id, never brings back
- * one an operator removed, never writes onto an empty (passthrough) list, and skips an Account
- * whose `auto_add_models` is off — the old "a timer must not change routing" rule existed because
- * a self-refreshing list would *drop* names, which an add-only one cannot.
+ * one an operator removed, never writes onto an empty (passthrough) list, gives an aggregator's
+ * Account only newer versions of the models it names, and skips an Account whose `auto_add_models` is
+ * off — the old "a timer must not change routing" rule existed because a self-refreshing list would
+ * *drop* names, which an add-only one cannot.
  *
  * Hourly, because that is the cadence at which a catalog is worth having: model ids and context
  * windows move on the order of weeks, and a listing costs no tokens and spends no quota window, so
@@ -120,8 +121,9 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
           await deps.catalog.clearAttempt(account.id).catch(() => undefined)
           tally.refreshed += 1
           tally.models += outcome.models
-          if (deps.autoAdd !== undefined && outcome.listed !== undefined)
-            tally.autoAdded += await autoAdd(deps.autoAdd, account, outcome.listed, logger)
+          const { listed, listedAt } = outcome
+          if (deps.autoAdd !== undefined && listed !== undefined)
+            tally.autoAdded += await autoAdd(deps.autoAdd, account, { listed, listedAt }, logger)
           // A truncated listing still refreshed, but the operator should know rows may be missing.
           if (outcome.detail !== undefined)
             logger.info("model catalog refreshed with a note", {
@@ -188,10 +190,10 @@ export function createModelCatalogRefreshTask(deps: ModelCatalogRefreshDeps): Sc
 async function autoAdd(
   adder: ModelAutoAdder,
   account: AccountRow,
-  listed: readonly string[],
+  { listed, listedAt }: { listed: readonly string[]; listedAt: ListedAt | undefined },
   logger: Pick<Logger, "info" | "warn">,
 ): Promise<number> {
-  const result = await adder(account, listed).catch((error: unknown) => ({
+  const result = await adder(account, listed, listedAt).catch((error: unknown) => ({
     ok: false as const,
     failure: { code: "auto_add_threw", message: describeError(error, Number.POSITIVE_INFINITY) },
   }))

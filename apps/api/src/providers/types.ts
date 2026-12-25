@@ -144,9 +144,10 @@ export interface ProviderDriver {
   readonly routingVariants?: readonly string[]
   /**
    * `declared`: the hourly catalog sweep keeps only the rows of models the account itself names
-   * (`services/models/refresh.ts`), and never adds one to its `supportedModels`. For an aggregator
-   * whose listing is someone else's catalog of hundreds. An account that names none serves them all
-   * and keeps every row, as with this absent.
+   * (`services/models/refresh.ts`), and adds to its `supportedModels` only newer versions of those
+   * (`services/accounts/auto-add-models.ts`). For an aggregator whose listing is someone else's
+   * catalog of hundreds. An account that names none serves them all and keeps every row, as with
+   * this absent.
    */
   readonly catalogSweep?: "declared"
   /**
