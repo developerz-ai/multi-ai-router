@@ -888,7 +888,9 @@ Some vendors word more than a dead balance, and their drivers read all of it:
   provider-scoped, and a paid Groq key in the same pool was never asked (prod 2026-11-30). A `400`
   `invalid_request_error` "property '…' is unsupported" (`groq:unsupported-field`) is
   provider-scoped: Groq refuses a body property it does not name, such as OpenRouter's `reasoning`,
-  that another vendor may accept.
+  that another vendor may accept. `reasoning_content` and `reasoning_details`, which another
+  vendor's turns leave in a history, are removed from assistant messages before Groq is asked
+  (`drivers/groq-foreign-reasoning.ts`).
 - **A `403` is not always a rejected key.** OpenRouter answers a dead key with `401` only; its `403`s
   say the key is valid and this request was not allowed. A provider's refusal or a content filter
   (`metadata.error_type` `refusal`, `content_policy_violation`) ends the chain

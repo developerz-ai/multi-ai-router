@@ -104,6 +104,7 @@ export function createRuntimeMetrics(deps: RuntimeMetricsDeps): RouterMetrics {
         const snapshot = overlayHealth(account.snapshot, state)
         return {
           id: account.id,
+          label: snapshot.label,
           provider: snapshot.provider,
           status: snapshot.status,
           quotaWindows: snapshot.quotaWindows,

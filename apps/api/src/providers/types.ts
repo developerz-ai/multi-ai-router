@@ -189,11 +189,12 @@ export interface ProviderDriver {
   thinkingOnByDefault?(account: DriverAccount): boolean
 
   /**
-   * The body with every assistant tool call another vendor made signed the way this upstream
-   * demands (Gemini 3's thought signature, `drivers/gemini-thought-signature.ts`). Pure; the same
-   * bytes back when there is nothing to sign. Absent: the body is sent as it is.
+   * The body with what another vendor's turns left in the history made acceptable to this upstream:
+   * a tool call signed for Gemini 3 (`drivers/gemini-thought-signature.ts`), reasoning fields
+   * removed for Groq (`drivers/groq-foreign-reasoning.ts`). Pure; the same bytes back when there is
+   * nothing to change. Absent: the body is sent as it is.
    */
-  signForeignToolCalls?(body: Uint8Array): Uint8Array
+  adaptHistory?(body: Uint8Array): Uint8Array
 
   /**
    * Whether this upstream model on this Account's anthropic surface runs only with thinking on

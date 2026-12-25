@@ -1,4 +1,10 @@
-import { AdminAuthError, type Dialect, isRouterError } from "@multi-ai-router/core"
+import {
+  AdminAuthError,
+  type Dialect,
+  isRouterError,
+  KeyRevokedError,
+  ROUTER_KEY_PREFIX,
+} from "@multi-ai-router/core"
 import type { Context, ErrorHandler, NotFoundHandler } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { adminAuthUnavailableResponse } from "../errors/admin-auth-unavailable"
@@ -79,6 +85,7 @@ export function errorHandler(
         errorCode: err.code,
         error: err,
         ...(reason === undefined ? {} : { reason }),
+        ...refusedKeyFields(err),
       })
     } else if (isShutdownRefusal(err)) {
       // Expected while the process drains: the request was turned away on purpose, so it is
@@ -108,6 +115,20 @@ export function errorHandler(
     }
 
     return send(c, response)
+  }
+}
+
+/**
+ * Which key was refused, as the console's key list names it. The prefix goes without its fixed
+ * `mar_live_`: the redactor scrubs whatever starts like a key, and that rule stays absolute.
+ */
+function refusedKeyFields(error: Error): LogFields {
+  if (!(error instanceof KeyRevokedError) || error.key === undefined) return {}
+  const { prefix, id, name } = error.key
+  return {
+    keyPrefix: prefix.slice(ROUTER_KEY_PREFIX.length),
+    ...(id === undefined ? {} : { keyId: id }),
+    ...(name === undefined ? {} : { keyName: name }),
   }
 }
 

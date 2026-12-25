@@ -167,6 +167,7 @@ describe("router_price_table_asof_timestamp_seconds", () => {
     metrics.setAccounts([
       {
         id: "acct-1",
+        label: "acct-1",
         provider: "openai-api",
         status: "active",
         breakerPhase: "closed",

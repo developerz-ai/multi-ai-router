@@ -70,6 +70,8 @@ export function readRoutingEnv(raw: ParsedEnv): {
       thinkingDefaultModels: raw.OPENAI_CHAT_THINKING_DEFAULT_MODELS ?? [],
       maxSseFrameBytes: raw.MAX_TRANSLATION_SSE_FRAME_BYTES ?? 16_777_216,
       dropLogWindowSeconds: raw.TRANSLATION_DROP_LOG_WINDOW_SECONDS ?? 3_600,
+      reuseMaxBytes: raw.TRANSLATION_REUSE_MAX_BYTES ?? 67_108_864,
+      reuseIdleSeconds: raw.TRANSLATION_REUSE_IDLE_SECONDS ?? 600,
     },
     openRouterPriceSort: {
       accountIds: raw.OPENROUTER_PRICE_SORT_ACCOUNTS ?? [],

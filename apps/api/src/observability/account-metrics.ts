@@ -1,4 +1,5 @@
 import { AccountStatus } from "@multi-ai-router/core"
+import { labelText } from "./label"
 import type { AccountMetric } from "./metric-types"
 import type { RouterSeries } from "./series"
 
@@ -14,6 +15,7 @@ export function setAccountMetrics(
   s.quotaLastChecked.clear()
   s.breakerState.clear()
   s.credentialRejected.clear()
+  s.needsReauth.clear()
   const at = now().getTime()
 
   const counts = new Map<string, number>()
@@ -25,6 +27,14 @@ export function setAccountMetrics(
       s.breakerState.set({ account_id: account.id, phase }, phase === account.breakerPhase ? 1 : 0)
     }
     s.credentialRejected.set({ account_id: account.id }, account.credentialRejected ? 1 : 0)
+    s.needsReauth.set(
+      {
+        account_id: account.id,
+        provider: account.provider,
+        account_label: labelText(account.label),
+      },
+      account.status === "needs_reauth" ? 1 : 0,
+    )
   }
   // Every status of every provider present, zeros included: an alert on `exhausted` must see
   // the number fall to zero, not watch the series vanish.

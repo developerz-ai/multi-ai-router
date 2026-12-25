@@ -286,3 +286,73 @@ describe("a foreign tool call in the history, bound for Gemini", () => {
     ])
   })
 })
+
+/**
+ * Groq refuses a turn for a field another vendor's answer left in the history, `reasoning_content` as
+ * well as `reasoning_details`, and each refusal is a failover for the rest of the conversation. It
+ * names one refused property at a time, so removing only one uncovers the other.
+ */
+describe("another vendor's reasoning in the history, bound for Groq", () => {
+  const REFUSED = ["reasoning_content", "reasoning_details"]
+  const groq = account("groq", {
+    provider: "groq",
+    baseUrl: "https://groq.test/openai/v1",
+    modelAliases: { [MODEL]: "openai/gpt-oss-120b" },
+    cipher: CRYPTOR,
+  })
+  const answered = (extra: string) => `{"role":"assistant","content":"4"${extra}}`
+  const history = (assistant: string) =>
+    `{ "model":"${MODEL}", "messages":[{"role":"user","content":"2+2"},${assistant},{"role":"user","content":"why"}],"seed":1.0}`
+  const foreign = history(
+    answered(
+      ',"reasoning":"add","reasoning_content":"add","reasoning_details":[{"type":"reasoning.text","text":"add"}]',
+    ),
+  )
+
+  /** Groq's strict check, in its own words. */
+  const strictGroq = (body: string): Response => {
+    const { messages } = JSON.parse(body) as { messages: Record<string, unknown>[] }
+    for (const [index, message] of messages.entries())
+      for (const field of REFUSED)
+        if (field in message)
+          return Response.json(
+            {
+              error: {
+                message: `'messages.${index}' : for 'role:assistant' the following must be satisfied[('messages.${index}' : property '${field}' is unsupported)]`,
+                type: "invalid_request_error",
+              },
+            },
+            { status: 400 },
+          )
+    return ok()
+  }
+
+  test("is removed, so Groq serves on the first attempt and every other byte is the client's", async () => {
+    let calls: readonly { readonly body: string }[] = []
+    const { app, upstream, usage } = setup(
+      [groq, openrouter("or")],
+      [() => strictGroq(calls.at(-1)?.body ?? ""), ok],
+    )
+    calls = upstream.calls
+
+    const response = await app.request("/v1/chat/completions", post(foreign, bearer()))
+    expect(response.status).toBe(200)
+    await response.text()
+
+    expect(hosts(upstream.calls)).toEqual(["groq.test"])
+    // `reasoning` is the one field of the three Groq documents on a message, so it stays.
+    expect(upstream.calls[0]?.body).toBe(
+      history(answered(',"reasoning":"add"')).replace(MODEL, "openai/gpt-oss-120b"),
+    )
+    expect(usage.rows.map((row) => [row.accountId, row.httpStatus, row.outcome])).toEqual([
+      ["groq", 200, "success"],
+    ])
+  })
+
+  test("reaches another vendor as the client sent it", async () => {
+    const { app, upstream } = setup([openrouter("or")], [ok])
+    const response = await app.request("/v1/chat/completions", post(foreign, bearer()))
+    await response.text()
+    expect(upstream.calls[0]?.body).toBe(foreign.replace(MODEL, "google/gemini-3-flash"))
+  })
+})

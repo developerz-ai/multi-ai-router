@@ -10,6 +10,7 @@ import type { SdkInvoker, SdkQuotaStore, SessionStore } from "../../src/provider
 import { metricsRoutes } from "../../src/routes/metrics"
 import { type DataPlaneRoutesDeps, dataPlaneRoutes } from "../../src/routes/v1"
 import { lookupRates, type RateLookup } from "../../src/services/cost"
+import type { ReasoningSealer } from "../../src/services/crypto/reasoning-seal"
 import {
   createDispatcher,
   createHealthStore,
@@ -23,6 +24,7 @@ import {
   overCeilingOf,
   type PriceCeilingOptions,
 } from "../../src/services/dataplane/price-ceiling"
+import type { TranslationMemoryOptions } from "../../src/services/dataplane/translation-memory"
 import type { StreamDeadlines } from "../../src/services/dataplane/upstream-deadline"
 import type { PoolSnapshot, SelectionOptions } from "../../src/services/routing"
 import type { AppEnv } from "../../src/types"
@@ -123,6 +125,10 @@ export interface HarnessOptions {
   readonly priceCeiling?: PriceCeilingOptions
   /** OpenRouter's warm price list, for the ceiling's pre-check. Omitted: no pre-check. */
   readonly openRouterPrices?: OpenRouterPriceList
+  /** `TRANSLATION_REUSE_*`. Omitted, every turn is translated whole. */
+  readonly translationReuse?: TranslationMemoryOptions
+  /** Omitted, no reasoning is sealed. Production always has one. */
+  readonly reasoningSealer?: ReasoningSealer
 }
 
 /**
@@ -208,6 +214,9 @@ export function harness(options: HarnessOptions) {
         ...(options.sdkQuota === undefined ? {} : { quota: options.sdkQuota }),
         ...(options.prices === undefined ? {} : { prices: options.prices }),
         ...(options.logger === undefined ? {} : { logger: options.logger }),
+        ...(options.reasoningSealer === undefined
+          ? {}
+          : { reasoningSealer: options.reasoningSealer }),
         clock: testClock,
         onRequest: (sample) => metrics.observeRequest(sample),
         options: {
@@ -221,6 +230,9 @@ export function harness(options: HarnessOptions) {
           upstreamStream: options.upstreamStream ?? HARNESS_STREAM_DEADLINES,
           ...(options.selection === undefined ? {} : { selection: options.selection }),
           ...(options.priceCeiling === undefined ? {} : { priceCeiling: options.priceCeiling }),
+          ...(options.translationReuse === undefined
+            ? {}
+            : { translation: { reuse: options.translationReuse } }),
           ...(options.maxBodyBytes === undefined
             ? {}
             : { body: { maxBytes: options.maxBodyBytes } }),

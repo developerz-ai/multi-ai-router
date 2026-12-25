@@ -93,8 +93,9 @@ describe("a tool call another vendor made, bound for Gemini", () => {
   })
 
   test("is the gemini driver's hook, and no other provider's", () => {
-    expect(httpDriver("gemini")?.signForeignToolCalls).toBe(signForeignToolCalls)
-    expect(httpDriver("groq")?.signForeignToolCalls).toBeUndefined()
+    expect(httpDriver("gemini")?.adaptHistory).toBe(signForeignToolCalls)
+    for (const provider of ["groq", "openrouter", "openai-api"] as const)
+      expect(httpDriver(provider)?.adaptHistory).not.toBe(signForeignToolCalls)
   })
 })
 

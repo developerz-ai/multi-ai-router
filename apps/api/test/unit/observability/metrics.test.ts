@@ -40,6 +40,7 @@ describe("router_build_info", () => {
     metrics.setAccounts([
       {
         id: "acct-1",
+        label: "acct-1",
         provider: "anthropic-api",
         status: "active",
         breakerPhase: "closed",

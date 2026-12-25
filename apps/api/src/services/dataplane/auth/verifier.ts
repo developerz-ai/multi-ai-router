@@ -9,6 +9,7 @@ import type { CredentialCipher } from "../../crypto/cipher"
 import type { KeyScopeSnapshot } from "../../routing"
 import { createTtlCache } from "./cache"
 import type { RouterKeyCacheOptions } from "./cache-options"
+import { expiredKey, type Refusal, refusalError, UNKNOWN_KEY, unknownKey } from "./refusal"
 import type { KeyCandidate, KeyCandidateLoader } from "./scope"
 
 export type { RouterKeyCacheOptions } from "./cache-options"
@@ -88,13 +89,6 @@ export interface RouterKeyVerifier {
   invalidateAll(): void
 }
 
-const UNKNOWN_KEY = "The presented router API key is unknown, revoked, or expired"
-
-/** For whoever presented the exact value: a key that worked yesterday is not an unknown one. */
-function expiredKey(expiresAt: Date): string {
-  const day = expiresAt.toISOString().slice(0, 10)
-  return `This router API key expired on ${day}: log in again, or ask the operator for a new one`
-}
 const VERIFICATION_BUSY = "Router API key verification is temporarily unavailable; retry shortly"
 
 interface Verified {
@@ -120,8 +114,7 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
     ttlMs: ttlMs + staleOnErrorMs,
     now: nowMs,
   })
-  // Digest -> what its holder is told.
-  const refused = createTtlCache<string>({
+  const refused = createTtlCache<Refusal>({
     maxEntries: options.negativeMaxEntries ?? 1_024,
     ttlMs: negativeTtlMs,
     now: nowMs,
@@ -153,11 +146,11 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
     byKeyId.set(key.id, digests)
   }
 
-  const refuse = (digest: string, why: string): KeyRevokedError => {
+  const refuse = (digest: string, held: Refusal): KeyRevokedError => {
     verified.delete(digest)
     // Zero means "do not cache a miss at all" — not "cache it already expired", which still evicts.
-    if (negativeTtlMs > 0) refused.set(digest, why)
-    return new KeyRevokedError(why)
+    if (negativeTtlMs > 0) refused.set(digest, held)
+    return refusalError(held)
   }
 
   const match = (candidates: readonly KeyCandidate[], presented: string): KeyCandidate | null => {
@@ -183,8 +176,7 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
       const found = match(await deps.loadCandidates(prefix), presented)
       if (startedGeneration !== generation) continue
       if (found === null) {
-        // An unknown prefix and a mismatching value are deliberately the same answer.
-        throw refuse(digest, UNKNOWN_KEY)
+        throw refuse(digest, unknownKey(prefix))
       }
       const { row, scope } = found
       const key: VerifiedKey = {
@@ -198,7 +190,7 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
         viaConnect: row.viaConnect,
       }
       const over = expiryOf(key, now())
-      if (over !== null) throw refuse(digest, expiredKey(over))
+      if (over !== null) throw refuse(digest, expiredKey(key, over))
       remember(digest, key)
       deps.onVerified?.(key)
       return key
@@ -232,12 +224,12 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
       if (prefix === null) throw new KeyRevokedError(UNKNOWN_KEY)
 
       const digest = createHash("sha256").update(presented, "utf8").digest("base64url")
-      const why = refused.get(digest)
-      if (why !== undefined) throw new KeyRevokedError(why)
+      const held = refused.get(digest)
+      if (held !== undefined) throw refusalError(held)
 
       const cached = verified.get(digest)
       const over = cached === undefined ? null : expiryOf(cached.key, now())
-      if (over !== null) throw refuse(digest, expiredKey(over))
+      if (cached !== undefined && over !== null) throw refuse(digest, expiredKey(cached.key, over))
       const ageMs = cached === undefined ? Number.POSITIVE_INFINITY : nowMs() - cached.loadedAtMs
       if (cached !== undefined && ageMs < ttlMs) {
         // Refresh ahead: the request is answered now; the reload's outcome lands in the cache.

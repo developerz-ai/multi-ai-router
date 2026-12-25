@@ -78,6 +78,44 @@ test.skipIf(!databaseUrl)(
 )
 
 test.skipIf(!databaseUrl)(
+  "a primary that recovered before and cools again is probed again, with no client",
+  async () => {
+    let starts = 0
+    const f = await routerProbeFixture(
+      async () => {
+        starts++
+        return completion()
+      },
+      { cooldownMs: 1 },
+    )
+    try {
+      expireCooldown(f)
+      await f.components.coordinator.tick()
+      await probeSettled(f)
+      expect((await f.recovery())?.state).toBe("succeeded")
+      expect(selected(f)).toBe(f.account.id)
+
+      // A second short limit, on an account whose last recovery succeeded.
+      expireCooldown(f)
+      expect(selected(f)).toBe("fallback")
+      await sleep(5)
+      await f.components.coordinator.tick()
+      await until("the second probe's verdict", () => f.verdicts() === 2)
+      await f.components.coordinator.tick()
+      expect(starts).toBe(2)
+      expect(selected(f)).toBe(f.account.id)
+
+      // Healthy again: nothing left to ask, however many ticks pass.
+      for (let i = 0; i < 3; i++) await f.components.coordinator.tick()
+      expect(starts).toBe(2)
+    } finally {
+      await f.close()
+    }
+  },
+  60_000,
+)
+
+test.skipIf(!databaseUrl)(
   "an expired cooldown's 429 is durably bounded before retry",
   async () => {
     let starts = 0

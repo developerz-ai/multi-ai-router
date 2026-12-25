@@ -6,7 +6,9 @@ import {
   messageRule,
   providerScoped,
 } from "../failure/classify"
+import type { ProviderDriver } from "../types"
 import { genericCreditsRule, throttleStatusRule } from "./compatible-rules"
+import { dropForeignReasoning } from "./groq-foreign-reasoning"
 
 /**
  * `groq` — GroqCloud's OpenAI-compatible surface. Open-weight models on Groq's own hardware, under
@@ -73,9 +75,10 @@ const REQUEST_TOO_LARGE = /^request too large for model/i
  * unsupported, did you mean 'role'?)]` (github.com/karthink/gptel/issues/774, `HTTP/2 400`).
  * The property name is quoted, so the wording read here is `property … is unsupported` with the
  * name removed. Prod 2026-11-27: an OpenRouter-native `reasoning` on `free` stopped the chain here
- * and the vendors behind Groq were never asked. Blast radius: a match moves the request to the
- * next vendor; a miss ends the chain as the client's mistake. A malformed body ("value must be a
- * string") carries other wording and still stops at Groq.
+ * and the vendors behind Groq were never asked. The fields another vendor's reasoning leaves in the
+ * history never get here (`groq-foreign-reasoning.ts`). Blast radius: a match moves the request to
+ * the next vendor; a miss ends the chain as the client's mistake. A malformed body ("value must be
+ * a string") carries other wording and still stops at Groq.
  */
 const UNSUPPORTED_PROPERTY = /\bproperty\s+is unsupported\b/i
 
@@ -100,7 +103,7 @@ const MODEL_CODES = [
  */
 const PER_MODEL_LIMITS = /./
 
-export const groqDriver = createHttpDriver({
+const driver = createHttpDriver({
   id: "groq",
   surfaces: [{ dialect: "openai-chat", baseUrl: BASE_URL }],
   modelScopedRateLimits: PER_MODEL_LIMITS,
@@ -128,3 +131,8 @@ export const groqDriver = createHttpDriver({
     genericCreditsRule,
   ],
 })
+
+export const groqDriver: ProviderDriver = {
+  ...driver,
+  adaptHistory: dropForeignReasoning,
+}

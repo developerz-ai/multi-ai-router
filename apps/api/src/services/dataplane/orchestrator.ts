@@ -18,15 +18,13 @@ import { logRemovedModelRefusal } from "./removed-model-log"
 import { createRequestAccounting, type RequestAccounting } from "./request-accounting"
 import { requestLifetime } from "./request-lifetime"
 import { requestSelector } from "./request-select"
-import { requestTranslation } from "./request-translation"
+import { createRequestTranslator } from "./request-translation"
 import { createRotationCounters } from "./rotation"
 import { ROUTER_ATTEMPTS_HEADER, reconnectHeaders, withHeaders } from "./router-headers"
 import { createRuntime } from "./runtime"
 import { sharedRuntimeInput } from "./runtime-shared"
 import { createServedModels } from "./served-models"
 import { logRefusedBinding, sessionBindings } from "./session-binding"
-import { createTranslatedRequestBody } from "./translate-body"
-import { createTranslationDropLog, dropReporter } from "./translation-drop-log"
 import { SYSTEM_CLOCK } from "./types"
 import { emptyChainOutcome } from "./unservable-scope"
 
@@ -61,10 +59,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   // Per pool, per replica, in memory — the caller-owned half of `round-robin` (`rotation.ts`).
   const rotation = createRotationCounters()
   const servedModels = createServedModels(deps)
-  const dropLog = createTranslationDropLog({
-    windowMs: options.translationDropLogWindowMs,
-    now: () => clock.elapsed(),
-  })
+  const translate = createRequestTranslator(options, clock)
 
   /** Progress shares the request start and discovered model with accounting. */
   const serve = async (
@@ -164,13 +159,15 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       },
     })
 
-    const translation = requestTranslation(startedAt, model, input.requestId, options.translation)
-    // `warn`: the caller was answered without something it sent (06-protocol-translation.md).
-    const translated = createTranslatedRequestBody(
-      body.bytes,
-      translation,
-      dropReporter(dropLog, log, input.key.id),
-    )
+    const { translation, translated } = translate({
+      body,
+      model,
+      session,
+      startedAt,
+      requestId: input.requestId,
+      keyId: input.key.id,
+      log,
+    })
 
     // Loops only while the router's own recovery hold is the obstacle (`recovery-wait.ts`).
     for (;;) {

@@ -71,6 +71,14 @@ export function dispatchOptionsFromEnv(env: Env): DispatchOptions {
       maximumPendingBytes: env.translation.maximumPendingBytes,
       // Built once here, not per request: the roster is config and the matcher is a pure closure.
       thinkingDefaultModels: createThinkingDefaultMatcher(env.translation.thinkingDefaultModels),
+      ...(env.translation.reuseMaxBytes === 0
+        ? {}
+        : {
+            reuse: {
+              maxBytes: env.translation.reuseMaxBytes,
+              idleMs: env.translation.reuseIdleSeconds * 1_000,
+            },
+          }),
     },
     // The one limit an unauthenticated-shaped mistake can spend memory on before anything else
     // runs, so it is the operator's to set rather than the reader's to assume.

@@ -16,6 +16,7 @@ import type { HealthStore } from "./health"
 import type { RateLimiter } from "./limits"
 import type { OpenRouterPriceList, PriceCeilingOptions } from "./price-ceiling"
 import type { RecoveryAccess } from "./recovery-access"
+import type { TranslationMemoryOptions } from "./translation-memory"
 import type {
   DataPlaneClock,
   FetchLike,
@@ -127,6 +128,8 @@ export interface TranslationOptions {
    * Absent, or matching nothing, means `enable_thinking: false` is never emitted (the default).
    */
   readonly thinkingDefaultModels?: ThinkingDefaultMatcher
+  /** What the last turn of each conversation may hold (`translation-memory.ts`); absent, none is kept. */
+  readonly reuse?: TranslationMemoryOptions
 }
 
 /** Long, because a long completion is a normal response, not a hung one. Configurable. */

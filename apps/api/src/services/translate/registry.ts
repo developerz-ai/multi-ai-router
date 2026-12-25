@@ -8,7 +8,7 @@ import { anthropicToOpenAiResponsesStream } from "./anthropic-to-openai-response
 import { openAiChatToAnthropicRequestFromParsed } from "./openai-chat-to-anthropic/request"
 import { openAiChatToAnthropicResponse } from "./openai-chat-to-anthropic/response"
 import { openAiChatToAnthropicStream } from "./openai-chat-to-anthropic/stream"
-import { openAiChatToOpenAiResponsesRequestFromParsed } from "./openai-chat-to-openai-responses/request"
+import { continueOpenAiChatToOpenAiResponses } from "./openai-chat-to-openai-responses/request"
 import { openAiChatToOpenAiResponsesResponse } from "./openai-chat-to-openai-responses/response"
 import { openAiChatToOpenAiResponsesStream } from "./openai-chat-to-openai-responses/stream"
 import { openAiResponsesToAnthropicRequestFromParsed } from "./openai-responses-to-anthropic/request"
@@ -174,18 +174,25 @@ function chatCeilingName(request: {
   }
 }
 
+const continueChatToResponses: NonNullable<TranslationPair["continueFromParsed"]> = (
+  parsed,
+  context,
+  earlier,
+) => {
+  const request = ingressRequest(parsed, "openai-chat")
+  const { body, conversation } = continueOpenAiChatToOpenAiResponses(request, earlier)
+  const names = chatCeilingName(request)
+  return {
+    body: applyResponsesEgressRules(body, context.responsesEgress, context.onDrop, names),
+    conversation,
+  }
+}
+
 const OPENAI_CHAT_TO_OPENAI_RESPONSES: PairDefinition = {
   ingress: "openai-chat",
   egress: "openai-responses",
-  requestFromParsed: (parsed, context) => {
-    const request = ingressRequest(parsed, "openai-chat")
-    return applyResponsesEgressRules(
-      openAiChatToOpenAiResponsesRequestFromParsed(request),
-      context.responsesEgress,
-      context.onDrop,
-      chatCeilingName(request),
-    )
-  },
+  continueFromParsed: continueChatToResponses,
+  requestFromParsed: (parsed, context) => continueChatToResponses(parsed, context, undefined).body,
   response: (body, context) =>
     openAiResponsesToOpenAiChatResponse(body, {
       created: context.created,

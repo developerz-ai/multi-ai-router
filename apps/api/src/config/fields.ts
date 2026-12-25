@@ -209,6 +209,7 @@ export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
     "ROUTING_GATEWAY_RETRY_WITHIN_MS",
     "never read a gateway's own 502, 503 or 504 as a dropped connection, however fast it came",
   ],
+  ["TRANSLATION_REUSE_MAX_BYTES", "translate every turn's whole transcript again, keeping none"],
   ["SHUTDOWN_DRAIN_MS", "close in-flight responses immediately instead of waiting for them"],
   [
     "SHUTDOWN_READY_GRACE_MS",

@@ -262,6 +262,8 @@ export const ENV_FIELDS = {
   TRANSLATE_DEFAULT_MAX_TOKENS: atLeastOne.optional(),
   MAX_TRANSLATION_SSE_FRAME_BYTES: atLeastOne.optional(),
   TRANSLATION_DROP_LOG_WINDOW_SECONDS: atLeastOne.optional(),
+  TRANSLATION_REUSE_MAX_BYTES: wholeNumber.optional(),
+  TRANSLATION_REUSE_IDLE_SECONDS: atLeastOne.optional(),
   MAX_TRANSLATION_PENDING_BYTES: atLeastOne
     .refine((value) => value >= 1024 && value <= 33_554_432, "must be between 1024 and 33554432")
     .optional(),

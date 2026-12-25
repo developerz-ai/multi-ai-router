@@ -9,6 +9,8 @@ import type { ProcessSample } from "./self-metrics"
 
 export interface AccountMetric {
   readonly id: string
+  /** The operator's own name for the account. */
+  readonly label: string
   readonly provider: ProviderId
   /** Health-overlaid, not the stored row: what the router currently believes. */
   readonly status: string

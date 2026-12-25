@@ -17,6 +17,8 @@ export interface ScanResult {
   stream: boolean
   /** Bounded bytes of a complete usable opening; empty until that opening closes. */
   conversationPrefix: Uint8Array
+  /** What stands between the brackets of the top-level `messages` / `input` array; null for neither. */
+  conversationSpan: ByteSpan | null
   /** Observed error; false on a result() snapshot does not establish EOF validity. */
   invalid: boolean
   duplicateModel: boolean

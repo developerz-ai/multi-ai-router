@@ -1,10 +1,13 @@
+import { Buffer } from "node:buffer"
 import { decodeString } from "../../services/dataplane/body/decode"
 
 /**
  * A forward walk over a body already known to be valid JSON (admission's scanner, or a translator's
- * own output), for `gemini-thought-signature.ts`. Nothing is parsed: a value the walk does not need
- * is stepped over by a tight byte loop, and only the members it names are visited. Every function
- * answers the index just past what it read, or `-1` for bytes that are not the expected shape.
+ * own output), for the drivers that edit the conversation's history before their upstream sees it
+ * (`gemini-thought-signature.ts`, `groq-foreign-reasoning.ts`). Nothing is parsed: a value the walk
+ * does not need is stepped over by a tight byte loop, and only the members it names are visited.
+ * Every walking function answers the index just past what it read, or `-1` for bytes that are not
+ * the expected shape.
  */
 
 export const QUOTE = 0x22
@@ -121,6 +124,62 @@ export function stringIs(bytes: Uint8Array, start: number, end: number, raw: Uin
   }
 }
 
+export interface Edit {
+  /** Replaced span; `start === end` is an insertion. */
+  readonly start: number
+  readonly end: number
+  readonly text: Uint8Array
+}
+
+/**
+ * The body with the edits `visit` finds in each element object of the root `messages` array, spliced
+ * in one copy; every other byte is the client's. `visit` gets the element's opening brace, adds its
+ * edits in offset order and answers the index past the element. The same bytes back when there is
+ * nothing to edit, or when the body is not the expected shape.
+ */
+export function editMessages(
+  bytes: Uint8Array,
+  visit: (open: number, edits: Edit[]) => number,
+): Uint8Array {
+  const root = afterSpace(bytes, 0)
+  if (bytes[root] !== 0x7b) return bytes
+  // The last of a repeated `messages` wins, as `JSON.parse` reads it.
+  let edits: Edit[] = []
+  const end = eachMember(bytes, root, (keyStart, keyEnd, value) => {
+    if (!stringIs(bytes, keyStart, keyEnd, MESSAGES)) return skipValue(bytes, value)
+    const found: Edit[] = []
+    edits = found
+    if (bytes[value] !== 0x5b) return skipValue(bytes, value)
+    return eachElement(bytes, value, (_, element) =>
+      bytes[element] === 0x7b ? visit(element, found) : skipValue(bytes, element),
+    )
+  })
+  return end < 0 || edits.length === 0 ? bytes : splice(bytes, edits)
+}
+
+/** Edits, already in offset order from the forward walk, spliced into one unzeroed copy. */
+function splice(bytes: Uint8Array, edits: readonly Edit[]): Uint8Array {
+  let size = bytes.length
+  for (const edit of edits) size += edit.text.length - (edit.end - edit.start)
+  const out = Buffer.allocUnsafe(size)
+  let from = 0
+  let to = 0
+  for (const edit of edits) {
+    out.set(bytes.subarray(from, edit.start), to)
+    to += edit.start - from
+    out.set(edit.text, to)
+    to += edit.text.length
+    from = edit.end
+  }
+  out.set(bytes.subarray(from), to)
+  return out
+}
+
+/** Whether the message member spanning `value..end` states `"assistant"`, under a `role` key. */
+export function statesAssistant(bytes: Uint8Array, value: number, end: number): boolean {
+  return bytes[value] === QUOTE && stringIs(bytes, value, end, ASSISTANT)
+}
+
 const RAW_TEXT = new Map<Uint8Array, string>()
 
 /** A quoted name's raw bytes, for {@link stringIs}. */
@@ -129,3 +188,8 @@ export function quoted(name: string): Uint8Array {
   RAW_TEXT.set(raw, name)
   return raw
 }
+
+const MESSAGES = quoted("messages")
+const ASSISTANT = quoted("assistant")
+/** The key `statesAssistant` reads the value of. */
+export const ROLE = quoted("role")
