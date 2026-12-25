@@ -14,3 +14,11 @@ src/main.ts (boots env, migrations, listener) vs src/app.ts (side-effect-free fa
 ## Conventions
 
 bun --watch apps/api/src/main.ts is dev; migrations run at boot and are idempotent. Thin routes parse-validate-call-render; services own logic; Zod at every boundary; custom RouterError subclasses. Test support enforces DATABASE_URL from inside the process. Never hit a real provider or real claude CLI in tests. bin/test <pattern> for one file; bin/check for the whole gate.
+
+## Reverse-engineered flows
+
+**Claude Max/Pro login and refresh stay with the SDK / CLI** in a per-Account `CLAUDE_CONFIG_DIR`. Fast-mode wire research is documented in `docs/research/claude-wire.md`; retain redacted summaries only, never real credentials or raw captures in git.
+
+- Client ids, scopes, authorization/token endpoints, required headers: **pinned constants, one file per provider** in `providers/`.
+- Each constant carries a comment recording provenance (where the value came from) and blast radius (what breaks if the provider changes it).
+- Expect drift. A provider changing its flow must touch exactly one file.

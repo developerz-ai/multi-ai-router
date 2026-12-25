@@ -10,6 +10,8 @@ Start with the [README](../README.md) to run the router, [CONTRIBUTING](../CONTR
 | [Admin sign-in](idea/13-admin-oidc.md) | OIDC and the local password |
 | [Clients](clients.md) | Pointing Claude Code, Codex, OpenCode and others at the router |
 | [Router keys](KEYS.md) | Minting, finding, rotating and revoking keys |
+| [More commands](agent-reference/commands.md) | Bench, smoke, release, admin and trace scripts |
+| [/feature hive](agent-reference/feature-hive.md) | How `/feature` splits work across agents |
 | [Free models](free.md) | What costs nothing, and the order `"model": "free"` tries |
 | [Observability](idea/08-observability.md) | Metrics, alerts, logs, usage, audit events |
 

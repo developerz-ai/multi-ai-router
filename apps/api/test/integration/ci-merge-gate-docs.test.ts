@@ -53,6 +53,16 @@ A merge waits for the bench gate to pass. A merge then reads the advisory, ui-ge
 typecheck, test, build and image reports before it goes green.
 `
 
+// Loaded into an agent's context in full: reference detail belongs in a page read on demand.
+describe("agent context size", () => {
+  test.each([
+    ["CLAUDE.md", 20_000],
+    [".claude/commands/feature.md", 16_384],
+  ])("%s stays within its budget", async (file, budget) => {
+    expect(Bun.file(`${ROOT}${file}`).size).toBeLessThanOrEqual(budget)
+  })
+})
+
 describe("the ci workflow", () => {
   test("defines the jobs the merge guidance names", () => {
     // The exact list, not a subset: a job added to the workflow fails here until the guidance
