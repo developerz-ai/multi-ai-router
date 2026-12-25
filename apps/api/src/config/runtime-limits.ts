@@ -1,3 +1,4 @@
+import { KEY_LIFETIME_MAX_DAYS } from "../services/device-grant/schemas"
 import { atLeastOne, wholeNumber } from "./fields"
 
 /**
@@ -48,7 +49,10 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   CONNECT_POLL_INTERVAL_SECONDS: atLeastOne.optional(),
   CONNECT_MAX_PENDING: atLeastOne.optional(),
   CONNECT_MAX_PENDING_PER_ADDRESS: atLeastOne.optional(),
-  CONNECT_KEY_TTL_DAYS: atLeastOne.optional(),
+  // The approve route's own bound: past it the page would open on a lifetime the route refuses.
+  CONNECT_KEY_TTL_DAYS: atLeastOne
+    .refine((days) => days <= KEY_LIFETIME_MAX_DAYS, `must be at most ${KEY_LIFETIME_MAX_DAYS}`)
+    .optional(),
   // Scheduler.
   SCHEDULER_TASK_MAX_RUN_MINUTES: atLeastOne.optional(),
   MODEL_CATALOG_REFRESH_STARTUP_DELAY_SECONDS: wholeNumber.optional(),

@@ -217,7 +217,7 @@ The rate-limit window is charged last, and by the dispatcher rather than the ver
 key is **cached**, so a limiter living inside verification would only ever see the cache misses.
 
 A cache miss is **one** statement: the candidate rows and their scope targets come back together
-(`findUsableWithTargetsByPrefix`), so a scoped key costs no more than an unscoped one.
+(`findUnrevokedWithTargetsByPrefix`), so a scoped key costs no more than an unscoped one.
 
 Concurrent misses for the same key share one lookup. Pending lookups are bounded by their own
 setting (`KEY_VERIFY_MAX_PENDING`, default 32 — not the cache size), and an admin invalidation

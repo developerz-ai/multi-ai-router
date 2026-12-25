@@ -15,8 +15,10 @@ describe("CONNECT_*", () => {
     ).toMatchObject({ ttlSeconds: 60, pollIntervalSeconds: 60 })
   })
 
-  test("a key lifetime of no days is refused: it would hand out dead keys", () => {
-    expect(() => read({ CONNECT_KEY_TTL_DAYS: "0" })).toThrow("CONNECT_KEY_TTL_DAYS")
+  test("a key lifetime the approve route would refuse is refused at boot: none, or past ten years", () => {
+    for (const days of ["0", "3651"])
+      expect(() => read({ CONNECT_KEY_TTL_DAYS: days })).toThrow("CONNECT_KEY_TTL_DAYS")
+    expect(read({ CONNECT_KEY_TTL_DAYS: "3650" }).keyLifetimeDays).toBe(3_650)
   })
 
   test("the defaults, and every one of them set", () => {

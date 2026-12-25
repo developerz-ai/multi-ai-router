@@ -56,6 +56,8 @@ describe.skipIf(!runnable)("api key attribution against a live database", () => 
     expect(legacy?.ownerKind).toBeNull()
     expect(legacy?.tool).toBeNull()
     expect(legacy?.purpose).toBeNull()
+    // Nor does an upgrade put a key that exists under the OpenRouter price ceiling (0071).
+    expect(legacy?.viaConnect).toBe(false)
 
     const usable = await repository.findUnrevokedWithTargetsByPrefix(prefix)
     expect(usable.map((row) => row.key.name)).toEqual(["legacy-laptop"])
