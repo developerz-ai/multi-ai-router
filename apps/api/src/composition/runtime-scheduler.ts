@@ -40,10 +40,11 @@ export function createRuntimeScheduler(
     accounts,
     scheduledTasks,
     modelCatalog,
+    modelTries,
     schedulerLock,
     balances,
   } = repositories
-  const { health, catalog, recoveryComponents } = warm
+  const { health, catalog, recoveryComponents, modelCatalogStore } = warm
   const { configDirs, transcripts, credentialFreshness, credentialReader } = cli
   const { adminSessions, metrics } = telemetry
   const {
@@ -115,6 +116,23 @@ export function createRuntimeScheduler(
     // add-only, through the admin plane's own writer (one row lock, one audit kind).
     refreshCatalog: (account, at) => refreshAccountCatalog(catalogRefreshDeps, account, at),
     autoAddModels: createModelAutoAdder(supportedModels),
+    // A model newer than the image, on an account with no listing: "Test now" again, behind the same
+    // start guard as the idle sweep, so a cooling, spent or signed-out account is never asked.
+    modelDiscovery: {
+      catalog: modelCatalog,
+      tries: modelTries,
+      ask: async (account, model) => {
+        const result = await admin.testNow.test(account.id, {
+          model,
+          confirmed: true,
+          backgroundExpectedAccount: account,
+          backgroundTrigger: "model_discovery",
+        })
+        return result.ok ? result.value : { tested: false }
+      },
+      onChanged: () => modelCatalogStore.refreshAfterMutation(),
+      now,
+    },
     // The same two seams the rest of the router's looks go through: "Test now" for a real request,
     // and the turn-free gauge for a subscription. Only the start guard is its own.
     cooldownRecheck: {

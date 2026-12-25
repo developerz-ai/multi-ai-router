@@ -194,12 +194,63 @@ describe("refresh observations and rotated grants", () => {
     expect(h.schedule.count()).toBe(0)
   })
 
-  test("shutdown during transport is neutral even if fetch ignores cancellation", async () => {
-    const h = harness([accountRow()])
+  // The issuer takes a refresh token once: cutting the request that spent it loses the login.
+  test("a token request on the wire at shutdown is answered and its grant saved", async () => {
+    const signals: AbortSignal[] = []
+    const issuer = deferred<Response>()
+    const h = harness(
+      [accountRow()],
+      { shutdownDrainMs: 20 },
+      {
+        fetch: async (request) => {
+          signals.push(request.signal)
+          return issuer.promise
+        },
+      },
+    )
+    const flight = h.refresher.refreshNow("acct-1")
+    await until(() => signals.length === 1)
+    const stop = h.refresher.stop()
+    expect(signals[0]?.aborted).toBe(false)
+    issuer.resolve(tokenResponse({ access_token: "new-access", refresh_token: "rt-2" }))
+    expect((await flight).kind).toBe("success")
+    await stop
+    expect(readStoredOAuth(CIPHER.decrypt(h.rows[0]?.authMaterial as string))?.refreshToken).toBe(
+      "rt-2",
+    )
+  })
+
+  test("a refresh that has not asked the issuer yet asks nothing after shutdown began", async () => {
+    const rows = [accountRow()]
+    const read = deferred<void>()
+    const h = harness(
+      rows,
+      { shutdownDrainMs: 20 },
+      {
+        refreshLock: {
+          tryRun: async (_id, signal, work) => {
+            await read.promise
+            return { acquired: true, value: await work(signal) }
+          },
+        },
+      },
+    )
+    const flight = h.refresher.refreshNow("acct-1")
+    const stop = h.refresher.stop()
+    read.resolve()
+    expect(await flight).toMatchObject({ kind: "skipped", reason: "aborted" })
+    await stop
+    expect(h.upstream.calls()).toBe(0)
+  })
+
+  test("an issuer silent past the drain is given up neutrally, whatever fetch does", async () => {
+    const h = harness([accountRow()], { shutdownDrainMs: 20 })
     const issuer = h.upstream.pause()
     const flight = h.refresher.refreshNow("acct-1")
     await until(() => h.upstream.calls() === 1)
-    await h.refresher.stop()
+    const stop = h.refresher.stop()
+    h.scheduled.findLast((timer) => timer.delay === 20 && !timer.cancelled)?.run()
+    await stop
     expect(await flight).toMatchObject({ kind: "skipped", reason: "aborted" })
     issuer.resolve(tokenResponse({ access_token: "too-late", refresh_token: "too-late" }))
     expect(h.events).toEqual([])

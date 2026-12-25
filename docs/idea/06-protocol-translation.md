@@ -211,7 +211,8 @@ subscription narrows its listing.
 **A subscription's `/v1/catalog` entry is the same set `/v1/models` publishes.** Both are its stored
 `ModelCatalog` rows **unioned with the shipped Claude table** (`CLAUDE_SUBSCRIPTION_MODELS` and its
 alias map, `packages/core`), so a shipped id survives a handshake that omits it — the SDK's list is
-what the subscription said today, the shipped table is what this image knows, and either endpoint
+what the subscription said today, the shipped table is what this image knows (a model newer than both
+is a stored row once the account [answered for it](03-providers.md#a-model-newer-than-this-image)), and either endpoint
 reading only one of them published a catalog that disagreed with the listing the same key had just
 been offered. The union is how a name reaches the set; it never widens what a name may do: every
 admitted name goes through `resolveModel`, the check selection runs (`supportedModels` included, so
@@ -229,8 +230,8 @@ aliases it — the answer is the account selection would hand a request now, as 
 answers (through 2.92 the first alias found won, so `gpt-6.2-astra` was listed as a DeepSeek model on
 the word of a last-rung metered account). A concrete id carries no such
 field (absent, not null), so a strict client sees exactly the documented shape. OpenAI shape:
-`{ "id": "sonnet", "object": "model", "created": …, "owned_by": "anthropic-oauth", "context_length": 1000000, "max_completion_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`;
-Anthropic shape: `{ "type": "model", "id": "sonnet", "display_name": "sonnet", "max_input_tokens": 1000000, "max_tokens": 128000, "resolved_model": "claude-sonnet-5-5" }`.
+`{ "id": "sonnet", "object": "model", "created": …, "owned_by": "anthropic-oauth", "context_length": 1000000, "max_completion_tokens": 128000, "resolved_model": "claude-sonnet-5-6" }`;
+Anthropic shape: `{ "type": "model", "id": "sonnet", "display_name": "sonnet", "max_input_tokens": 1000000, "max_tokens": 128000, "resolved_model": "claude-sonnet-5-6" }`.
 **Every row carries `billing_class`.** `subscription` | `metered` | `free`: the cheapest way this key
 is served the model right now, in that order. Cheapest among the accounts that would take a request
 for it at this instant (health, spent windows and per-model holds as routing judges them); when every

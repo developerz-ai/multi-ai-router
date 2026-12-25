@@ -218,7 +218,12 @@ client's fields):
   2026-11-24). Preserve both, all declared tools and thinking fields. Native forcing
   also works with adaptive thinking; incompatible enabled/budget thinking reaches
   upstream validation unchanged. The internal structured-output carrier still uses
-  the JSON adaptation below. The remaining models retain the calibrated adaptation.
+  the JSON adaptation below. The remaining models retain the calibrated adaptation, and
+  so does a model released after the image.
+- Anthropic's own list of models that answer `400` to a forced tool "regardless of thinking
+  settings" (`define-tools` page, read 2026-12-25) names Opus, Sonnet 5.6 and 5.5 and Fable 5.2 and
+  5.1, which is what the replay above found for the 5.5 models. No forced call to a 5.6 model was
+  replayed on this transport.
 
 
 - For other models, `{type:"tool", name}` keeps only that tool. `{type:"any"}` keeps every declared tool. Both send

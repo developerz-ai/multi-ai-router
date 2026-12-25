@@ -94,7 +94,7 @@ describe("building a subscription's catalog rows", () => {
     ])
     expect(rows.every((row) => row.listingSource === "shipped")).toBe(true)
     expect(rows.find((row) => row.modelId === "fable")?.resolvedModel).toBe("claude-fable-5-2")
-    expect(rows.find((row) => row.modelId === "sonnet")?.resolvedModel).toBe("claude-sonnet-5-5")
+    expect(rows.find((row) => row.modelId === "sonnet")?.resolvedModel).toBe("claude-sonnet-5-6")
     expect(rows.find((row) => row.modelId === "opus")?.resolvedModel).toBe("claude-opus-5-6")
     // Every shipped model has a shipped window — a fallback with unknown sizes would be half a row.
     expect(rows.every((row) => row.contextTokens !== null)).toBe(true)
@@ -104,7 +104,7 @@ describe("building a subscription's catalog rows", () => {
     expect(CLAUDE_SUBSCRIPTION_ALIASES).toEqual({
       fable: "claude-fable-5-2",
       opus: "claude-opus-5-6",
-      sonnet: "claude-sonnet-5-5",
+      sonnet: "claude-sonnet-5-6",
       haiku: "claude-haiku-5-5",
     })
   })
@@ -124,6 +124,7 @@ describe("building a subscription's catalog rows", () => {
       "claude-fable-5-1",
       "claude-opus-5-6",
       "claude-opus-5-5",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
     ]) {
       expect(CLAUDE_SUBSCRIPTION_MODELS).toContain(id)
@@ -191,7 +192,7 @@ describe("what an account contributes to GET /v1/models", () => {
     // The shipped window of whatever `sonnet` resolves to today rides on the alias row.
     expect(listed.find((model) => model.id === "sonnet")).toEqual({
       id: "sonnet",
-      resolvedModel: "claude-sonnet-5-5",
+      resolvedModel: "claude-sonnet-5-6",
       contextTokens: 1_000_000,
       maxOutputTokens: 128_000,
     })

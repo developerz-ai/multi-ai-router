@@ -305,10 +305,11 @@ describe("GET /v1/catalog", () => {
     const catalogIds = new Set(catalog.data.map((row) => row.id))
     // Nothing the client was offered is missing from the catalog.
     expect([...listedIds].filter((id) => !catalogIds.has(id))).toEqual([])
-    // And every shipped id is there, the six a Claude Code client asks for by name among them.
+    // And every shipped id is there, those a Claude Code client asks for by name among them.
     for (const id of [
       "claude-opus-5-6",
       "claude-opus-5-5",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
       "claude-haiku-4-5",
       "claude-fable-5-1",

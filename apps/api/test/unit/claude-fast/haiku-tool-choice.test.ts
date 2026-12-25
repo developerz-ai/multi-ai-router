@@ -36,9 +36,11 @@ test("Haiku leaves incompatible thinking plus force for upstream validation", ()
   expect(input).toEqual(snapshot)
 })
 
-test("uncalibrated models retain the existing adaptation", () => {
+test("every other model, one released after this image included, keeps the adaptation", () => {
   for (const model of [
+    "claude-opus-5-6",
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-fable-5-2",
     "future-model",

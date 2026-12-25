@@ -694,6 +694,11 @@ the prior header names and order and top-level body keys, including
 with omitted display, medium effort and 128,000 max tokens. This verifies
 request compatibility locally. Live subscription entitlement remains untested.
 
+The initialize response of the same CLI, read on 2026-12-25 with an empty home, no login and no
+network, resolves `default` and `opus` to `claude-opus-5-6`, `sonnet` to `claude-sonnet-5-6`,
+`fable` to `claude-fable-5-2` and `haiku` to `claude-haiku-5-5`. It lists the aliases alone: no
+concrete id has a row of its own. CLI 2.1.358 answers the same.
+
 ## Interactive versus print on 2.1.354
 
 Use an isolated debug account. These commands make live requests and can spend quota.

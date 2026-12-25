@@ -279,7 +279,7 @@ describe("refreshing one account's catalog", () => {
     ])
   })
 
-  test("an aggregator's listing also says when each model was listed; the others' does not", async () => {
+  test("a listing also says when each model was published, where it dates any", async () => {
     const body = { data: [{ id: "vendor/x-4", created: 1_794_838_706 }, { id: "vendor/x-4.1" }] }
     const openrouter = accountRow({ provider: "openrouter", supportedModels: ["vendor/x-4"] })
 
@@ -289,7 +289,8 @@ describe("refreshing one account's catalog", () => {
       listed: ["vendor/x-4", "vendor/x-4.1"],
       listedAt: new Map([["vendor/x-4", 1_794_838_706]]),
     })
-    expect(await refreshAccountCatalog(harness(body).deps, accountRow(), NOW)).not.toHaveProperty(
+    const undated = { data: [{ id: "vendor/x-4" }] }
+    expect(await refreshAccountCatalog(harness(undated).deps, openrouter, NOW)).not.toHaveProperty(
       "listedAt",
     )
   })

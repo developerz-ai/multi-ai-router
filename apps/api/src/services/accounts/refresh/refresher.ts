@@ -50,10 +50,13 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
   const reads = new Map<string, number>()
   const schedule = deps.schedule ?? defaultSchedule
   const exchange = { ...deps, timeoutMs: deps.config.timeoutMs }
+  /** From `stop`: no request is sent any more. One already sent is still answered and saved. */
   let shutdown = new AbortController()
+  /** From the end of the drain: what is still on the wire is given up. */
+  let abandon = new AbortController()
+  const abandoned = () => abandon.signal.aborted
   let readVersion = 0
   let stopped = false
-  let abandoned = false
   let stopping: Promise<void> | undefined
 
   const forget = (id: string): void => {
@@ -86,7 +89,7 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
     minDelayMs: deps.config.minDelayMs,
     log,
     barrier,
-    abandoned: () => abandoned,
+    abandoned,
   })
   const apply = createRefreshSettle({
     ...deps,
@@ -94,7 +97,7 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
     barrier,
     defer,
     disarm,
-    abandoned: () => abandoned,
+    abandoned,
   })
   // A parked account's stored expiry is what failed it: its one attempt is due now, not then.
   const dueAtMs = (row: AccountRow, expiresAt: Date): number =>
@@ -154,9 +157,12 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
     signal: AbortSignal,
     observation: RefreshFlightObservation,
   ): Promise<RefreshOutcome> => {
-    const locked = await deps.refreshLock.tryRun(id, signal, async (lockSignal) => {
+    // Not `signal`: an issuer takes a refresh token once, so a request cut on the wire can have
+    // spent the login while the answer that replaces it is thrown away.
+    const locked = await deps.refreshLock.tryRun(id, abandon.signal, async (lockSignal) => {
       const row = await deps.accounts.findById(id)
-      if (lockSignal.aborted) return { kind: "skipped", reason: "aborted" } as const
+      if (signal.aborted || lockSignal.aborted)
+        return { kind: "skipped", reason: "aborted" } as const
       if (row === undefined) return { kind: "skipped", reason: "unknown-account" } as const
       if (safety.blocked(row)) return { kind: "skipped", reason: "not-refreshable", row } as const
       if (!matches(expected, row)) return { kind: "skipped", reason: "superseded", row } as const
@@ -223,8 +229,8 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
         throw new Error("cannot restart while abandoned refresh work is pending")
       if (stopped) {
         shutdown = new AbortController()
+        abandon = new AbortController()
         stopped = false
-        abandoned = false
       }
       coherence.start()
       const rows = await deps.accounts.list()
@@ -233,7 +239,7 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
     },
     stop: () => {
       if (stopping !== undefined) return stopping
-      if (stopped && abandoned) return Promise.resolve()
+      if (stopped && abandoned()) return Promise.resolve()
       stopped = true
       shutdown.abort()
       coherence.stopTimers()
@@ -247,7 +253,7 @@ export function createCredentialRefresher(deps: CredentialRefresherDeps): Creden
       )
         .then((complete) => {
           if (!complete) {
-            abandoned = true
+            abandon.abort()
             deps.logger.warn("credential refresh drain timed out; grant persistence is uncertain", {
               component: "account-refresher",
               flights: flights.size,

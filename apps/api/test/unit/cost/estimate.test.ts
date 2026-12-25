@@ -44,7 +44,7 @@ describe("pricing a metered attempt", () => {
    * edited prices as unknown and its spend silently reads NULL until a row names it.
    */
   test("a model with no row of its own is unknown — a sibling's price is never borrowed", () => {
-    for (const model of ["claude-opus-5-7", "claude-sonnet-5-6", "claude-fable-5-3"]) {
+    for (const model of ["claude-opus-5-7", "claude-sonnet-5-7", "claude-fable-5-3"]) {
       expect(lookupRates("anthropic-api", model)).toBeNull()
     }
   })
@@ -101,6 +101,7 @@ describe("pricing a metered attempt", () => {
     expect(priced("claude-opus-5-6")).toBe("24.000000")
     expect(priced("claude-opus-5-5")).toBe("24.000000")
     expect(priced("claude-opus-5")).toBe("30.000000")
+    expect(priced("claude-sonnet-5-6")).toBe("12.000000")
     expect(priced("claude-sonnet-5-5")).toBe("12.000000")
     expect(priced("claude-fable-5-1")).toBe("60.000000")
     expect(priced("claude-fable-5-2")).toBe("48.000000")

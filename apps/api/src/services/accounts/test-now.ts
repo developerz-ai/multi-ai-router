@@ -72,6 +72,8 @@ export interface TestNowService {
       readonly model: string
       readonly confirmed?: boolean
       readonly backgroundExpectedAccount?: AccountRow
+      /** The audit row's `trigger` for a background test that is not the idle sweep's. */
+      readonly backgroundTrigger?: "model_discovery"
       /**
        * Internal, the router's own recovery probe only (`dataplane/recovery-probe.ts`).
        * `startGuard` is the designated permit's guard, run once at the final upstream start, because
@@ -262,15 +264,13 @@ export function createTestNowService(deps: TestNowServiceDeps): TestNowService {
             input.recovery !== undefined
               ? (input.recovery.trigger ?? "router_recovery")
               : backgroundExpectedAccount !== undefined
-                ? "idle_probe"
+                ? (input.backgroundTrigger ?? "idle_probe")
                 : "operator",
         },
       })
 
-      // A failed test used to leave no trace anywhere but the HTTP response the operator was
-      // already looking at. The message is deliberately router-authored, so when the upstream says
-      // something this build has no rule for, the *only* copy of what it actually said was the one
-      // we discarded. This is the line that makes the next classification rule writable.
+      // The answer's message is router-authored, so when the upstream says something this build has
+      // no rule for, this line is the only copy of it: what makes the next rule writable.
       if (!outcome.ok && !gaveWay) {
         deps.log?.warn("account test failed", {
           component: "test-now",

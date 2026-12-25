@@ -117,6 +117,12 @@ export type {
 } from "./repositories/model-catalog-repository"
 export { createModelCatalogRepository } from "./repositories/model-catalog-repository"
 export type {
+  ModelTryKey,
+  ModelTryRepository,
+  ModelVerdict,
+} from "./repositories/model-try-repository"
+export { createModelTryRepository } from "./repositories/model-try-repository"
+export type {
   CreateOauthStateInput,
   OauthStateRepository,
 } from "./repositories/oauth-state-repository"
@@ -265,6 +271,7 @@ export {
 } from "./schema/enums"
 export * as schema from "./schema/index"
 export { type ModelCatalogRow, modelCatalog, type NewModelCatalogRow } from "./schema/model-catalog"
+export { type ModelTryRow, modelTries } from "./schema/model-tries"
 export type { NewOauthStateRow, OauthStateInitiator, OauthStateRow } from "./schema/oauth-states"
 export { oauthStates } from "./schema/oauth-states"
 export type { PendingClaudeLoginRow } from "./schema/pending-claude-logins"

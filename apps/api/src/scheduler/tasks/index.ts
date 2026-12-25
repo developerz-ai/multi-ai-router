@@ -1,3 +1,4 @@
+import { createModelDiscovery } from "../../services/models"
 import { worstCaseTickMs } from "../../services/routing/exhausted-retest"
 import type { ScheduledTask } from "../types"
 import { createAdminSessionPurgeTask } from "./admin-session-purge"
@@ -137,6 +138,7 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
         ]),
     // Hourly, and free: a model listing costs no tokens and spends no quota window. It writes
     // `model_catalog`, and extends a non-empty `supported_models` add-only — see that task's header.
+    // Discovery at its end is the one part that spends, within its own daily bound.
     ...(deps.refreshCatalog === undefined || deps.modelCatalog === undefined
       ? []
       : [
@@ -145,6 +147,22 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
             catalog: deps.modelCatalog,
             refresh: deps.refreshCatalog,
             ...(deps.autoAddModels === undefined ? {} : { autoAdd: deps.autoAddModels }),
+            ...(deps.modelDiscovery === undefined
+              ? {}
+              : {
+                  discover: createModelDiscovery(deps.modelDiscovery, {
+                    triesPerDay: env.schedulerLimits.modelDiscovery.triesPerDay,
+                    // Same bound as the idle sweep, for the same reason: each item bills and spawns.
+                    triesPerTick: env.scheduler.idleAccountProbeBatchSize,
+                    retryFirstMs: env.schedulerLimits.modelDiscovery.retryFirstDays * DAY_MS,
+                    retryMaxMs: env.schedulerLimits.modelDiscovery.retryMaxDays * DAY_MS,
+                    trafficWindowMs: worstCaseTickMs(
+                      intervals.model_catalog_refresh,
+                      env.scheduler.jitterFraction,
+                      env.schedulerLimits.taskMaxRunMinutes * 60_000,
+                    ),
+                  }),
+                }),
             intervalMs: intervals.model_catalog_refresh,
             batchSize: env.scheduler.modelCatalogRefreshBatchSize,
             startupDelayMs: env.schedulerLimits.modelCatalogRefreshStartupDelaySeconds * 1000,

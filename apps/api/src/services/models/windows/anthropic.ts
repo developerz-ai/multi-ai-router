@@ -20,13 +20,17 @@ export const ANTHROPIC_WINDOWS: ContextTable = {
   "claude-fable-5-1": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-opus-5-6": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-opus-5-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
+  /** Published as 1M in and 128K out on the page above, read 2026-12-25. */
+  "claude-sonnet-5-6": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-sonnet-5-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-haiku-5-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-opus-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-opus-5-fast": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-sonnet-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-fable-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
-  /** The Glasswing twin of Fable 5, and sized identically. */
+  /** The verified-access twins of Fable, each sized as its Fable: their own pages, 2026-12-25. */
+  "claude-mythos-5-2": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
+  "claude-mythos-5-1": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
   "claude-mythos-5": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },
 
   "claude-opus-4-8": { contextTokens: 1_000_000, maxOutputTokens: 128_000 },

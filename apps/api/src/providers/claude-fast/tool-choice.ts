@@ -9,7 +9,10 @@ import { nativeStructuredSchema } from "./native-schema"
  *
  * Anthropic answers `400` to `tool_choice {type:"tool"}` for claude-opus-5-5 and claude-sonnet-5-5
  * on this transport, with or without `thinking` (prod replay, 2026-11-09, issue #370), while
- * `{type:"auto"}` and native `output_config.format` are served on every model tried. So:
+ * `{type:"auto"}` and native `output_config.format` are served on every model tried. The vendor's
+ * own list of models that answer `400` to both forced types "regardless of thinking settings" now
+ * names opus-5-6, sonnet-5-6 and fable-5-2 too (docs/en/agents-and-tools/tool-use/define-tools, read
+ * 2026-12-25); no forced call to 5.6 was replayed on this transport. So:
  *
  * - Haiku 5.5 accepts native named/any force; leave it and its thinking fields unchanged.
  * - Other models: `{type:"tool", name}` keeps only the named tool; `{type:"any"}` keeps the declared tools. Both

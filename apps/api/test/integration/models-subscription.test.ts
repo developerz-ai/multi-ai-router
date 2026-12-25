@@ -97,7 +97,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
       object: "model",
       created: expect.any(Number),
       owned_by: "anthropic-oauth",
-      resolved_model: "claude-sonnet-5-5",
+      resolved_model: "claude-sonnet-5-6",
       // The shipped window of what `sonnet` resolves to, under the names OpenAI-compatible
       // listings use (OpenRouter's `context_length`, OpenAI's `max_completion_tokens`).
       context_length: 1_000_000,
@@ -291,7 +291,7 @@ describe("GET /v1/models on a pool of Claude subscriptions", () => {
     expect(body.data.find((row) => row.id === "sonnet")?.resolved_model).toBe("claude-sonnet-6")
     for (const alias of ["opus", "fable", "haiku", "claude-fable-5-1"]) expect(ids).toContain(alias)
     expect(new Set(ids).size).toBe(ids.length)
-    // The SDK's resolution, not the shipped map's `claude-sonnet-5-5`.
+    // The SDK's resolution, not the shipped map's `claude-sonnet-5-6`.
     expect(body.data.find((row) => row.id === "sonnet")?.resolved_model).toBe("claude-sonnet-6")
   })
 

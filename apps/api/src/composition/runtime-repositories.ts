@@ -8,6 +8,7 @@ import {
   createCredentialRefreshLockPool,
   createKeyLeaseRepository,
   createModelCatalogRepository,
+  createModelTryRepository,
   createOauthStateRepository,
   createOpenRouterModelPriceRepository,
   createPoolRepository,
@@ -42,6 +43,8 @@ export interface RuntimeRepositories {
   readonly usageReports: ReturnType<typeof createUsageReportRepository>
   readonly scheduledTasks: ReturnType<typeof createScheduledTaskRepository>
   readonly modelCatalog: ReturnType<typeof createModelCatalogRepository>
+  /** Models asked for because no listing names them, and when each may be asked for again. */
+  readonly modelTries: ReturnType<typeof createModelTryRepository>
   /** Prepaid balance snapshots: written by `balance_read`, read by the admin plane. */
   readonly balances: ReturnType<typeof createAccountBalanceRepository>
   readonly keyLeases: ReturnType<typeof createKeyLeaseRepository>
@@ -103,6 +106,7 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
   // writes it and nothing in selection reads it, which is what lets it be replaced on a timer;
   // `accounts.supported_models` is only ever added to by that timer, never replaced.
   const modelCatalog = createModelCatalogRepository(database)
+  const modelTries = createModelTryRepository(database)
   const balances = createAccountBalanceRepository(database)
   // Key vending: leases, and the `generic-key` accounts the routing catalog leaves out.
   const keyLeases = createKeyLeaseRepository(database)
@@ -127,6 +131,7 @@ export function createRuntimeRepositories(deps: RuntimeDeps): RuntimeRepositorie
     usageReports,
     scheduledTasks,
     modelCatalog,
+    modelTries,
     balances,
     keyLeases,
     vendAccounts,

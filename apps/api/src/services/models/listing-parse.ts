@@ -90,10 +90,18 @@ const openRouterReasoning = z
 /** Anthropic's effort levels, in its own ascending order (the `EffortCapability` keys). */
 const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
+/** Epoch seconds out of a date-time, or null: an unreadable date costs that fact alone. */
+const publishedAt = z.unknown().transform((value) => {
+  const at = typeof value === "string" ? Date.parse(value) : Number.NaN
+  return at > 0 ? Math.floor(at / 1_000) : null
+})
+
 const entrySchema = z.looseObject({
   id: z.unknown().optional(),
   /** OpenAI's field, epoch seconds: when the model was published; on OpenRouter, listed there. */
   created: size.optional(),
+  /** Anthropic's (`ModelInfo.created_at`, @anthropic-ai/sdk 0.131.0): the same day, RFC 3339. */
+  created_at: publishedAt.optional(),
   context_length: size.optional(),
   context_window: size.optional(),
   max_context_length: size.optional(),
@@ -123,6 +131,7 @@ export const listingSchema = z.object({
 type ParsedEntry = z.infer<typeof entrySchema>
 
 export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
+  const listedAt = entry.created ?? entry.created_at
   return {
     id: typeof entry.id === "string" ? entry.id.trim() : "",
     // Most specific first. OpenRouter states both a model-wide `context_length` and a per-endpoint
@@ -145,7 +154,7 @@ export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
       // Last: Anthropic's spelling of the output ceiling, and the most generic-sounding name here.
       entry.max_tokens ??
       null,
-    ...(entry.created == null ? {} : { listedAt: entry.created }),
+    ...(listedAt == null ? {} : { listedAt }),
     ...openRouterReasoningOf(entry.reasoning),
     ...reasoningOf(entry.capabilities),
   }

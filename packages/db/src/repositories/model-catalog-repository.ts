@@ -1,7 +1,12 @@
 import type { ModelContextSource, ModelListingSource, ModelReasoning } from "@multi-ai-router/core"
-import { and, asc, eq, max, notInArray, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, max, ne, notInArray, sql } from "drizzle-orm"
 import type { Database } from "../client"
-import { type ModelCatalogRow, modelCatalog, modelCatalogAttempts } from "../schema/model-catalog"
+import {
+  type ModelCatalogRow,
+  modelCatalog,
+  modelCatalogAttempts,
+  type NewModelCatalogRow,
+} from "../schema/model-catalog"
 
 /**
  * Repositories own SQL. This file is the only place that knows `model_catalog` and
@@ -18,12 +23,26 @@ export interface ModelCatalogRepository {
    * Replace one Account's catalog. Empty input clears it, which is the honest record of an upstream
    * that now lists nothing — this table describes, it does not gate, so an empty catalog costs an
    * Account no traffic.
+   *
+   * `keepAnswered` leaves the `answered` rows the new set does not name: they were learned because
+   * the listing is silent about them, so its silence is no reason to drop them.
    */
   replaceForAccount(
     accountId: string,
     rows: readonly ModelCatalogEntry[],
     refreshedAt: Date,
+    options?: { readonly keepAnswered?: boolean },
   ): Promise<void>
+
+  /** List a model that answered a request. A row the listing itself wrote stands as it is. */
+  addAnswered(accountId: string, row: ModelCatalogEntry, answeredAt: Date): Promise<void>
+
+  /**
+   * Take `answered` rows off again and return the ids that went. The Account's other rows are
+   * stamped in the same step: every warm store reloads an Account only when its newest
+   * `refreshed_at` moves, and a delete alone can leave it standing.
+   */
+  removeAnswered(accountId: string, modelIds: readonly string[], at: Date): Promise<string[]>
 
   /** One Account's rows, by model. What the warm store reads when that Account's age moved. */
   listForAccount(accountId: string): Promise<ModelCatalogRow[]>
@@ -89,41 +108,44 @@ export interface ModelCatalogEntry {
 
 export type { ModelCatalogRow }
 
+function values(accountId: string, row: ModelCatalogEntry, refreshedAt: Date): NewModelCatalogRow {
+  return {
+    accountId,
+    modelId: row.modelId,
+    contextTokens: row.contextTokens,
+    maxOutputTokens: row.maxOutputTokens,
+    contextSource: row.contextSource,
+    listingSource: row.listingSource,
+    resolvedModel: row.resolvedModel,
+    reasoning: row.reasoning ?? null,
+    refreshedAt,
+  }
+}
+
 export function createModelCatalogRepository(db: Database): ModelCatalogRepository {
   return {
     // Upsert the listing and delete only what left it, rather than delete-all + insert: a sweep
     // that re-lists the same models is then an in-place (HOT-eligible, no PK churn) update
     // instead of a dead tuple and a fresh index entry per model per refresh (prod: 13k inserts
     // and 13k deletes for 22 live rows).
-    replaceForAccount: (accountId, rows, refreshedAt) =>
+    replaceForAccount: (accountId, rows, refreshedAt, options) =>
       db.transaction(async (tx) => {
         const listed = rows.map((row) => row.modelId)
         await tx
           .delete(modelCatalog)
           .where(
-            listed.length === 0
-              ? eq(modelCatalog.accountId, accountId)
-              : and(
-                  eq(modelCatalog.accountId, accountId),
-                  notInArray(modelCatalog.modelId, listed),
-                ),
+            and(
+              eq(modelCatalog.accountId, accountId),
+              listed.length === 0 ? undefined : notInArray(modelCatalog.modelId, listed),
+              options?.keepAnswered === true
+                ? ne(modelCatalog.listingSource, "answered")
+                : undefined,
+            ),
           )
         if (rows.length === 0) return
         await tx
           .insert(modelCatalog)
-          .values(
-            rows.map((row) => ({
-              accountId,
-              modelId: row.modelId,
-              contextTokens: row.contextTokens,
-              maxOutputTokens: row.maxOutputTokens,
-              contextSource: row.contextSource,
-              listingSource: row.listingSource,
-              resolvedModel: row.resolvedModel,
-              reasoning: row.reasoning ?? null,
-              refreshedAt,
-            })),
-          )
+          .values(rows.map((row) => values(accountId, row, refreshedAt)))
           .onConflictDoUpdate({
             target: [modelCatalog.accountId, modelCatalog.modelId],
             set: {
@@ -136,6 +158,41 @@ export function createModelCatalogRepository(db: Database): ModelCatalogReposito
               refreshedAt: sql`excluded.refreshed_at`,
             },
           })
+      }),
+
+    addAnswered: async (accountId, row, answeredAt) => {
+      await db
+        .insert(modelCatalog)
+        .values(values(accountId, row, answeredAt))
+        .onConflictDoNothing()
+    },
+
+    removeAnswered: (accountId, modelIds, at) =>
+      db.transaction(async (tx) => {
+        if (modelIds.length === 0) return []
+        const gone = await tx
+          .delete(modelCatalog)
+          .where(
+            and(
+              eq(modelCatalog.accountId, accountId),
+              eq(modelCatalog.listingSource, "answered"),
+              inArray(modelCatalog.modelId, [...modelIds]),
+            ),
+          )
+          .returning({ modelId: modelCatalog.modelId })
+        // Not the other `answered` rows: theirs is the time each model answered, which a later
+        // refusal is compared with.
+        if (gone.length > 0)
+          await tx
+            .update(modelCatalog)
+            .set({ refreshedAt: at })
+            .where(
+              and(
+                eq(modelCatalog.accountId, accountId),
+                ne(modelCatalog.listingSource, "answered"),
+              ),
+            )
+        return gone.map((row) => row.modelId)
       }),
 
     listForAccount: (accountId) =>

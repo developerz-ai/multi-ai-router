@@ -39,6 +39,9 @@ export interface SubscriptionRefreshDeps {
   readonly subscription: SubscriptionListingDeps
 }
 
+/** Neither voice names every model the account serves, so neither drops one it answered for. */
+const KEEP_ANSWERED = { keepAnswered: true } as const
+
 export async function refreshSubscriptionCatalog(
   deps: SubscriptionRefreshDeps,
   account: AccountRow,
@@ -74,7 +77,7 @@ export async function refreshSubscriptionCatalog(
 
   if (listing === null) {
     const entries = shippedSubscriptionCatalog()
-    await deps.catalog.replaceForAccount(account.id, entries, now)
+    await deps.catalog.replaceForAccount(account.id, entries, now, KEEP_ANSWERED)
     logger.info("subscription model listing unavailable; shipped table stands in", {
       ...fields,
       models: entries.length,
@@ -83,6 +86,6 @@ export async function refreshSubscriptionCatalog(
   }
 
   const entries = subscriptionCatalog(listing.models)
-  await deps.catalog.replaceForAccount(account.id, entries, now)
+  await deps.catalog.replaceForAccount(account.id, entries, now, KEEP_ANSWERED)
   return { kind: "refreshed", models: entries.length, source: "live" }
 }

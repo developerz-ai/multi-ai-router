@@ -167,6 +167,32 @@ function isLater(next: ModelVersion, than: ModelVersion, listedAt: ListedAt): bo
 }
 
 /**
+ * Is an id a release the shipped table is too old to name? `newer`: above every shipped version of
+ * its line. `new-line`: of a line neither the table nor the account's rows hold. Null: another
+ * spelling of a model already listed, an older one, or no finished release at all. By number alone,
+ * so only for an id the account then proves by answering.
+ */
+export function releaseCheck(
+  shipped: readonly string[],
+  listed: readonly string[],
+): (id: string) => "newer" | "new-line" | null {
+  const versions = (ids: readonly string[]) =>
+    ids.map(versionOf).filter((version) => version !== null)
+  const known = versions(shipped)
+  const rows = versions(listed)
+  return (id) => {
+    const next = versionOf(id)
+    if (next === null) return null
+    const against = (than: ModelVersion) => compareVersions(next.version, than.version)
+    const sameLine = (than: ModelVersion) => than.line === next.line
+    const [shippedLine, listedLine] = [known.filter(sameLine), rows.filter(sameLine)]
+    if (listedLine.some((than) => against(than) === 0)) return null
+    if (shippedLine.length + listedLine.length === 0) return "new-line"
+    return shippedLine.every((than) => against(than) > 0) ? "newer" : null
+  }
+}
+
+/**
  * The ids of `listed`, none of them `named`, that are a newer version of one `named` holds, and that
  * nothing `named` is newer than: an account on 4.2 is not handed 4.1 because it also names 4. Each id
  * is read once, because this runs under the account's row lock and an aggregator account can name
