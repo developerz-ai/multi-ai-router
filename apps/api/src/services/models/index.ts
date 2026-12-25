@@ -33,6 +33,8 @@ export type {
   UpstreamModelEntry,
 } from "./listing"
 export { listUpstreamModels, NOT_HTTP } from "./listing"
+export type { ListedAt } from "./model-line"
+export { newerVersions } from "./model-line"
 export type { PlanQuotaDeps, PlanQuotaOutcome } from "./plan-quota"
 export { isPlanQuotaReadable, readPlanQuota, selectForPlanQuotaRead } from "./plan-quota"
 export type { CatalogRefreshDeps, CatalogRefreshOutcome } from "./refresh"

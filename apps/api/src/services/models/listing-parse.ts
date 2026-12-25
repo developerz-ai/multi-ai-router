@@ -92,6 +92,8 @@ const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as con
 
 const entrySchema = z.looseObject({
   id: z.unknown().optional(),
+  /** OpenAI's field, epoch seconds: when the model was published; on OpenRouter, listed there. */
+  created: size.optional(),
   context_length: size.optional(),
   context_window: size.optional(),
   max_context_length: size.optional(),
@@ -143,6 +145,7 @@ export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
       // Last: Anthropic's spelling of the output ceiling, and the most generic-sounding name here.
       entry.max_tokens ??
       null,
+    ...(entry.created == null ? {} : { listedAt: entry.created }),
     ...openRouterReasoningOf(entry.reasoning),
     ...reasoningOf(entry.capabilities),
   }

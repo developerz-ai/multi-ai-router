@@ -1210,7 +1210,7 @@ where its model page has one (922,000 of 1,050,000; 272,000 of 400,000), not the
    set; one that accepts both needs nothing.
 6. Ship. The console reads the registry from `/api/admin/providers` rather than keeping its own
    list. A fact about the provider that a service needs is a `ProviderDriver` member, read through
-   the registry — `catalogSweep: "declared"` (the hourly catalog sweep keeps only the models an account names, or all of them for one that names none; OpenRouter),
+   the registry — `catalogSweep: "declared"` (the hourly catalog sweep keeps only the models an account names, or all of them for one that names none, and adds only newer versions of those it names; OpenRouter),
    `idleProbeModel` (the idle keepalive's model), `shippedPrices: "notional"` (Kimi's list-price
    attribution) — never a provider-id comparison in that service (non-negotiable 12).
    **Not yet true everywhere:** `services/cost/prices.ts` still names `kimi`; the driver field it

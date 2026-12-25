@@ -1,4 +1,5 @@
 import type { AccountRow } from "@multi-ai-router/db"
+import { type ListedAt, newerVersions } from "../models"
 
 /** One remembered removal, as `accounts.supported_models_removed` stores it. */
 export type SupportedModelRemoval = NonNullable<AccountRow["supportedModelsRemoved"]>[number]
@@ -19,7 +20,8 @@ export type SupportedModelRemoval = NonNullable<AccountRow["supportedModelsRemov
  *   client holding a stale copy cannot drop an id it never saw.
  * - `extend` — the hourly catalog sweep's add-only shape (`auto-add-models.ts`): adds the listed
  *   ids the list lacks, except any it remembers an operator removing, and only to a list that is
- *   already non-empty — a first list on an empty one would narrow a passthrough account.
+ *   already non-empty — a first list on an empty one would narrow a passthrough account. With
+ *   `newerOnly`, only a newer version of a model the list names.
  *
  * It runs inside the repository's row lock (`editSupportedModels`), against the row as it stands
  * after every earlier writer committed — so `current` is never a stale read.
@@ -35,7 +37,12 @@ export type SupportedModelsEdit =
       readonly add: readonly string[]
       readonly remove: readonly string[]
     }
-  | { readonly kind: "extend"; readonly add: readonly string[] }
+  | {
+      readonly kind: "extend"
+      readonly add: readonly string[]
+      /** Add only newer versions of what the list names, told apart by these days. */
+      readonly newerOnly?: ListedAt
+    }
   | {
       readonly kind: "replace"
       /** `null` (or `[]`) drops the declaration: the account returns to passthrough. */
@@ -90,7 +97,10 @@ export function planSupportedModelsEdit(
     edit.kind === "edit"
       ? applyEdit(before, edit)
       : edit.kind === "extend"
-        ? { ok: true as const, after: [...before, ...extensionOf(current, edit.add)] }
+        ? {
+            ok: true as const,
+            after: [...before, ...extensionOf(current, edit.add, edit.newerOnly)],
+          }
         : applyReplace(before, edit)
   if (!next.ok) return next
 
@@ -109,15 +119,21 @@ export function planSupportedModelsEdit(
  * The ids of `listed` an add-only extension may put on the list: not already there, and not
  * remembered as removed — an operator's removal is never undone by a listing. Nothing when the
  * list is empty, which is passthrough (or the provider's model family) and must stay that way.
+ * With `newerOnly`, only a newer version of a model the list names (`services/models/model-line.ts`).
  */
-export function extensionOf(current: SupportedModelsState, listed: readonly string[]): string[] {
+export function extensionOf(
+  current: SupportedModelsState,
+  listed: readonly string[],
+  newerOnly?: ListedAt,
+): string[] {
   const before = current.supportedModels ?? []
   if (before.length === 0) return []
   const blocked = new Set([
     ...before,
     ...(current.supportedModelsRemoved ?? []).map((r) => r.model),
   ])
-  return unique(listed.filter((id) => !blocked.has(id)))
+  const fresh = unique(listed.filter((id) => !blocked.has(id)))
+  return newerOnly === undefined ? fresh : newerVersions(before, fresh, newerOnly)
 }
 
 /** True when the plan changes nothing, so no row is written and no audit row is owed. */

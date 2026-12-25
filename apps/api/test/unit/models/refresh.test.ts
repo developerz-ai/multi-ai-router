@@ -279,6 +279,21 @@ describe("refreshing one account's catalog", () => {
     ])
   })
 
+  test("an aggregator's listing also says when each model was listed; the others' does not", async () => {
+    const body = { data: [{ id: "vendor/x-4", created: 1_794_838_706 }, { id: "vendor/x-4.1" }] }
+    const openrouter = accountRow({ provider: "openrouter", supportedModels: ["vendor/x-4"] })
+
+    expect(await refreshAccountCatalog(harness(body).deps, openrouter, NOW)).toEqual({
+      kind: "refreshed",
+      models: 1,
+      listed: ["vendor/x-4", "vendor/x-4.1"],
+      listedAt: new Map([["vendor/x-4", 1_794_838_706]]),
+    })
+    expect(await refreshAccountCatalog(harness(body).deps, accountRow(), NOW)).not.toHaveProperty(
+      "listedAt",
+    )
+  })
+
   // Non-negotiable 12: the sweep's eligibility is the driver's word, never a provider id here.
   test("no provider id is named anywhere in services/models", () => {
     const dir = join(import.meta.dir, "../../../src/services/models")

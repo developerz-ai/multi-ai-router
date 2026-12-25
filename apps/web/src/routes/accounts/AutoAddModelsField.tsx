@@ -25,8 +25,9 @@ export function AutoAddModelsField(props: {
           Add new models the provider lists
         </label>
         <p class={styles.toggleHint} id={hint}>
-          Hourly, add-only: ids the provider newly lists join a non-empty list. Nothing is removed,
-          an id you removed does not come back, and an empty list (any model) is left alone.
+          Hourly, add-only: ids the provider newly lists join a non-empty list. On OpenRouter only
+          newer versions of the models on the list do. Nothing is removed, an id you removed does
+          not come back, and an empty list (any model) is left alone.
         </p>
       </div>
     </Show>

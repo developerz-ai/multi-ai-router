@@ -1,6 +1,7 @@
 import type { AccountRow } from "@multi-ai-router/db"
 import { providerCatalogSweep } from "../../providers"
 import { type AdminResult, ok } from "../admin/result"
+import type { ListedAt } from "../models"
 import { describeProvider, type ProviderTransport } from "./providers"
 import { extensionOf, type SupportedModelsState } from "./supported-models"
 import type { SupportedModelsWriter } from "./supported-models-writer"
@@ -19,8 +20,11 @@ import type { SupportedModelsWriter } from "./supported-models-writer"
  *   list would narrow the account to what one listing said.
  * - **Bring back an id the operator removed** while the removal is remembered
  *   (`supported_models_removed`, `MODEL_REMOVAL_MEMORY_DAYS`).
- * - **Touch a Claude subscription** (the SDK owns that catalog), **a `declared`-sweep provider** (an
- *   aggregator the operator curates by hand), or **an Account whose `auto_add_models` is off**.
+ * - **Touch a Claude subscription** (the SDK owns that catalog) or **an Account whose
+ *   `auto_add_models` is off**.
+ * - **Copy an aggregator's catalog.** On a `declared`-sweep provider the operator picks the models, so
+ *   only a newer version of one the Account names joins (`services/models/model-line.ts`), beside the
+ *   older one, which stays. It is a name on a list: no request moves to it until a client asks for it.
  *
  * Listed ids and `supportedModels` are both upstream-side, so the alias map is not consulted.
  * The decision ({@link planAutoAdd}) is pure; the write is the one writer's `extend`, which re-runs
@@ -34,31 +38,45 @@ export interface AutoAddInput extends SupportedModelsState {
   readonly catalogSweep: "all" | "declared"
   /** Upstream-side ids from this tick's listing. */
   readonly listed: readonly string[]
+  /** When the upstream published each of them, for a `declared` provider. */
+  readonly listedAt: ListedAt
 }
 
 /** The ids to add; empty means no write at all. */
 export function planAutoAdd(input: AutoAddInput): readonly string[] {
   if (!input.autoAddModels) return []
-  if (input.transport !== "http" || input.catalogSweep === "declared") return []
-  return extensionOf(input, input.listed)
+  if (input.transport !== "http") return []
+  return extensionOf(input, input.listed, newerOnly(input))
+}
+
+/** What limits this Account's extension to newer versions; absent, every listed id may join. */
+function newerOnly(input: Pick<AutoAddInput, "catalogSweep" | "listedAt">): ListedAt | undefined {
+  return input.catalogSweep === "declared" ? input.listedAt : undefined
 }
 
 /** Adds what {@link planAutoAdd} allows through the writer; resolves to the ids that landed. */
 export type ModelAutoAdder = (
   account: AccountRow,
   listed: readonly string[],
+  listedAt?: ListedAt,
 ) => Promise<AdminResult<readonly string[]>>
 
 export function createModelAutoAdder(writer: Pick<SupportedModelsWriter, "write">): ModelAutoAdder {
-  return async (account, listed) => {
+  return async (account, listed, listedAt = new Map()) => {
+    const catalogSweep = providerCatalogSweep(account.provider)
     const add = planAutoAdd({
       ...account,
       transport: describeProvider(account.provider).transport,
-      catalogSweep: providerCatalogSweep(account.provider),
+      catalogSweep,
       listed,
+      listedAt,
     })
     if (add.length === 0) return ok([])
-    const written = await writer.write(account.id, { kind: "extend", add }, "catalog-sweep")
+    const written = await writer.write(
+      account.id,
+      { kind: "extend", add, newerOnly: newerOnly({ catalogSweep, listedAt }) },
+      "catalog-sweep",
+    )
     return written.ok ? ok(written.value.change.added) : written
   }
 }

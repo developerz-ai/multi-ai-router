@@ -30,9 +30,29 @@ function input(overrides: Partial<AutoAddInput> = {}): AutoAddInput {
     supportedModels: ["a"],
     supportedModelsRemoved: null,
     listed: ["a", "b"],
+    listedAt: new Map(),
     ...overrides,
   }
 }
+
+/** OpenRouter's rows on 2026-12-25, ids with the second it listed each (`created`). */
+const LISTED_AT: ReadonlyMap<string, number> = new Map([
+  ["tencent/hy4-flash", 1_794_838_706],
+  ["tencent/hy4.1-flash", 1_798_084_902],
+  ["deepseek/deepseek-v4.1-flash", 1_789_021_285],
+  ["deepseek/deepseek-v4.1-flash-1017", 1_792_225_624],
+  ["deepseek/deepseek-v4.1-flash-1214", 1_797_250_980],
+  ["deepseek/deepseek-v4.1-flash-1214:batch", 1_797_250_980],
+  ["z-ai/glm-5.4", 1_796_186_836],
+])
+const aggregator = (supportedModels: string[], overrides: Partial<AutoAddInput> = {}) =>
+  input({
+    catalogSweep: "declared",
+    supportedModels,
+    listed: [...LISTED_AT.keys()],
+    listedAt: LISTED_AT,
+    ...overrides,
+  })
 
 describe("planAutoAdd declines", () => {
   test("an Account with no list — null or empty is passthrough, and must stay that way", () => {
@@ -44,8 +64,17 @@ describe("planAutoAdd declines", () => {
     expect(planAutoAdd(input({ autoAddModels: false }))).toEqual([])
   })
 
-  test("an aggregator, whose models the operator picks", () => {
+  test("an aggregator's model of a line the Account does not name: the operator picks", () => {
     expect(planAutoAdd(input({ catalogSweep: "declared" }))).toEqual([])
+    expect(planAutoAdd(aggregator(["openai/gpt-6.2-sol"]))).toEqual([])
+  })
+
+  test("an aggregator's newer version, when auto-add is off, it was removed, or no list is", () => {
+    const removed = [{ model: "tencent/hy4.1-flash", removedAt: NOW.toISOString(), by: "ops" }]
+    const named = ["tencent/hy4-flash"]
+    expect(planAutoAdd(aggregator(named, { autoAddModels: false }))).toEqual([])
+    expect(planAutoAdd(aggregator(named, { supportedModelsRemoved: removed }))).toEqual([])
+    expect(planAutoAdd(aggregator([]))).toEqual([])
   })
 
   test("a Claude subscription, whose catalog the SDK owns", () => {
@@ -70,6 +99,12 @@ describe("planAutoAdd adds", () => {
   test("only the listed ids the list lacks, once each", () => {
     expect(planAutoAdd(input({ listed: ["c", "a", "b", "c"] }))).toEqual(["c", "b"])
   })
+
+  test("on an aggregator, only the newer versions of the models the Account names", () => {
+    expect(
+      planAutoAdd(aggregator(["tencent/hy4-flash", "deepseek/deepseek-v4.1-flash-1017"])),
+    ).toEqual(["tencent/hy4.1-flash", "deepseek/deepseek-v4.1-flash-1214"])
+  })
 })
 
 describe("the writer's extend edit, under the row lock", () => {
@@ -80,6 +115,25 @@ describe("the writer's extend edit, under the row lock", () => {
       CONTEXT,
     )
     expect(plan.ok && plan.change.added).toEqual([])
+  })
+
+  test("an aggregator's newer version whose older one left the list meanwhile is not added", () => {
+    const edit = {
+      kind: "extend" as const,
+      add: ["tencent/hy4.1-flash", "deepseek/deepseek-v4.1-flash-1214"],
+      newerOnly: LISTED_AT,
+    }
+    const plan = planSupportedModelsEdit(
+      { supportedModels: ["tencent/hy4-flash"], supportedModelsRemoved: null },
+      edit,
+      CONTEXT,
+    )
+    expect(plan.ok && plan.change).toEqual({
+      before: ["tencent/hy4-flash"],
+      after: ["tencent/hy4-flash", "tencent/hy4.1-flash"],
+      added: ["tencent/hy4.1-flash"],
+      removed: [],
+    })
   })
 
   test("a removal landing after the listing still wins, and stays remembered", () => {
@@ -98,13 +152,17 @@ describe("the writer's extend edit, under the row lock", () => {
 })
 
 describe("createModelAutoAdder", () => {
-  async function seeded(supportedModels: string[] | null, autoAddModels = true) {
+  async function seeded(
+    supportedModels: string[] | null,
+    autoAddModels = true,
+    provider: "zai" | "openrouter" = "zai",
+  ) {
     const store = createMemoryStore()
     const audit = createAuditRecorder(store.audit, silentLogger())
     const writer = testSupportedModelsWriter(store.accounts, { audit, now: () => NOW })
     const row = await store.accounts.create({
-      label: "zai-1",
-      provider: "zai",
+      label: `${provider}-1`,
+      provider,
       supportedModels,
       autoAddModels,
     })
@@ -139,5 +197,16 @@ describe("createModelAutoAdder", () => {
       added: ["glm-5.2"],
       removed: [],
     })
+  })
+
+  // The registry's word on OpenRouter, end to end: the older version stays, one new name joins.
+  test("an OpenRouter Account gains the newer version beside the older, and nothing else", async () => {
+    const { store, row, add } = await seeded(["tencent/hy4-flash"], true, "openrouter")
+    const written = await add(row, [...LISTED_AT.keys()], LISTED_AT)
+    expect(written).toEqual({ ok: true, value: ["tencent/hy4.1-flash"] })
+    expect((await store.accounts.findById(row.id))?.supportedModels).toEqual([
+      "tencent/hy4-flash",
+      "tencent/hy4.1-flash",
+    ])
   })
 })
