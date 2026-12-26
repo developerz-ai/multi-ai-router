@@ -5,20 +5,22 @@
 -- "usage_attempt_daily_v2", basis 'legacy', so history has one home.
 --
 -- previous release: 2.103.0 still writes a receipt with every flush, so it keeps both tables, empty,
--- and every column. It counts live usage as before. The trigger below makes the database skip its
--- receipts for rows it did not write itself: 2.103.0 adds to the counters only what the insert
--- returns, so it cannot count such a row a second time. The next release drops both tables with
--- their triggers and functions, and the columns that are no longer in src/schema.
+-- and every column. It counts live usage as before, and adds to the counters only what its receipt
+-- insert returns. The triggers at the end therefore keep it right, beside this release and after a
+-- rollback: the database skips a receipt for a row that is or may be counted already, and whatever
+-- 2.103.0's own retention deletes moves "raw_before_day". The next release drops both tables, the
+-- triggers and their functions, and the columns that are no longer in src/schema.
 --
 -- Locks: ACCESS EXCLUSIVE on the four tables until the upgrade commits, "usage_history_state" first,
--- the order every usage write takes them in. TRUNCATE frees the files without reading them, and only
--- raw rows above the banked watermark are checked, so nothing here grows with the tables. A database
--- with no watermark (any upgrade from before 2.40) reads its raw rows once.
+-- the order every usage write takes them in. TRUNCATE frees the files without reading them, and the
+-- only rows read are the raw ones above the banked watermark and those of the oldest day, so nothing
+-- here grows with the tables. A database with no watermark (any upgrade from before 2.40) reads its raw
+-- rows once.
 DO $$
 DECLARE
   state record;
-  oldest_attempt timestamptz;
-  oldest_terminal timestamptz;
+  first_attempt date;
+  first_terminal date;
 BEGIN
   -- A restore replayed over a newer database: the rows are counted, and must not be counted again.
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
@@ -88,20 +90,25 @@ BEGIN
     cost_notional = d.cost_notional + excluded.cost_notional;
   ALTER TABLE usage_daily ENABLE TRIGGER usage_history_baseline_seal;
 
-  -- The first day whose raw rows are all still here. Retention deleted oldest first, so the newest
-  -- receipt older than the oldest row names the last day it touched; NULL when it never ran. Never
-  -- later than today, whatever was deleted by hand: an event of a day before this one is refused.
-  -- A receipt holds its time in milliseconds, so the rows are compared in milliseconds too.
-  SELECT coalesce(date_trunc('milliseconds', min(created_at)), 'infinity') INTO oldest_attempt FROM usage_records;
-  SELECT coalesce(date_trunc('milliseconds', min(settled_at)), 'infinity') INTO oldest_terminal FROM usage_request_terminals;
+  -- The first day whose raw rows are all still here; NULL when none was ever deleted. Retention
+  -- deletes oldest first, so a counted day before the oldest row has none left, and only the oldest
+  -- row's own day can have lost some. It has when its counters say more than it holds, whichever
+  -- release deleted them, or when a receipt names an attempt that is gone: on the day 2.16 arrived,
+  -- rows the old rollup never counted hide as many missing ones from the first test. Never later than
+  -- today, whatever was deleted by hand: an event of a day before this one is refused.
+  SELECT coalesce((min(created_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_attempt FROM usage_records;
+  SELECT coalesce((min(settled_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_terminal FROM usage_request_terminals;
   UPDATE usage_history_state SET raw_before_day = least(horizon.day, (now() AT TIME ZONE 'UTC')::date)
   FROM (SELECT greatest(state.retention_before_day,
-    (SELECT c.day + 1 FROM usage_contributions c WHERE c.kind = 'attempt'
-      AND c.day <= (oldest_attempt AT TIME ZONE 'UTC')::date
-      AND (c.payload->>'eventAt')::timestamptz < oldest_attempt ORDER BY c.day DESC LIMIT 1),
-    (SELECT c.day + 1 FROM usage_contributions c WHERE c.kind = 'terminal'
-      AND c.day <= (oldest_terminal AT TIME ZONE 'UTC')::date
-      AND (c.payload->>'eventAt')::timestamptz < oldest_terminal ORDER BY c.day DESC LIMIT 1)) AS day) horizon
+    (SELECT max(day) + 1 FROM usage_attempt_daily_v2 WHERE day < first_attempt),
+    (SELECT max(day) + 1 FROM usage_request_daily_v2 WHERE day < first_terminal),
+    (SELECT first_attempt + 1 FROM usage_attempt_daily_v2 WHERE day = first_attempt HAVING sum(attempts) >
+      (SELECT count(*) FROM usage_records WHERE created_at < (first_attempt + 1)::timestamp AT TIME ZONE 'UTC')),
+    (SELECT first_terminal + 1 FROM usage_request_daily_v2 WHERE day = first_terminal HAVING sum(requests) >
+      (SELECT count(*) FROM usage_request_terminals WHERE settled_at < (first_terminal + 1)::timestamp AT TIME ZONE 'UTC')),
+    (SELECT first_attempt + 1 WHERE EXISTS (SELECT 1 FROM usage_contributions c
+      WHERE c.kind = 'attempt' AND c.day = first_attempt AND NOT EXISTS (SELECT 1 FROM usage_records r
+        WHERE r.id = c.id AND r.created_at < (first_attempt + 1)::timestamp AT TIME ZONE 'UTC')))) AS day) horizon
   WHERE id = 'v2' AND horizon.day IS NOT NULL;
 
   TRUNCATE usage_contributions;
@@ -112,8 +119,37 @@ DROP TRIGGER IF EXISTS usage_history_raw_delete_guard ON "usage_records";--> sta
 DROP FUNCTION IF EXISTS usage_history_guard_raw_delete();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION usage_receipts_skip() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  -- Not 'live': a row 2.103.0 found stored and took for uncounted. Of a day whose rows are gone: one
+  -- that may have been counted before they went.
+  IF NEW.source <> 'live' OR EXISTS (SELECT 1 FROM usage_history_state WHERE id = 'v2' AND NEW.day < raw_before_day) THEN
+    RETURN NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE OR REPLACE TRIGGER usage_receipts_skip BEFORE INSERT ON "usage_contributions"
+FOR EACH ROW EXECUTE FUNCTION usage_receipts_skip();--> statement-breakpoint
+-- Every delete moves "raw_before_day" past the last day it touched, in its own transaction. This
+-- release moves it before it deletes and never deletes beyond it, so for it the trigger writes nothing.
+CREATE OR REPLACE FUNCTION usage_horizon_follow() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  horizon date;
+BEGIN
+  EXECUTE format('SELECT max((%s)::date) + 1 FROM gone', TG_ARGV[0]) INTO horizon;
+  -- NULL when nothing was deleted. Never later than today, whatever was deleted by hand.
+  IF horizon IS NOT NULL THEN
+    horizon := least(horizon, (now() AT TIME ZONE 'UTC')::date);
+    UPDATE usage_history_state SET raw_before_day = horizon
+    WHERE id = 'v2' AND horizon > coalesce(raw_before_day, '-infinity');
+  END IF;
   RETURN NULL;
 END;
 $$;--> statement-breakpoint
-CREATE OR REPLACE TRIGGER usage_receipts_live_only BEFORE INSERT ON "usage_contributions"
-FOR EACH ROW WHEN (NEW.source <> 'live') EXECUTE FUNCTION usage_receipts_skip();
+CREATE OR REPLACE TRIGGER usage_horizon_follow AFTER DELETE ON "usage_records" REFERENCING OLD TABLE AS gone
+FOR EACH STATEMENT EXECUTE FUNCTION usage_horizon_follow('created_at AT TIME ZONE ''UTC''');--> statement-breakpoint
+CREATE OR REPLACE TRIGGER usage_horizon_follow AFTER DELETE ON "usage_request_terminals" REFERENCING OLD TABLE AS gone
+FOR EACH STATEMENT EXECUTE FUNCTION usage_horizon_follow('settled_at AT TIME ZONE ''UTC''');--> statement-breakpoint
+CREATE OR REPLACE TRIGGER usage_horizon_follow AFTER DELETE ON "usage_attempt_daily_v2" REFERENCING OLD TABLE AS gone
+FOR EACH STATEMENT EXECUTE FUNCTION usage_horizon_follow('day');--> statement-breakpoint
+CREATE OR REPLACE TRIGGER usage_horizon_follow AFTER DELETE ON "usage_request_daily_v2" REFERENCING OLD TABLE AS gone
+FOR EACH STATEMENT EXECUTE FUNCTION usage_horizon_follow('day');

@@ -81,6 +81,19 @@ describe.skipIf(!historyUrl)("days a window cuts", () => {
     expect((await fixture.history().clock()).detailFrom).toEqual(at("11T00:00:00"))
   })
 
+  test("a day keeps its counters for as long as its rows can be read", async () => {
+    // The 15th is after the horizon, so its hours are read from its rows. Only its counters are past
+    // this window, which no configuration allows: the daily one is never shorter than the raw one.
+    const retentionDays = fixture.keepingFrom("1984-01-20")
+    // The 10th, one row per kind; the December row fell with it.
+    expect(await fixture.history().deleteRetainedHistory({ retentionDays, limit: 100 })).toBe(4)
+    expect((await fixture.history().clock()).detailFrom).toEqual(at("11T00:00:00"))
+    const day = { from: at("15T00:00:00"), to: at("16T00:00:00") }
+    const hours = await fixture.history().series(day, "hour", 1, {})
+    expect(hours.reduce((sum, point) => sum + point.attempts, 0)).toBe(3)
+    expect(await fixture.history().totals(day, {})).toMatchObject({ requests: 3, attempts: 3 })
+  })
+
   test("a retention that is not a whole number of days deletes nothing", async () => {
     for (const retentionDays of [0, -1, 1.5, Number.NaN]) {
       await expect(

@@ -124,3 +124,36 @@ for (const [kind, recovery] of [
       }).recovery,
     ).toBe(recovery)
   })
+
+// Before the first byte the same refusal cools until the provider's own reset; met after it, that
+// time was dropped and the account or model came back on the router's guess.
+test("a refusal met mid-stream keeps the reset the provider stated", () => {
+  const resetsAt = new Date("2026-12-26T06:00:00Z")
+  const response = createResponseObserver({
+    dialect: "openai-chat",
+    operation: "messages",
+    contentType: "text/event-stream",
+    maximumObservationBytes: 1024,
+    classifyError: () => ({
+      kind: "rate-limited",
+      status: 429,
+      retryable: true,
+      signal: "zai:1308",
+      rateLimit: {
+        limited: true,
+        resetsAt,
+        retryAfterSeconds: 90,
+        resetSource: "provider-reported",
+        windows: [],
+      },
+    }),
+  })
+  response.observe(
+    new TextEncoder().encode('data: {"error":{"code":429,"message":"spent"},"choices":[]}\n\n'),
+  )
+
+  expect(createRelayTerminal().finish(response.finish())).toMatchObject({
+    errorClass: "zai:1308",
+    failure: { resetsAt, retryAfterSeconds: 90, resetSource: "provider-reported" },
+  })
+})

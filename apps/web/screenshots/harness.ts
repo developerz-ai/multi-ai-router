@@ -26,6 +26,8 @@ export interface DemoPage {
   readonly storage?: Readonly<Record<string, string>>
   /** The page is about a refusal the router gives, which the browser also logs as an error. */
   readonly refused?: boolean
+  /** The admin read that fails, by path. Goes with `refused`. */
+  readonly failing?: string
   /** 36 accounts and 16 pools instead of the README's ten accounts. */
   readonly largeFleet?: boolean
   /** Whether the console is signed in. Default true; the login screen needs false. */
@@ -55,6 +57,7 @@ export async function withDemoPage(
     const violations = await installDemoMock(context, origin, {
       signedIn: demo.signedIn ?? true,
       largeFleet: demo.largeFleet,
+      failing: demo.failing,
     })
     if (demo.storage !== undefined) {
       await context.addInitScript((entries) => {

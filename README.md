@@ -45,7 +45,7 @@ You need Docker with Compose 2.24 or newer.
 ```bash
 mkdir multi-ai-router && cd multi-ai-router
 curl -fsSLO https://raw.githubusercontent.com/developerz-ai/multi-ai-router/main/docker-compose.yml
-echo "ENCRYPTION_KEY=$(openssl rand -base64 32)" > .env && chmod 600 .env
+(umask 077 && echo "ENCRYPTION_KEY=$(openssl rand -base64 32)" > .env)
 
 # asks for a console password, twice (12 characters or more)
 docker compose run --rm --entrypoint bun router run dist/api/admin.js set-password
@@ -159,8 +159,9 @@ refuse another. `bin/setup` prepares a clone, `bin/dev` runs it, and `bin/check`
 commit. If something does not run, `bin/doctor` says what is wrong and how to fix it. Start with
 [CONTRIBUTING.md](CONTRIBUTING.md); the design is in [docs/idea](docs/README.md).
 
-Before a merge, CI must pass these gates: lint, typecheck, test, build, image, ui-geometry and advisory.
-The bench job is a report: it measures the time the router adds, with a budget of 5 ms at p99.
+CI runs these gates: lint, typecheck, test, build, image, ui-geometry and advisory. A merge needs all of them
+but advisory, which holds a release instead, and an approving review. The bench job is a report: it
+measures the time the router adds, with a budget of 5 ms at p99.
 
 ## More
 

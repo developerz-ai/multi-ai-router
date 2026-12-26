@@ -54,7 +54,11 @@ const APPROVE = `/api/admin/connect/${CONNECT_CODE}/approve`
 export async function installDemoMock(
   context: BrowserContext,
   origin: string,
-  options: { readonly signedIn: boolean; readonly largeFleet?: boolean },
+  options: {
+    readonly signedIn: boolean
+    readonly largeFleet?: boolean
+    readonly failing?: string
+  },
 ): Promise<() => readonly string[]> {
   const violations: string[] = []
   const answers = options.largeFleet === true ? GET_LARGE : GET
@@ -73,6 +77,10 @@ export async function installDemoMock(
     const url = new URL(route.request().url())
     if (!options.signedIn && url.pathname === "/api/admin/auth/session") {
       void route.fulfill({ status: 401, contentType: "application/json", body: "{}" })
+      return
+    }
+    if (url.pathname === options.failing) {
+      void route.fulfill({ status: 502, json: { error: { message: "The router is restarting." } } })
       return
     }
     if (url.pathname === `/api/admin/connect/${EXPIRED_CODE}`) {

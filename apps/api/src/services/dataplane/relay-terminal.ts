@@ -96,6 +96,7 @@ export function createRelayTerminal(cleanEnd?: { readonly contentType: string | 
           facts.terminal === "explicit_error" ? explicitErrorClass(facts) : UPSTREAM_INCOMPLETE
         const kind =
           facts.failure === null ? null : failoverKind(facts.failure.kind, facts.failure.status)
+        const reset = facts.provider?.rateLimit
         capture({
           outcome: kind === null ? "upstream_error" : failureOutcome(kind),
           errorClass,
@@ -106,6 +107,9 @@ export function createRelayTerminal(cleanEnd?: { readonly contentType: string | 
                   kind,
                   status: facts.failure.status,
                   message: "upstream protocol failure",
+                  resetsAt: reset?.resetsAt,
+                  retryAfterSeconds: reset?.retryAfterSeconds,
+                  resetSource: reset?.resetSource,
                   ...(facts.provider?.modelScoped === true ? { modelScoped: true } : {}),
                 },
           recovery: kind === null ? "uncertain" : streamRecovery(kind),

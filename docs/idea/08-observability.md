@@ -94,10 +94,9 @@ that outlasted two flushes deleted records while the queue sat nearly empty (pro
   buffer's ceiling the **oldest** held records are dropped, counted under
   `disposition="discarded"`, and logged at `error` ("usage retry buffer full during a database
   outage — oldest records dropped"), throttled.
-- **Not transient, or unclassified** — a row the writer rejects (`UsageIdentityConflict`,
-  `UsageHistoryExpired`), a statement past the bind ceiling. One retry on the next flush (it may
-  still have been a blip), then the batch is bisected down to single rows and only the rows that
-  still fail are discarded, so one poison row costs one record rather than its batch. A bisect that
+- **Not transient, or unclassified** — a row the writer rejects (`UsageHistoryExpired`), a statement
+  past the bind ceiling. One retry on the next flush (it may still have been a blip), then the batch is
+  bisected down to single rows and only the rows that still fail are discarded, so one poison row costs one record rather than its batch. A bisect that
   meets a transient refusal puts what it has not settled back in the buffer.
 
 Each refused write lands on `router_usage_write_failures_total` under `disposition="retried"`, and
@@ -1924,7 +1923,11 @@ was counted, and nothing catches up later.
 |---|---|---|
 | `usage_records`, `usage_request_terminals` | One row per attempt, one per request | `RETENTION_USAGE_DAYS` (90) |
 | `usage_attempt_daily_v2`, `usage_request_daily_v2` | Counters per UTC day x key x account x pool x model | `RETENTION_USAGE_DAILY_DAYS` (730) |
-| `usage_history_state` | One row. `raw_before_day`: raw rows of earlier UTC days are deleted, or are being deleted | always |
+| `usage_history_state` | One row. `raw_before_day`: raw rows of earlier UTC days are deleted, or are being deleted. NULL until the first is | always |
+
+`raw_before_day` only moves forward, and both retentions keep to it. Raw retention moves it before it
+deletes. Counter retention never deletes a day from it on, whatever its window: hours would then show
+traffic that the day's total denies.
 
 **An event of a day before `raw_before_day` is refused** (`UsageHistoryExpired`). Its row may have been
 counted and then deleted, and nothing could tell. The writer drops that one row and counts it as lost;
@@ -1954,9 +1957,10 @@ database, 40 to 75 MB more each day. What they did, and what does it now:
 | An error when an id comes back with other facts | Dropped. The first write of an id stands. The ids are random and made by the router, so this only ever meant a bug |
 | Hours and part-days for as long as the counters | Dropped. After `RETENTION_USAGE_DAYS` a day is one figure, and `coverage.wholeDays` says so |
 | Rows from before 2.16 found and counted by an hourly task (`usage_rollup`), up to a watermark | Migration 0073 counts what was left, once. The task, the watermark and their two variables are gone |
+| Which days had lost raw rows before the upgrade | Migration 0073 sets `raw_before_day` once. A counted day before the oldest raw row has none left. The oldest row's own day has lost some when its counters say more than it holds, or when a receipt names a row that is gone |
 | Days counted before 2.16, in a table of their own (`usage_daily`) | Moved into `usage_attempt_daily_v2` with basis `legacy`. `coverage.legacy` says when a window holds such a day: its requests are the old figure, and its unpriced attempts were never measured |
 
-Two things to know:
+To know when you upgrade or roll back:
 
 - **Rows written by a 2.15 or older replica** while a newer one runs are stored but never counted. The
   summary then finds more raw attempts than counted ones and sets `incomplete`. Stop such replicas
@@ -1964,8 +1968,13 @@ Two things to know:
 - **The emptied tables stay for one release**, because 2.103.0 still writes to them and must keep
   working if you roll back. It then counts new requests correctly, once, and shows whole past days
   correctly. Part of a day, today included, shows only what it counted itself since the rollback, and is
-  marked incomplete. Upgrading again brings the rest back. The release after drops
-  `usage_contributions` and `usage_daily`.
+  marked incomplete. Upgrading again brings the rest back.
+- **Triggers from 0073 hold 2.103.0 to the rules above**, beside this release and after a rollback. Its
+  receipt is skipped for a row that is stored already and for an event of a day before `raw_before_day`,
+  and without a receipt it counts nothing. Whatever its own retention deletes, raw rows or counters,
+  moves `raw_before_day` past that day in the same transaction, never past today. A `DELETE` by hand
+  does the same, so it costs the hours of every day up to the last one it touched.
+- **The release after drops** `usage_contributions`, `usage_daily` and these triggers.
 
 ## Read next
 

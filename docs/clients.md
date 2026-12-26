@@ -157,7 +157,8 @@ The prefix is removed before the request leaves, so the router sees the plain mo
 }
 ```
 
-The model is then `router/gpt-5`.
+The model is then `router/gpt-5`. An OpenCode too old to know `providers` reads the deprecated `provider`
+object instead, with `npm` and `options` where this has `package` and `settings`.
 
 ## Cursor
 

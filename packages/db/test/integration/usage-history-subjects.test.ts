@@ -94,8 +94,12 @@ describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () 
     expect(await repo.list()).toHaveLength(1)
   })
   test("history retention drains the day counters in bounded batches and leaves raw rows alone", async () => {
-    const row = historyAttempt({ createdAt: new Date("1984-02-02T12:00:00Z") })
-    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
+    const createdAt = new Date("1984-02-02T12:00:00Z")
+    const attempts = [historyAttempt({ createdAt }), historyAttempt({ createdAt })]
+    await fixture.usage().insertBatch({ attempts, terminals: [] })
+    // Raw retention is past that day and one batch short of done.
+    const past = { retentionDays: fixture.keepingFrom("1984-02-03"), limit: 1 }
+    expect(await fixture.usage().deleteRetainedBatch(past)).toBe(1)
     const purge = async (first: string) => {
       const retentionDays = fixture.keepingFrom(first)
       let total = 0

@@ -699,7 +699,8 @@ chunked body as it passes. Raising the data-plane limit does not raise an admin 
 has no ceiling of its own (`config/listen.ts`): Bun's would answer first, with an empty `413` that has
 no request id and no usage row. A body that no route reads is not buffered.
 
-The request path never queries Postgres on a warm key, so the `CATALOG_*`, `KEY_CACHE_*`, `SESSION_CACHE_*`
+The request path never queries Postgres to check a warm key or choose an account. The one read left is a
+conversation's saved account, when the Agent SDK serves Claude plans and the binding is not in memory. So the `CATALOG_*`, `KEY_CACHE_*`, `SESSION_CACHE_*`
 and `USAGE_*` settings decide how quickly it learns about a change and how much memory it spends not
 having to. Defaults mirror the layer constants they override, so an unset variable and a variable
 set to its default behave identically.

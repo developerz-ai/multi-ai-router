@@ -45,17 +45,29 @@ else
     note "node_modules keeps $stale old package versions ($(du -sh node_modules/.bun | cut -f1) in all): bin/setup --reinstall, with nothing else running here"
 fi
 
+# database <url> <who uses it>
+database() {
+  if [ -z "$1" ]; then
+    bad "no DATABASE_URL for $2: bin/setup"
+  # On stdin, never as an argument: the URL carries a password.
+  elif said="$(printf '%s' "$1" | bun bin/lib/probe-test-database.ts 2>&1)"; then
+    good "the database of $2 answers"
+  else
+    bad "$2: ${said#bin/test: }"
+  fi
+}
+
 if [ ! -f .env ]; then
   bad "no .env: bin/setup"
 elif command -v bun >/dev/null 2>&1; then
-  url="$(bin/lib/database-url)"
-  if [ -z "$url" ]; then
-    bad "no DATABASE_URL in .env: bin/setup"
-  # On stdin, never as an argument: the URL carries a password.
-  elif said="$(printf '%s' "$url" | bun bin/lib/probe-test-database.ts 2>&1)"; then
-    good "the database in .env answers"
+  # Two readings of the same files: .env.test overrides .env for tests, .env.local for everything else.
+  test_url="$(bin/lib/database-url)"
+  dev_url="$(bun -e 'process.stdout.write(process.env.DATABASE_URL ?? "")')" || dev_url=""
+  if [ "$test_url" = "$dev_url" ]; then
+    database "$dev_url" "bin/dev and bin/test"
   else
-    bad "${said#bin/test: }"
+    database "$dev_url" bin/dev
+    database "$test_url" bin/test
   fi
 fi
 

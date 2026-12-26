@@ -213,6 +213,36 @@ export async function adopt(
   return rows.length
 }
 
+/**
+ * `deleteRetainedBatch`: attempts it holds a receipt for or has no day left for, and request rows by
+ * age alone. Returns how many went.
+ */
+export async function purgeRaw(sql: Sql, before: string): Promise<number> {
+  return sql.begin(async (tx) => {
+    const [state] = await tx<{ day: string | null }[]>`
+      select "retention_before_day"::text as day from "usage_history_state" where "usage_history_state"."id" = 'v2' for update`
+    const attempts = await tx`
+      delete from "usage_records" where "usage_records"."id" in (
+        select "id" from "usage_records" where "usage_records"."created_at" < ${before}
+          and (exists (select 1 from "usage_contributions" c where c.kind = 'attempt' and c.id = "usage_records"."id" and c.source <> 'legacy_pending')
+            or (${state?.day ?? null}::date is not null and "usage_records"."created_at" < ${state?.day ?? null}::date)))`
+    const terminals = await tx`
+      delete from "usage_request_terminals" where "usage_request_terminals"."settled_at" < ${before}`
+    return attempts.count + terminals.count
+  })
+}
+
+/** `deleteRetainedHistory`: its own horizon first, then the counters and receipts below it. */
+export async function purgeHistory(sql: Sql, beforeDay: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`select * from "usage_history_state" where "usage_history_state"."id" = 'v2' for update`
+    await tx`update "usage_history_state" set "retention_before_day" = ${beforeDay} where "usage_history_state"."id" = 'v2'`
+    for (const table of ["usage_daily", "usage_attempt_daily_v2", "usage_request_daily_v2"])
+      await tx`delete from ${tx(table)} where "day" < ${beforeDay}::date`
+    await tx`delete from "usage_contributions" where day < ${beforeDay}::date`
+  })
+}
+
 /** Moves the watermark to the newest raw row, as a sweep that found nothing left to adopt does. */
 export async function bankAll(sql: Sql): Promise<void> {
   await sql`update usage_history_state set (banked_through_at, banked_through_id) =

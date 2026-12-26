@@ -92,8 +92,12 @@ export default function AccountsRoute() {
     setEditing(null)
   }
 
+  // Editing the key is for a provider known to have no login. While the list is unread that is not
+  // known, and the connect dialog says so and offers the retry.
   const reconnect = (account: AccountView) =>
-    connectFlowFor(account) === null ? openEdit(account) : setConnecting(account)
+    loadedData(providers) !== undefined && connectFlowFor(account) === null
+      ? openEdit(account)
+      : setConnecting(account)
   // An out lane's own button on the phone list: Top up is the re-check, Reconnect the connect flow.
   const laneAction = (lane: Lane) =>
     lane.kind === "exhausted" ? row.onRecheck(lane.account.id) : reconnect(lane.account)

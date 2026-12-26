@@ -22,6 +22,7 @@ export interface Screen {
   readonly storage?: Readonly<Record<string, string>>
   readonly signedIn?: boolean
   readonly largeFleet?: boolean
+  readonly failing?: string
   /** The screen is about a refusal the router gives (`DemoPage.refused`). */
   readonly refused?: boolean
   /** Presses that reach the state. With one, the viewport is shot, not the whole page. */
@@ -117,6 +118,17 @@ export const SCREENS: readonly Screen[] = [
     path: "/accounts",
     ready: ACCOUNTS,
     act: (page) => openDialog(page, "Add account"),
+  },
+  {
+    name: "account-reconnect-unknown",
+    path: "/accounts",
+    ready: ACCOUNTS,
+    failing: "/api/admin/providers",
+    refused: true,
+    act: async (page) => {
+      await openDialog(page, "Reconnect all")
+      await page.getByText("The provider list could not be loaded").waitFor()
+    },
   },
   // Production size: whether what needs a person still stands out among 36 accounts.
   { name: "fleet-overview", path: "/", ready: "text=Re-check all", largeFleet: true },

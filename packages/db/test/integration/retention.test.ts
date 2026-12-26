@@ -190,6 +190,8 @@ describe.skipIf(!runnable)("bounded retention deletes against a live database", 
       basis: "live" as const,
     }))
     await db.insert(usageAttemptDailyV2).values(rows)
+    // Raw retention goes first, as in the janitor: a day keeps its counters while its rows can be read.
+    await createUsageRecordRepository(db).deleteRetainedBatch({ retentionDays, limit: 1 })
 
     // Three days are older than the cutoff; the batch stops at two of them.
     let total = 0

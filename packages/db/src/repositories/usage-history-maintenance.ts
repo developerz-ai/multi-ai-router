@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm"
 import type { Database } from "../client"
 import { usageHistoryState } from "../schema/usage-history-state"
 import { deleteOldestBatch } from "./bounded-delete"
-import { usageRowKinds } from "./usage-history-shared"
+import { rawBeforeDaySql, usageRowKinds } from "./usage-history-shared"
 
 export interface UsageRetentionInput {
   readonly retentionDays: number
@@ -18,11 +18,16 @@ function firstKeptDay(retentionDays: number) {
 
 const kinds = [usageRowKinds.attempt, usageRowKinds.terminal]
 
-/** Deletes one bounded batch of day counters older than the window, oldest day first. */
+/**
+ * Deletes one bounded batch of day counters older than the window, oldest day first.
+ *
+ * Never a day whose raw rows can still be read, whatever window it is given: its hours would then
+ * show traffic its total denies. The horizon only moves forward, so reading it unlocked is safe.
+ */
 export function createUsageHistoryRetention(db: Database) {
   return async ({ retentionDays, limit }: UsageRetentionInput): Promise<number> => {
     const [kept] = await db.execute<{ day: string }>(
-      sql`select ${firstKeptDay(retentionDays)}::text as day`,
+      sql`select least(${firstKeptDay(retentionDays)}, ${rawBeforeDaySql()})::text as day`,
     )
     if (kept === undefined) throw new Error("usage clock unavailable")
     let deleted = 0

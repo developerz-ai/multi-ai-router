@@ -25,12 +25,17 @@ afterEach(() => {
   for (const tree of trees.splice(0)) rmSync(tree, { recursive: true, force: true })
 })
 
+const DATABASE = "postgres://router:s3cret@127.0.0.1:1/router"
+/** The bun of the stubs: `-e` reads the database of `bin/dev`, anything else is `probe`. */
+const bun = (probe: string, devUrl = DATABASE) =>
+  `if [ "$1" = -e ]; then printf %s "${devUrl}"; exit 0; fi\n${probe}`
+
 /** What a healthy machine answers. A test replaces the one part it breaks; `undefined` removes it. */
 const HEALTHY: Readonly<Record<string, string | undefined>> = {
   docker: "exit 0",
-  bun: "exit 0",
+  bun: bun("exit 0"),
   "require-bun": "exit 0",
-  "database-url": "printf postgres://router:s3cret@127.0.0.1:1/router",
+  "database-url": `printf ${DATABASE}`,
   ".env": "",
   // The bun.lock below names it.
   "node_modules/.bun/zod@4.6.7": "",
@@ -93,10 +98,23 @@ describe("bin/doctor", () => {
     ],
     ["no dependencies", { "node_modules/.bun/zod@4.6.7": undefined }, "not installed: bin/setup"],
     ["no .env", { ".env": undefined }, "no .env: bin/setup"],
-    ["no DATABASE_URL", { "database-url": "exit 0" }, "no DATABASE_URL in .env: bin/setup"],
+    [
+      "no DATABASE_URL",
+      { "database-url": "exit 0", bun: bun("exit 0", "") },
+      "no DATABASE_URL for bin/dev and bin/test: bin/setup",
+    ],
+    // .env.test names a database that answers, and the one bin/dev starts on is down.
+    [
+      "a dev database that is down behind a working test one",
+      {
+        "database-url": "printf postgres://127.0.0.1:1/tests",
+        bun: bun("read -r url; case $url in */tests) exit 0 ;; esac; echo refused >&2; exit 1"),
+      },
+      "bin/dev: refused",
+    ],
     [
       "a database that is down",
-      { bun: "echo 'bin/test: nothing is accepting connections' >&2; exit 1" },
+      { bun: bun("echo 'bin/test: nothing is accepting connections' >&2; exit 1") },
       "nothing is accepting connections",
     ],
   ])("%s is reported, with the way out", (_, broken, said) => {
@@ -108,7 +126,7 @@ describe("bin/doctor", () => {
 
   test("the database password is never printed", () => {
     // The stub answers with everything it was given but stdin, which is where the URL goes.
-    const { out } = run(["bin/doctor"], { bun: 'echo "$*" >&2; exit 1' })
+    const { out } = run(["bin/doctor"], { bun: bun('echo "$*" >&2; exit 1') })
     expect(out).toContain("probe-test-database.ts")
     expect(out).not.toContain("s3cret")
   })
