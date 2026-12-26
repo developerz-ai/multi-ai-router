@@ -200,3 +200,68 @@ describe("a recovery-probe hold is not reported as quota", () => {
     )
   })
 })
+
+// `error.router.accounts[]` says which account is out without a client reading the prose. It may
+// only repeat a label the sentence already told the same client.
+describe("the accounts beside the sentence carry the names it says", () => {
+  test("a pool with one cooling account names it, with its provider", () => {
+    const result = error([
+      rejected("team-a", "cooling-down", { provider: "kimi", resetsAt: at(30_000) }),
+    ])
+    expect(result.message).toContain("(team-a)")
+    expect(result.detail.accounts).toEqual([
+      {
+        accountId: "id-team-a",
+        label: "team-a",
+        provider: "kimi",
+        state: "cooling-down",
+        resetsAt: at(30_000),
+      },
+    ])
+  })
+
+  test("whatever the mix of reasons, a labelled account is one the sentence names", () => {
+    const reasons: readonly RejectedCandidate["reason"][] = [
+      "disabled",
+      "needs-reauth",
+      "exhausted",
+      "cooling-down",
+      "credential-rejected",
+      "probe-in-flight",
+      "quota-window-spent",
+      "model-unsupported",
+    ]
+    for (const first of reasons) {
+      for (const second of reasons) {
+        const result = error([rejected("team-a", first), rejected("team-b", second)])
+        expect(result.detail.accounts?.map((entry) => entry.label)).toEqual(["team-a", "team-b"])
+        expect(result.message).toContain("team-a")
+        expect(result.message).toContain("team-b")
+      }
+    }
+  })
+
+  test("a bound session's account keeps its label back: the sentence says only its id", () => {
+    const bound = rejected("team-a", "cooling-down", { provider: "kimi", resetsAt: at(30_000) })
+    const result = noCandidatesError({
+      scope: {
+        scope: { kind: "all" },
+        inScopeAccountIds: [bound.accountId],
+        unresolvedTargetIds: [],
+      },
+      groups: [],
+      rejected: [bound],
+      binding: {
+        state: "blocked",
+        accountId: bound.accountId,
+        reason: "cooling-down",
+        resetsAt: at(30_000),
+      },
+      now: NOW,
+    })
+    expect(result.message).toStartWith("session is bound to account id-team-a, which is")
+    expect(result.detail.accounts).toEqual([
+      { accountId: "id-team-a", provider: "kimi", state: "cooling-down", resetsAt: at(30_000) },
+    ])
+  })
+})

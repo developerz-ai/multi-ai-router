@@ -220,6 +220,7 @@ export function relaySuccess(
       requestId: ctx.runtime.requestId ?? null,
       attempt: attribution.attempt,
       accountId: servable.account.id,
+      provider: servable.account.driver.provider,
     },
     ctx.request?.signal,
   )
@@ -252,6 +253,7 @@ export function relaySuccess(
       ingress: ctx.runtime.ingressDialect,
       requestId: ctx.runtime.requestId ?? null,
       accountId: servable.account.id,
+      provider: servable.account.driver.provider,
       attempt: attribution.attempt,
     },
     pair: servable.translation ?? restampingPair(servable.dialect),

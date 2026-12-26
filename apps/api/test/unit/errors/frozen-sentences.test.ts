@@ -64,10 +64,10 @@ describe("routing/no-candidates.ts — the pool's own verdict", () => {
       resetSource: "estimated",
       pools: ["cn"],
       accounts: [
-        { accountId: "id-zai", state: "quota-window-spent", resetsAt: at(60_000) },
-        { accountId: "id-minimax", state: "cooling-down", resetsAt: at(30_000) },
-        { accountId: "id-kimi", state: "needs-reauth" },
-        { accountId: "id-or", state: "exhausted" },
+        { accountId: "id-zai", label: "zai", state: "quota-window-spent", resetsAt: at(60_000) },
+        { accountId: "id-minimax", label: "minimax", state: "cooling-down", resetsAt: at(30_000) },
+        { accountId: "id-kimi", label: "kimi", state: "needs-reauth" },
+        { accountId: "id-or", label: "or", state: "exhausted" },
       ],
       // Beside the frozen words, not in them: the render adds the sentence (`errors/reconnect.ts`).
       reconnect: [{ accountId: "id-kimi", label: "kimi" }],
@@ -277,7 +277,12 @@ describe("services/admin/result.ts — an admin refusal", () => {
 })
 
 describe("dataplane/relay-stream-end.ts — a stream that broke after its first byte", () => {
-  const facts = { requestId: "req-1", attempt: 2, accountId: "acct-a" }
+  const facts = {
+    requestId: "req-1",
+    attempt: 2,
+    accountId: "acct-a",
+    provider: "anthropic-api",
+  } as const
 
   test("anthropic: an error event, the upstream's transport fault named", () => {
     const event = streamEndEvent("anthropic", new Error("reset"), facts)

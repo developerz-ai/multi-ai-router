@@ -87,9 +87,16 @@ export function isRetryableWall(wall: Wall): boolean {
   return wall === "clock" || wall === "capacity"
 }
 
-/** One account the verdict names, by router id — rendered opaque, never by label or credential. */
+/** One account the verdict is about, by router id — rendered opaque, never with a credential. */
 export interface WalledAccount {
   readonly accountId: string
+  /**
+   * The operator's label, set only where the error's own sentence names the account by it. Absent
+   * otherwise, so the object never tells a router-key holder a label the sentence kept back.
+   */
+  readonly label?: string
+  /** Its provider id, where the throw site knows it. */
+  readonly provider?: string
   /** The routing filter reason (`cooling-down`, `exhausted`, …) or the attempt's usage outcome. */
   readonly state: string
   readonly resetsAt?: Date
@@ -97,8 +104,8 @@ export interface WalledAccount {
 
 /**
  * An account a human must reconnect (`needs_reauth`: a lost subscription login or OAuth grant)
- * that kept this request from being served, or served as well. The one place a machine-readable
- * field carries an operator label: the sentence beside it already names the account by that label
+ * that kept this request from being served, or served as well. It carries the operator label, as a
+ * {@link WalledAccount} may: the sentence beside it already names the account by that label
  * (docs/idea/06-protocol-translation.md#reconnect-needed), and a router-key holder is told only
  * about accounts in its own scope.
  */

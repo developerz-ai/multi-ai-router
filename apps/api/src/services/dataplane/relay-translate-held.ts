@@ -1,4 +1,4 @@
-import type { Dialect } from "@multi-ai-router/core"
+import type { Dialect, ProviderId } from "@multi-ai-router/core"
 import { refusalBody } from "../../errors/render"
 import { TranslationStreamError } from "../translate/shared/stream-error"
 import { join } from "./relay-body-read"
@@ -17,6 +17,7 @@ export interface HeldRefusalFacts {
   readonly ingress: Dialect
   readonly requestId: string | null
   readonly accountId: string
+  readonly provider: ProviderId
   readonly attempt: number
 }
 
@@ -121,7 +122,8 @@ function refusal(error: TranslationStreamError, facts: HeldRefusalFacts): Decide
       scope: "account",
       signal: error.errorClass,
       attempts: facts.attempt,
-      accounts: [{ accountId: facts.accountId, state: error.errorClass }],
+      // No label: the sentence above does not name the account.
+      accounts: [{ accountId: facts.accountId, provider: facts.provider, state: error.errorClass }],
     },
     facts.requestId,
   )

@@ -48,6 +48,10 @@ export interface RouterErrorObject {
 export interface RouterErrorAccount {
   /** {@link opaqueAccountRef} — the same value `x-router-account` carries. */
   readonly account: string
+  /** The operator's label, as the sentence prints it; `null` when the sentence does not name it. */
+  readonly label: string | null
+  /** Its provider id; `null` where the router does not know it. */
+  readonly provider: string | null
   readonly state: string
   readonly reset_at: string | null
 }
@@ -90,8 +94,7 @@ export function routerErrorObject(
   const detail = isRouterError(error) ? error.detail : {}
   const facts = requestFactsOf(error)
   const resetsAt = error instanceof QuotaExhaustedError ? error.resetsAt : undefined
-  // The throw site's own list is the verdict; the attempted accounts are the fallback.
-  const accounts = detail.accounts ?? facts?.accounts ?? []
+  const reconnect = reconnectOf(error, facts?.reconnect)
   return {
     wall,
     scope: detail.scope ?? scope,
@@ -99,19 +102,35 @@ export function routerErrorObject(
     reset_at: resetsAt?.toISOString() ?? null,
     reset_source: resetsAt === undefined ? null : (detail.resetSource ?? null),
     retry_after_s: retryAfterSeconds === null ? null : retryAfterHeaderSeconds(retryAfterSeconds),
-    accounts: accounts.map((entry) => ({
-      account: opaqueAccountRef(entry.accountId),
-      state: entry.state,
-      reset_at: entry.resetsAt?.toISOString() ?? null,
-    })),
+    // The throw site's own list is the verdict; the attempted accounts are the fallback.
+    accounts: accountEntries(detail.accounts ?? facts?.accounts ?? [], reconnect),
     // Router-held text, but an operator names pools and an upstream shapes a signal: both pass the
     // same scrub as the sentence (`render.ts`).
     pools: (detail.pools ?? facts?.pools ?? []).map((name) => redactValue(name)),
     signal: detail.signal === undefined ? null : redactValue(detail.signal),
     attempts: facts?.attempts ?? 0,
     request_id: requestId,
-    reconnect: reconnectEntries(reconnectOf(error, facts?.reconnect), consoleUrl),
+    reconnect: reconnectEntries(reconnect, consoleUrl),
   }
+}
+
+/** `reconnect` is who the sentence's closing clause names: a label said there is said. */
+function accountEntries(
+  accounts: readonly WalledAccount[],
+  reconnect: readonly ReconnectAccount[],
+): RouterErrorAccount[] {
+  const named = new Map(reconnect.map(({ accountId, label }) => [accountId, label]))
+  return accounts.map((entry) => {
+    const label = entry.label ?? named.get(entry.accountId)
+    return {
+      account: opaqueAccountRef(entry.accountId),
+      // Operator-typed text, scrubbed like the sentence it also appears in (`render.ts`).
+      label: label === undefined ? null : redactValue(label),
+      provider: entry.provider ?? null,
+      state: entry.state,
+      reset_at: entry.resetsAt?.toISOString() ?? null,
+    }
+  })
 }
 
 /**
@@ -139,11 +158,7 @@ export function verdictObject(verdict: RouterVerdict, requestId: string | null):
       verdict.retryAfterSeconds === undefined
         ? null
         : retryAfterHeaderSeconds(verdict.retryAfterSeconds),
-    accounts: (verdict.accounts ?? []).map((entry) => ({
-      account: opaqueAccountRef(entry.accountId),
-      state: entry.state,
-      reset_at: entry.resetsAt?.toISOString() ?? null,
-    })),
+    accounts: accountEntries(verdict.accounts ?? [], []),
     pools: [],
     signal: verdict.signal === undefined ? null : redactValue(verdict.signal),
     attempts: verdict.attempts ?? 0,

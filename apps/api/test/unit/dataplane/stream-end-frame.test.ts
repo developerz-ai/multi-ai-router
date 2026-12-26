@@ -25,7 +25,12 @@ function breaking(): Response {
 }
 
 async function lastData(ingress: Dialect): Promise<Record<string, unknown>> {
-  const facts = { requestId: "req-1", attempt: 1, accountId: "acct-1" }
+  const facts = {
+    requestId: "req-1",
+    attempt: 1,
+    accountId: "acct-1",
+    provider: "anthropic-api",
+  } as const
   const ending = routerErrorEnding(ingress, facts, undefined)
   const response = relayResponse(breaking(), {}, undefined, ending)
   const data = (await response.text())

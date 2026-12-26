@@ -1070,10 +1070,10 @@ Rules: an upstream error is translated into the **ingress** dialect, so a Claude
 receives an Anthropic-shaped error even when the account that failed was an OpenAI one — or an
 Agent-SDK one. Router-origin errors (`NoHealthyAccountError`, `QuotaExhaustedError`, …) use the same
 shape with a stable HTTP status. `param` and `code` are best-effort and may be null. No error body
-ever carries credential material; an account appears only as its operator label inside a router
-sentence (and, for an account that needs reconnecting, beside its opaque reference in
-`error.router.reconnect` and in `x-router-reconnect-needed` — [below](#reconnect-needed)) and as an
-opaque reference elsewhere in `error.router` — never a row id or a provider-side identity.
+ever carries credential material. In a router sentence an account appears as its operator label, and
+in `error.router` as an opaque reference with its provider id and, where the sentence beside it names
+the account, that same label (`accounts`, `reconnect`; `x-router-reconnect-needed` carries labels too,
+[below](#reconnect-needed)). `error.router` never carries a row id or a provider-side identity.
 
 #### The router error object
 
@@ -1126,7 +1126,7 @@ the whole answer, and its stream just closes. The event:
 
 `router` there is `wall: capacity`, `retryable: true`, `scope: account` (`router` on shutdown),
 `signal` one of `upstream_error` / `upstream_timeout` / `router_shutdown`, `accounts` the one
-account that served (`state` = the signal), `attempts` the number of the attempt that served,
+account that served (`state` = the signal, `label` null: the message names no account), `attempts` the number of the attempt that served,
 `request_id` the request id. The message: `the upstream stream failed after the response began (<signal>); not
 retried, bytes were already sent`, or `the router shut down after the response began; not retried,
 bytes were already sent`.
@@ -1135,7 +1135,7 @@ bytes were already sent`.
 {"type":"error","error":{"type":"rate_limit_error","message":"…","router":{
   "wall":"clock","scope":"pool","retryable":true,
   "reset_at":"2026-11-06T18:00:30.000Z","reset_source":"estimated","retry_after_s":30,
-  "accounts":[{"account":"acct_3f2a…","state":"cooling-down","reset_at":"2026-11-06T18:00:30.000Z"}],
+  "accounts":[{"account":"acct_3f2a…","label":"team-a","provider":"kimi","state":"cooling-down","reset_at":"2026-11-06T18:00:30.000Z"}],
   "pools":["coding"],"signal":"cooling-down","attempts":0,"request_id":"9c1e…"}}}
 ```
 
@@ -1146,7 +1146,7 @@ bytes were already sent`.
 | `retryable` | `true` exactly when `wall` is `clock` or `capacity` |
 | `reset_at`, `reset_source` | A `429`'s refill instant and its provenance (`provider-reported` / `estimated` / `unknown`); `null` otherwise. A `402` never carries one |
 | `retry_after_s` | Equal to the `Retry-After` header, `null` when none is sent |
-| `accounts` | The accounts the verdict names, as `{account, state, reset_at}`: on a `pool` verdict every member by its filter reason (`cooling-down`, `quota-window-spent`, `probe-in-flight`, `exhausted`, `needs-reauth`, `model-unsupported`, …), otherwise each attempted account by its usage outcome. `account` is opaque: `acct_` + 16 hex of SHA-256 of the router id (`errors/account-ref.ts`), the same value as `x-router-account`. Opacity holds only once a caller stops reading sentences: the frozen session-bound one prints the raw router id |
+| `accounts` | The accounts the verdict names, as `{account, label, provider, state, reset_at}`: on a `pool` verdict every member by its filter reason (`cooling-down`, `quota-window-spent`, `probe-in-flight`, `exhausted`, `needs-reauth`, `model-unsupported`, …), otherwise each attempted account by its usage outcome. `account` is opaque: `acct_` + 16 hex of SHA-256 of the router id (`errors/account-ref.ts`), the same value as `x-router-account`. `label` is the operator's label, scrubbed like the message and set only where the message names the account by it: every member of a pool that selection refused (`N of M accounts … (team-a)`), and an attempted account its reconnect clause names. It is `null` for any other attempted account, also under `scope: pool`: `upstream rate limited (…)` does not say whose, nor does a pool whose accounts are all at their in-flight limit (`account-at-capacity`). It is `null` too for a session's bound account, a stream that broke and an answer that could not be translated, so the object never tells a key holder a label the message kept back. `provider` is the account's provider id, `null` where the router does not know it. Opacity holds only once a caller stops reading sentences: the frozen session-bound one prints the raw router id |
 | `pools` | Names of the pools selection drew from |
 | `signal` | Scrubbed like the message. The machine token that decided it: a classifier signal (`anthropic:rate_limit_error`, `openai:insufficient_quota`), a filter reason, `no-account-in-scope`, `timeout`, `awaiting-recovery-permit` (a chain refused only because a recovering account's permit or half-open probe belonged to another request: the router's own bookkeeping, never a provider's window; `reset_at` is the soonest such account's probe hold ending, `reset_source` `estimated`); `null` when none. Open set: a client branches on the tokens it knows and treats any other as unknown |
 | `attempts` | Upstream attempts made before the router answered; `0` when none |

@@ -607,7 +607,16 @@ describe("a streaming client, upstream breaks after content", () => {
       reset_at: null,
       reset_source: null,
       retry_after_s: null,
-      accounts: [{ account: opaqueAccountRef("a"), state: "upstream_error", reset_at: null }],
+      accounts: [
+        {
+          account: opaqueAccountRef("a"),
+          // The event's sentence names no account, so neither does this.
+          label: null,
+          provider: "anthropic-api",
+          state: "upstream_error",
+          reset_at: null,
+        },
+      ],
       pools: [],
       signal: "upstream_error",
       attempts: 1,

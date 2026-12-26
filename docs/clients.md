@@ -413,7 +413,7 @@ Router-authored errors use the dialect you called, with a machine-readable `rout
 {"type":"error","error":{"type":"rate_limit_error","message":"…","router":{
   "wall":"clock","scope":"pool","retryable":true,
   "reset_at":"2026-11-06T18:00:30.000Z","reset_source":"estimated","retry_after_s":30,
-  "accounts":[{"account":"acct_3f2a…","state":"cooling-down","reset_at":"2026-11-06T18:00:30.000Z"}],
+  "accounts":[{"account":"acct_3f2a…","label":"team-a","provider":"kimi","state":"cooling-down","reset_at":"2026-11-06T18:00:30.000Z"}],
   "pools":["coding"],"signal":"cooling-down","attempts":0,"request_id":"9c1e…"}}}
 ```
 
@@ -426,7 +426,8 @@ The OpenAI dialects use the same object: `{"error":{"message":…,"type":…,"pa
 | `retry_after_s` | Equal to the `Retry-After` header, `null` when there is none |
 | `reset_at`, `reset_source` | A `429`'s refill instant and whether it was `provider-reported`, `estimated` or `unknown` |
 | `scope` | Who the verdict is about: `pool`, `account`, `session`, `key`, `request`, `router` |
-| `accounts`, `pools` | Opaque account references (`acct_…`) and pool names, for the operator |
+| `accounts` | The accounts the error is about, as `{account, label, provider, state, reset_at}`: say which one is out from here, not from the message. `account` is an opaque reference (`acct_…`). `label` is the operator's name for it, `null` when the message does not name it (one account's own refusal, accounts at their in-flight limit, a bound session, a broken stream): fall back to `provider`, then `account`. `provider` is its provider id, or `null` |
+| `pools` | Names of the pools the request drew from |
 | `signal` | The machine token that decided it (`anthropic:rate_limit_error`, `cooling-down`, `account-at-capacity`, `router-at-capacity`, `awaiting-recovery-permit`, …) |
 | `attempts`, `request_id` | Candidates attempted, and the id to quote to the operator. It counts a candidate refused by the router's own Claude gate (`account-at-capacity`, `router-at-capacity`) before any upstream was contacted, so it can exceed the number of upstream calls made |
 | `reconnect` | Accounts in your scope that lost their login and must be reconnected by a router admin, as `{account, label, provider, url}` (`url` is the console's Accounts page, `null` without `PUBLIC_URL`); `[]` when none. The message ends with the same instruction in words, so relay it to your human |

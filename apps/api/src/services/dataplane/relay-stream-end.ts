@@ -1,4 +1,4 @@
-import type { Dialect } from "@multi-ai-router/core"
+import type { Dialect, ProviderId } from "@multi-ai-router/core"
 import { type ErrorBody, refusalBody } from "../../errors/render"
 import type { RouterVerdict } from "../../errors/router-object"
 import { encodeSseEvent } from "../translate"
@@ -28,6 +28,7 @@ export interface StreamEndFacts {
   /** The attempt that served the stream: the attempts this request made. */
   readonly attempt: number
   readonly accountId: string
+  readonly provider: ProviderId
 }
 
 /** What a broken stream says before it closes; nothing to a client that has gone. */
@@ -63,7 +64,8 @@ export function streamEndEvent(ingress: Dialect, error: unknown, facts: StreamEn
     scope: shutdown ? "router" : "account",
     signal,
     attempts: facts.attempt,
-    accounts: [{ accountId: facts.accountId, state: signal }],
+    // No label: neither sentence above names the account.
+    accounts: [{ accountId: facts.accountId, provider: facts.provider, state: signal }],
   }
   const status = shutdown ? 503 : signal === "upstream_timeout" ? 504 : 502
   const body = refusalBody(ingress, status, message, signal, verdict, facts.requestId)
