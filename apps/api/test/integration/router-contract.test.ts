@@ -105,7 +105,8 @@ describe("error.router — every ingress dialect", () => {
         const text = await res.clone().text()
 
         expect(res.status).toBe(429)
-        expect(text).toContain("(team-a)")
+        const { error } = JSON.parse(text) as { error: { message: string } }
+        expect(error.message).toContain("(team-a)")
         expect(text).not.toContain("team-b")
         const router = await routerOf(res)
         expect(router).toMatchObject({

@@ -119,9 +119,9 @@ function accountEntries(
   accounts: readonly WalledAccount[],
   reconnect: readonly ReconnectAccount[],
 ): RouterErrorAccount[] {
+  const named = new Map(reconnect.map(({ accountId, label }) => [accountId, label]))
   return accounts.map((entry) => {
-    const label =
-      entry.label ?? reconnect.find((named) => named.accountId === entry.accountId)?.label
+    const label = entry.label ?? named.get(entry.accountId)
     return {
       account: opaqueAccountRef(entry.accountId),
       // Operator-typed text, scrubbed like the sentence it also appears in (`render.ts`).

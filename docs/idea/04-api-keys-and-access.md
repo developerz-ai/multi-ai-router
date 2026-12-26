@@ -448,7 +448,7 @@ mean use of each quota window over those that are neither disabled nor logged ou
 its size and what is left of it in dollars
 ([06-protocol-translation.md](06-protocol-translation.md)). Over one account the mean is that account's
 own reading, and on a shared account it includes what other keys used. A key holder meets the same fact as a
-`429`; a pool's `429` names those accounts by label, in its sentence and in `error.router.accounts`
+`429`; where its sentence names those accounts by label, so does `error.router.accounts`
 ([06-protocol-translation.md](06-protocol-translation.md#the-router-error-object)). The listing says it
 earlier and names nobody.
 
