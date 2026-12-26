@@ -103,15 +103,6 @@ describe("bin/doctor", () => {
       { "database-url": "exit 0", bun: bun("exit 0", "") },
       "no DATABASE_URL for bin/dev and bin/test: bin/setup",
     ],
-    // .env.test names a database that answers, and the one bin/dev starts on is down.
-    [
-      "a dev database that is down behind a working test one",
-      {
-        "database-url": "printf postgres://127.0.0.1:1/tests",
-        bun: bun("read -r url; case $url in */tests) exit 0 ;; esac; echo refused >&2; exit 1"),
-      },
-      "bin/dev: refused",
-    ],
     [
       "a database that is down",
       { bun: bun("echo 'bin/test: nothing is accepting connections' >&2; exit 1") },
@@ -121,6 +112,17 @@ describe("bin/doctor", () => {
     const { code, out } = run(["bin/doctor"], broken)
     expect(out).toContain("✘")
     expect(out).toContain(said)
+    expect(code).toBe(1)
+  })
+
+  test("a dev database that is down is not hidden by a test one that answers", () => {
+    // What .env.test is for: the two commands read different databases.
+    const { code, out } = run(["bin/doctor"], {
+      "database-url": "printf postgres://127.0.0.1:1/tests",
+      bun: bun("read -r url; case $url in */tests) exit 0 ;; esac; echo refused >&2; exit 1"),
+    })
+    expect(out).toContain("bin/dev: refused")
+    expect(out).toContain("the database of bin/test answers")
     expect(code).toBe(1)
   })
 

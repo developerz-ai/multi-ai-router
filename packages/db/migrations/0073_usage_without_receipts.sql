@@ -21,6 +21,7 @@ DECLARE
   state record;
   first_attempt date;
   first_terminal date;
+  first_receipted date;
 BEGIN
   -- A restore replayed over a newer database: the rows are counted, and must not be counted again.
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
@@ -90,14 +91,21 @@ BEGIN
     cost_notional = d.cost_notional + excluded.cost_notional;
   ALTER TABLE usage_daily ENABLE TRIGGER usage_history_baseline_seal;
 
-  -- The first day whose raw rows are all still here; NULL when none was ever deleted. Retention
-  -- deletes oldest first, so a counted day before the oldest row has none left, and only the oldest
-  -- row's own day can have lost some. It has when its counters say more than it holds, whichever
-  -- release deleted them, or when a receipt names an attempt that is gone: on the day 2.16 arrived,
-  -- rows the old rollup never counted hide as many missing ones from the first test. Never later than
+  -- The first day whose raw rows are all still here; NULL when none was ever deleted. Never later than
   -- today, whatever was deleted by hand: an event of a day before this one is refused.
+  --
+  -- By counters, for any release: retention deletes oldest first, so a counted day before the oldest
+  -- row has none left, and the oldest row's own day has lost some when it counted more than it holds.
+  -- By receipts, for attempts since 2.16, whose retention left a row without one where it was: every
+  -- receipt before the oldest row that has one names a row that is gone, and so may one of that day.
+  -- Request rows went by age alone. The scan for that row starts at the first receipt, so old rows
+  -- still waiting for theirs are not read.
   SELECT coalesce((min(created_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_attempt FROM usage_records;
   SELECT coalesce((min(settled_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_terminal FROM usage_request_terminals;
+  SELECT coalesce(((SELECT r.created_at FROM usage_records r
+    WHERE r.created_at >= (SELECT min(day) FROM usage_contributions WHERE kind = 'attempt')::timestamp AT TIME ZONE 'UTC'
+      AND EXISTS (SELECT 1 FROM usage_contributions c WHERE c.kind = 'attempt' AND c.id = r.id AND c.source <> 'legacy_pending')
+    ORDER BY r.created_at LIMIT 1) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_receipted;
   UPDATE usage_history_state SET raw_before_day = least(horizon.day, (now() AT TIME ZONE 'UTC')::date)
   FROM (SELECT greatest(state.retention_before_day,
     (SELECT max(day) + 1 FROM usage_attempt_daily_v2 WHERE day < first_attempt),
@@ -106,9 +114,11 @@ BEGIN
       (SELECT count(*) FROM usage_records WHERE created_at < (first_attempt + 1)::timestamp AT TIME ZONE 'UTC')),
     (SELECT first_terminal + 1 FROM usage_request_daily_v2 WHERE day = first_terminal HAVING sum(requests) >
       (SELECT count(*) FROM usage_request_terminals WHERE settled_at < (first_terminal + 1)::timestamp AT TIME ZONE 'UTC')),
-    (SELECT first_attempt + 1 WHERE EXISTS (SELECT 1 FROM usage_contributions c
-      WHERE c.kind = 'attempt' AND c.day = first_attempt AND NOT EXISTS (SELECT 1 FROM usage_records r
-        WHERE r.id = c.id AND r.created_at < (first_attempt + 1)::timestamp AT TIME ZONE 'UTC')))) AS day) horizon
+    (SELECT max(day) + 1 FROM usage_contributions
+      WHERE kind = 'attempt' AND source <> 'legacy_pending' AND day < first_receipted),
+    (SELECT first_receipted + 1 WHERE EXISTS (SELECT 1 FROM usage_contributions c
+      WHERE c.kind = 'attempt' AND c.day = first_receipted AND NOT EXISTS (SELECT 1 FROM usage_records r
+        WHERE r.id = c.id AND r.created_at < (first_receipted + 1)::timestamp AT TIME ZONE 'UTC')))) AS day) horizon
   WHERE id = 'v2' AND horizon.day IS NOT NULL;
 
   TRUNCATE usage_contributions;
@@ -120,7 +130,8 @@ DROP FUNCTION IF EXISTS usage_history_guard_raw_delete();--> statement-breakpoin
 CREATE OR REPLACE FUNCTION usage_receipts_skip() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   -- Not 'live': a row 2.103.0 found stored and took for uncounted. Of a day whose rows are gone: one
-  -- that may have been counted before they went.
+  -- that may have been counted before they went. A first delivery looks the same and is skipped too,
+  -- on purpose: it is as old as raw retention, and raising would lose the live rows of its batch.
   IF NEW.source <> 'live' OR EXISTS (SELECT 1 FROM usage_history_state WHERE id = 'v2' AND NEW.day < raw_before_day) THEN
     RETURN NULL;
   END IF;

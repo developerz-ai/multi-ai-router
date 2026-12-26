@@ -177,6 +177,13 @@ const rawBefore = async (sql: Sql) =>
     await sql<{ day: string | null }[]>`select raw_before_day::text as day from usage_history_state`
   )[0]?.day
 
+/** A pre-2.16 row redelivered to 2.103.0, which left counting it to its next sweep. */
+const insertPending = async (sql: Sql, row: Attempt) => {
+  await insertRaw(sql, row, false)
+  await sql`insert into usage_contributions (id, kind, day, source, payload_hash, payload)
+    values (${row.id}, 'attempt', ${row.createdAt.slice(0, 10)}, 'legacy_pending', 'hash', '{}')`
+}
+
 describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts", () => {
   beforeAll(() => {
     admin = createDatabase({ url: ownDatabaseUrl, maxConnections: 1 })
@@ -401,6 +408,44 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
         expect(await purgeRaw(sql, "2026-10-02T12:00:00Z")).toBe(1)
         await upgrade(73)
         expect(await rawBefore(sql)).toBe("2026-10-03")
+      })
+    }, 60_000)
+
+    test("sees the rows missing behind an older one that 2.103.0 could not delete", async () => {
+      for (const [purge, gone] of [
+        ["2026-12-04T12:00:00Z", 1],
+        ["2026-12-05T00:00:00Z", 2],
+      ] as const)
+        await on2103(async ({ sql, upgrade }) => {
+          // Its retention deletes only an attempt with a settled receipt, so it leaves these two and
+          // deletes newer ones.
+          await insertRaw(sql, attempt("2026-12-01T11:00:00Z"), true)
+          await insertPending(sql, attempt("2026-12-01T12:00:00Z"))
+          const rows = ["2026-12-04T09:00:00Z", "2026-12-04T21:00:00Z", "2026-12-05T10:00:00Z"]
+          const [morning, ...later] = rows.map((at) => attempt(at)) as [Attempt, ...Attempt[]]
+          await admit(sql, { attempts: [morning, ...later], terminals: [] })
+          expect(await purgeRaw(sql, purge)).toBe(gone)
+          await upgrade(73)
+          expect(await rawBefore(sql)).toBe("2026-12-05")
+          const before = await read(sql, LIFETIME, false)
+          expect(before).toMatchObject([{ attempts: "2" }, { attempts: "2" }, { attempts: "1" }])
+          await admit(sql, { attempts: [morning], terminals: [] })
+          expect(await read(sql, LIFETIME, false)).toEqual(before)
+          const evening = { from: "2026-12-04T20:00:00Z", to: "2026-12-05T00:00:00Z" }
+          expect(await read(sql, evening, false)).toMatchObject([
+            { at: "2026-12-04 00:00", attempts: "2" },
+          ])
+        })
+    }, 60_000)
+
+    test("is not moved by old rows that still wait for their receipt", async () => {
+      await on2103(async ({ sql, upgrade }) => {
+        // Upgraded from before 2.16 minutes ago: only what 2.103.0 wrote itself has one.
+        for (const at of days) await insertRaw(sql, attempt(at), false)
+        await insertPending(sql, attempt("2026-12-01T12:00:00Z"))
+        await admit(sql, { attempts: [attempt("2026-12-03T10:00:00Z")], terminals: [] })
+        await upgrade(73)
+        expect(await rawBefore(sql)).toBeNull()
       })
     }, 60_000)
 

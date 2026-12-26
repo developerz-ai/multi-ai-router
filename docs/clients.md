@@ -145,20 +145,20 @@ The prefix is removed before the request leaves, so the router sees the plain mo
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "providers": {
+  "provider": {
     "router": {
       "name": "Multi AI Router",
       "env": ["MULTI_AI_ROUTER_KEY"],   // set this env var to your mar_live_… key
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://localhost:8080/v1" },
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://localhost:8080/v1" },
       "models": { "gpt-5": { "name": "GPT-5" } }   // the names your key can use
     }
   }
 }
 ```
 
-The model is then `router/gpt-5`. An OpenCode too old to know `providers` reads the deprecated `provider`
-object instead, with `npm` and `options` where this has `package` and `settings`.
+The model is then `router/gpt-5`. This form works in OpenCode 1 and 2 (run on 1.19.6 and 2.6.7). The page
+linked above shows the newer `providers` object, which OpenCode 1 does not read.
 
 ## Cursor
 
