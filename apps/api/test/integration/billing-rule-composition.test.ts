@@ -66,8 +66,10 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
     const upstream = async (input: Request | URL | string, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input.toString(), init)
       const text = await request.text()
-      sent.push({ url: request.url, body: text === "" ? null : JSON.parse(text) })
-      if (new URL(request.url).pathname.endsWith("/models"))
+      // The scheduler reads the listings on its own clock: a read of one is no answer to a request.
+      const listing = new URL(request.url).pathname.endsWith("/models")
+      if (!listing) sent.push({ url: request.url, body: JSON.parse(text) })
+      if (listing)
         return Response.json({
           data: ["newvendor/dear-0", CHEAP, CHEAPER, DEAR, VENDOR].map((id, at) => ({
             id,
