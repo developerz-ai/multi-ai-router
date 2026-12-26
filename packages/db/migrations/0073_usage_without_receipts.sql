@@ -100,6 +100,12 @@ BEGIN
   -- receipt before the oldest row that has one names a row that is gone, and so may one of that day.
   -- Request rows went by age alone. The scan for that row starts at the first receipt, so old rows
   -- still waiting for theirs are not read.
+  -- Both stop at the oldest such row, so they need one thing to hold: nothing is delivered for the first
+  -- time after its own day was purged. The writer's queue is in memory only and stamps a row when its
+  -- request starts, so a row is late by the length of a request and an outage, not by a retention
+  -- window: one hour at most over 3.4 M production rows. Comparing every later day instead would trust
+  -- any day whose counters disagree with its rows, and a day named here loses its rows to the next
+  -- retention run.
   SELECT coalesce((min(created_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_attempt FROM usage_records;
   SELECT coalesce((min(settled_at) AT TIME ZONE 'UTC')::date, 'infinity') INTO first_terminal FROM usage_request_terminals;
   SELECT coalesce(((SELECT r.created_at FROM usage_records r
