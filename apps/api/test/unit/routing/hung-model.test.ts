@@ -30,53 +30,56 @@ describe("what counts as a hang", () => {
 })
 
 describe("the hold", () => {
+  /** An attempt sent at one minute and given up on at another. */
+  const attempt = (started: number, ended: number) => ({
+    startedAt: at(started * MINUTE),
+    endedAt: at(ended * MINUTE),
+  })
+  const held = (from: number, until: number, strikes = 3): HungModel => ({
+    strikes,
+    hold: { from: at(from * MINUTE), until: at(until * MINUTE) },
+  })
+
   test("strikes under the threshold hold nothing", () => {
-    const one = strikeHung(undefined, NOW, OPTIONS)
-    const two = strikeHung(one, at(MINUTE), OPTIONS)
+    const one = strikeHung(undefined, attempt(0, 2), OPTIONS)
+    const two = strikeHung(one, attempt(1, 3), OPTIONS)
     expect([one, two]).toEqual([{ strikes: 1 }, { strikes: 2 }])
-    expect(hungHold(two, at(MINUTE))).toBeNull()
+    expect(hungHold(two, at(3 * MINUTE))).toBeNull()
+    expect(strikeHung(two, attempt(2, 4), OPTIONS)).toEqual(held(4, 6))
   })
 
   test("doubles per hung probe and stops at the ceiling", () => {
-    let hung: HungModel | undefined
-    let now = NOW
+    let hung = held(0, 2)
     const minutes: number[] = []
-    for (let i = 0; i < 8; i += 1) {
-      hung = strikeHung(hung, now, OPTIONS)
-      if (hung.until === undefined) continue
-      minutes.push((hung.until.getTime() - now.getTime()) / MINUTE)
-      now = hung.until
+    for (let i = 0; i < 5; i += 1) {
+      const sent = hung.hold?.until ?? NOW
+      const ended = new Date(sent.getTime() + 5 * MINUTE)
+      hung = strikeHung(hung, { startedAt: sent, endedAt: ended }, OPTIONS)
+      minutes.push(((hung.hold?.until.getTime() ?? 0) - ended.getTime()) / MINUTE)
     }
-    expect(minutes).toEqual([2, 4, 8, 15, 15, 15])
+    expect(minutes).toEqual([4, 8, 15, 15, 15])
   })
 
-  test("attempts already in flight when it formed are the same incident", () => {
-    const held: HungModel = { strikes: 3, until: at(2 * MINUTE) }
-    expect(strikeHung(held, at(MINUTE), OPTIONS)).toBe(held)
-    // Its end is exclusive: at that instant the pair may be asked, and a hang is news.
-    expect(strikeHung(held, at(2 * MINUTE), OPTIONS).strikes).toBe(4)
-  })
-
-  test("a probe that hung is news, though the pair was refusing everyone else meanwhile", () => {
-    const probing: HungModel = {
-      strikes: 3,
-      until: at(0),
-      probe: { token: 1, until: at(15 * MINUTE) },
-    }
-    expect(strikeHung(probing, at(5 * MINUTE), OPTIONS)).toEqual({
-      strikes: 4,
-      until: at(9 * MINUTE),
-    })
+  test("an attempt sent before it formed is the same incident, inside the hold and after it", () => {
+    const hold = held(5, 7)
+    expect(strikeHung(hold, attempt(4, 6), OPTIONS)).toBe(hold)
+    expect(strikeHung(hold, attempt(4, 9), OPTIONS)).toBe(hold)
+    // One that ends while a probe is out neither doubles the hold nor takes the probe's turn.
+    const probing = { ...hold, probe: { token: 1, until: at(17 * MINUTE) } }
+    expect(strikeHung(probing, attempt(4, 8), OPTIONS)).toBe(probing)
+    // The probe itself, sent after it, is news.
+    expect(strikeHung(probing, attempt(7, 12), OPTIONS)).toEqual(held(12, 16, 4))
   })
 
   test("names its end, and while a probe is out names none", () => {
+    const hold = { from: at(-1), until: at(1) }
     expect(hungHold(undefined, NOW)).toBeNull()
-    expect(hungHold({ strikes: 3, until: at(1) }, NOW)).toEqual({ resetsAt: at(1) })
-    expect(hungHold({ strikes: 3, until: at(0) }, NOW)).toBeNull()
-    const probe = { token: 1, until: at(1) }
-    expect(hungHold({ strikes: 3, until: at(0), probe }, NOW)).toEqual({})
+    expect(hungHold({ strikes: 3, hold }, NOW)).toEqual({ resetsAt: at(1) })
+    expect(hungHold({ strikes: 3, hold }, at(1))).toBeNull()
+    const probe = { token: 1, until: at(9) }
+    expect(hungHold({ strikes: 3, hold, probe }, at(1))).toEqual({})
     // The claim's own end is the exit for a probe that never reports.
-    expect(hungHold({ strikes: 3, until: at(0), probe }, at(1))).toBeNull()
+    expect(hungHold({ strikes: 3, hold, probe }, at(9))).toBeNull()
   })
 })
 
@@ -86,7 +89,7 @@ describe("selection over a snapshot with a held pair", () => {
       modelAliases: { free: "vendor/hung" },
       hungModels: new Map([["vendor/hung", hung]]),
     })
-  const held = nim({ strikes: 3, until: at(2 * MINUTE) })
+  const held = nim({ strikes: 3, hold: { from: NOW, until: at(2 * MINUTE) } })
   const backup = account("backup", { modelAliases: { free: "vendor/fine" } })
   const chain = pool("app", ["nim", "backup"], { policy: "priority-failover" })
   const pick = (model: string, accounts = [held, backup], now = NOW) =>
@@ -116,6 +119,22 @@ describe("selection over a snapshot with a held pair", () => {
       "1 of 1 account in pool app is not answering requests for this model (nim), earliest reset 2026-01-01T12:02:00.000Z (estimated)",
     )
     expect(refused.decision.rejected[0]).toMatchObject({ modelHold: true, hung: true })
+  })
+
+  test("an account that is itself out says so, with its own longer wait", () => {
+    const cooling = {
+      ...held,
+      status: "cooling_down" as const,
+      health: {
+        ...held.health,
+        cooldownUntil: at(60 * MINUTE),
+        cooldownSource: "provider-reported" as const,
+      },
+    }
+    const refused = pick("free", [cooling])
+    if (refused.ok) throw new Error("a cooling account was offered")
+    expect(refused.decision.rejected[0]).toMatchObject({ resetsAt: at(60 * MINUTE) })
+    expect(refused.decision.rejected[0]?.hung).toBeUndefined()
   })
 
   test("beside a rate-limited account, each condition is named", () => {

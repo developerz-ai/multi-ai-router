@@ -252,6 +252,7 @@ export interface SelectionOptions {
    * Default: `no-candidates.ts`, `DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS`.
    */
   readonly unknownResetRetryAfterSeconds?: number
+  readonly ignoreHungModels?: boolean // not inference (`dataplane/hung-attempt.ts`, `selectionFor`)
 }
 
 /** One in-scope account, carrying the membership values the policies rank on. */

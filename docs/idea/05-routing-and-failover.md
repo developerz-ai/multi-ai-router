@@ -257,18 +257,21 @@ the account (`routing/hung-model.ts`, kept in `AccountSnapshot.hungModels` by
 (`dataplane/probe.ts`), while the ones beside it go to the next account. Another hang doubles the hold,
 to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output forgets the pair.
 
+- **What was sent before a hold belongs to it.** Such an attempt may end minutes later, even while the
+  probe is out: it neither doubles the hold nor takes the probe's turn.
 - **Only an answer clears a strike.** A `429` does not: NVIDIA's limiter answers for a model that hangs.
   That is also why these strikes are kept beside the throttle hold and not in it.
 - **What it looks like.** One `model_hung` warn line per hold, and with no other account a `429` whose
   `Retry-After` is the hold's end, or `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` while the probe is out.
-- **Not judged this way:** a token count, an embedding, and a Claude subscription, whose silence is its own
-  process or session. Those stay the account's failure. So does a timeout on an account that is itself on
+- **The account's own state comes first.** One that is cooling or spent says so, with that reset.
+- **Not judged this way, nor held by it:** a token count, an embedding, and a Claude subscription, whose
+  silence is its own process or session. Those stay the account's failure. So does a timeout on an account that is itself on
   trial, which still owes its verdict.
 
-Replayed over the 90 days of rows before it shipped, the rule avoids 560 of 1672 hung attempts (2034
-minutes), 253 of kimi's 355 among them, and holds back 349 requests that were answered: 309 of them one
+Replayed over the 90 days of rows before it shipped, the rule avoids 541 of 1679 hung attempts (1940
+minutes), 258 of kimi's 362 among them, and holds back 305 requests that were answered: 267 of them one
 NVIDIA model's, out of its 108,416. No model on a subscription is ever held. With two strikes instead of
-three, 59 more are avoided and subscriptions' models (`glm-5.3-flash`, `k3`) start being held.
+three, 56 more are avoided and subscriptions' models (`glm-5.3-flash`, `k3`) start being held.
 
 **No shorter first-byte deadline for `free`.** The first byte of a non-streamed answer is the whole answer,
 and that is how nearly every `free` answer in the rows arrived. Gemini's took up to 334 s: a deadline of

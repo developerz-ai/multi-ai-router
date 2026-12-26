@@ -105,16 +105,6 @@ export function evaluateCandidate(
       resetsAt: refused.until,
       ...(refused.resetSource === undefined ? {} : { resetSource: refused.resetSource }),
     })
-  // It takes requests for this model and never answers them; its other models still serve.
-  const hung = hungHold(account.hungModels?.get(resolution.upstreamModel), now)
-  if (hung !== null)
-    return drop({
-      reason: "cooling-down",
-      modelHold: true,
-      hung: true,
-      ...hung,
-      resetSource: "estimated",
-    })
 
   const threshold = options.quotaSpentThreshold ?? DEFAULT_QUOTA_SPENT_THRESHOLD
   // Per requested model and per window: a spent Opus window drops this account for Opus alone.
@@ -177,6 +167,21 @@ export function evaluateCandidate(
   }
 
   if (spentDrop !== null) return spentDrop
+
+  // Last, because it is the router's own estimate about one model: whatever keeps the whole account
+  // out is the truer reason and the truer wait.
+  const hung =
+    options.ignoreHungModels === true
+      ? null
+      : hungHold(account.hungModels?.get(resolution.upstreamModel), now)
+  if (hung !== null)
+    return drop({
+      reason: "cooling-down",
+      modelHold: true,
+      hung: true,
+      ...hung,
+      resetSource: "estimated",
+    })
 
   return {
     ok: true,

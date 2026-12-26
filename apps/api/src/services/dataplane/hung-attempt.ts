@@ -1,7 +1,8 @@
-import type { AttemptFailure, UnansweredAttempt } from "../routing"
+import type { AttemptFailure, SelectionOptions, UnansweredAttempt } from "../routing"
 import type { AttemptRelay } from "./chain-relay-types"
 import type { ServableCandidate } from "./plan"
 import type { DispatchRuntime } from "./runtime"
+import type { UpstreamOperation } from "./types"
 
 /**
  * Whether how this attempt ends says anything about its model: an inference call over HTTP. A token
@@ -13,6 +14,14 @@ export function judgesModel(
   servable: Pick<ServableCandidate, "kind">,
 ): boolean {
   return servable.kind === "http" && runtime.operation === "messages"
+}
+
+/** The selection half of {@link judgesModel}: a model that hangs may still count tokens or embed. */
+export function selectionFor(
+  operation: UpstreamOperation,
+  options: SelectionOptions | undefined,
+): SelectionOptions | undefined {
+  return operation === "messages" ? options : { ...options, ignoreHungModels: true }
 }
 
 /**
@@ -30,11 +39,12 @@ export function recordHungAttempt(
   ctx: Pick<AttemptRelay, "runtime" | "log">,
   servable: ServableCandidate,
   ending: UnansweredAttempt | null,
+  startedAt: Date,
 ): boolean {
   if (ending === null || !judgesModel(ctx.runtime, servable)) return false
   const { account, upstreamModel } = servable
   const { health, clock } = ctx.runtime
-  const hung = health.modelUnanswered(account.id, upstreamModel, ending, clock.now())
+  const hung = health.modelUnanswered(account.id, upstreamModel, ending, startedAt, clock.now())
   if (hung === null) return false
   if (hung.heldUntil !== undefined)
     ctx.log?.warn("model held off its account: it takes requests and does not answer", {

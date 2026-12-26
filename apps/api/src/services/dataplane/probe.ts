@@ -1,6 +1,10 @@
 import type { Candidate } from "../routing"
 import type { CandidateDropReason } from "./chain-drop-log"
 import type { HealthStore } from "./health"
+import { ADMITTED } from "./health-hung-models"
+import { judgesModel } from "./hung-attempt"
+import type { ServableCandidate } from "./plan"
+import type { DispatchRuntime } from "./runtime"
 
 /**
  * The half-open probe gate, as the failover chain sees it.
@@ -75,13 +79,17 @@ export type AttemptAdmission =
  * once its hold lapsed, and a pair held since this request selected it is dropped here.
  */
 export function admitAttempt(
-  health: Pick<HealthStore, "admitProbe" | "releaseProbe" | "admitHungModel">,
-  candidate: Candidate,
+  runtime: Pick<DispatchRuntime, "health" | "operation">,
+  servable: Pick<ServableCandidate, "kind" | "candidate">,
   now: Date,
 ): AttemptAdmission {
+  const { health } = runtime
+  const { candidate } = servable
   const account = admitHalfOpenProbe(health, candidate, now)
   if (!account.admitted) return { admitted: false, refusal: "half-open-probe-in-flight" }
-  const model = health.admitHungModel(candidate.account.id, candidate.upstreamModel, now)
+  const model = judgesModel(runtime, servable)
+    ? health.admitHungModel(candidate.account.id, candidate.upstreamModel, now)
+    : ADMITTED
   if (!model.admitted) {
     account.release()
     return { admitted: false, refusal: "hung-model-held" }

@@ -112,11 +112,26 @@ describe("the breaker's environment reaches the breaker", () => {
     })
     const after = (ms: number) => new Date(NOW.getTime() + ms)
     const hang = (waitedMs: number, now: Date) =>
-      health.modelUnanswered("a", "m", { waitedMs }, now)
+      health.modelUnanswered("a", "m", { waitedMs }, now, now)
 
     expect(hang(4_999, NOW)).toBeNull()
     expect(hang(5_000, NOW)?.heldUntil).toEqual(after(10_000))
     expect(hang(5_000, after(10_000))?.heldUntil).toEqual(after(25_000))
+  })
+
+  test("a probe of a hung model keeps its turn for the longest silence the deadlines allow", () => {
+    const probedFor = (deadlines: Record<string, string>) => {
+      const { health } = runtimeWith({ ROUTING_FAILURE_THRESHOLD: "1", ...deadlines })
+      health.modelUnanswered("a", "m", "deadline", NOW, NOW)
+      const probeAt = new Date(NOW.getTime() + 120_000)
+      health.admitHungModel("a", "m", probeAt)
+      const claim = health.stateOf("a").hungModels?.get("m")?.probe
+      return (claim?.until.getTime() ?? 0) - probeAt.getTime()
+    }
+    const wide = probedFor({ UPSTREAM_TIMEOUT_MS: "900000" })
+    expect(wide).toBe(900_000)
+    // A short total deadline does not bound a stream, whose first byte and idle gap have their own.
+    expect(probedFor({ UPSTREAM_TIMEOUT_MS: "60000" })).toBeGreaterThan(60_000)
   })
 
   test("ROUTING_AUTH_FAILURE_MAX_COOLDOWN_MS caps how far a refused key's re-test cadence grows", () => {

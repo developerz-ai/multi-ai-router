@@ -39,8 +39,10 @@ export function cancelledBeforeRelay(
 ): Response {
   const { runtime } = ctx
   try {
-    if (isCancelledOutcome(outcome))
-      recordHungAttempt(ctx, servable, { waitedMs: runtime.clock.elapsed() - at.started })
+    if (isCancelledOutcome(outcome)) {
+      const waitedMs = runtime.clock.elapsed() - at.started
+      recordHungAttempt(ctx, servable, { waitedMs }, at.startedAt)
+    }
     if (outcome.kind === "success") void outcome.response.body?.cancel().catch(() => {})
     ;(runtime.recordTerminal ?? runtime.record)(
       attemptRecord({

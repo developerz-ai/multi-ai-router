@@ -122,10 +122,28 @@ describe("a committed stream", () => {
     expect(stalled.strikes()).toEqual([0, 1])
   })
 
-  test("forgives the pair at its first output, not when the stream ends minutes later", () => {
+  const clean: RelayVerdict = {
+    outcome: "success",
+    errorClass: null,
+    failure: null,
+    recovery: "succeeded",
+  }
+
+  test("forgives the pair at its first output, and only then: its end is old news", () => {
     const one = attempt()
     one.fail(TIMEOUT)
-    one.relay().firstOutput()
+    const long = one.relay()
+    long.firstOutput()
+    expect(one.strikes()).toEqual([0, 0])
+    one.fail(TIMEOUT)
+    long.settle(clean, true)
+    expect(one.strikes()).toEqual([1, 0])
+  })
+
+  test("with no output frame to see, as in a JSON answer, forgives it when it ends", () => {
+    const one = attempt()
+    one.fail(TIMEOUT)
+    one.relay().settle(clean, true)
     expect(one.strikes()).toEqual([0, 0])
   })
 })

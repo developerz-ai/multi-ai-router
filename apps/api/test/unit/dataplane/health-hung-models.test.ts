@@ -11,7 +11,7 @@ const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000)
 
 function held() {
   const health = createHealthStore({ jitter: () => 0 })
-  for (let i = 0; i < 3; i += 1) health.modelUnanswered("a", MODEL, "deadline", T0)
+  for (let i = 0; i < 3; i += 1) health.modelUnanswered("a", MODEL, "deadline", at(-5), T0)
   return health
 }
 const entry = (health: ReturnType<typeof held>) => health.stateOf("a").hungModels?.get(MODEL)
@@ -19,12 +19,12 @@ const entry = (health: ReturnType<typeof held>) => health.stateOf("a").hungModel
 describe("the hold", () => {
   test("only the strike that starts one says so, and the account's breaker is never touched", () => {
     const health = createHealthStore({ jitter: () => 0 })
-    const strike = () => health.modelUnanswered("a", MODEL, { waitedMs: 120_000 }, T0)
+    const strike = () => health.modelUnanswered("a", MODEL, { waitedMs: 120_000 }, at(-2), T0)
     expect(strike()).toEqual({ strikes: 1 })
     expect(strike()).toEqual({ strikes: 2 })
     expect(strike()).toEqual({ strikes: 3, heldUntil: at(2) })
     expect(strike()).toEqual({ strikes: 3 })
-    expect(health.modelUnanswered("a", MODEL, { waitedMs: 1_000 }, T0)).toBeNull()
+    expect(health.modelUnanswered("a", MODEL, { waitedMs: 1_000 }, T0, T0)).toBeNull()
     expect(health.stateOf("a").breaker).toMatchObject({ status: "active", consecutiveFailures: 0 })
   })
 
@@ -69,35 +69,69 @@ describe("the probe", () => {
   test("a release after the verdict leaves the new hold standing", () => {
     const health = held()
     const probe = health.admitHungModel("a", MODEL, at(2))
-    expect(health.modelUnanswered("a", MODEL, "deadline", at(7))).toEqual({
+    expect(health.modelUnanswered("a", MODEL, "deadline", at(2), at(7))).toEqual({
       strikes: 4,
       heldUntil: at(11),
     })
     probe.release()
-    expect(entry(health)).toEqual({ strikes: 4, until: at(11) })
+    expect(entry(health)).toEqual({ strikes: 4, hold: { from: at(7), until: at(11) } })
   })
 
-  test("a probe that never reports lets the next one go after the longest hold", () => {
+  test("a request sent before the hold that gives up while the probe is out leaves it its turn", () => {
     const health = held()
     health.admitHungModel("a", MODEL, at(2))
-    expect(health.admitHungModel("a", MODEL, at(16)).admitted).toBe(false)
-    expect(health.admitHungModel("a", MODEL, at(17)).admitted).toBe(true)
+    expect(health.modelUnanswered("a", MODEL, "deadline", at(-1), at(4))).toEqual({ strikes: 3 })
+    expect(health.admitHungModel("a", MODEL, at(4)).admitted).toBe(false)
+  })
+
+  test("a probe that never reports lets the next one go once no attempt could still be waiting", () => {
+    const health = held()
+    health.admitHungModel("a", MODEL, at(2))
+    expect(health.admitHungModel("a", MODEL, at(11.9)).admitted).toBe(false)
+    expect(health.admitHungModel("a", MODEL, at(12)).admitted).toBe(true)
   })
 
   test("a pair with strikes but no hold is not gated", () => {
     const health = createHealthStore()
-    health.modelUnanswered("a", MODEL, "deadline", T0)
+    health.modelUnanswered("a", MODEL, "deadline", T0, T0)
     expect(health.admitHungModel("a", MODEL, T0).admitted).toBe(true)
     expect(health.admitHungModel("a", MODEL, T0).admitted).toBe(true)
   })
 })
 
+test("names a client makes up are forgotten oldest first, and a held model never is", () => {
+  const health = held()
+  for (let i = 0; i < 600; i += 1) health.modelUnanswered("a", `made-up-${i}`, "deadline", T0, T0)
+  const kept = [...(health.stateOf("a").hungModels?.keys() ?? [])]
+  expect(kept).toHaveLength(500)
+  expect(kept).toContain(MODEL)
+  expect(kept).toContain("made-up-599")
+  expect(kept).not.toContain("made-up-0")
+})
+
 describe("the chain's gate over both", () => {
-  const asked = (halfOpen: boolean) =>
-    candidate(routingAccount("a"), 0, { halfOpen, upstreamModel: MODEL })
+  type Gate = Parameters<typeof admitAttempt>
+  const gate = (
+    health: ReturnType<typeof held>,
+    halfOpen: boolean,
+    now: Date,
+    operation: Gate[0]["operation"] = "messages",
+    kind: Gate[1]["kind"] = "http",
+  ) =>
+    admitAttempt(
+      { health, operation },
+      { kind, candidate: candidate(routingAccount("a"), 0, { halfOpen, upstreamModel: MODEL }) },
+      now,
+    )
+
+  test("a token count, an embedding and a Claude subscription are not held by it", () => {
+    expect(gate(held(), false, at(1), "count-tokens").admitted).toBe(true)
+    expect(gate(held(), false, at(1), "embeddings").admitted).toBe(true)
+    expect(gate(held(), false, at(1), "messages", "sdk").admitted).toBe(true)
+  })
 
   test("a pair held since selection is dropped, and says it was the model", () => {
-    expect(admitAttempt(held(), asked(false), at(1))).toEqual({
+    expect(gate(held(), false, at(1))).toEqual({
       admitted: false,
       refusal: "hung-model-held",
     })
@@ -107,7 +141,7 @@ describe("the chain's gate over both", () => {
     const health = held()
     health.recordFailure("a", { kind: "rate-limited", message: "429" }, T0)
     const cooled = at(1)
-    expect(admitAttempt(health, asked(true), cooled).admitted).toBe(false)
+    expect(gate(health, true, cooled).admitted).toBe(false)
     expect(health.stateOf("a").probeHeldUntil).toBeNull()
   })
 
@@ -115,7 +149,7 @@ describe("the chain's gate over both", () => {
     const health = held()
     health.recordFailure("a", { kind: "rate-limited", message: "429" }, T0)
     health.admitProbe("a", at(2))
-    expect(admitAttempt(health, asked(true), at(2))).toEqual({
+    expect(gate(health, true, at(2))).toEqual({
       admitted: false,
       refusal: "half-open-probe-in-flight",
     })
@@ -125,11 +159,11 @@ describe("the chain's gate over both", () => {
   test("admitted by both, one release frees both", () => {
     const health = held()
     health.recordFailure("a", { kind: "rate-limited", message: "429" }, T0)
-    const turn = admitAttempt(health, asked(true), at(2))
+    const turn = gate(health, true, at(2))
     if (!turn.admitted) throw new Error("the probe was refused")
     expect(health.stateOf("a").probeHeldUntil).not.toBeNull()
     turn.release()
     expect(health.stateOf("a").probeHeldUntil).toBeNull()
-    expect(entry(health)).toEqual({ strikes: 3, until: at(2) })
+    expect(entry(health)).toEqual({ strikes: 3, hold: { from: T0, until: at(2) } })
   })
 })

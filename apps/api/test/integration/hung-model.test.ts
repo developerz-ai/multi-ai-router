@@ -333,6 +333,26 @@ test("the model `free` walks past a held model to the next one on the same accou
   expect(await chat()).toBe(first)
 })
 
+test("a held model still counts tokens: that is another endpoint", async () => {
+  const h = harness({
+    accounts: [account("a", { apiKey: "sk-a", cipher: CRYPTOR })],
+    responses: [
+      () => {
+        if (h.upstream.calls.at(-1)?.url.endsWith("/count_tokens"))
+          return jsonResponse(200, { input_tokens: 7 })
+        h.clock.advance(302 * SECOND)
+        return jsonResponse(504, { type: "error", error: { type: "timeout", message: "late" } })
+      },
+    ],
+  })
+  const ask = (path: string) => h.app.request(path, post(undefined, bearer()))
+  for (let i = 0; i < 3; i += 1) await (await ask("/v1/messages")).text()
+  expect((await ask("/v1/messages")).status).toBe(429)
+  const counted = await ask("/v1/messages/count_tokens")
+  expect(counted.status).toBe(200)
+  expect(await counted.json()).toEqual({ input_tokens: 7 })
+})
+
 test("the hold is one warn line naming the account, the model and when it ends", async () => {
   const router = setup(hang)
   for (let i = 0; i < 3; i += 1) await router.hangsUpAfter(2 * MINUTE)

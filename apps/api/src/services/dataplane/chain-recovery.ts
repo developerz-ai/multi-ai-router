@@ -22,6 +22,7 @@ export function recordChainFailure(
   recovery: RecoveryAttempt | undefined,
   applyQuota = true,
   retriedInPlace = false,
+  startedAt = now,
 ): number | null {
   // SDK preparation can fail before the final start guard consumes any provider authority.
   if (recovery !== undefined && !recovery.started()) return null
@@ -73,7 +74,7 @@ export function recordChainFailure(
 
   // No response byte for as long as anybody waited: this model's silence, and the account's others
   // may be answering. An account already on trial still owes its own verdict.
-  const hung = recordHungAttempt(ctx, servable, unansweredBy(outcome.failure))
+  const hung = recordHungAttempt(ctx, servable, unansweredBy(outcome.failure), startedAt)
   if (hung && !(recovery?.designated ?? servable.candidate.halfOpen)) {
     recovery?.finish("uncertain")
     return null

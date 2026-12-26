@@ -18,9 +18,9 @@ import { backoffMs } from "./backoff"
 export interface HungModel {
   /** Attempts in a row that ended with no response byte. Only an answer clears them. */
   readonly strikes: number
-  /** Held until here; absent under the threshold. */
-  readonly until?: Date
-  /** The one request testing the pair after `until`, and when its claim lapses if it never reports. */
+  /** The last hold; absent under the threshold. Past `until`, one request may probe. */
+  readonly hold?: { readonly from: Date; readonly until: Date }
+  /** The one request testing the pair after a hold, and when its claim lapses if it never reports. */
   readonly probe?: { readonly token: number; readonly until: Date }
 }
 
@@ -54,22 +54,25 @@ export function isHung(ending: UnansweredAttempt, options: HungModelOptions): bo
   return ending === "deadline" || ending.waitedMs >= options.afterMs
 }
 
-/** One more hung attempt. A hold already standing is one incident: what was in flight steps nothing. */
+/**
+ * One more hung attempt. One sent before the last hold formed is part of the incident that formed it,
+ * whenever it ends: it steps nothing, and leaves a probe that is out meanwhile its turn.
+ */
 export function strikeHung(
   prior: HungModel | undefined,
-  now: Date,
+  attempt: { readonly startedAt: Date; readonly endedAt: Date },
   options: HungModelOptions,
 ): HungModel {
-  if (prior !== undefined && prior.probe === undefined && hungHold(prior, now) !== null)
-    return prior
+  if (prior?.hold !== undefined && attempt.startedAt <= prior.hold.from) return prior
   const strikes = (prior?.strikes ?? 0) + 1
   const holds = strikes - options.threshold + 1
   if (holds < 1) return { strikes }
+  const from = attempt.endedAt
   const holdMs = backoffMs(holds, {
     baseBackoffMs: options.holdMs,
     maxBackoffMs: options.maxHoldMs,
   })
-  return { strikes, until: new Date(now.getTime() + holdMs) }
+  return { strikes, hold: { from, until: new Date(from.getTime() + holdMs) } }
 }
 
 /**
@@ -81,5 +84,5 @@ export function hungHold(
   now: Date,
 ): { readonly resetsAt?: Date } | null {
   if (hung?.probe !== undefined && hung.probe.until > now) return {}
-  return hung?.until !== undefined && hung.until > now ? { resetsAt: hung.until } : null
+  return hung?.hold !== undefined && hung.hold.until > now ? { resetsAt: hung.hold.until } : null
 }

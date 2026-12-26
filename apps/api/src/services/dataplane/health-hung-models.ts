@@ -19,20 +19,33 @@ export interface HungModelTurn {
   release(): void
 }
 
+/**
+ * `HealthStoreOptions.hungModelProbeMs` when unset: `UPSTREAM_TIMEOUT_MS`'s default, the longest an
+ * attempt goes without a byte.
+ */
+const DEFAULT_PROBE_MS = 600_000
+
+/**
+ * Models remembered per account, the least recently struck forgotten first. A held one never is. Over
+ * any real list (OpenRouter's has 442): it bounds an account that takes every name a client makes up.
+ */
+const MAX_REMEMBERED = 500
+
 const NOTHING_HELD = (): void => undefined
-const ADMITTED: HungModelTurn = { admitted: true, release: NOTHING_HELD }
+export const ADMITTED: HungModelTurn = { admitted: true, release: NOTHING_HELD }
 const REFUSED: HungModelTurn = { admitted: false, release: NOTHING_HELD }
 
 /** What the health store remembers of models that stopped answering (`routing/hung-model.ts`). */
 export interface HungModelStore {
   /**
-   * An attempt on this pair ended with no response byte. `null`: too soon to say it hung, and nothing
-   * is counted. `heldUntil`: this one started a hold.
+   * An attempt on this pair, sent at `startedAt`, ended with no response byte. `null`: too soon to say
+   * it hung, and nothing is counted. `heldUntil`: this one started a hold.
    */
   modelUnanswered(
     accountId: string,
     upstreamModel: string,
     ending: UnansweredAttempt,
+    startedAt: Date,
     now: Date,
   ): { readonly strikes: number; readonly heldUntil?: Date } | null
   /** The model produced output here, so whatever hung before it is over. */
@@ -52,42 +65,45 @@ export function hungModelMethods(
     holdMs: store.hungModelHoldMs ?? DEFAULT_HUNG_MODEL_HOLD_MS,
     maxHoldMs: store.hungModelMaxHoldMs ?? DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
   }
+  const probeMs = store.hungModelProbeMs ?? DEFAULT_PROBE_MS
   let tokens = 0
   const of = (accountId: string, model: string) => read(accountId).hungModels?.get(model)
-  const put = (accountId: string, model: string, next: HungModel | null): void => {
+  /** Replaces one entry and puts it last, so the first is the one struck longest ago. */
+  const put = (accountId: string, model: string, next: HungModel | null, now?: Date): void => {
     const hungModels = new Map(read(accountId).hungModels)
-    if (next === null) hungModels.delete(model)
-    else hungModels.set(model, next)
+    hungModels.delete(model)
+    if (next !== null) hungModels.set(model, next)
+    if (now !== undefined && hungModels.size > MAX_REMEMBERED) {
+      const idle = [...hungModels].find(([, hung]) => hungHold(hung, now) === null)
+      if (idle !== undefined) hungModels.delete(idle[0])
+    }
     write(accountId, { hungModels })
   }
   return {
-    modelUnanswered(accountId, model, ending, now) {
+    modelUnanswered(accountId, model, ending, startedAt, now) {
       if (!isHung(ending, options)) return null
       const prior = of(accountId, model)
-      const next = strikeHung(prior, now, options)
+      const next = strikeHung(prior, { startedAt, endedAt: now }, options)
       if (next === prior) return { strikes: next.strikes }
-      put(accountId, model, next)
-      const { strikes, until } = next
-      return until === undefined ? { strikes } : { strikes, heldUntil: until }
+      put(accountId, model, next, now)
+      const { strikes, hold } = next
+      return hold === undefined ? { strikes } : { strikes, heldUntil: hold.until }
     },
     modelAnswered(accountId, model) {
       if (of(accountId, model) !== undefined) put(accountId, model, null)
     },
     admitHungModel(accountId, model, now) {
       const hung = of(accountId, model)
-      if (hung === undefined) return ADMITTED
       if (hungHold(hung, now) !== null) return REFUSED
-      const { strikes, until } = hung
-      if (until === undefined) return ADMITTED
-      // The claim outlives any attempt at the defaults, so one probe is one; it is only a backstop.
+      if (hung?.hold === undefined) return ADMITTED
+      const { strikes, hold } = hung
       const token = ++tokens
-      const claim = { token, until: new Date(now.getTime() + options.maxHoldMs) }
-      put(accountId, model, { strikes, until, probe: claim })
+      const claim = { token, until: new Date(now.getTime() + probeMs) }
+      put(accountId, model, { strikes, hold, probe: claim })
       return {
         admitted: true,
         release() {
-          if (of(accountId, model)?.probe?.token === token)
-            put(accountId, model, { strikes, until })
+          if (of(accountId, model)?.probe?.token === token) put(accountId, model, { strikes, hold })
         },
       }
     },

@@ -23,13 +23,17 @@ export function createRelayHealth(
   const probing = servable.candidate.halfOpen || at.recovery?.designated === true
   let committed = false
   const rateLimited = (): boolean => at.isRateLimited?.() ?? at.rateLimited ?? false
-  const answered = (): void => {
-    if (judgesModel(ctx.runtime, servable)) health.modelAnswered(accountId, servable.upstreamModel)
+  let answered = false
+  /** Once: a stream that ends minutes after its first output says nothing new about the model. */
+  const noteAnswer = (): void => {
+    if (answered || !judgesModel(ctx.runtime, servable)) return
+    answered = true
+    health.modelAnswered(accountId, servable.upstreamModel)
   }
   return {
     /** The first model output is on its way to the client. */
     firstOutput(): void {
-      answered()
+      noteAnswer()
       if (!probing || committed || rateLimited()) return
       committed = true
       at.recovery?.finish("succeeded")
@@ -39,12 +43,12 @@ export function createRelayHealth(
     /** `heard`: the upstream sent a body byte. Committed headers alone are no answer. */
     settle(verdict: RelayVerdict, heard = true): void {
       const limited = rateLimited()
-      if (verdict.failure === null && verdict.recovery === "succeeded") answered()
+      if (verdict.failure === null && verdict.recovery === "succeeded") noteAnswer()
       // The model's silence, not the account's, unless the account is the one on trial.
       const modelOnly =
         !heard &&
         verdict.failure !== null &&
-        recordHungAttempt(ctx, servable, unansweredBy(verdict.failure)) &&
+        recordHungAttempt(ctx, servable, unansweredBy(verdict.failure), at.startedAt) &&
         !probing
       // A throttle on this model alone holds the model and says nothing about the account, as before
       // the first byte (`chain-recovery.ts`).
