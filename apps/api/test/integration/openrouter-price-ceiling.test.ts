@@ -278,6 +278,15 @@ describe("OpenRouter refusing the model over the ceiling", () => {
       const text = await res.text()
       expect(text).toContain("price ceiling ($1/M in, $5/M out)")
       expect(text).toContain(OPUS)
+      const { error } = JSON.parse(text)
+      // The code clients have keyed on since the ceiling shipped, in the dialect that has one.
+      if (path === "/v1/chat/completions") expect(error.code).toBe("price_ceiling_exceeded")
+      expect(error.type).toBe("invalid_request_error")
+      expect(error.router).toMatchObject({
+        wall: "request",
+        retryable: false,
+        signal: "model-unsupported",
+      })
       // Both OpenRouter accounts were asked, under the same ceiling, and neither was harmed.
       expect(upstream.calls).toHaveLength(2)
       for (const call of upstream.calls) {

@@ -2,6 +2,7 @@ import type { AccountRow } from "@multi-ai-router/db"
 import { providerCatalogSweep } from "../../providers"
 import { type AdminResult, ok } from "../admin/result"
 import type { ListedAt } from "../models"
+import type { BillingRule } from "../routing"
 import { describeProvider, type ProviderTransport } from "./providers"
 import { extensionOf, type SupportedModelsState } from "./supported-models"
 import type { SupportedModelsWriter } from "./supported-models-writer"
@@ -25,6 +26,8 @@ import type { SupportedModelsWriter } from "./supported-models-writer"
  * - **Copy an aggregator's catalog.** On a `declared`-sweep provider the operator picks the models, so
  *   only a newer version of one the Account names joins (`services/models/model-line.ts`), beside the
  *   older one, which stays. It is a name on a list: no request moves to it until a client asks for it.
+ * - **Add what the account may not be billed for** (`dataplane/billing-rule.ts`): no request for it is
+ *   served there. One whose price is not known yet waits for the tick after the price list names it.
  *
  * Listed ids and `supportedModels` are both upstream-side, so the alias map is not consulted.
  * The decision ({@link planAutoAdd}) is pure; the write is the one writer's `extend`, which re-runs
@@ -61,8 +64,12 @@ export type ModelAutoAdder = (
   listedAt?: ListedAt,
 ) => Promise<AdminResult<readonly string[]>>
 
-export function createModelAutoAdder(writer: Pick<SupportedModelsWriter, "write">): ModelAutoAdder {
-  return async (account, listed, listedAt = new Map()) => {
+export function createModelAutoAdder(
+  writer: Pick<SupportedModelsWriter, "write">,
+  billingRule?: BillingRule,
+): ModelAutoAdder {
+  return async (account, fresh, listedAt = new Map()) => {
+    const listed = fresh.filter((id) => billingRule?.(account, id) == null)
     const catalogSweep = providerCatalogSweep(account.provider)
     const add = planAutoAdd({
       ...account,

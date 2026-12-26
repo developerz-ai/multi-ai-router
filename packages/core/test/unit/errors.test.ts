@@ -16,6 +16,7 @@ import {
   ModelNotFoundError,
   NoHealthyAccountError,
   PoolNotFoundError,
+  PriceCeilingExceededError,
   QuotaExhaustedError,
   RequestTooLargeError,
   RetryableRouterError,
@@ -113,6 +114,12 @@ const cases: readonly ErrorCase[] = [
     status: 413,
   },
   { name: "InvalidRequestError", ctor: InvalidRequestError, code: "invalid_request", status: 400 },
+  {
+    name: "PriceCeilingExceededError",
+    ctor: PriceCeilingExceededError,
+    code: "price_ceiling_exceeded",
+    status: 400,
+  },
   {
     name: "UnsupportedContentEncodingError",
     ctor: UnsupportedContentEncodingError,

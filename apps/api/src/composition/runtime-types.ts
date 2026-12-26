@@ -12,11 +12,11 @@ import type {
   CeilingKey,
   Dispatcher,
   HealthStore,
-  OverCeiling,
   QuotaWindowWriter,
   RouterKeyVerifier,
 } from "../services/dataplane"
 import type { ModelCatalogStore } from "../services/models"
+import type { BillingRule } from "../services/routing"
 import type { KeyDayReader } from "../services/usage-read"
 import type { AdminServices } from "../types"
 import type { VendPlane } from "./vend"
@@ -60,8 +60,8 @@ export interface Runtime {
    */
   readonly models: ModelCatalogStore
   readonly prices: PriceBook
-  /** What a router key's OpenRouter price ceiling refuses, for the listings. */
-  readonly overCeiling: (key: CeilingKey) => OverCeiling | undefined
+  /** What no account may be billed for on a router key, for the listings. */
+  readonly billingRule: (key: CeilingKey) => BillingRule | undefined
   /** What one router key used today, for `GET /v1/providers`. Off every request path. */
   readonly keyUsage: KeyDayReader
   /** Exposed for the admin plane's "run now" and for shutdown ordering; the timers are internal. */

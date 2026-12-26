@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import type { ProviderPriceCeiling } from "@multi-ai-router/core"
 import type { AccountRow } from "@multi-ai-router/db"
+import { recoveryProbeSender } from "../../../src/composition/recovery"
 import {
   createSdkQuotaStore,
   type RateLimitSignal,
@@ -9,6 +11,7 @@ import {
 import type { SdkTestProbeResult } from "../../../src/providers/claude-sdk/test-probe"
 import { createTestNowService } from "../../../src/services/accounts"
 import type { AuditEventInput } from "../../../src/services/admin"
+import type { BillingRule } from "../../../src/services/routing"
 import { accountRow as durableAccountRow } from "../../support/account-row"
 
 /**
@@ -47,6 +50,8 @@ function harness(options: {
   readonly fetch?: (request: Request) => Promise<Response>
   readonly sdkProbe?: SdkTestProbe
   readonly cooldownSeconds?: number
+  readonly billingRule?: BillingRule
+  readonly priceCeiling?: ProviderPriceCeiling
 }) {
   const row = options.row ?? accountRow()
   const audited: AuditEventInput[] = []
@@ -67,6 +72,8 @@ function harness(options: {
     now: () => clock,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.sdkProbe === undefined ? {} : { sdkProbe: options.sdkProbe }),
+    billingRule: options.billingRule,
+    priceCeiling: options.priceCeiling,
     quota,
     health: {
       applyRateLimit: (accountId, signal) => void folded.push({ accountId, signal }),
@@ -94,6 +101,55 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 describe("createTestNowService — HTTP accounts", () => {
+  test("a model the account may not be billed for is not asked, and the rule is the answer", async () => {
+    let asked = 0
+    const { service } = harness({
+      fetch: async () => {
+        asked++
+        return jsonResponse(200, { id: "msg_1", content: [] })
+      },
+      billingRule: (_account, model) => (model === "dear" ? "over the price" : null),
+    })
+    const result = await service.test("acc-1", { model: "dear" })
+    if (!result.ok) throw new Error("expected an answer")
+    expect(result.value.outcome).not.toBe("ok")
+    expect(result.value.message).toContain("over the price")
+    expect(asked).toBe(0)
+  })
+
+  test("a test is sent under the ceiling a client's request would be, and only where one is read", async () => {
+    const sent: { provider?: unknown }[] = []
+    const capped = (provider: "openrouter" | "zai", priceCeiling?: ProviderPriceCeiling) =>
+      harness({
+        row: accountRow({ provider }),
+        fetch: async (request) => {
+          sent.push(JSON.parse(await request.text()) as { provider?: unknown })
+          return jsonResponse(200, { choices: [], content: [] })
+        },
+        ...(priceCeiling === undefined ? {} : { priceCeiling }),
+      }).service
+    const ceiling = { prompt: 1, completion: 5 }
+
+    // The rule let it through because nobody has a price for it: only OpenRouter can refuse it.
+    await capped("openrouter", ceiling).test("acc-1", { model: "newvendor/unpriced-yet" })
+    // The recovery probe and the cooldown re-check: this sender is all either has.
+    await recoveryProbeSender(capped("openrouter", ceiling))({
+      accountId: "acc-1",
+      model: "newvendor/unpriced-yet",
+      startGuard: async () => undefined,
+      rateLimitSink: () => undefined,
+    })
+    expect(sent.map((body) => body.provider)).toEqual([
+      { max_price: ceiling },
+      { max_price: ceiling },
+    ])
+
+    sent.length = 0
+    await capped("openrouter").test("acc-1", { model: "a/b" })
+    await capped("zai", ceiling).test("acc-1", { model: "glm-5.4" })
+    expect(sent.map((body) => body.provider)).toEqual([undefined, undefined])
+  })
+
   test("reports a real success against the account's own driver", async () => {
     const seen: { url: string | null } = { url: null }
     const { service, audited } = harness({

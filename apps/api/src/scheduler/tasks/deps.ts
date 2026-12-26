@@ -147,7 +147,7 @@ export interface ScheduledTaskDeps
   readonly vendRefill?: VendRefillPorts
   /** The proxy sweep and its cadence (`services/accounts/egress`). Absent: no task is built. */
   readonly egressProxyCheck?: EgressProxyCheckPorts
-  /** OpenRouter's price list for the price ceiling's pre-check and its cadence. Absent: no task. */
+  /** OpenRouter's price list for the billing rule and its cadence. Absent: no task. */
   readonly openRouterPriceRefresh?: OpenRouterPriceRefreshPorts
   /** A full `Env` satisfies this, so the composition root passes `env` straight through. */
   readonly env: Pick<

@@ -3,6 +3,7 @@ import { createRuntimeMetrics } from "../observability"
 import { createOpenConnectionsReading } from "../observability/open-connections"
 import { createSdkUsageGauge } from "../providers"
 import { createPostgresSessionStore } from "../services/admin-auth"
+import { billingRuleFor } from "../services/dataplane/billing-rule"
 import { gaugeObservationCapture } from "../services/dataplane/gauge-observation"
 import { createUsageRecorderFromEnv, type UsageRecorder } from "../services/usage"
 import type { createCliResources } from "./cli-resources"
@@ -38,6 +39,8 @@ export function createRuntimeTelemetry(
   const metrics = createRuntimeMetrics({
     claudeAccountsUnowned: unownedAccounts.count,
     metricInventory: env.metricInventory,
+    // The gauge of selectable accounts has no router key, so it is asked what holds for all of them.
+    inventorySelectionOptions: { billingRule: billingRuleFor(warm.billingRules, null) },
     maxSeriesPerMetric: env.metricsMaxSeriesPerMetric,
     catalog: recoveryComponents.access.catalog,
     health,

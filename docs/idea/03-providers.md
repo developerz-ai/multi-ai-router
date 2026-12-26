@@ -721,25 +721,91 @@ or quantization is actually available at that moment.
 untouched. Fallbacks stay enabled, so price sort is not a narrower provider filter. The variable is
 **empty by default**, so nothing changes for an operator who does not set it.
 
-**Price ceiling per router key.** `OPENROUTER_MAX_PRICE_PROMPT` and `OPENROUTER_MAX_PRICE_COMPLETION`
+**What the installation refuses to pay for by the token.** Two settings make one rule
+(`dataplane/billing-rule.ts`), and both are off when unset:
+
+| Setting | Which accounts | Which models |
+|---|---|---|
+| `SUBSCRIPTION_ONLY_MODELS` | every account that bills by the token, whichever gateway it is | the ids and `prefix*` globs it lists, less its `!` exceptions |
+| `OPENROUTER_MAX_PRICE_*` | OpenRouter accounts, for the router keys it names, or `*` for every key | any listed above the ceiling, and any with no fixed price |
+
+So "GPT and Claude come only from a subscription, and nothing over $1/$5 from OpenRouter" is this, and no
+list of models is edited when a vendor ships one:
+
+```sh
+SUBSCRIPTION_ONLY_MODELS=openai/*,anthropic/*,gpt-*,claude-*,chatgpt-*,codex-*,computer-use-*,o1,o1-*,o3,o3-*,o4-*,ft,openai.*,anthropic.*,us.anthropic.*,eu.anthropic.*,apac.anthropic.*,global.anthropic.*,!gpt-oss*,!openai.gpt-oss*,!openai/gpt-oss*,!openai/whisper-*,!text-embedding-*,!gpt-j-*,!gpt-neo*
+OPENROUTER_MAX_PRICE_KEYS=*
+OPENROUTER_MAX_PRICE_PROMPT=1
+OPENROUTER_MAX_PRICE_COMPLETION=5
+```
+
+The first covers OpenAI's families by their bare names, its fine-tunes (`ft:…`) and the dotted ids Amazon
+Bedrock sells, and takes OpenAI's open weights and embeddings, and others' `gpt-j` and `gpt-neox`, back
+out (`subscription-only.test.ts` holds it to real ids on both sides). It exists because a price cannot
+say it: of the 140 GPT and Claude ids OpenRouter listed on 2026-12-26, 49 cost at most $1/$5.
+
+- **The rule is asked while an account is chosen** ([05](05-routing-and-failover.md#candidate-filtering)),
+  so the account is passed over and the next one serves, a subscription for the same model or another
+  vendor. Nothing is called, struck or cooled.
+- **With nobody left, an account that serves the model decides the answer, and the rule only without
+  one.** A subscription that serves it and is cooling down is a `429` with its `Retry-After`, one out of
+  credits a `402`, and one to reconnect a `503`: waiting, or a person, gets the request served. When no
+  account in scope would serve the model but for the rule, no wait helps, and the answer is a `400` that
+  names the model, the setting or the ceiling, and the way out. The first three name the rule beside it.
+- **It judges the upstream id**, after the account's alias map, in any case. For the price a routing
+  variant (`:floor`, `:nitro`) is its base model and a catalog variant (`:batch`, `:free`) has its own
+  entry; for `SUBSCRIPTION_ONLY_MODELS` a variant, an `@preset`, a `~` alias and a gateway's own prefix
+  (`azure/gpt-…`) are the same model.
+- **An account bills by the token** when its `billing` is `metered`. An OpenRouter account always does,
+  whatever its row says: OpenRouter sells no plan. A gateway that resells a flat-fee plan must be marked
+  `subscription`, or the rule keeps it off these models.
+- **No fixed price is refused under either setting**: every id listed at `-1`, and by name, so with no
+  list too, `openrouter/auto`, every other `openrouter/*` picker and `@preset/…`. `openrouter/free` picks
+  among free models and stays. The stored row keeps the `-1`. A NULL there was written by a release
+  before that, for a price it could not read as well as for a variable one, so it is an unknown price until
+  the next refresh: another vendor's picker goes upstream under `max_price` until then.
+- **A price is the dearest the model can charge**: `pricing.overrides` holds the rates for a long
+  prompt, and a model that crosses the ceiling there is over it.
+- **An unknown price is let through.** An unlisted model is most often a new cheap one, and OpenRouter
+  refuses a dear one itself, by its live price: see the wire half below. So a price list that never
+  loaded, or is older than two refresh intervals, neither stops the cheap models nor opens the dear ones.
+  A price the list states in a way the router cannot read is unknown too, never "no fixed price", or one
+  field OpenRouter renames would refuse every model.
+- **What else the body makes OpenRouter run counts** (`body/named-models.ts`): the `models` fallbacks,
+  and the model an advisor or subagent server tool fixes. A `preset`, a tool that runs a model nobody
+  named, and `openrouter:fusion` or `openrouter:image_generation`, which do not carry the request's
+  `max_price`, keep OpenRouter accounts out of that request. The body is never edited.
+- **The names are the client's, so the work they cost has an end.** A body's names are read and judged
+  once per request, not per account. A name over 256 bytes, more than 64 names beside the model, or a
+  `tools` array over 512 KiB that names an OpenRouter tool is not read: the accounts that bill by the
+  token are passed over, and a subscription still serves. A `tools` array that names none is searched,
+  never decoded, so an agent's function tools have no limit here.
+- **The router's own requests and lists follow it.** Test-now, the recovery probes and the cooldown
+  re-check do not ask for a refused model, and send the ones they ask for under the same `max_price`; Discover and the hourly auto-add do not add one, and there an
+  unknown price waits for the next read, because nothing goes over the wire to be refused. The listings
+  do not offer one ([06](06-protocol-translation.md#ingress-surface)). These hold no router key, so the
+  ceiling reaches them only with `*`.
+
+**The ceiling on the wire.** `OPENROUTER_MAX_PRICE_PROMPT` and `OPENROUTER_MAX_PRICE_COMPLETION`
 (USD per million tokens, non-negative decimals, each optional) with `OPENROUTER_MAX_PRICE_KEYS` (router
-key ids, `api_keys.id`) put OpenRouter's own `provider.max_price` on every OpenRouter egress of a
-request authenticated by a listed key, **or by any key the console login handed out**
+key ids, `api_keys.id`, or `*`) also put OpenRouter's own `provider.max_price` on every OpenRouter
+egress of a request authenticated by such a key, **or by any key the console login handed out**
 ([04](04-api-keys-and-access.md#connecting-a-client-by-url), `api_keys.via_connect`: nobody can list the
 id of a key a client is about to get) — passthrough and translated, streamed or not, whichever
 OpenRouter account in the key's scope serves it. Scoped by key rather than by account on purpose: a
 dev key reaches both its own OpenRouter account and a shared production one, and a cap on the account
 alone would let a refused request fail over to the uncapped one. Resolved once per request from the
-in-memory option (`dataplane/price-ceiling.ts`, a `Set.has` on the key id and the verified key's flag); no store is read. Unlike
+in-memory option (`dataplane/price-ceiling.ts`); no store is read. Unlike
 every preference above, it is a **ceiling**: per field the body carries the lower of the ceiling and
 the client's own `max_price` value, so a client may tighten it and never loosen it; a client value
 that is not a finite, non-negative number, and a client `provider` that is not an object (`null`, a
 string, an array), are replaced with the ceiling. Fields the ceiling does not name (`request`,
 `image`, an unset half) stay the client's; the account's preferences and the price-sort default
-merge around it as before and never replace it. A ceiling with no key, or keys with no ceiling, is refused at boot: there is no
-implicit "every key". An unlisted key is sent exactly the bytes it was before.
+merge around it as before and never replace it. A ceiling with no key, or keys with no ceiling, is
+refused at boot: "every key" is said with `*`, never implied. A key it does not cover is sent exactly
+the bytes it was before.
 
-**The listed-price pre-check.** With a ceiling configured, the `openrouter_price_refresh` task reads
+**The price list.** With either setting, the `openrouter_price_refresh` task reads
 OpenRouter's public `GET https://openrouter.ai/api/v1/models` (no key) every
 `OPENROUTER_PRICE_REFRESH_HOURS` (default `12`): `pricing.prompt` / `.completion` are USD per token,
 stored as USD per million in `openrouter_model_prices`; a variable price (`-1`) is stored unknown. An
@@ -747,28 +813,21 @@ ordinary scheduler task — advisory lock, one GET and one transactional replace
 `scheduled_task_runs` row — on one replica; every replica holds the table warm (re-read on the
 catalog's `CATALOG_REFRESH_SECONDS`), so the request path reads only memory and a restart has the last
 list at once. Persisted rather than kept in each replica's memory because the advisory lock lets one
-replica read, and the others would otherwise never see it. For a capped key, an OpenRouter candidate
-whose upstream model (after the account's alias map) is listed above the ceiling on a half the ceiling
-names is dropped at planning: never called, never struck. Every other candidate — another vendor, a
-subscription serving the same model — is still tried in order, so the dev's own subscription serves.
-With nothing left the client hears a `400` (`invalid_request`) naming the model, the ceiling and the
-listed price. An unknown price, an unlisted model (a routing-variant suffix such as `:floor` included),
-or a list older than two refresh intervals is not pre-checked: the request goes upstream under
-`max_price`, which stays the authoritative backstop. The listings answer by the same check
-([06](06-protocol-translation.md#ingress-surface)), so a capped key is never offered such a model. A failed read writes nothing, keeps the last
-list, records the run `failed` with why and logs a warning; no request ever waits on it.
+replica read, and the others would otherwise never see it. A failed read, or a list that prices no model
+at all, writes nothing, keeps the last list, records the run `failed` with why and logs a warning; no
+request ever waits on it. Single models whose price cannot be read are left out of the new list, and one
+warning names them until they are others.
 
 OpenRouter answers a model priced above the ceiling with `404 No endpoints found that satisfy the max
 price for this request` (`metadata.failed_routing_step: "Filter by Max Price"`, verified live
 2026-12-11 on both the chat and the messages wire). The driver reads it `invalid-request`,
 account-scoped (`openrouter:max-price`): nothing is struck, cooled or held, and the chain walks on, so
 a subscription that serves the same model still does; another OpenRouter account in scope is asked
-under the same ceiling and refuses alike, harmlessly. With nobody left, the client hears a `400`
-(`code: price_ceiling_exceeded`) naming the model and the ceiling — "model … exceeds this router key's
-OpenRouter price ceiling ($1/M in, $5/M out)" — re-rendered in its own dialect, never the upstream's
-bare `404` and never a `5xx`. A clock-recoverable answer from another candidate (a cooling
-subscription's `429`) still outranks it. The router's own Test-now and recovery probes (one
-`max_tokens: 1` ping) carry no ceiling: they test the account, not a key.
+under the same ceiling and refuses alike, harmlessly. With nobody left, the client hears the `400`
+the rule gives for a price it knows (`dataplane/chain-price-ceiling.ts`), in its own dialect and with
+`code: price_ceiling_exceeded` where the rule's is `invalid_request`, never the upstream's bare `404` and
+never a `5xx`. A clock-recoverable answer from another candidate (a cooling
+subscription's `429`) still outranks it.
 
 The earlier quota-aware soft-limit attempt (#501) was aimed at the wrong lever. The coding account's
 pool uses `priority-failover`, not `quota-aware`, and its `spend_limit` quota window is advisory,

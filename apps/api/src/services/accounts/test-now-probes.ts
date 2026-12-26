@@ -1,4 +1,4 @@
-import { type Dialect, isRouterError } from "@multi-ai-router/core"
+import { type Dialect, isRouterError, type ProviderPriceCeiling } from "@multi-ai-router/core"
 import type { AccountRow } from "@multi-ai-router/db"
 import {
   accountLevelReading,
@@ -12,12 +12,26 @@ import { UpstreamAdmissionRefused } from "../../providers/upstream-admission"
 import { type FetchLike, routableStandIn, runAttempt, upstreamUrl } from "../dataplane"
 import { attemptDeadline } from "../dataplane/attempt"
 import { bounded } from "../dataplane/attempt-log"
+import { withProviderPreferences } from "../dataplane/body/provider-preferences"
+import type { BillingRule } from "../routing"
 import { collectResponsesStream } from "../translate"
 import { createResponseObserver } from "../usage"
 import type { TestNowServiceDeps } from "./test-now"
 import { probeBody } from "./test-now-body"
 
 const NO_SDK_PROBE = "this router has no Agent-SDK test probe configured"
+
+export interface ProbeRules {
+  /** A test is billed like any request, so a model the account may not be billed for is not asked. */
+  readonly billingRule?: BillingRule | undefined
+  /**
+   * `provider.max_price` on the wire, as on a client's request: the rule lets a model through when its
+   * price is not known here, and then OpenRouter is the one to refuse it. Every completion the router
+   * asks for by itself is this one request: Test now, the recovery probe, the idle sweep, the cooldown
+   * re-check and the discovery of unlisted models.
+   */
+  readonly priceCeiling?: ProviderPriceCeiling | undefined
+}
 
 export interface ProbeOutcome {
   readonly admissionRefused?: true
@@ -120,6 +134,8 @@ export async function runHttpProbe(
   }
   const dialect = driver.resolveDialect(driverAccount)
   const upstreamModel = driver.mapModelAlias(driverAccount, requestedModel)
+  const refusal = deps.billingRule?.(account, upstreamModel) ?? null
+  if (refusal !== null) return { ok: false, message: refusal }
 
   let url: URL
   try {
@@ -134,18 +150,23 @@ export async function runHttpProbe(
   // (`dataplane/dispatch.ts`): asked for a stream, and read as one whatever its `content-type`.
   const forcedStream = dialect === "openai-responses" && responsesEgress.requireStream
 
+  const body = probeBody(
+    dialect,
+    upstreamModel,
+    driver.resolveChatCeiling(driverAccount),
+    responsesEgress,
+  )
+
   const outcome = await runAttempt({
     plan: { account: routable, driver, dialect, url, upstreamModel },
     method: "POST",
     // There is no client to inherit a `content-type` from, and a strict upstream will not guess:
     // z.ai refused every probe with `400 Input should be a valid dictionary` (prod, 2026-10-18).
     clientHeaders: new Headers({ "content-type": "application/json" }),
-    body: probeBody(
-      dialect,
-      upstreamModel,
-      driver.resolveChatCeiling(driverAccount),
-      responsesEgress,
-    ),
+    body:
+      deps.priceCeiling !== undefined && driver.acceptsProviderPreferences?.(driverAccount) === true
+        ? withProviderPreferences(body, null, deps.priceCeiling)
+        : body,
     ...(forcedStream ? { accept: "text/event-stream" } : {}),
     fetch:
       beforeBackgroundUpstreamStart === undefined

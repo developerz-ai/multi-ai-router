@@ -49,7 +49,7 @@ export interface RuntimeRepositories {
   readonly balances: ReturnType<typeof createAccountBalanceRepository>
   readonly keyLeases: ReturnType<typeof createKeyLeaseRepository>
   readonly vendAccounts: ReturnType<typeof createVendAccountRepository>
-  /** OpenRouter's listed prices: written by `openrouter_price_refresh`, read warm by the pre-check. */
+  /** OpenRouter's listed prices: written by `openrouter_price_refresh`, read warm by the billing rule. */
   readonly openRouterPrices: ReturnType<typeof createOpenRouterModelPriceRepository>
 }
 

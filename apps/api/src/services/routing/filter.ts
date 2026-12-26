@@ -4,7 +4,8 @@
  *
  * An account survives only if **all** of these hold: it is active, its breaker is not cooling
  * down, it is not `exhausted`, no quota window is spent, and it supports the requested model
- * after alias mapping — by its declared list, else its provider's model family. Filtering never falls back to "try it anyway" — an empty result is an
+ * after alias mapping — by its declared list, else its provider's model family — and may be billed
+ * for it (`billing-rule.ts`). Filtering never falls back to "try it anyway" — an empty result is an
  * honest, specific error, and *which* error depends on why it is empty, which is exactly what
  * the rejection list carries.
  *
@@ -71,6 +72,15 @@ export function evaluateCandidate(
     },
   })
 
+  const resolution = resolveModel(account, model)
+  // Before any state, because no state changes it: read as `exhausted`, an account the rule keeps off
+  // this model would ask for a top-up that serves nobody, and as cooling, for a wait that ends in the
+  // same refusal.
+  const billingRefusal = resolution.supported
+    ? options.billingRule?.(account, resolution.upstreamModel)
+    : undefined
+  if (billingRefusal != null) return drop({ reason: "model-unsupported", billingRefusal })
+
   if (account.status === "disabled") return drop({ reason: "disabled" })
   if (account.status === "needs_reauth") return drop({ reason: "needs-reauth" })
   // `exhausted` has no reset by definition — that absence is what distinguishes it from a cooldown.
@@ -81,7 +91,6 @@ export function evaluateCandidate(
   // for a bound session, a *kept* binding — a Kimi conversation pinned to a Claude subscription,
   // told to wait for an account that will never serve it (prod, 2026-10-04). Unsupported is the
   // permanent fact; it invalidates the binding and names a client change.
-  const resolution = resolveModel(account, model)
   if (!resolution.supported) {
     // A recent removal is the likeliest cause, so the refusal carries it (prod 2026-11-15).
     const removed = removalOf(account, resolution.upstreamModel)

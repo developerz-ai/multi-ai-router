@@ -1,6 +1,6 @@
 import type { Logger } from "../../logging/logger"
 import type { RateLimitSignal, UpstreamFailureKind } from "../../providers"
-import type { Candidate } from "../routing"
+import type { BillingRule, Candidate } from "../routing"
 import { recoveryAwaitsProbe } from "../routing/recovery-filter"
 import type { HealthStore } from "./health"
 import { accountHealthFacts } from "./health-observation"
@@ -83,6 +83,7 @@ export interface RecoveryProbeDeps {
   >
   /** Each provider's default probe model, used only when an account declares no models of its own. */
   readonly models: Readonly<Record<string, string>>
+  readonly billingRule?: BillingRule | undefined
   /** `RECOVERY_REQUEST_WAIT_MS`: a client already waiting for the permit gets it first. */
   readonly graceMs: number
   /** The least a permit given back is held for the client that asked for it, whatever `graceMs` is. */
@@ -114,7 +115,10 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     const stopped = unprobeable.get(account.id)
     if (stopped?.lifecycleVersion !== account.lifecycleVersion) return true
     const history = deps.health.probeHistory(account.id)
-    return stopped.why === "models" && !everyModelRefused(account.snapshot, deps.models, history)
+    return (
+      stopped.why === "models" &&
+      !everyModelRefused(account.snapshot, deps.models, history, deps.billingRule)
+    )
   }
   const stopOffers = ({ id, lifecycleVersion }: RoutableAccount, why: "transport" | "models") =>
     unprobeable.set(id, { lifecycleVersion, why })
@@ -125,7 +129,7 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
     const account = deps.readAccount(id)
     const live = deps.access.currentSnapshot(id)
     if (account === undefined || live?.recovery?.generation !== capability.generation) return
-    const choice = probeModel(live, deps.models, deps.health.probeHistory(id))
+    const choice = probeModel(live, deps.models, deps.health.probeHistory(id), deps.billingRule)
     if (choice === undefined) return
     const { model } = choice
     const candidate: Candidate = {
@@ -261,7 +265,8 @@ export function createRecoveryProbe(deps: RecoveryProbeDeps) {
           live !== undefined &&
           recoveryAwaitsProbe(live, now, deps.quotaSpentThreshold) &&
           probeable(account) &&
-          probeModel(live, deps.models, deps.health.probeHistory(account.id)) !== undefined
+          probeModel(live, deps.models, deps.health.probeHistory(account.id), deps.billingRule) !==
+            undefined
         )
       })
       if (due.length === 0) return

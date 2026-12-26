@@ -15,7 +15,6 @@ import {
 } from "../translate"
 import { upstreamCountTokensUrl, upstreamEmbeddingsUrl, upstreamUrl } from "./egress/endpoint"
 import { type EgressRejection, resolveEgress } from "./egress/mode"
-import type { DispatchRuntime } from "./runtime"
 import {
   accountLookup,
   type RoutableAccount,
@@ -121,11 +120,6 @@ export interface CandidatePlan {
   /** A candidate whose own endpoint failed to resolve — an operator misconfiguration. */
   readonly endpointError: RouterError | null
   /**
-   * The capped key's pre-check refused an OpenRouter candidate on its listed price (`overCeiling`).
-   * Optional, and absent means none was refused: a plan assembled elsewhere says nothing about it.
-   */
-  readonly priceRefusal?: RouterError | null
-  /**
    * No candidate states a counting endpoint, so the request can be answered by the router's own
    * labelled estimate.
    *
@@ -168,14 +162,12 @@ export function planCandidates(
   catalog: RoutingCatalog,
   ingress: Dialect,
   operation: UpstreamOperation = "messages",
-  overCeiling?: DispatchRuntime["overCeiling"],
 ): CandidatePlan {
   // The catalog's own id index: no per-request map of the whole fleet (02.8).
   const accountOf = accountLookup(catalog)
   const servable: ServableCandidate[] = []
   let rejection: EgressRejection | null = null
   let endpointError: RouterError | null = null
-  let priceRefusal: RouterError | null = null
   // How many candidates were asked to count, and how many of them could only be answered by an
   // estimate. The scope is estimable only when the two are the same number: one account that
   // states a counting endpoint is asked instead.
@@ -186,12 +178,6 @@ export function planCandidates(
   for (const candidate of candidates) {
     const account = accountOf(candidate.account.id)
     if (account === undefined) continue
-    // A capped key's model OpenRouter lists above the ceiling: refused here, never called.
-    const overPrice = overCeiling?.(account.driver.provider, candidate.upstreamModel) ?? null
-    if (overPrice !== null) {
-      priceRefusal ??= overPrice
-      continue
-    }
     if (counting) asked += 1
 
     const egress = resolveEgress(ingress, account, operation)
@@ -263,7 +249,6 @@ export function planCandidates(
     servable,
     rejection,
     endpointError,
-    priceRefusal,
     estimable: counting && estimated > 0 && estimated === asked,
   }
 }

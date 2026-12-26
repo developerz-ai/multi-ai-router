@@ -18,6 +18,7 @@ import {
   routerFailure,
   type UpstreamError,
 } from "../../../src/services/dataplane"
+import { priceCeilingFailure } from "../../../src/services/dataplane/chain-price-ceiling"
 
 /**
  * Which of several failed attempts a chain reports. The whole point is that it is *not* the last
@@ -67,6 +68,26 @@ describe("foldChainFailure", () => {
     // serviceable again at its earliest reset, so `no timer will fix this` would be a lie.
     expect(status(fold(RATE_LIMITED, DRAINED))).toBe(429)
     expect(status(fold(DRAINED, RATE_LIMITED))).toBe(429)
+  })
+
+  test("OpenRouter's refusal by price ranks as its answer, not as the request's own fault", () => {
+    // The subscription later in the chain serves the model once it resets: a 400 says to give up.
+    const priced = priceCeilingFailure(
+      { kind: "upstream", upstream: upstream(404), dialect: null },
+      {
+        kind: "invalid-request",
+        status: 404,
+        retryable: true,
+        signal: "openrouter:max-price",
+        rateLimit: null,
+        priceCeiling: true,
+      },
+      { prompt: 1, completion: 5 },
+      "a/dear",
+    )
+    expect(status(priced)).toBe(400)
+    expect(status(fold(priced, RATE_LIMITED))).toBe(429)
+    expect(status(fold(priced, DRAINED))).toBe(402)
   })
 
   test("a drained balance outranks an account that needs re-authenticating", () => {

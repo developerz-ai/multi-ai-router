@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ModelDescriptor } from "@multi-ai-router/core"
-import type { OpenRouterPriceList } from "../../src/services/dataplane/price-ceiling"
+import type { OpenRouterPriceList } from "../../src/services/dataplane/billing-rule"
+import { createSubscriptionOnlyMatcher } from "../../src/services/dataplane/subscription-only"
 import { account, apiKeyRow, jsonResponse, newRouterKey } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness } from "./harness"
 
@@ -19,12 +20,15 @@ const HANDED_OUT = newRouterKey()
 
 const DEAR = "anthropic/claude-opus-5.6"
 const CHEAP = "deepseek/deepseek-v4.1-flash"
-const UNPRICED = "openrouter/auto"
+const UNPRICED = "newvendor/unpriced-yet"
+/** Listed at no fixed price: OpenRouter picks the model it bills. */
+const VARIABLE = "nvidia/switchyard"
 
 const PRICES: OpenRouterPriceList = {
   priceOf: (model) => {
     if (model === DEAR) return { promptPerMtok: 4, completionPerMtok: 20 }
     if (model === CHEAP) return { promptPerMtok: 0.1, completionPerMtok: 0.4 }
+    if (model === VARIABLE) return { promptPerMtok: -1, completionPerMtok: -1 }
     return null
   },
 }
@@ -56,7 +60,7 @@ const vendor = () =>
 
 function router(cappedKey: string, accounts = [openrouter()]) {
   const listed: Record<string, readonly ModelDescriptor[]> = {
-    credit: [row(DEAR), row(CHEAP), row(UNPRICED)],
+    credit: [row(DEAR), row(CHEAP), row(UNPRICED), row(VARIABLE)],
   }
   const { app, upstream } = harness({
     accounts,
@@ -92,12 +96,12 @@ test("a key the console login handed out is under the ceiling without being name
 })
 
 describe("a key under an OpenRouter price ceiling", () => {
-  test("/v1/catalog names what the ceiling lets through, and what has no known price", async () => {
+  test("/v1/catalog names what the ceiling lets through, and what is not priced yet", async () => {
     expect(await router(HARNESS_KEY_ID).ids("/v1/catalog")).toEqual([CHEAP, UNPRICED])
   })
 
   test("a key no ceiling names is listed everything", async () => {
-    expect(await router(OTHER_KEY_ID).ids("/v1/catalog")).toEqual([DEAR, CHEAP, UNPRICED])
+    expect(await router(OTHER_KEY_ID).ids("/v1/catalog")).toEqual([DEAR, CHEAP, UNPRICED, VARIABLE])
   })
 
   test("/v1/models drops a declared model over it", async () => {
@@ -110,7 +114,7 @@ describe("a key under an OpenRouter price ceiling", () => {
     const { get, upstream } = router(HARNESS_KEY_ID)
     const answer = await get(`/v1/models/${encodeURIComponent(DEAR)}`)
     expect(answer.status).toBe(404)
-    expect(JSON.stringify(answer.body)).toContain("above this router key's price ceiling")
+    expect(JSON.stringify(answer.body)).toContain("OpenRouter price ceiling ($1/M in, $5/M out)")
     expect((await get(`/v1/models/${encodeURIComponent(CHEAP)}`)).status).toBe(200)
     expect(upstream.calls).toHaveLength(0)
   })
@@ -143,4 +147,30 @@ describe("a key under an OpenRouter price ceiling", () => {
       owned_by: "anthropic-api",
     })
   })
+})
+
+test("what only a subscription may serve is listed for the subscription alone", async () => {
+  const { app } = harness({
+    accounts: [
+      openrouter([DEAR, CHEAP]),
+      account("sub", {
+        provider: "openai-compatible",
+        cipher: CRYPTOR,
+        billing: "subscription",
+        snapshot: { supportedModels: ["anthropic/claude-haiku-5.5"] },
+      }),
+    ],
+    responses: [],
+    subscriptionOnly: createSubscriptionOnlyMatcher(["anthropic/*"]),
+  })
+  const listed = async (path: string) => {
+    const res = await app.request(path, { headers: bearer() })
+    return ((await res.json()) as { data: { id: string }[] }).data.map((entry) => entry.id)
+  }
+  expect(await listed("/v1/models")).toEqual(["anthropic/claude-haiku-5.5", CHEAP])
+  const absurd = await app.request(`/v1/models/${"a%2F".repeat(3_000)}b`, { headers: bearer() })
+  expect(absurd.status).toBe(404)
+  const missed = await app.request(`/v1/models/${DEAR}`, { headers: bearer() })
+  expect(missed.status).toBe(404)
+  expect(await missed.text()).toContain("SUBSCRIPTION_ONLY_MODELS")
 })

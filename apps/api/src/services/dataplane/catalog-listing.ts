@@ -11,13 +11,12 @@ import {
 import { PROVIDER_REGISTRY } from "../../providers"
 import type { ModelRates } from "../cost"
 import { type ModelCatalogStore, shippedSubscriptionModels } from "../models"
-import { advertisedModels, resolveModel, resolveScope } from "../routing"
+import { advertisedModels, type BillingRule, resolveModel, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
 import type { HealthStore } from "./health"
 import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing"
 import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { servesNow } from "./models"
-import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -84,8 +83,8 @@ export interface CatalogListingDeps {
   readonly models: Pick<ModelCatalogStore, "describe" | "modelsOf">
   /** The warm book, so an operator's price override shows up here as it does in a usage report. */
   readonly prices: (provider: ProviderId, model: string) => ModelRates | null
-  /** What the presenting key's price ceiling refuses. Absent: no ceiling names the key. */
-  readonly overCeiling?: OverCeiling | undefined
+  /** What no account may be billed for on the presenting key. Absent: no rule. */
+  readonly billingRule?: BillingRule | undefined
 }
 
 export function catalogListing(
@@ -113,7 +112,7 @@ export function catalogListing(
 
     for (const name of requestableNames(deps, account.id, account.snapshot)) {
       const upstream = resolveModel(account.snapshot, name).upstreamModel
-      if (deps.overCeiling?.(provider, upstream) === true) continue
+      if (deps.billingRule?.(account.snapshot, upstream) != null) continue
       const row = absorb(
         merged,
         name,

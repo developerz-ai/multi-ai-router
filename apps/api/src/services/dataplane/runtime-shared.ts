@@ -34,7 +34,6 @@ export function sharedRuntimeInput(
       ? {}
       : { sdkStreamDeadlines: options.upstreamStream }),
     ...(deps.reasoningSealer === undefined ? {} : { reasoningSealer: deps.reasoningSealer }),
-    ...(deps.openRouterPrices === undefined ? {} : { openRouterPrices: deps.openRouterPrices }),
     ...(options.upstreamErrorMaxBytes === undefined
       ? {}
       : { errorMaxBytes: options.upstreamErrorMaxBytes }),
@@ -48,7 +47,6 @@ export function sharedRuntimeInput(
     ...(options.bufferedBodyMaxBytes === undefined
       ? {}
       : { bufferedBodyMaxBytes: options.bufferedBodyMaxBytes }),
-    ...(options.priceCeiling === undefined ? {} : { priceCeilings: options.priceCeiling }),
     ...(options.maxTranslationSseFrameBytes === undefined
       ? {}
       : { translationFrameMaxBytes: options.maxTranslationSseFrameBytes }),

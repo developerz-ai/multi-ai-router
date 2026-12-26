@@ -8,6 +8,7 @@ import {
 import { listableModels, type ModelCatalogStore, mergeResolution } from "../models"
 import {
   type AccountSnapshot,
+  type BillingRule,
   evaluateCandidate,
   resolveModel,
   resolveScope,
@@ -20,7 +21,6 @@ import { type Cheapest, classOf, foldClass, spendOrdered } from "./model-billing
 import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { servingResolution } from "./model-resolution"
 import { smallest } from "./model-sizes"
-import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import type { RoutingCatalog } from "./types"
 
@@ -53,8 +53,8 @@ import type { RoutingCatalog } from "./types"
  * on a clock, and a model that blinked out of the catalog for the length of a cooldown would look
  * to a client like the router had lost it.
  *
- * A key under an OpenRouter price ceiling is not listed what the ceiling refuses ({@link OverCeiling}):
- * a request for it is a `400` before anything is called, so that account does not offer it.
+ * What the billing rule keeps an account from being billed for (`billing-rule.ts`) that account does not
+ * offer: a request for it is passed on, or refused, before the account is called.
  */
 
 export interface ReachableModel {
@@ -106,7 +106,7 @@ export function reachableModels(
   key: VerifiedKey,
   now: Date,
   models: ReachableModelsCatalog = undefined,
-  overCeiling: OverCeiling | undefined = undefined,
+  billingRule: BillingRule | undefined = undefined,
 ): readonly ReachableModel[] {
   const snapshot = buildSnapshot(catalog, health, now)
   const { groups } = resolveScope(snapshot, {
@@ -133,7 +133,7 @@ export function reachableModels(
     const offered = dialectOffered(account)
     for (const model of listableModels(account.snapshot, models?.modelsOf(account.id) ?? [])) {
       const { upstreamModel } = resolveModel(account.snapshot, model.id)
-      if (overCeiling?.(account.driver.provider, upstreamModel) === true) continue
+      if (billingRule?.(account.snapshot, upstreamModel) != null) continue
       const cheapest = foldClass(
         classes.get(model.id),
         account.billing,
@@ -166,7 +166,7 @@ export function reachableModels(
 
   for (const [id, row] of merged) {
     if (row.resolvedModel === null) continue
-    const serving = servingResolution(snapshot, key, id, words, overCeiling)
+    const serving = servingResolution(snapshot, key, id, words, billingRule)
     if (serving !== undefined) merged.set(id, { ...row, resolvedModel: serving })
   }
 

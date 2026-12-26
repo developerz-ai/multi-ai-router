@@ -32,6 +32,7 @@ import type { RoutingCatalogStore } from "../services/catalog"
 import type { PriceBook } from "../services/cost"
 import type { CredentialCipher } from "../services/crypto/cipher"
 import type { HealthStore } from "../services/dataplane"
+import type { BillingRules } from "../services/dataplane/billing-rule"
 import type { ClientReleaseLookup, RefreshSubscriptionModels } from "../services/models"
 import type { SettingsView } from "../services/settings"
 import type { AdminServices } from "../types"
@@ -118,6 +119,8 @@ export interface AdminPlaneDeps {
   readonly refreshSubscriptionModels: RefreshSubscriptionModels
   /** The process's one client release lookup, shared with the catalog sweep. */
   readonly clientRelease: ClientReleaseLookup
+  /** What the dispatch path refuses to pay for, so discovery and "Test now" refuse it alike. */
+  readonly billingRules: BillingRules
   /** The dispatch path's usage gauge, so a "Test now" turn also reads the plan's percentages. */
   readonly usageGauge?: SdkUsageGauge
 }
