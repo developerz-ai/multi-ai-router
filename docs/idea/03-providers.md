@@ -996,7 +996,16 @@ Some vendors word more than a dead balance, and their drivers read all of it:
   provider-scoped: Groq refuses a body property it does not name, such as OpenRouter's `reasoning`,
   that another vendor may accept. `reasoning_content` and `reasoning_details`, which another
   vendor's turns leave in a history, are removed from assistant messages before Groq is asked
-  (`drivers/groq-foreign-reasoning.ts`).
+  (`drivers/groq-foreign-reasoning.ts`). A `400` with `code` `tool_use_failed` or
+  `json_validate_failed` is about **what the model wrote**, not about the request: a tool nobody
+  offered, arguments or JSON off the schema (`groq:model-output`). It is account-scoped, so the next
+  account is asked, and with none left the client gets Groq's own body, `failed_generation` included.
+  Through 2.105.0 it ended the chain (prod 2026-12-19 to 26: 35 requests, none served, some with a
+  healthy NVIDIA next). Only the `code` is read: the messages quote names the client chose. Groq can
+  send it on a `200` stream too. Before any output that fails over alike; after the first reasoning
+  frame the answer is already on its way, and it ends as an error in the stream. A response schema
+  Groq refuses ("invalid JSON schema for response_format") carries neither code and still ends the
+  chain.
 - **A `403` is not always a rejected key.** OpenRouter answers a dead key with `401` only; its `403`s
   say the key is valid and this request was not allowed. A provider's refusal or a content filter
   (`metadata.error_type` `refusal`, `content_policy_violation`) ends the chain

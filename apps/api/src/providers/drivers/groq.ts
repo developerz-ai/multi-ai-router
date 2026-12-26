@@ -68,6 +68,21 @@ const flexCapacityRule: ClassificationRule = {
 const REQUEST_TOO_LARGE = /^request too large for model/i
 
 /**
+ * What the **model** wrote failed Groq's check: a tool nobody offered, arguments off the tool's schema,
+ * no call where one was required, JSON that is not the schema's. Provenance: "When a model fails to
+ * generate a valid tool call object, Groq API returns a 400 error with an explanation in the
+ * `failed_generation` field", to be asked again (console.groq.com/docs/tool-use/local-tool-calling,
+ * read 2026-12-26). That page names no `code`; bodies quoted in public do: `tool_use_failed`
+ * (github.com/milind-soni/OpenMausBot/pull/2358, our wording to the letter, and there on a `200` stream
+ * too; github.com/langchain-ai/langchain/issues/34155) and `json_validate_failed`
+ * (github.com/NachikethaKG/Krama/issues/524). Prod 2026-12-19 to 26: 35 of Groq's 145 plain `400`s,
+ * after 0.3 to 8 s of generating; the other 110 refused the request itself within 0.12 s.
+ * Account-scoped: the body is fine and another answer may be too, so the next account is asked, a
+ * Groq one included. Blast radius: without it one bad sample ends the chain as the client's mistake.
+ */
+const MODEL_OUTPUT_CODES = ["tool_use_failed", "json_validate_failed"]
+
+/**
  * Provenance: Groq validates the body strictly and refuses a property it does not name with `400`,
  * `type: "invalid_request_error"`, no `code`: `property 'reasoning' is unsupported`
  * (github.com/musistudio/claude-code-router/issues/1458), inside a message as `'messages.2' : for
@@ -119,6 +134,7 @@ const driver = createHttpDriver({
         types: ["invalid_request_error"],
       }),
     ),
+    accountScoped(codeRule("invalid-request", "groq:model-output", MODEL_OUTPUT_CODES)),
     codeRule("model-unsupported", "groq:model-code", MODEL_CODES),
     codeRule("credits-exhausted", "groq:blocked_api_access", BLOCKED_CODES),
     codeRule("rate-limited", "groq:rate_limit_exceeded", RATE_LIMIT_CODES),

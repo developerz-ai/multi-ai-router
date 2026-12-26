@@ -109,6 +109,24 @@ describe("groq", () => {
     }
   })
 
+  // Prod 2026-12-26: read as the client's mistake, these ended the chain on a healthy pool.
+  test.each(["tool_use_failed", "json_validate_failed"])(
+    "%s is what the model wrote: the next account is asked, nothing is struck or held",
+    (code) => {
+      // `400`, or stated in a frame of a `200` stream (`success-wall-classify.ts`).
+      for (const status of [400, 200]) {
+        const result = classify("groq", status, { type: "invalid_request_error", code })
+        expect(result).toMatchObject({
+          kind: "invalid-request",
+          signal: "groq:model-output",
+          accountScoped: true,
+        })
+        expect(result?.providerScoped).toBeUndefined()
+        expect(result?.rateLimit?.limited ?? false).toBe(false)
+      }
+    },
+  )
+
   test("a retired or unknown id is the model's, and a limit is too", () => {
     expect(classify("groq", 400, { code: "model_decommissioned" })?.kind).toBe("model-unsupported")
     expect(classify("groq", 404, { code: "model_not_found" })?.kind).toBe("model-unsupported")
