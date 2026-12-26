@@ -41,6 +41,11 @@ describe("OpenRouter's server tools", () => {
     ).toEqual(["a/dear", "c/dear"])
   })
 
+  test.each(["\\u003a", "\\u003A"])("ATTACK: its type with the colon written %s", (colon) => {
+    const tool = `{"type":"openrouter${colon}advisor","parameters":{"model":"a/dear"}}`
+    expect(read(`{"model":"a/b","tools":[${tool}]}`).names).toEqual(["a/dear"])
+  })
+
   test("a subagent that fixes none runs the request's own model", () => {
     expect(tools({ type: "openrouter:subagent" })).toEqual(NONE)
   })

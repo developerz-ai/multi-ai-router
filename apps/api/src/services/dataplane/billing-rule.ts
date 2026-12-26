@@ -137,8 +137,9 @@ function openRouterRefusal(
   const id = JSON.stringify(model)
   if (price === null ? PICKS_A_MODEL.test(model) : hasNoFixedPrice(price))
     return `${id} has no fixed price: OpenRouter picks another model for each request, so nothing bounds the bill; name the model itself`
+  if (ceiling === undefined) return null
   if (price === null) return unknownPrice === "refuse" ? `${id} has no known price yet` : null
-  if (ceiling === undefined || !exceedsCeiling(price, ceiling)) return null
+  if (!exceedsCeiling(price, ceiling)) return null
   const listed = describePrice({ prompt: price.promptPerMtok, completion: price.completionPerMtok })
   return `${priceCeilingSentence(model, ceiling)}: OpenRouter lists it at ${listed}; ${PRICE_WAY_OUT}`
 }

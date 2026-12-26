@@ -210,6 +210,18 @@ describe("createModelAutoAdder", () => {
     )
   })
 
+  test("without a ceiling no price is waited for", async () => {
+    const rule = billingRuleFor(
+      { subscriptionOnly: createSubscriptionOnlyMatcher(["openai/*"]) },
+      null,
+      { unknownPrice: "refuse" },
+    )
+    const { row, add } = await seeded(["tencent/hy4-flash"], true, "openrouter", rule)
+    const listed = ["tencent/hy4-flash", "tencent/hy4.1-flash", "openai/gpt-6-luna"]
+    const listedAt = new Map(listed.map((id, i): [string, number] => [id, i === 0 ? 1 : 2]))
+    expect(await add(row, listed, listedAt)).toEqual({ ok: true, value: ["tencent/hy4.1-flash"] })
+  })
+
   test("writes nothing when the Account opted out", async () => {
     const { store, row, add } = await seeded(["glm-4.6"], false)
     expect(await add(row, ["glm-4.6", "glm-5.2"])).toEqual({ ok: true, value: [] })

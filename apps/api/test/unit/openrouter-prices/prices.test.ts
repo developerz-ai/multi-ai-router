@@ -81,6 +81,12 @@ describe("a price that is not one number", () => {
     ).toEqual([[0.3, 1.9]])
     // An override nobody can read costs that override, never the row.
     expect(read({ ...base, overrides: "soon" })).toEqual([[0.3, 1.9]])
+    expect(read({ ...base, overrides: [null, { prompt: "0.0000013" }, 7] })).toEqual([[1.3, 1.9]])
+  })
+
+  test("a million overrides are a price like any other", () => {
+    const overrides = Array.from({ length: 1_000_000 }, () => ({}))
+    expect(read({ prompt: "0.0000003", completion: "0.0000019", overrides })).toEqual([[0.3, 1.9]])
   })
 
   test("a variable price stays one, whatever its overrides say", () => {

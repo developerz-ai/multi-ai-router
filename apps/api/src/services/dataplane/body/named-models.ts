@@ -35,6 +35,9 @@ const MODELS_MAX_BYTES = NAMES_MAX * MODEL_NAME_MAX_BYTES
 
 const SERVER_TOOL = "openrouter:"
 
+/** What an array that states one may hold: the colon is the one sign of it `mayHold` does not know. */
+const SERVER_TOOL_SIGNS = [SERVER_TOOL, "\\u003a", "\\u003A"]
+
 /**
  * A `tools` array that names an OpenRouter tool is decoded and parsed up to here. Parsing it holds the
  * event loop all requests share, half a millisecond at this size for tools with schemas and some
@@ -71,7 +74,7 @@ export function namedModels(bytes: Uint8Array): NamedModels {
   if (names.length > NAMES_MAX) return UNREAD
   const preset = statesValue(bytes, values.get("preset")) ? "its preset" : null
   const tools = values.get("tools")
-  if (tools === undefined || !mayHold(bytes.subarray(tools.start, tools.end), SERVER_TOOL))
+  if (tools === undefined || !mayHold(bytes.subarray(tools.start, tools.end), ...SERVER_TOOL_SIGNS))
     return { names, unnamed: preset }
   if (sizeOf(tools) > TOOLS_MAX_BYTES) return UNREAD
   return withToolModels(names, preset, memberValue(bytes, tools))

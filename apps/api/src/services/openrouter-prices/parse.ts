@@ -15,7 +15,7 @@ import { VARIABLE_PRICE } from "./over-ceiling"
 const Price = z.object({ prompt: z.unknown().optional(), completion: z.unknown().optional() })
 const Entry = z.object({
   id: z.string().min(1),
-  pricing: Price.extend({ overrides: z.array(Price).optional().catch(undefined) })
+  pricing: Price.extend({ overrides: z.array(Price.catch({})).optional().catch(undefined) })
     .optional()
     .catch(undefined),
 })
@@ -61,14 +61,16 @@ function isVariable(price: unknown): boolean {
   )
 }
 
-/** `null` when the model's own price is unreadable; an override that states none changes nothing. */
+/** `null` when the model's own price is unreadable; an override nobody can read changes nothing. */
 function dearest(
   pricing: z.infer<typeof Entry>["pricing"],
   half: "prompt" | "completion",
 ): number | null {
-  const base = perMillion(pricing?.[half])
-  if (base === null) return null
-  return Math.max(base, ...(pricing?.overrides ?? []).map((other) => perMillion(other[half]) ?? 0))
+  let price = perMillion(pricing?.[half])
+  if (price === null) return null
+  for (const other of pricing?.overrides ?? [])
+    price = Math.max(price, perMillion(other[half]) ?? 0)
+  return price
 }
 
 /**
