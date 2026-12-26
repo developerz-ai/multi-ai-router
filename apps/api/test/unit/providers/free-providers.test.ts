@@ -217,6 +217,29 @@ describe("nvidia", () => {
     }
   })
 
+  // Prod 2026-12-19 to 21: 57 in a row for one model, while the key's others answered.
+  test("a deployment of its own that is down is no fault of the request: the next account is asked", () => {
+    const detail = (text: string, status = 400) =>
+      nvidia?.classifyFailure(
+        response(status, { body: { status, title: "Bad Request", detail: text } }),
+      )
+    const down =
+      "Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked"
+
+    expect(detail(down)).toMatchObject({
+      kind: "invalid-request",
+      signal: "nvidia:deployment-down",
+      accountScoped: true,
+      message: down,
+    })
+    // Two keys may name two models, so the other key is not skipped.
+    expect(detail(down)?.providerScoped).toBeUndefined()
+    expect(
+      detail("Unknown role 'DEGRADED function cannot be invoked'")?.accountScoped,
+    ).toBeUndefined()
+    expect(detail("max_tokens is too big")?.accountScoped).toBeUndefined()
+  })
+
   test("a rejected key is the credential, and its problem detail is the message", () => {
     const result = nvidia?.classifyFailure(
       response(403, { body: { status: 403, title: "Forbidden", detail: "Authorization failed" } }),

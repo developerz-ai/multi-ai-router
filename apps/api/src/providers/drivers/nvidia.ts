@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { createHttpDriver } from "../driver"
-import type { ClassificationRule } from "../failure/classify"
+import { accountScoped, type ClassificationRule, messageRule } from "../failure/classify"
 import { readErrorFacts } from "../failure/error-body"
 import type { ProviderDriver, UpstreamErrorFacts } from "../types"
 import { genericCreditsRule, throttleStatusRule } from "./compatible-rules"
@@ -39,6 +39,19 @@ const modelRefusedRule: ClassificationRule = {
 }
 
 /**
+ * NVIDIA's own deployment of the model is down, and it says so with a `400` and no code:
+ * `{"status":400,"title":"Bad Request","detail":"Function id '948fe171-…': DEGRADED function cannot be
+ * invoked"}`. Provenance: prod 2026-12-19 16:08 to 12-21 15:11 UTC, 57 in a row on
+ * `nvidia/nemotron-3-ultra-550b-a55b`; the same function id refused other people's keys
+ * (github.com/renj-arch/dimsred/issues/349). NVIDIA documents none of it, so the words are read, outside
+ * quotes only. Account-scoped, not provider-scoped: another NVIDIA key may serve another model under the
+ * same alias. **Not held**: a refusal takes 71 ms (median), so an hour's hold after each would have
+ * saved two seconds in those two days, and kept a model that is back out for the rest of the hour.
+ * Blast radius: without it an outage of NVIDIA's ends the chain as the client's mistake.
+ */
+const DEPLOYMENT_DOWN = /\bDEGRADED function cannot be invoked\b/
+
+/**
  * The allowance "varies by model" (build.nvidia.com, "up to 40 rpm", read 2026-11-23), so a `429`
  * holds the model it was for and the key's other models keep serving. If a limit turns out to be the
  * key's, the cost is one refusal per model before each is held.
@@ -62,7 +75,16 @@ const driver = createHttpDriver({
   surfaces: [{ dialect: "openai-chat", baseUrl: BASE_URL }],
   readFacts: readNvidiaFacts,
   modelScopedRateLimits: PER_MODEL_LIMITS,
-  rules: [modelRefusedRule, throttleStatusRule, genericCreditsRule],
+  rules: [
+    accountScoped(
+      messageRule("invalid-request", "nvidia:deployment-down", DEPLOYMENT_DOWN, {
+        statuses: [400],
+      }),
+    ),
+    modelRefusedRule,
+    throttleStatusRule,
+    genericCreditsRule,
+  ],
 })
 
 export const nvidiaDriver: ProviderDriver = {
