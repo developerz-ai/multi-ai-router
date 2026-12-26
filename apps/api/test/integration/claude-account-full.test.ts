@@ -152,10 +152,13 @@ describe("a full Claude account, with the gate wait bounded", () => {
       reset_at: null,
       reset_source: null,
       retry_after_s: 30,
-      accounts: [
-        { account: opaqueAccountRef("sub-a"), state: "no_healthy_account", reset_at: null },
-        { account: opaqueAccountRef("sub-b"), state: "no_healthy_account", reset_at: null },
-      ],
+      accounts: ["sub-a", "sub-b"].map((id) => ({
+        account: opaqueAccountRef(id),
+        label: null,
+        provider: "anthropic-oauth",
+        state: "no_healthy_account",
+        reset_at: null,
+      })),
       pools: [],
       signal: "account-at-capacity",
       attempts: 2,

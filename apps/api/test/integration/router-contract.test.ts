@@ -64,10 +64,14 @@ describe("error.router — every ingress dialect", () => {
           reset_at: router.reset_at,
           reset_source: router.reset_source,
           retry_after_s: Number(res.headers.get("retry-after")),
-          accounts: [
-            { account: opaqueAccountRef("acct-1"), state: "quota_exhausted", reset_at: null },
-            { account: opaqueAccountRef("acct-2"), state: "quota_exhausted", reset_at: null },
-          ],
+          // "upstream rate limited (…)" names no account, so the labels stay back.
+          accounts: ["acct-1", "acct-2"].map((id) => ({
+            account: opaqueAccountRef(id),
+            label: null,
+            provider: "anthropic-api",
+            state: "quota_exhausted",
+            reset_at: null,
+          })),
           pools: [],
           signal: "anthropic:rate_limit_error",
           attempts: 2,
@@ -81,13 +85,28 @@ describe("error.router — every ingress dialect", () => {
       })
 
       test("a pool already cooling: pool scope, each member by its filter reason", async () => {
-        const { app } = harness({ responses: [rateLimited] })
+        const { app } = harness({
+          accounts: [
+            account("acct-1", { cipher: CRYPTOR, snapshot: { label: "team-a" } }),
+            // Outside the key's scope: neither the sentence nor the object may name it.
+            account("acct-2", {
+              cipher: CRYPTOR,
+              snapshot: { label: "team-b", status: "disabled" },
+            }),
+          ],
+          scope: "accounts",
+          accountIds: ["acct-1"],
+          responses: [rateLimited],
+        })
         await app.request(ingress.path, post(ingress.body, bearer()))
         await settle()
 
         const res = await app.request(ingress.path, post(ingress.body, bearer()))
+        const text = await res.clone().text()
 
         expect(res.status).toBe(429)
+        expect(text).toContain("(team-a)")
+        expect(text).not.toContain("team-b")
         const router = await routerOf(res)
         expect(router).toMatchObject({
           wall: "clock",
@@ -99,6 +118,8 @@ describe("error.router — every ingress dialect", () => {
           accounts: [
             {
               account: opaqueAccountRef("acct-1"),
+              label: "team-a",
+              provider: "anthropic-api",
               state: "cooling-down",
               reset_at: router.reset_at,
             },

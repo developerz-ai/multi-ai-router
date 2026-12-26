@@ -1,3 +1,4 @@
+import type { WalledAccount } from "@multi-ai-router/core"
 import { toErrorResponse } from "../../errors/render"
 import type { UsageRecord, UsageRequestTerminal } from "../usage"
 import type { UsageRequestIdentity } from "../usage/request-identity"
@@ -35,13 +36,14 @@ export function createRequestAccounting(
   let winner: UsageRecord | undefined
   let winnerSelected = false
   let finalized = false
-  // Upstream attempts so far, and each attempted account's latest outcome: `error.router`'s
-  // `attempts` and its fallback `accounts` (`errors/router-object.ts`).
+  // Upstream attempts so far, and each attempted account's provider and latest outcome:
+  // `error.router`'s `attempts` and its fallback `accounts` (`errors/router-object.ts`). No label:
+  // the sentence of a failed attempt does not say whose it was.
   let attempts = 0
   let attemptsMs = 0
   /** Where a row of the router's own starts: the request, or the end of the attempt before it. */
   let lastSettled = { at: progress.startedAt, elapsed: progress.requestStarted }
-  const attempted = new Map<string, string>()
+  const attempted = new Map<string, WalledAccount>()
   const finalize = (event: UsageRecord | undefined) => {
     if (finalized || event === undefined) return
     finalized = true
@@ -101,7 +103,11 @@ export function createRequestAccounting(
       attempts += 1
       attemptsMs += event.latencyMs
       attempted.delete(event.accountId)
-      attempted.set(event.accountId, event.outcome)
+      attempted.set(event.accountId, {
+        accountId: event.accountId,
+        ...(event.provider === null ? {} : { provider: event.provider }),
+        state: event.outcome,
+      })
     }
     recorded = true
     flush(null)
@@ -119,10 +125,7 @@ export function createRequestAccounting(
     isAwaitingRecoveryPermit(error)
   return {
     record,
-    facts: () => ({
-      attempts,
-      accounts: [...attempted].map(([accountId, state]) => ({ accountId, state })),
-    }),
+    facts: () => ({ attempts, accounts: [...attempted.values()] }),
     /**
      * Upstream attempts behind an answer about to leave. A success settles its usage row when its
      * body ends — after its headers — so an unsettled `2xx` counts the attempt it is still relaying.

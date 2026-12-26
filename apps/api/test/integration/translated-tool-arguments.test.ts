@@ -40,7 +40,11 @@ test("a translated answer with undecodable tool arguments fails honestly, with i
     readonly type: string
     readonly error: {
       readonly type: string
-      readonly router: { readonly retryable: boolean; readonly signal: string }
+      readonly router: {
+        readonly retryable: boolean
+        readonly signal: string
+        readonly accounts: readonly unknown[]
+      }
     }
   }
   await settle()
@@ -50,6 +54,8 @@ test("a translated answer with undecodable tool arguments fails honestly, with i
   expect(body.error.router).toMatchObject({
     retryable: false,
     signal: "translation_protocol_error",
+    // The refusal's sentence names no account, so the label stays back; the provider is known.
+    accounts: [{ label: null, provider: "openrouter", state: "translation_protocol_error" }],
   })
   expect(JSON.stringify(body)).not.toContain('"input":{}')
   expect(usage.rows).toHaveLength(1)

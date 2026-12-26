@@ -79,6 +79,7 @@ export function noCandidatesError(input: NoCandidatesInput): RouterError {
   // resumable. Resuming elsewhere is not an option — the other account never heard of the id.
   if (input.binding.state === "blocked") {
     const { accountId, reason, resetsAt } = input.binding
+    const provider = input.rejected.find((entry) => entry.accountId === accountId)?.provider
     return quotaError(
       `session is bound to account ${accountId}, which is ${blockedCondition(reason)}`,
       { resetsAt, resetSource: input.binding.resetSource },
@@ -87,7 +88,15 @@ export function noCandidatesError(input: NoCandidatesInput): RouterError {
       {
         scope: "session",
         signal: reason,
-        accounts: [{ accountId, state: reason, ...(resetsAt === undefined ? {} : { resetsAt }) }],
+        // No label: the sentence names this account by its id alone.
+        accounts: [
+          {
+            accountId,
+            ...(provider === undefined ? {} : { provider }),
+            state: reason,
+            ...(resetsAt === undefined ? {} : { resetsAt }),
+          },
+        ],
       },
     )
   }
@@ -99,11 +108,12 @@ export function noCandidatesError(input: NoCandidatesInput): RouterError {
     )
   }
 
-  // Every member the request saw, by router id and reason: the sentence's "N of M" as data.
+  // Every member the request saw, by name and reason: the sentence's "N of M" as data. Each
+  // sentence below names every one of them by its label, so each entry may carry it.
   const pool = (signal: string | undefined): RouterErrorDetail => ({
     ...(signal === undefined ? {} : { signal }),
     accounts: input.rejected.map((entry) => ({
-      accountId: entry.accountId,
+      ...identityOf(entry),
       state: entry.reason,
       ...(entry.resetsAt === undefined ? {} : { resetsAt: entry.resetsAt }),
     })),
@@ -172,14 +182,13 @@ export function noCandidatesError(input: NoCandidatesInput): RouterError {
 export function reconnectDetail(
   rejected: readonly RejectedCandidate[],
 ): Pick<RouterErrorDetail, "reconnect"> {
-  const reconnect = rejected
-    .filter((entry) => entry.reason === "needs-reauth")
-    .map((entry) => ({
-      accountId: entry.accountId,
-      label: entry.label,
-      ...(entry.provider === undefined ? {} : { provider: entry.provider }),
-    }))
+  const reconnect = rejected.filter((entry) => entry.reason === "needs-reauth").map(identityOf)
   return reconnect.length === 0 ? {} : { reconnect }
+}
+
+/** Who a rejection is about, in the fields both `accounts` and `reconnect` carry. */
+function identityOf({ accountId, label, provider }: RejectedCandidate) {
+  return { accountId, label, ...(provider === undefined ? {} : { provider }) }
 }
 
 /** What the reset instant is, and how it was obtained. Carried together so neither renders alone. */

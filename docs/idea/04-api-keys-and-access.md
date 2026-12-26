@@ -442,12 +442,15 @@ What a stranger could try with it: [07-security.md](07-security.md#connecting-a-
 | See another key's usage | `GET /v1/providers` filters by the presenting key's id. Every other usage read is admin-plane. |
 | Exceed its scope | Filtering happens before policy; an out-of-scope account is never a candidate. |
 
-What it **can** learn about the accounts in its scope is a count per provider, never an id or a label:
+What a listing **can** tell it about the accounts in its scope is a count per provider, never an id or a label:
 how many there are, their statuses and billing classes, until when the router holds one out, the
 mean use of each quota window over those that are neither disabled nor logged out, and for a spend cap
 its size and what is left of it in dollars
 ([06-protocol-translation.md](06-protocol-translation.md)). Over one account the mean is that account's
-own reading, and on a shared account it includes what other keys used. A key holder meets the same fact as a `429`; the listing says it earlier and names nobody.
+own reading, and on a shared account it includes what other keys used. A key holder meets the same fact as a
+`429`; a pool's `429` names those accounts by label, in its sentence and in `error.router.accounts`
+([06-protocol-translation.md](06-protocol-translation.md#the-router-error-object)). The listing says it
+earlier and names nobody.
 
 ## Key scope — full vs. limited
 
