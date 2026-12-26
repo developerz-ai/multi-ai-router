@@ -4,7 +4,7 @@ import type { AttemptOutcome } from "../../../src/services/dataplane/attempt"
 import type { ChainContext } from "../../../src/services/dataplane/chain"
 import { recordChainFailure } from "../../../src/services/dataplane/chain-recovery"
 import { accountHealthFacts } from "../../../src/services/dataplane/health-observation"
-import { unansweredBy } from "../../../src/services/dataplane/hung-attempt"
+import { selectionFor, unansweredBy } from "../../../src/services/dataplane/hung-attempt"
 import { createRelayHealth } from "../../../src/services/dataplane/relay-health"
 import type { RelayVerdict } from "../../../src/services/dataplane/relay-terminal"
 import type { UpstreamOperation } from "../../../src/services/dataplane/types"
@@ -159,4 +159,11 @@ test("only a gateway's own timeout reads as silence, never another 5xx or a wall
   expect(unansweredBy(status(503, 302_000))).toBeNull()
   expect(unansweredBy(status(504))).toBeNull()
   expect(unansweredBy({ kind: "rate-limited", status: 429, message: "x" })).toBeNull()
+})
+
+test("only inference is selected around a hold, and every other option stands for all", () => {
+  const options = { billingRule: () => "refused", quotaSpentThreshold: 0.5 }
+  expect(selectionFor("messages", options)).toEqual(options)
+  for (const operation of ["count-tokens", "embeddings"] as const)
+    expect(selectionFor(operation, options)).toEqual({ ...options, ignoreHungModels: true })
 })

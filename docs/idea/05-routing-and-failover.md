@@ -274,7 +274,9 @@ to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output for
   That is also why these strikes are kept beside the throttle hold and not in it.
 - **What it looks like.** One `model_hung` warn line per hold, and with no other account a `429` whose
   `Retry-After` is the hold's end, or `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` while the probe is out.
-- **The account's own state comes first.** One that is cooling or spent says so, with that reset.
+- **The account's own state comes first.** One that is cooling or spent says so, with that reset. Before
+  both comes the billing rule: an account that may not be billed for the model is no reason to wait.
+- **Nobody waits a hold out.** `ROUTING_MODEL_THROTTLE_WAIT_MS` is for a throttle, which ends in an answer.
 - **Not judged this way, nor held by it:** a token count, an embedding, and a Claude subscription, whose
   silence is its own process or session. Those stay the account's failure. So does a timeout on an account that is itself on
   trial, which still owes its verdict.
