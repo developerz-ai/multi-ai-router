@@ -43,7 +43,7 @@ import { useUsageUrlState } from "./usage/usage-url-state"
  * one state.
  *
  * The reports (inside "More") and the live feed sit outside the summary's `QueryBoundary`, each
- * with its own query and error state, so a failing rollup cannot take the diagnosis down with it.
+ * with its own query and error state, so a failing summary cannot take the diagnosis down with it.
  */
 export default function UsageRoute() {
   const now = createNow(30_000)

@@ -152,38 +152,26 @@ describe("what each sweep is allowed to reach", () => {
   })
 })
 
-describe("usage detail retention keeps registered history outside the bounded raw deletion", () => {
+describe("usage retention moves the horizon, then deletes one batch across both raw tables", () => {
   for (const count of [0, 7, 50]) {
-    test(`selects only accounted facts and reports actual deletion count ${count}`, async () => {
+    test(`${count} attempts deleted of a batch of 50`, async () => {
       const stub = transactionHarness(({ sql }) => {
-        if (sql.includes('from "usage_records"') && sql.startsWith("select"))
-          return deletedRows(count)
-        if (sql.startsWith('delete from "usage_records"')) return deletedRows(count)
-        return []
+        if (sql.startsWith('update "usage_history_state"')) return [["2026-06-25"]]
+        return sql.startsWith('delete from "usage_records"') ? deletedRows(count) : []
       })
-      expect(await createUsageRecordRepository(stub.db).deleteOlderThan(CUTOFF, 50)).toBe(count)
+      const deleted = await createUsageRecordRepository(stub.db).deleteRetainedBatch({
+        retentionDays: 90,
+        limit: 50,
+      })
+      expect(deleted).toBe(count)
       expect(stub.transactions()).toBe(1)
-      const selection = stub.statements.find(
-        (entry) => entry.sql.startsWith("select") && entry.sql.includes('from "usage_records"'),
-      )
-      expect(selection?.sql).toContain("usage_contributions")
-      expect(selection?.sql).toContain("legacy_pending")
-      expect(selection?.sql).toContain(
-        'order by "usage_records"."created_at", "usage_records"."id" limit',
-      )
-      expect(selection?.params).toContain(CUTOFF_PARAM)
-      expect(selection?.params).toContain(50)
-      const deletion = stub.statements.find((entry) =>
-        entry.sql.startsWith('delete from "usage_records"'),
-      )
-      if (count === 0) expect(deletion).toBeUndefined()
-      else expect(deletion?.sql).toContain("jsonb_array_elements_text")
-      expect(
-        stub.statements.some((entry) => entry.sql.startsWith('delete from "usage_daily"')),
-      ).toBe(false)
-      expect(
-        stub.statements.some((entry) => entry.sql.startsWith('delete from "usage_contributions"')),
-      ).toBe(false)
+      const [horizon, attempts, terminals] = stub.statements
+      expect(horizon?.sql).toContain("greatest(")
+      expect(attempts?.sql).toContain('where "usage_records"."created_at" < $1')
+      expect(attempts?.params).toEqual([CUTOFF_PARAM, 50])
+      // What is left of the batch goes to the terminals; a full one leaves them for the next.
+      if (count === 50) expect(terminals).toBeUndefined()
+      else expect(terminals?.params).toEqual([CUTOFF_PARAM, 50 - count])
     })
   }
 })

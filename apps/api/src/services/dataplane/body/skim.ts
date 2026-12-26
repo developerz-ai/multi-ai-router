@@ -1,11 +1,5 @@
 import { type createPrimitive, endsPrimitive } from "./primitive"
-import {
-  type createStringValidation,
-  ESCAPE_CLASS,
-  NATIVE_RUN_BYTES,
-  PLAIN,
-  STRING_CLASS,
-} from "./string-validation"
+import { type createStringValidation, ESCAPE_CLASS, PLAIN, STRING_CLASS } from "./string-validation"
 
 /**
  * Grammar validation of one nested value nothing is captured from.
@@ -86,11 +80,10 @@ export function createSkim(input: {
       while (i < n) {
         if (str) {
           if (!strings.pending) {
-            // Inline: most strings end, and most escapes are two bytes, before a native search pays.
-            const limit = Math.min(n, i + NATIVE_RUN_BYTES)
+            // Inline: most strings hold plain runs and two-byte escapes, and nothing else.
             for (;;) {
-              while (i < limit && STRING_CLASS[chunk[i] ?? 0] === PLAIN) i++
-              if (i + 1 >= n || i >= limit || chunk[i] !== 92) break
+              while (i < n && STRING_CLASS[chunk[i] ?? 0] === PLAIN) i++
+              if (i + 1 >= n || chunk[i] !== 92) break
               if (ESCAPE_CLASS[chunk[i + 1] ?? 0] !== 1) break
               i += 2
             }

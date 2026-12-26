@@ -23,6 +23,11 @@ export interface ResponseObservationSpec {
   readonly maximumObservationBytes: number
   readonly descriptor?: ObservationDescriptor
   /**
+   * Reads an error frame no driver hook read. Called on error frames only, so it costs no other frame
+   * a parse. Absent: the protocol default, with nothing of what the upstream said.
+   */
+  readonly classifyError?: (payload: unknown) => FailureClassification
+  /**
    * A tap on every frame the observer parses, called before usage and terminal are read. It lets
    * a caller that also classifies frames (the success-wall peek) ride on this one parse rather
    * than framing and parsing the same bytes a second time. Must not throw; a throw marks the
@@ -96,7 +101,7 @@ export interface ResponseObservationFacts {
   readonly upstreamIncompleteReason?: UpstreamReason | null
   /**
    * The driver-supplied classification, when its `inspectPayload` answered non-null on a parsed
-   * frame. When set, `relay-terminal` reads this row's `signal` as the verdict's `errorClass`;
+   * frame, else `classifyError`'s reading of an error frame. When set, `relay-terminal` reads this row's `signal` as the verdict's `errorClass`;
    * when null, the verdict keeps the protocol-default `upstream_protocol_error`. The classification
    * itself is the one passed to `health.recordFailure`, not a separate value.
    */

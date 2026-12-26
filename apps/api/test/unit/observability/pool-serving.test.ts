@@ -30,17 +30,41 @@ test("router_pool_serving_members counts each pool's active members, every pool,
     ),
   )
   const body = registry.expose()
-  expect(body).toContain('router_pool_serving_members{pool_id="team",kind="inference"} 1')
-  expect(body).toContain('router_pool_serving_members{pool_id="spent",kind="inference"} 0')
+  expect(body).toContain(
+    'router_pool_serving_members{pool_id="team",kind="inference",pool_name="team"} 1',
+  )
+  expect(body).toContain(
+    'router_pool_serving_members{pool_id="spent",kind="inference",pool_name="spent"} 0',
+  )
 
   // A vend member is never an inference serving member, even when its account is active.
-  expect(body).toContain('router_pool_serving_members{pool_id="vend-pool",kind="vend"} 0')
+  expect(body).toContain(
+    'router_pool_serving_members{pool_id="vend-pool",kind="vend",pool_name="vend-pool"} 0',
+  )
 
   // A mixed pool is labelled inference, never vend: kind is the pool's declared capability.
-  expect(body).toContain('router_pool_serving_members{pool_id="mixed-pool",kind="inference"} 1')
+  expect(body).toContain(
+    'router_pool_serving_members{pool_id="mixed-pool",kind="inference",pool_name="mixed-pool"} 1',
+  )
   expect(body).not.toContain('pool_id="mixed-pool",kind="vend"')
 
   // A deleted pool's series goes with it.
   metrics.collect(snapshot([account("a")], [pool("team", ["a"])]))
   expect(registry.expose()).not.toContain('pool_id="spent"')
+})
+
+test("router_pool_serving_members carries the operator's name for the pool, so an alert can say it", () => {
+  const registry = createRegistry()
+  const metrics = createInventoryMetrics(registry, {})
+  const at = (name: string) => snapshot([account("a")], [{ ...pool("p1", ["a"]), name }])
+
+  metrics.collect(at("Reviewers"))
+  expect(registry.expose()).toContain(
+    'router_pool_serving_members{pool_id="p1",kind="inference",pool_name="Reviewers"} 1',
+  )
+
+  // A rename replaces the series: two names for one pool would alert twice.
+  metrics.collect(at("Review team"))
+  expect(registry.expose()).toContain('pool_name="Review team"')
+  expect(registry.expose()).not.toContain('pool_name="Reviewers"')
 })

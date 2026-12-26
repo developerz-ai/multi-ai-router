@@ -40,7 +40,7 @@ rate limit) takes effect at once on the replica that handled it and on the other
 
 ### Approve a client that asks
 
-A client that supports it (`lol init <router-url>`, or anything that speaks OAuth's device grant)
+A client that supports it (`lol connect <router-url>`, or anything that speaks OAuth's device grant)
 asks for its own key, so nobody pastes one:
 
 1. It prints a link to `<router-url>/connect` and a code such as `WDJB-MJHT`.

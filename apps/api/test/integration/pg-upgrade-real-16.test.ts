@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
+import { realUpgrades, UNTIL_READY, upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-16-to-18` against real PostgreSQL servers: refusals, a role collision, a role dump
@@ -16,6 +16,9 @@ import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
  */
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
+const script = join(root, "bin/pg-upgrade-16-to-18")
+/** The old server's image, as the script pins it: a second 16 would be a second pull. */
+const legacyImage = /^LEGACY_IMAGE="(.+)"$/m.exec(readFileSync(script, "utf8"))?.[1] ?? ""
 
 test.skipIf(!realUpgrades())(
   "16-to-18 refuses a deployment target containing a collation",
@@ -54,20 +57,20 @@ test.skipIf(!realUpgrades())(
         "-Atc",
         query,
       ).trim()
+    const startTarget = () => {
+      compose("up", "-d", "postgres")
+      compose("exec", "-T", "postgres", "sh", "-c", UNTIL_READY)
+    }
     try {
-      compose("up", "-d", "--wait", "postgres")
+      startTarget()
       sql("CREATE COLLATION public.preserve_collation (provider = libc, locale = 'C')")
-      const result = spawnSync(
-        "bash",
-        [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-        {
-          cwd: root,
-          env,
-          input: "migrate\n",
-          encoding: "utf8",
-          timeout: 120_000,
-        },
-      )
+      const result = spawnSync("bash", [script], {
+        cwd: root,
+        env,
+        input: "migrate\n",
+        encoding: "utf8",
+        timeout: 120_000,
+      })
       expect(result.status).toBe(1)
       expect(result.stderr).toContain("target database is not empty")
       expect(sql("SELECT count(*) FROM pg_collation WHERE collname = 'preserve_collation'")).toBe(
@@ -90,21 +93,23 @@ test.skipIf(!realUpgrades())(
           `${volume}:/var/lib/postgresql/data`,
           "--entrypoint",
           "sh",
-          "postgres:16-alpine",
+          legacyImage,
           "-c",
-          "docker-entrypoint.sh postgres >/dev/null 2>&1 & for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE ROLE upgrade_collision LOGIN; CREATE TABLE legacy_data (value text); INSERT INTO legacy_data VALUES ('migrated');\" && exit 0; sleep 1; done; exit 1",
+          "docker-entrypoint.sh postgres >/dev/null 2>&1 & for i in $(seq 1 300); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && psql -U router -d router -v ON_ERROR_STOP=1 -c \"CREATE ROLE upgrade_collision LOGIN; CREATE TABLE legacy_data (value text); INSERT INTO legacy_data VALUES ('migrated');\" && exit 0; sleep 0.2; done; exit 1",
         ],
         { encoding: "utf8", timeout: 120_000 },
       )
       expect(seed.status).toBe(0)
-      compose("up", "-d", "--wait", "postgres")
+      startTarget()
       sql("CREATE ROLE upgrade_collision NOLOGIN")
       const migrate = () =>
-        spawnSync(
-          "bash",
-          [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-          { cwd: root, env, input: "migrate\n", encoding: "utf8", timeout: 180_000 },
-        )
+        spawnSync("bash", [script], {
+          cwd: root,
+          env,
+          input: "migrate\n",
+          encoding: "utf8",
+          timeout: 180_000,
+        })
       const collision = migrate()
       expect(collision.status).not.toBe(0)
       expect(collision.stderr).toContain("role collision")
@@ -127,17 +132,13 @@ exec ${JSON.stringify(nextDocker)} "$@"
 `,
         )
         chmodSync(wrapper, 0o755)
-        const partial = spawnSync(
-          "bash",
-          [fileURLToPath(new URL("../../../../bin/pg-upgrade-16-to-18", import.meta.url))],
-          {
-            cwd: root,
-            env: { ...env, PATH: `${wrapperDir}:${env.PATH}` },
-            input: "migrate\n",
-            encoding: "utf8",
-            timeout: 180_000,
-          },
-        )
+        const partial = spawnSync("bash", [script], {
+          cwd: root,
+          env: { ...env, PATH: `${wrapperDir}:${env.PATH}` },
+          input: "migrate\n",
+          encoding: "utf8",
+          timeout: 180_000,
+        })
         expect(partial.status).not.toBe(0)
         expect(partial.stderr).toContain("division by zero")
         expect(sql("SELECT count(*) FROM pg_roles WHERE rolname = 'partial_dump_role'")).toBe("0")
@@ -162,6 +163,8 @@ exec ${JSON.stringify(nextDocker)} "$@"
         cwd: root,
         env,
       })
+      // The compose file does not name the old volume, so `down -v` leaves it.
+      spawnSync("docker", ["volume", "rm", env.LEGACY_VOLUME], { env })
       lock.remove()
     }
   },

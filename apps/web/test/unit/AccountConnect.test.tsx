@@ -151,6 +151,49 @@ describe("AccountConnect with autoBegin", () => {
     }
   })
 
+  test("a login still starts when the providers list fails to load", async () => {
+    const calls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push(`${init?.method ?? "GET"} ${url}`)
+      if (url.endsWith("/providers")) {
+        return Response.json({ error: { message: "the router is down" } }, { status: 502 })
+      }
+      return Response.json({
+        accountId: "acc-1",
+        mode: "reconnect",
+        authorizeUrl: "https://example.test/authorize",
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        capture: "paste",
+      })
+    }) as typeof fetch
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <AccountConnect
+            account={account({ provider: "openai-oauth" })}
+            autoBegin
+            connectFlow="oauth"
+            nowMs={Date.now()}
+            onClose={() => {}}
+          />
+        </QueryClientProvider>
+      ),
+      container,
+    )
+    try {
+      await settle()
+      expect(calls.filter((call) => /^POST .*connect/.test(call))).toHaveLength(1)
+      expect(document.body.textContent).toContain("https://example.test/authorize")
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
   test("the dialog offers skip while pending and next once completed", async () => {
     globalThis.fetch = stubFetch((url) => {
       if (url.endsWith("/connect/complete")) {

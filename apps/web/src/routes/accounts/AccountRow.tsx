@@ -32,6 +32,10 @@ export interface AccountRowProps extends Omit<AccountCardHandlers, "onOpenDetail
   readonly onOpenDetail: (account: AccountView, opener: HTMLElement) => void
 }
 
+/** Cut at the column's edge on a wide row, or after the second line on a narrow one. */
+const isCut = (name: HTMLElement) =>
+  name.scrollWidth > name.clientWidth || name.scrollHeight > name.clientHeight + 1
+
 /** A press on one of these inside the row is that control's, never the row's. */
 const OWN_PRESS = "button, a, input, select, textarea, [role=menu]"
 
@@ -79,7 +83,7 @@ export function AccountRow(props: AccountRowProps) {
         open()
       }}
       // The whole name on focus, but only when the column cut it short.
-      onFocus={() => setTruncated(name !== undefined && name.scrollWidth > name.clientWidth)}
+      onFocus={() => setTruncated(name !== undefined && isCut(name))}
       ref={row}
       // Keep the opener focusable for restoration while its detail pane is open.
       tabindex={props.selected ? -1 : 0}

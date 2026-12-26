@@ -18,7 +18,7 @@
 #   RELEASE_GATE_BRANCH           branch the commit must be on       (main)
 #   RELEASE_GATE_CHECKS           space-separated required check names
 #   RELEASE_GATE_TIMEOUT_SECONDS  how long to wait for pending checks (1800)
-#   RELEASE_GATE_POLL_SECONDS     pause between polls                 (20)
+#   RELEASE_GATE_POLL_SECONDS     pause between polls                 (5)
 set -eu
 
 sha="${1:-}"
@@ -30,7 +30,7 @@ repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must name owner/repo}"
 branch="${RELEASE_GATE_BRANCH:-main}"
 checks="${RELEASE_GATE_CHECKS:-lint typecheck test build ui-geometry advisory image}"
 timeout="${RELEASE_GATE_TIMEOUT_SECONDS:-1800}"
-poll="${RELEASE_GATE_POLL_SECONDS:-20}"
+poll="${RELEASE_GATE_POLL_SECONDS:-5}"
 
 git fetch --no-tags --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
 if ! git merge-base --is-ancestor "$sha" "origin/$branch"; then

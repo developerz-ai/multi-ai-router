@@ -39,8 +39,8 @@ export async function readSummary(
   filter: UsageFilter,
 ): Promise<UsageSummary> {
   const window = await resolveReadWindow(deps.history, query)
-  // Unfiltered on purpose: coverage asks "is any history in this window pending or legacy", and a
-  // superset can only over-report `incomplete`, the safe direction (docs/idea/08-observability.md).
+  // Unfiltered on purpose: coverage asks "is any history in this window legacy", and a superset can
+  // only over-report `incomplete`, the safe direction (docs/idea/08-observability.md).
   const coverage = await deps.history.coverage(window)
   const maxChartPoints = deps.maxChartPoints ?? 400
   const maxRows = deps.breakdownMaxRows ?? 100
@@ -57,7 +57,7 @@ export async function readSummary(
   const axis = buildAxis(window, width)
   const scan = foldOutcomeScan(outcomes)
   const retainedAttempts = scan.outcomes.reduce((sum, row) => sum + row.attempts, 0)
-  const incomplete = coverage.incomplete || retainedAttempts > totals.attempts
+  const incomplete = coverage.legacy || retainedAttempts > totals.attempts
   const failures = {
     ...foldFailures(scan.outcomes, totals.attempts, incomplete),
     quotaExhaustedByHour: scan.quotaExhaustedByHour,
@@ -103,11 +103,12 @@ export async function readSummary(
     latency,
     failures,
     coverage: {
-      timeBasis: coverage.timeBasis,
-      requestsBasis: coverage.requestsBasis,
-      historicalPrecision: coverage.historicalPrecision,
+      timeBasis: "event-time",
+      requestsBasis: coverage.legacy ? "mixed-legacy" : "terminal",
+      historicalPrecision: "day",
       legacy: coverage.legacy,
       incomplete,
+      wholeDays: window.wholeDays,
       bucketWidth: width,
       maxChartPoints,
       retainedDetail: {

@@ -175,22 +175,25 @@ export default function AccountsRoute() {
       </Show>
       <removal.Notice />
 
-      <AccountsFilters
-        accounts={accountList()}
-        folded={!wide()}
-        onProvider={setProvider}
-        onSort={setSort}
-        onStatus={setStatus}
-        onView={(next) => {
-          setView(next)
-          storeAccountView(next)
-        }}
-        provider={provider()}
-        shown={shown().length}
-        sort={sort()}
-        status={status()}
-        view={view()}
-      />
+      {/* Nothing to filter, and before the first answer no count to state: a 0 would be a guess. */}
+      <Show when={accountList().length > 0}>
+        <AccountsFilters
+          accounts={accountList()}
+          folded={!wide()}
+          onProvider={setProvider}
+          onSort={setSort}
+          onStatus={setStatus}
+          onView={(next) => {
+            setView(next)
+            storeAccountView(next)
+          }}
+          provider={provider()}
+          shown={shown().length}
+          sort={sort()}
+          status={status()}
+          view={view()}
+        />
+      </Show>
 
       <QueryBoundary
         errorTitle="Accounts could not be loaded"

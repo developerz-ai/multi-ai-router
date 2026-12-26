@@ -23,13 +23,20 @@ export const SORT_PHRASE: Readonly<Record<AccountSort, string>> = {
   name: "sorted by name",
 }
 
-/** No clock fixes it: out of credit, a refused credential, or a subscription login that is gone. */
-export function needsPerson(account: AccountView, nowMs: number): boolean {
-  if (needsOperator(account.status) || isCredentialRejected(account)) return true
+/** The account serves nothing until somebody signs in again. */
+export function needsSignIn(account: AccountView, nowMs: number): boolean {
+  if (account.status === "needs_reauth") return true
   return (
     isSubscriptionLogin(account) &&
     account.status !== "disabled" &&
     describeLoginExpiry(account, nowMs).kind === "expired"
+  )
+}
+
+/** No clock fixes it: out of credit, a refused credential, or a subscription login that is gone. */
+export function needsPerson(account: AccountView, nowMs: number): boolean {
+  return (
+    needsOperator(account.status) || isCredentialRejected(account) || needsSignIn(account, nowMs)
   )
 }
 
@@ -74,15 +81,19 @@ export function nextBackMs(account: AccountView, nowMs: number): number | null {
   return nextBack(account, nowMs)?.atMs ?? null
 }
 
-/** Rank buckets for Soonest back, lowest first. */
+/**
+ * Rank buckets for Soonest back, lowest first. A lost login leads, as it does on Overview: one
+ * sign-in brings the account back, and nothing else on the page is that cheap.
+ */
 function soonestRank(account: AccountView, nowMs: number): number {
-  if (account.status === "disabled") return 4
-  if (needsPerson(account, nowMs)) return 0
-  if (nextBackMs(account, nowMs) !== null) return 1
+  if (account.status === "disabled") return 5
+  if (needsSignIn(account, nowMs)) return 0
+  if (needsPerson(account, nowMs)) return 1
+  if (nextBackMs(account, nowMs) !== null) return 2
   // Windows with no known reset still beat an account with no windows at all: something is
   // coming back there, just not on a stated clock.
   const held = !isRoutableNow(account.status, account.availability?.quotaWindows)
-  return held || (account.availability?.quotaWindows?.length ?? 0) > 0 ? 2 : 3
+  return held || (account.availability?.quotaWindows?.length ?? 0) > 0 ? 3 : 4
 }
 
 const byLabel = (a: AccountView, b: AccountView) =>
@@ -110,7 +121,7 @@ export function sortAccounts(
         ]),
       )
       const key = (account: AccountView) =>
-        keyed.get(account.id) ?? { rank: 5, at: Number.POSITIVE_INFINITY }
+        keyed.get(account.id) ?? { rank: 6, at: Number.POSITIVE_INFINITY }
       return sorted.sort((a, b) => {
         const ka = key(a)
         const kb = key(b)

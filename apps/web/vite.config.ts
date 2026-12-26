@@ -1,5 +1,6 @@
+import { brotliCompressSync, gzipSync } from "node:zlib"
 import solid from "@solidjs/vite-plugin"
-import { defineConfig } from "vite"
+import { defineConfig, type Plugin } from "vite"
 
 // The API in production serves this bundle from its own origin, so there is no
 // CORS layer to configure. Dev has two ports, and proxying the API's path
@@ -29,9 +30,9 @@ const proxyToApi = {
 //   /.well-known/oauth-authorization-server
 //             — how a client given only this router's address finds `/v1/connect/*`.
 //
-// The same list, for the same reason, is `API_PREFIXES` in
-// apps/api/src/routes/spa.ts: there the API is what must not be swallowed by
-// the SPA's history-API fallback, here by Vite's. The two must agree.
+// Only the dev server needs the list: Vite answers any other path with the page.
+// The router answers a console screen with it and nothing else
+// (apps/api/src/routes/spa.ts).
 const API_PREFIXES = [
   "/api",
   "/v1",
@@ -41,8 +42,39 @@ const API_PREFIXES = [
   "/.well-known/oauth-authorization-server",
 ] as const
 
+/**
+ * A `.br` and a `.gz` beside every script and stylesheet, for the router to send as they are
+ * (apps/api/src/routes/spa.ts). Both, because a browser asks for Brotli over HTTPS only, and a
+ * console on a LAN address is often plain HTTP. Source maps stay as they are: only devtools asks.
+ */
+function precompress(): Plugin {
+  return {
+    name: "precompress",
+    apply: "build",
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        for (const file of Object.values(bundle)) {
+          if (!/\.(js|css)$/.test(file.fileName)) continue
+          const source = file.type === "chunk" ? file.code : file.source
+          this.emitFile({
+            type: "asset",
+            fileName: `${file.fileName}.br`,
+            source: brotliCompressSync(source),
+          })
+          this.emitFile({
+            type: "asset",
+            fileName: `${file.fileName}.gz`,
+            source: gzipSync(source),
+          })
+        }
+      },
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [solid()],
+  plugins: [solid(), precompress()],
   server: {
     port: 5173,
     strictPort: true,
@@ -53,5 +85,13 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2022",
     sourcemap: true,
+    // One chunk per screen and one for what two or more of them use, the framework included. Left
+    // alone, the bundler cuts a chunk per combination of screens: 53 files on Accounts, and the
+    // router speaks HTTP/1.1, where a browser fetches six at a time.
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: "shared", test: /src/, minShareCount: 2 }] },
+      },
+    },
   },
 })

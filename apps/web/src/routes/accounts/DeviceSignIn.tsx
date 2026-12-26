@@ -5,6 +5,7 @@ import type { ConnectCompleted, DeviceConnectStarted } from "../../lib/api/conne
 import { errorMessage } from "../../lib/api/errors"
 import { connectExpiry } from "../../lib/connect-capture"
 import { formatAbsolute } from "../../lib/format"
+import { loadedData } from "../../lib/loaded"
 import { useDeviceConnectStatus } from "../../lib/queries/connect"
 import styles from "./ConnectDialog.module.scss"
 import device from "./DeviceSignIn.module.scss"
@@ -43,7 +44,7 @@ export function DeviceSignIn(props: DeviceSignInProps) {
   }
   /** The server's word wins; a local clock past the deadline only fills in until it arrives. */
   const phase = () => {
-    const reported = status.data?.status
+    const reported = loadedData(status)?.status
     if (reported !== undefined && reported !== "waiting") return reported
     return expiry()?.expired === true ? "expired" : "waiting"
   }

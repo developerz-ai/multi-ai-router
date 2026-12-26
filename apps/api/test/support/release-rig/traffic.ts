@@ -56,19 +56,27 @@ export interface Sent {
   readonly lost?: string
 }
 
+/** Six to nine seconds a stream: longer than the grace, so each release has several open across it. */
+const ACROSS_A_RELEASE = (): number => 60 + Math.floor(Math.random() * 30)
+
 /** A pause between two requests of one client: about 200 a second in all, not what a CPU can do. */
 const PAUSE_MS = { claude: 1_000, chat: 50, codex: 50 } as const
 
-/** Constant traffic: short requests on pooled connections, and a long stream a second. */
+/**
+ * Constant traffic: short requests on pooled connections, and a long stream a second. `streamChunks`
+ * is each stream's length, a tenth of a second a chunk: `finish` waits for the last one to run out.
+ */
 export function traffic(
   port: number,
   key: string,
   kinds: readonly Kind[],
   run = "rig",
   claudeClients = CLAUDE_CLIENTS,
+  streamChunks = ACROSS_A_RELEASE,
 ) {
   const sent: Sent[] = []
   let running = true
+  let chunksOf = streamChunks
   let count = 0
   const send = async (
     on: ReturnType<typeof lane>,
@@ -122,13 +130,16 @@ export function traffic(
   const longs = kinds.map(async (kind) => {
     while (running) {
       const on = lane(port)
-      // Six to nine seconds: longer than the grace, so each release has several open across it.
-      streams.push(send(on, kind, 60 + Math.floor(Math.random() * 30), 100).finally(on.drop))
+      streams.push(send(on, kind, chunksOf(), 100).finally(on.drop))
       await Bun.sleep(1_000)
     }
   })
   return {
     sent,
+    /** From here on every new stream is this many chunks: the release it had to outlast is over. */
+    shortenStreams: (chunks: number) => {
+      chunksOf = () => chunks
+    },
     /** One request of each kind whose body takes `pauseMs` to arrive, on connections of their own. */
     slowUploads: (pauseMs: number) => {
       for (const kind of kinds) {

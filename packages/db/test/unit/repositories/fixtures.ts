@@ -59,23 +59,23 @@ export function deletedRows(count: number): unknown[][] {
 }
 
 /** Compiles transactional repository SQL; real PG integration tests prove atomicity. */
-export function transactionHarness(reply: (statement: Statement) => unknown[][] = () => []) {
+export function transactionHarness(reply: (statement: Statement) => unknown[] = () => []) {
   const statements: Statement[] = []
   let transactions = 0
   const db = drizzle(async (sql, params) => {
     const statement = { sql, params }
     statements.push(statement)
-    if (sql.includes('from "usage_history_state"'))
-      return { rows: [["v2", 0, null, "2026-07-01T00:00:00.000Z"]] }
-    return { rows: reply(statement) }
+    if (sql.includes('from "usage_history_state"')) return { rows: [[null]] }
+    return { rows: reply(statement) as unknown[][] }
   }) as unknown as Database
   db.transaction = (async <T>(run: (tx: DatabaseExecutor) => Promise<T>) => {
     transactions++
     return run(db)
   }) as Database["transaction"]
   db.execute = (async (query: SQL) => {
-    statements.push(new PgDialect().sqlToQuery(query))
-    return [{ now: new Date("2026-07-01T00:00:00.000Z") }]
+    const { sql, params } = new PgDialect().sqlToQuery(query)
+    statements.push({ sql, params })
+    return reply({ sql, params })
   }) as unknown as Database["execute"]
   return { db, statements, transactions: () => transactions }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { TranslationError } from "@multi-ai-router/core"
+import { NoHealthyAccountError, TranslationError } from "@multi-ai-router/core"
 import { createLogger, type Logger } from "../../../src/logging/logger"
+import { UpstreamAdmissionRefused } from "../../../src/providers/upstream-admission"
 import {
   createHealthStore,
   planCandidates,
@@ -8,7 +9,7 @@ import {
 } from "../../../src/services/dataplane"
 import { type ChainContext, runChain } from "../../../src/services/dataplane/chain"
 import type { ServableCandidate } from "../../../src/services/dataplane/plan"
-import { createRuntime } from "../../../src/services/dataplane/runtime"
+import { createRuntime, type RuntimeInput } from "../../../src/services/dataplane/runtime"
 import type { TranslatedRequestBody } from "../../../src/services/dataplane/translate-body"
 import type { UsageRecord } from "../../../src/services/usage"
 import { candidate } from "../routing/fixtures"
@@ -44,6 +45,7 @@ import {
 const TRANSLATE_MS = 30
 const UPSTREAM_MS = 400
 const DECRYPT_MS = 12
+const SLOT_WAIT_MS = 800
 
 const CRYPTOR = cipher()
 
@@ -323,11 +325,15 @@ describe("the failed-attempt log line names the why", () => {
  * the account a session is bound to answers from a fresh upstream session, and the response says so.
  */
 describe("leaving a bound account mid-chain is surfaced", () => {
-  function mixedChain(options: { readonly boundAccountId?: string }): {
+  function mixedChain(options: {
+    readonly boundAccountId?: string
+    readonly clock?: TestClock
+    readonly invokeSdk?: RuntimeInput["invokeSdk"]
+  }): {
     readonly context: ChainContext
     readonly rows: readonly UsageRecord[]
   } {
-    const testClock = clock()
+    const testClock = options.clock ?? clock()
     const sub = subscriptionAccount("sub")
     const api = account("api-1", { provider: "anthropic-api", cipher: CRYPTOR })
     const plan = planCandidates(
@@ -344,11 +350,13 @@ describe("leaving a bound account mid-chain is surfaced", () => {
       // HTTP answers after the started subscription attempt fails.
       call: () => Promise.resolve(jsonResponse(200, { type: "message", content: [] })),
       // This fixture represents an actual provider failure after a physical SDK start.
-      invokeSdk: async (input) => {
-        input.beforeUpstreamStart?.()
-        input.onUpstreamStarted?.()
-        throw new Error("offline provider subprocess crashed after start")
-      },
+      invokeSdk:
+        options.invokeSdk ??
+        (async (input) => {
+          input.beforeUpstreamStart?.()
+          input.onUpstreamStarted?.()
+          throw new Error("offline provider subprocess crashed after start")
+        }),
       sessionKeySource: "header",
       clock: testClock,
       timeoutMs: 30_000,
@@ -408,6 +416,28 @@ describe("leaving a bound account mid-chain is surfaced", () => {
     expect(response.status).toBe(200)
     expect(response.headers.get(SESSION_RESTART_HEADER)).toBeNull()
   })
+
+  // Refused admission or failed preparation: neither started, and both had waited for a slot first.
+  test.each([
+    ["is refused admission", () => new UpstreamAdmissionRefused()],
+    ["cannot be prepared", () => new NoHealthyAccountError("no config directory")],
+  ])(
+    "a subscription turn that waited for a slot and then %s was a wait, not work",
+    async (_, error) => {
+      const testClock = clock()
+      const it = mixedChain({
+        clock: testClock,
+        invokeSdk: async () => {
+          testClock.advance(SLOT_WAIT_MS)
+          throw error()
+        },
+      })
+      await (await runChain(it.context)).text()
+
+      expect(it.rows).toHaveLength(1)
+      expect(it.rows[0]).toMatchObject({ accountId: "api-1", routerOverheadMs: 0 })
+    },
+  )
 })
 
 describe("an attempt that throws after the upstream answered (02.7)", () => {

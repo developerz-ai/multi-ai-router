@@ -1,55 +1,114 @@
 # Deployment and Ops
 
-Status: the compose file, the image, boot-time migrations, and the full environment reference below
-are **implemented and shipped**. The janitor and every other periodic task (usage rollup, OAuth-state
-purge, quota floor) are also shipped — in-process jittered timers, one `pg_try_advisory_lock` per
-task, last run and outcome recorded to `ScheduledTaskRun` — and the retention windows below are what
-they sweep against.
+The operator's reference: starting the stack, every environment variable, retention, a proxy in front,
+backups, shutdown, upgrades, sizing and [troubleshooting](#troubleshooting). For a first try, the
+[README](../../README.md#quick-start) is enough.
 
-### Repair provenance and reviewable anchors
+## Start the stack
 
-This section records a documentation repair, not a new deployment capability. An earlier task text
-for this work was discarded at intake as `task_problem:injection`, so no model read it and no change
-was made from it; the earlier attempt failed at `bin/setup` because the box's port 5433 was in use.
-That contention case is now handled locally when `ss` is available: `bin/setup` observes the occupying
-listener, selects the next free loopback port, and records it in `.env` as `DEV_DB_PORT` and a matching managed `DATABASE_URL`
-before starting the dev database, so `bin/check` runs its DB-backed stages against that database.
-Without `ss`, setup tries the original port and Docker reports any bind failure.
-An explicit `DEV_DB_PORT` still wins, and the foreign service is never touched. This is a local dev
-setup repair, not a new deployment capability. This pass restates the ask from the available context
-and puts reviewable anchors beside the claims,
-rather than reproducing the discarded text. The completed design behind the ask has no PR and no
-merged repo artifact: its conclusions are cited here as conclusions, never as shipped implementation.
+The shipped [`docker-compose.yml`](../../docker-compose.yml) runs two services: the router, on
+`127.0.0.1:8080`, and PostgreSQL 19 in a named volume. It passes `DATABASE_URL` to the router itself and
+starts it once Postgres answers a query. The file is commented and is the reference, so it is not copied
+here. It needs Docker Compose 2.24 or newer: older versions refuse its `env_file` entry with
+`services.router.env_file.0 must be a string`, and `docker-compose` v1 cannot read it at all.
 
-The safety claims above and below rest on these code paths, each checkable on its own:
+You bring one secret, `ENCRYPTION_KEY`, and one way to sign in to the console. Both go in place **before** the
+first `up`: with no sign-in method the router refuses to boot, and under `restart: unless-stopped` it
+restarts in a loop.
 
-- Scheduler task safety: `apps/api/src/scheduler/lock.ts:4` (`advisoryTaskLock`) wraps each
-  background task in the dedicated advisory-lock pool. This makes one replica run a given sweep, not
-  the whole router multi-replica safe.
-- Per-account refresh mutual exclusion: `packages/db/src/credential-refresh-lock.ts:36`
-  (`createCredentialRefreshLockPool`) leases one advisory session per account, in a namespace
-  distinct from tasks and migrations.
-- Claude account ownership: `apps/api/src/providers/claude-sdk/account-ownership.ts:13`
-  (`createAccountCliOwnership`) drives the local ownership lifecycle, and migration `0054` stores
-  the fenced TTL lease. This is storage ownership for one account, not fleet-wide session or login
-  coordination.
-- Durable breaker propagation: production writes the breaker through
-  `apps/api/src/composition/warm-state.ts:62` (`createHealthStore`'s `onBreaker` feeds
-  `breakerWriter.record`), flushed by `createBreakerWriter` in
-  `apps/api/src/services/dataplane/breaker-writer.ts:11` and started at
-  `apps/api/src/composition/runtime-lifecycle.ts:105`; the same file's `onProbeHold` records the
-  half-open hold. Another replica learns of it through the catalog refresh path:
-  `apps/api/src/composition/warm-state.ts:150` (`createRoutingCatalog`, wired with
-  `refreshIntervalMs: env.dataPlane.catalogRefreshSeconds * 1_000` and an `onInstalled` that calls
-  `health.reconcile`), whose timer is `createRoutingCatalog` in
-  `apps/api/src/services/catalog/store.ts:74`. `apps/api/test/integration/replica-breaker.test.ts`
-  covers the writer and catalog timer path (line 28), independent stores and restart (line 304),
-  and the bounded per-replica ceiling; production PR #482 added the ceiling test. These
-  are tests of a bounded propagation path, not live two-replica validation.
+**With a password**, for a machine only you use. The [README](../../README.md#quick-start) has the whole
+sequence; the step that matters is:
 
-Shared RWX/NFS storage is explicitly not an answer to attachment fencing (see below). A same-node
-rolling update runs two replicas on one RWO volume: see "A release under `local`" below. Cross-node
-takeover still requires externally enforced exclusive storage attachment and is not claimed here.
+```bash
+docker compose run --rm --entrypoint bun router run dist/api/admin.js set-password
+docker compose up -d
+```
+
+The one-off container starts Postgres, applies the migrations and stores an argon2id hash, never the
+password. `--entrypoint bun` makes it run the admin command instead of the server. From a checkout with Bun
+the same command is `bin/admin set-password`.
+
+**With an identity provider**, for anything more than one machine can reach:
+
+```bash
+git clone https://github.com/developerz-ai/multi-ai-router.git && cd multi-ai-router
+cp .env.example .env      # set ENCRYPTION_KEY and the ADMIN_OIDC_* lines
+# Register ADMIN_OIDC_REDIRECT_URI at the identity provider, then:
+docker compose up -d
+```
+
+The sample `ADMIN_OIDC_*` lines in [`.env.example`](../../.env.example) turn OIDC on as they stand. For a
+password only, delete them. Both methods can be on at once; [13-admin-oidc.md](13-admin-oidc.md) covers both.
+
+If the stack is already up and restarting in a loop, set the password with the command above, then run
+`docker compose restart router`: the list of sign-in methods is read at boot. A password changed while the
+router runs needs no restart; it holds within `ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`.
+
+The console is served by the router itself, at the same address as the API. The compose file publishes it on
+this machine only. For a team, put [HTTPS in front](#reverse-proxy). For plain HTTP on a private network,
+change the `ports` line and set `SESSION_COOKIE_INSECURE=true`, or the browser drops the session cookie.
+
+The bundled Postgres publishes no host port: it is reachable from the compose network and nowhere
+else, which is why the in-file credentials are acceptable. Publish it and you must change them.
+
+The bundled and development Compose files pin PostgreSQL 19.0 by version and index digest on a
+fresh major-specific `postgres-data-19` volume, so a pull preserves the existing 19 data directory.
+CI's test job runs the same tag and digest (`image-pins.test.ts` holds them together); PostgreSQL 19 is the supported
+major, because it is the only one CI tests. A database major upgrade requires an explicit migration of its data, and is
+separate from updating the router or these image pins.
+
+### From several subscriptions to one pool
+
+An empty deployment walks you through the first three of these steps.
+
+1. **One account per real seat.** Add each plan or key on the Accounts page.
+   - A Claude plan: open the link in a browser signed in to *that* plan (a private window for a second one),
+     then paste back the code the page gives you.
+   - A ChatGPT/Codex plan: press **Get a code** and enter it on OpenAI's page.
+   - A plan sold as an API key, such as z.ai's: paste the key, set **Billing** to *Subscription*, and press
+     **Discover** on its card, so `GET /v1/models` lists its models.
+   - OpenCode Go: one **personal** key per member. A workspace service-account key is refused on every Go
+     model, and OpenCode's terms forbid buying extra workspaces to stack limits.
+2. **One pool with all of them.** `sticky`, the default, keeps a conversation on the account that holds its
+   prompt cache. `quota-aware` spends the account with the most headroom first.
+   [All seven policies](05-routing-and-failover.md#comparison).
+3. **A key scoped to the pool.** Clients use that one key. The router picks an account for each request, and
+   the next one when it fails before a byte was sent.
+4. **Optional: an overflow account**, such as a paid API key. It serves only when every other account in the
+   pool is unavailable, so real money is spent because you chose it, never by accident.
+
+An account whose limit is spent rests until the provider's reset while the others serve. The client gets a
+`429` only when every account in reach is out. An account with no credit left is different: it needs you, and
+the Overview says so. See [Running out](05-routing-and-failover.md#running-out--two-different-failures-never-conflated).
+
+### Using an existing or managed Postgres
+
+A one-line change. Replace the `DATABASE_URL` line in the `router` service with your own
+connection string:
+
+```yaml
+DATABASE_URL: postgres://user:pass@db.internal:5432/router?sslmode=require
+```
+
+…then delete the bundled `postgres` service, the `depends_on` block, and the `postgres-data-19` volume.
+Nothing else in the deployment changes: the router needs a reachable PostgreSQL 19 and a role that
+may create and alter tables in its schema (migrations run at boot). The `claude-config` volume stays
+either way — it is unrelated to the database.
+
+### Migrations
+
+Migrations run **at boot, before the listener opens**, and are **idempotent** — a restart, a crash
+mid-upgrade, or two containers racing the same database converge on the same schema. The files are in
+[`packages/db/migrations/`](../../packages/db/migrations).
+
+A failed migration **fails the boot, loudly**: the process exits non-zero naming the migration that
+failed, and never serves traffic on a half-migrated schema. `docker compose up -d` leaves you with a
+restarting container and the reason in `docker compose logs router`, which is the correct outcome —
+a router answering requests against a schema it does not understand is worse than one that is down.
+
+### Operational smoke check
+
+Run `bin/smoke --url URL --model ID --key-env NAME` against a deployed router, with the router key in the named environment variable. What each leg checks and what the exit codes mean: [clients.md](../clients.md#run-the-live-check). The `responses.function_call` leg sends `store: false` in its own request; the router never adds that field to a client's body.
 
 ## Account ownership and storage handoff
 
@@ -129,6 +188,18 @@ preserve credentials and transcripts, never copy live credentials or create an e
 After a crash, TTL expiry permits acquisition, not immediate serving: exclusive re-attachment and
 guardian readiness still gate admission. Missing or mismatched storage, unknown child exits or
 uncertain drain stay unavailable for operator recovery, never guessed safe from age or PID.
+
+Where this lives in the code:
+
+| What | Where |
+|---|---|
+| One replica runs a given sweep | `advisoryTaskLock`, `apps/api/src/scheduler/lock.ts` |
+| One refresh at a time per account | `createCredentialRefreshLockPool`, `packages/db/src/credential-refresh-lock.ts` |
+| Ownership of a Claude account's directory | `createAccountCliOwnership`, `apps/api/src/providers/claude-sdk/account-ownership.ts`, over the lease of migration `0054` |
+| Breaker state another replica can read | `createBreakerWriter`, `apps/api/src/services/dataplane/breaker-writer.ts`; read back by `createRoutingCatalog`, `apps/api/src/services/catalog/store.ts`; covered by `apps/api/test/integration/replica-breaker.test.ts` |
+
+Shared RWX or NFS storage does not fence an attachment. Moving an account to another node needs storage that
+is attached to one node at a time, enforced from outside the router.
 
 ### A release under `local` (same node, shared RWO volume)
 
@@ -340,107 +411,6 @@ as every other periodic task, and **reports only** — it compares the roster ag
 memberships and writes no pool, membership or Account. See
 [05-routing-and-failover.md](05-routing-and-failover.md#the-deployment-roster-and-the-check-that-reports-drift).
 
-## The promise
-
-**`docker compose up -d` after one sign-in method and one secret file edit.** No database to provision — and no IdP required either, if a local admin password suits the machine.
-
-`docker compose up -d` brings up **two services**: the router and a PostgreSQL 19 container, with a
-named volume for the Postgres data directory and a health check gating the router's start. The
-compose file supplies `DATABASE_URL` itself. The operator fills `ENCRYPTION_KEY` in `.env` and picks
-a sign-in method: the `ADMIN_OIDC_*` relying-party settings, or a local admin password (it lives as
-an argon2id hash in Postgres, never in `.env`). Write the password **before** the first `up`: with no
-sign-in method configured the router refuses to boot, so under `restart: unless-stopped` the container
-crash-loops and `docker compose exec` never has a running container to attach to. A one-off container
-starts Postgres, applies the migrations and writes the hash — `--entrypoint bun` overrides the image's
-own entrypoint (`tini -- bun run dist/api/index.js`), which would otherwise boot the server rather
-than the admin verb:
-
-```bash
-docker compose run --rm --entrypoint bun router run dist/api/admin.js set-password
-docker compose up -d
-```
-
-If the stack is already up and crash-looping, run the same first command, then
-`docker compose restart router`: the sign-in method list is read at boot. (A password set against a
-running router takes effect without a restart, within `ADMIN_CREDENTIAL_METADATA_TTL_SECONDS`.) See [13-admin-oidc.md](13-admin-oidc.md) for both.
-
-```yaml
-# docker-compose.yml — abridged; the shipped file carries the full comments
-services:
-  router:
-    image: ghcr.io/developerz-ai/multi-ai-router:latest
-    ports: ["127.0.0.1:8080:8080"]   # this machine only
-    env_file: [.env]                 # OIDC settings + ENCRYPTION_KEY
-    environment:
-      DATABASE_URL: postgres://router:router@postgres:5432/router
-    depends_on:
-      postgres: { condition: service_healthy }
-    volumes:
-      - claude-config:/data/claude   # per-Account CLAUDE_CONFIG_DIR — secret material
-    restart: unless-stopped
-
-  postgres:
-    image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
-    environment: { POSTGRES_USER: router, POSTGRES_PASSWORD: router, POSTGRES_DB: router }
-    volumes: [postgres-data-19:/var/lib/postgresql]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U router -d router"]
-    restart: unless-stopped
-
-volumes:
-  postgres-data-19:
-  claude-config:
-```
-
-```bash
-cp .env.example .env      # set ADMIN_OIDC_* and ENCRYPTION_KEY
-# Register ADMIN_OIDC_REDIRECT_URI at the IdP, then:
-docker compose up -d
-```
-
-The bundled Postgres publishes no host port: it is reachable from the compose network and nowhere
-else, which is why the in-file credentials are acceptable. Publish it and you must change them.
-
-The repo ships a working [`docker-compose.yml`](../../docker-compose.yml) and
-[`.env.example`](../../.env.example) matching the table below exactly.
-
-The bundled and development Compose files pin PostgreSQL 19.0 by version and index digest on a
-fresh major-specific `postgres-data-19` volume, so a pull preserves the existing 19 data directory.
-CI's test job runs the same tag and digest (`image-pins.test.ts` holds them together); PostgreSQL 19 is the supported
-major, because it is the only one CI tests. A database major upgrade requires an explicit migration of its data, and is
-separate from updating the router or these image pins.
-
-### Using an existing or managed Postgres
-
-A one-line change. Replace the `DATABASE_URL` line in the `router` service with your own
-connection string:
-
-```yaml
-DATABASE_URL: postgres://user:pass@db.internal:5432/router?sslmode=require
-```
-
-…then delete the bundled `postgres` service, the `depends_on` block, and the `postgres-data-19` volume.
-Nothing else in the deployment changes: the router needs a reachable PostgreSQL 19 and a role that
-may create and alter tables in its schema (migrations run at boot). The `claude-config` volume stays
-either way — it is unrelated to the database.
-
-### Migrations
-
-Migrations run **at boot, before the listener opens**, and are **idempotent** — a restart, a crash
-mid-upgrade, or two containers racing the same database converge on the same schema. 60 files,
-through `0059` (2.77.0).
-
-A failed migration **fails the boot, loudly**: the process exits non-zero naming the migration that
-failed, and never serves traffic on a half-migrated schema. `docker compose up -d` leaves you with a
-restarting container and the reason in `docker compose logs router`, which is the correct outcome —
-a router answering requests against a schema it does not understand is worse than one that is down.
-
-### Operational smoke check
-
-Run `bin/smoke --url URL --model ID --key-env NAME` against a deployed router, with the router key in the named environment variable. The informational `responses.function_call` leg sends an explicit boolean `store: false` in its outgoing `/v1/responses` JSON. This is a smoke-client-owned request default, not a requirement shared by all providers; it does not change the other legs or required/informational exit-code semantics.
-
-The router's same-dialect byte-passthrough remains untouched: it does not inject this flag into callers' bodies. An outgoing-request regression drives `runLegs` and inspects captured JSON to guard the client's serialized flag independently of translation. Runtime versions and deployment contracts are unchanged.
-
 ## Environment reference
 
 Env is validated by **Zod at boot**. A missing or malformed value exits **non-zero** with a message
@@ -468,7 +438,7 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `ADMIN_OIDC_SCOPES` | no | `openid profile email` | Space-separated scopes sent to the IdP. Must include `openid`. The IdP must embed `email` and `email_verified` in the ID token. |
 | `ADMIN_OIDC_CLOCK_SKEW_SECONDS` | no | `60` | Clock-skew tolerance for token timestamps. **`0` refused at boot**: no real hosts have perfectly synchronized clocks. |
 | `ENCRYPTION_KEY` | yes | — | 32 bytes, base64. AES-256-GCM key for upstream credentials and router keys. Boot fails loudly if missing or short. |
-| `DATABASE_URL` | yes | — | PostgreSQL 19 connection string. **Supplied by the bundled compose file**, so it is not one of the three you set by hand. Set it yourself only when pointing at an existing/managed instance. |
+| `DATABASE_URL` | yes | — | PostgreSQL 19 connection string. **Supplied by the bundled compose file.** Set it yourself only when pointing at an existing/managed instance. |
 | `DB_POOL_MAX` | no | `10` | Main-pool connections this replica may hold open. **The main pool serves repository work** — the admin console, every scheduler sweep, the off-path usage/quota/status writers and `/readyz` — so it is the ceiling on all of them at once, and a long sweep holding a connection is one fewer for the console. A connection carries one statement at a time; the rest wait for the first one free. Raise it for a busy console or long sweeps; lower it when several replicas share a managed instance with its own connection cap (`max_connections`), remembering each replica opens its own pool. **`0` refused at boot**: it opens nothing and queues every query forever. |
 | `SCHEDULER_LOCK_POOL_MAX_CONNECTIONS` | no | `1` | Dedicated scheduler advisory sessions, separate from the main pool. Positive and at most 100; local capacity is bounded. A locally full pool reports `skipped_capacity` and retries soon; a held task lock reports `skipped_locked` and keeps its normal interval. A main pool of one remains supported. |
 | `SCHEDULER_LOCAL_CAPACITY_RETRY_MS` | no | `1000` | Positive delay, at most 60000 ms, before retrying a due task denied by local scheduler session capacity. Ordinary remote lock contention retains the task interval. |
@@ -483,7 +453,6 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | no | `60000` | Postgres `idle_in_transaction_session_timeout`: a session left idle inside a transaction is ended so its snapshot and locks are released. `0` is legal (*never*). |
 | `DB_MIGRATION_LOCK_TIMEOUT_MS` | no | `10000` | Postgres `lock_timeout` for the boot migration: a DDL waiting this long for a lock fails the boot (`55P03`) instead of queueing every later query on the table. A wait on another replica's migration lock is logged. |
 | `ACCOUNT_LAST_USED_STAMP_INTERVAL_SECONDS` | no | `60` | `accounts.last_used_at` is written at most once per interval per account. `0` is legal: stamp on every request. |
-| `USAGE_BACKFILL_FULL_SCAN_HOURS` | no | `24` | How often the usage backfill adds a full scan after its pass from the watermark. A scan that fails, for example on `DB_STATEMENT_TIMEOUT_MS`, waits this long too and never holds up the hourly pass. |
 | `PORT` | no | `8080` | Listen port inside the container. `0` is legal and lets the kernel pick an ephemeral port; the boot log names the one it bound. |
 | `SERVER_IDLE_TIMEOUT_SECONDS` | no | `60` | How long a connection may carry no bytes in either direction before the **server** closes it (`Bun.serve`'s `idleTimeout`). Unset, Bun applies 10 s on a 4 s sweep — shorter than the 15 s heartbeat a quiet SDK stream sends to stay open, so a turn whose tool arguments took longer than that to generate (held whole by the rewriter, so the client received nothing until the block closed) was cut mid-turn and read as `Failed to read … stream` on the client; measured on the fleet 2026-09-07, every such failure sat on the 4 s grid. Keep it comfortably above the heartbeat — a test holds the default to at least two of them. `255` is the ceiling (one byte); `0` is legal and disables the server's clock, leaving the client heartbeat and the upstream idle guard as the only clocks on a stream. **A data-plane inference request (`POST /v1/messages`, `/v1/messages/count_tokens`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`) is taken off this clock once its router key verifies** (`server.timeout(request, 0)`, `middleware/idleClock.ts`): a non-streamed answer writes nothing until the upstream finishes, and a reasoning model on a large prompt takes longer than 60 s — Bun runs the clock from the moment headers go out with the body still pending, which is the Codex `stream:false` shape, and prod recorded every such gpt-6.1-sol call as `client_cancelled` at ~60 s (2026-10-23). `UPSTREAM_TIMEOUT_MS` bounds that wait instead. The clock is restored to this value once an event stream's **first byte** is written (a stream that goes silent past it afterwards is still cut; the upstream idle clock, `UPSTREAM_IDLE_TIMEOUT_MS` 55 s, sits inside it) and after the last byte of any other body (so an idle keep-alive socket is still reaped). Not at the headers: Bun writes no status line before the first body byte, and an upstream may stay silent up to `UPSTREAM_FIRST_BYTE_TIMEOUT_MS` first — restoring at the headers cut every passthrough stream whose upstream thought past 60 s with nothing written (prod 2026-11: zai, 512 in 14 d, Envoy `502 UPE`, filed `client_cancelled`). |
 | `CLAUDE_SDK_STREAM_IDLE_SECONDS` | no | `90` | An Agent-SDK stream with no SDK event for this long fails `504` instead of hanging. |
@@ -584,8 +553,8 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `TRUST_PROXY` | no | `false` | Honor `X-Forwarded-For` / `-Proto`. Set `true` **only** behind a proxy you control — otherwise clients can forge their own IP past the rate limiter. |
 | `TRUST_PROXY_HOPS` | no | `1` | With `TRUST_PROXY=true`, which `X-Forwarded-For` entry is the client, counted **from the right**: `1` is the address the nearest proxy appended. The leftmost entry is client-supplied behind an appending proxy and is never trusted. Fewer entries than hops → the socket address. |
 | `RETENTION_SESSIONS_HOURS` | no | `24` | Idle sticky-session and fingerprint TTL. Retention is *keep for*, never *keep nothing*: at `0` the cutoff is the sweep's own clock, so the janitor empties the table on its next tick and every tick after. **Refused at boot.** |
-| `RETENTION_USAGE_DAYS` | no | `90` | Raw attempt and terminal detail retention; receipts preserve history before detail deletion. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
-| `RETENTION_USAGE_DAILY_DAYS` | no | `730` | Historical baseline/V2 aggregate and identity-receipt retention. A durable horizon rejects older replay before identities are removed. **Must be ≥ `RETENTION_USAGE_DAYS`, refused at boot otherwise**: history retention advances the durable horizon, which permits raw retention to delete unregistered older rows. A shorter history window would discard history while raw detail should still be retained. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
+| `RETENTION_USAGE_DAYS` | no | `90` | How long raw usage rows (one per attempt, one per request) are kept, in whole UTC days. After that a day has only its totals: no hours, latency or failure split. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
+| `RETENTION_USAGE_DAILY_DAYS` | no | `730` | How long the usage totals per day are kept. **Must be ≥ `RETENTION_USAGE_DAYS`, refused at boot otherwise**: a shorter window would delete the totals of days whose raw rows are still there. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
 | `RETENTION_USAGE_REPORTS_DAYS` | no | `730` | Stored weekly usage reports, swept on `period_start` strictly older than this. **Below `14` refused at boot, naming the variable:** the report task regenerates a missing last-complete week, and just before Monday 00:00 UTC the target week's row is almost exactly 14 days old, so a shorter window would sweep a row whose week is still the target and generate it (and, once delivery lands, send it) again. **`0` refused at boot.** |
 | `RETENTION_AUDIT_DAYS` | no | `365` | `AuditEvent` retention. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
 | `RETENTION_TASK_RUNS_DAYS` | no | `30` | How long a **finished** `ScheduledTaskRun` row is kept. About twenty tasks, the quickest every few minutes, write a few thousand rows a day between them. A run with no `finishedAt` is never swept however old it is — that row is the only evidence a task wedged or a process died holding the lock. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
@@ -595,13 +564,12 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `RETENTION_EMPTY_POOL_DAYS` | no | `7` | How long a Pool may have no member before the `pool_reap` task deletes it, from `pools.empty_since`. A key scoped only to Pools that are all deleted is revoked with them; a key with another target just loses the Pool. **`0` refused at boot**: a Pool emptied for a minute while its accounts are re-created would be gone. |
 | `RETENTION_SDK_TRANSCRIPT_HOURS` | no | `24` | How long an Agent-SDK session transcript — the `<session>.jsonl` (and `<session>/` directory) the `claude` CLI writes under an Account's `CLAUDE_CONFIG_DIR` for `--resume` — is kept after its last turn, measured by the file's own mtime. Defaults to the same day as `RETENTION_SESSIONS_HOURS`, so the row that could resume a transcript and the file it would resume expire together. Shorter trades disk for a cold replay on the next turn of a paused conversation; it never costs a request — a resume onto a swept transcript is a `stale-session`, replayed in place. **`0` refused at boot** — see `RETENTION_SESSIONS_HOURS`. |
 | `JANITOR_INTERVAL_MINUTES` | no | `60` | Base sweep interval; the janitor jitters around it. **`0` refused at boot** — every interval below re-arms at 1 ms and becomes a busy loop against Postgres. |
-| `USAGE_ROLLUP_INTERVAL_MINUTES` | no | `60` | Bounded legacy/overlap receipt adoption interval, in minutes; new writes update additive history atomically. **`0` refused at boot.** |
 | `OAUTH_STATE_PURGE_INTERVAL_MINUTES` | no | `5` | OAuth state (and PKCE verifier) purge interval, in minutes. One-shot values older than `RETENTION_OAUTH_STATE_MINUTES` are deleted. **`0` refused at boot.** |
 | `QUOTA_FLOOR_INTERVAL_MINUTES` | no | `30` | Account quota floor probe interval, in minutes. Periodic refresh of cached quota state. **`0` refused at boot.** |
 | `COOLDOWN_RECHECK_INTERVAL_MINUTES` | no | `60` | How often the `cooldown_recheck` task looks at accounts on a long cooldown. Each HTTP account it selects costs one small real request per interval; a Claude subscription costs a turn-free read. **`0` refused at boot.** |
 | `EXHAUSTED_RECHECK_FIRST_MINUTES` | no | `60` | The wait before an `exhausted` account's first re-test, and the base the wait doubles from. A re-test is the operator's "Re-check now", run by the `cooldown_recheck` task: the stored `exhausted` is cleared and one recovery probe decides, so a still-drained balance is back at `exhausted` within the probe. **`0` refused at boot.** |
 | `EXHAUSTED_RECHECK_MAX_MINUTES` | no | `1440` | The longest an `exhausted` account goes without a re-test: the doubling stops here. The scheduled wait itself stops one `COOLDOWN_RECHECK_INTERVAL_MINUTES` timer-and-two-runs span (jitter included, plus two `SCHEDULER_TASK_MAX_RUN_MINUTES` allowances) short of this — an account can be re-tested early in one task and late in its successor, so the wait leaves room for the timer and both executions and actual re-tests never exceed this bound. A drained balance costs one failed probe per this interval. **A cap below `EXHAUSTED_RECHECK_FIRST_MINUTES` plus that worst-case span is refused at boot.** |
-| `PLAN_QUOTA_READ_INTERVAL_MINUTES` | no | `15` | How often a plan that reports usage on its own endpoint (OpenCode Go) is read. Free, and display-only: a reading never takes an account out of rotation. |
+| `PLAN_QUOTA_READ_INTERVAL_MINUTES` | no | `15` | How often a plan that reports usage on its own endpoint is read: OpenCode Go, MiniMax, z.ai and Kimi, and the spending limit of an OpenRouter key. Free: it spends no tokens. A reading alone never takes an account out of rotation; `quota-aware` ranks on it. |
 | `PLAN_QUOTA_READ_BATCH_SIZE` | no | `25` | Accounts read per tick, longest-unread first. |
 | `BALANCE_READ_INTERVAL_MINUTES` | no | `30` | How often a prepaid balance is read from a provider that has an endpoint for it (DeepSeek). Free and display-only; the console marks a reading older than two intervals stale. |
 | `BALANCE_READ_BATCH_SIZE` | no | `25` | Accounts read per tick, longest-unread first. |
@@ -731,8 +699,8 @@ chunked body as it passes. Raising the data-plane limit does not raise an admin 
 has no ceiling of its own (`config/listen.ts`): Bun's would answer first, with an empty `413` that has
 no request id and no usage row. A body that no route reads is not buffered.
 
-The last two groups are the request path's own tunables: nothing there queries Postgres, so those
-values are what decide how quickly it learns about a change and how much memory it spends not
+The request path never queries Postgres on a warm key, so the `CATALOG_*`, `KEY_CACHE_*`, `SESSION_CACHE_*`
+and `USAGE_*` settings decide how quickly it learns about a change and how much memory it spends not
 having to. Defaults mirror the layer constants they override, so an unset variable and a variable
 set to its default behave identically.
 
@@ -748,19 +716,23 @@ its own interval. Every window is env-tunable.
 |---|---|---|---|
 | Idle sessions (sticky map + fingerprints) | 24 h since last use | `RETENTION_SESSIONS_HOURS` | Unbounded growth otherwise; Claude-Code-style long-lived sessions must expire. |
 | In-memory LRU caches (session, fingerprint, health) | bounded size, coordinated eviction | — | A fingerprint entry must die with its session. |
-| Usage records | 90 days raw detail; receipt-admitted history survives | `RETENTION_USAGE_DAYS` | Keeps the dashboard fast and the DB small. |
-| Daily usage aggregates | 730 days | `RETENTION_USAGE_DAILY_DAYS` | History outlives raw rows. Must never be shorter than the raw window; boot refuses it. The durable admission horizon prevents expired events from restoring purged history. |
+| Usage records | 90 days; the day totals stay | `RETENTION_USAGE_DAYS` | Keeps the dashboard fast and the DB small. A row lives until its whole UTC day is past the window. |
+| Daily usage totals | 730 days | `RETENTION_USAGE_DAILY_DAYS` | History outlives raw rows. Must never be shorter than the raw window; boot refuses it. |
 | Weekly usage reports (`usage_reports`: one row per UTC week, payload without account labels) | 730 days by `period_start`, never below 14 | `RETENTION_USAGE_REPORTS_DAYS` | The janitor compares the `period_start` instant strictly against `now - window`, never a date rounded either way. The floor of 14 days has no slack: the target week's row is almost exactly that old just before Monday 00:00 UTC, so the report task would regenerate a swept one. |
 | Audit events | 365 days | `RETENTION_AUDIT_DAYS` | Compliance-ish; never contains secrets. |
 | Scheduled task runs | 30 days, finished runs only | `RETENTION_TASK_RUNS_DAYS` | A few thousand rows a day across all tasks. An **unfinished** run is never swept: it is the only evidence a task wedged or a process died mid-sweep. |
 | Expired/consumed OAuth state & PKCE verifiers | 10 min | `RETENTION_OAUTH_STATE_MINUTES` | One-shot values. |
 | Revoked / expired API keys | 30 days after revocation, then purged | `RETENTION_REVOKED_KEYS_DAYS` | Keeps historical usage joinable for a while. The purge writes a tombstone in the same statement (below). |
-| API key tombstones (`api_key_tombstones`: id, name, prefix, owner, owner kind, tool, purge time; **no value or ciphertext**) | 730 days + 1 day after the key was purged or deleted | `RETENTION_USAGE_DAILY_DAYS` | A purged key's usage rows keep its id for as long as the daily rollups do, so the tombstone keeps its name and attribution for the same horizon (plus one day, since rollups age by whole UTC day). Written by the janitor purge and by the operator delete; read only by the usage label loader, never by verification, reveal or the key list. |
+| API key tombstones (`api_key_tombstones`: id, name, prefix, owner, owner kind, tool, purge time; **no value or ciphertext**) | 730 days + 1 day after the key was purged or deleted | `RETENTION_USAGE_DAILY_DAYS` | A purged key's usage rows keep its id for as long as the day totals do, so the tombstone keeps its name and attribution for the same time (plus one day, since totals age by whole UTC day). Written by the janitor purge and by the operator delete; read only by the usage label loader, never by verification, reveal or the key list. |
 | Account breaker evidence | routing restriction expires with its stored deadline | No janitor retention sweep | Durable cooldown deadline, reason/reset provenance, the half-open **probe hold** (`probe_held_until`, cleared when its probe releases or the hold lapses) and backoff evidence hydrate at boot and catalog refresh. Local model holds and accounting remain process-local; deadline expiry alone does not clear a parked account. |
 | Vend leases (`lease_sweep`) | 30 days after a lease was issued, once it has ended | `VEND_LEASE_RETENTION_DAYS` | Also how far back a router key may pin a lease to a spent key it held. A lease past its TTL is returned by the same task. |
 | Pools with no member | 7 days memberless, then deleted | `RETENTION_EMPTY_POOL_DAYS` | A memberless Pool serves nothing and answers every key scoped to it with the empty-candidate refusal. A key whose only Pools are all deleted is revoked in the same transaction. |
 | Orphaned `CLAUDE_CONFIG_DIR`s on the volume | 24 h unclaimed | `RETENTION_ORPHAN_CONFIG_DIR_HOURS` | **Not a disk-space sweep.** Each holds a subscription's OAuth credentials in cleartext; one whose account no longer exists is a credential nothing will ever rotate or revoke. Only names that are account ids are candidates, and only past the grace — the directory is created *before* its row, so a young one may be a login still being made. |
 | Agent-SDK session transcripts on the volume | 24 h since the transcript's last turn | `RETENTION_SDK_TRANSCRIPT_HOURS` | The `claude` CLI writes `projects/<cwd>/<session>.jsonl` (+ `<session>/`) per SDK session under each Account's `CLAUDE_CONFIG_DIR` and never removes them — production measured 250 MB per account, all of it older than any row that could resume it. Only those two artifact shapes are ever candidates; credentials, settings, and the CLI's own state in the same directory are never looked at, symlinks are never followed, and a resume onto a swept transcript is replayed in place rather than failed. Cadence: `SDK_TRANSCRIPT_SWEEP_INTERVAL_MINUTES`. |
+
+`USAGE_ROLLUP_INTERVAL_MINUTES` and `USAGE_BACKFILL_FULL_SCAN_HOURS` no longer exist: usage is counted
+when it is written ([Usage is counted once](08-observability.md#usage-is-counted-once)). One that is
+still set is ignored, whatever its value, and never stops a boot.
 
 Janitor rules:
 
@@ -769,7 +741,6 @@ Janitor rules:
 | **Idempotent** | A sweep that runs twice deletes nothing extra. Safe to re-run, safe to crash mid-sweep. |
 | **Jittered interval** | Sweeps never land on a round number, so they do not pile onto request spikes or onto each other after a restart. |
 | **Bounded batch deletes** | Fixed-size batches in a loop, never one giant transaction — a 90-day purge in one statement bloats the WAL, holds row locks, and gives autovacuum nothing to reclaim until it commits. The data plane must not feel a sweep. |
-| **Bounded batch *writes*, too** | History catch-up registers bounded batches of missing contribution receipts, checking shutdown between batches. Receipt identities make retries idempotent. `rollupDay` (closed-day repair: rebuild one day's V2 aggregates from its registered receipts in SQL) exists in the repository but has no scheduled caller — it is an operator/test repair path, not a sweep. |
 | **One-line summary log per sweep** | What was deleted, per category, with counts and duration. One line, structured. |
 | **Windows are configuration** | Every retention number above is an env var, not a constant in code. |
 
@@ -830,7 +801,7 @@ work; durable breaker clocks and permits do not remove the single-replica deploy
 
 ## Reverse proxy
 
-Run HTTPS in front. Cookies are always `Secure`, so the admin UI will not work over plain HTTP
+Run HTTPS in front. The session cookie is `Secure` unless `SESSION_COOKIE_INSECURE=true`, so the admin UI will not work over plain HTTP
 from anything but `localhost`. Every example below disables response buffering explicitly — the
 router streams SSE bytes as they arrive (non-negotiable: never buffer a stream), and a proxy that
 buffers by default turns a live completion into a multi-second stall before the first token
@@ -906,7 +877,7 @@ and a weaker cookie than you need. It is acceptable only on the bare, proxy-less
 and only until HTTPS is put in front — see the env reference above and
 [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie).
 
-**The admin plane may be internet-facing when OIDC-protected.** `/api/admin/**` and the SPA share the same origin and are designed to sit behind HTTPS with the generic OIDC flow in [13-admin-oidc.md](13-admin-oidc.md). A private network, VPN, or IP allowlist remains useful defense in depth, but it is not required for correctness. Never expose the container port directly; terminate TLS at a controlled reverse proxy, keep the client secret and break-glass token in a secret store, pin the one allowed email (and preferably `sub`), and enforce MFA at the IdP. The data plane remains separately authenticated by router keys.
+**The admin plane may be internet-facing when OIDC-protected.** `/api/admin/**` and the SPA share the same origin and are designed to sit behind HTTPS with the generic OIDC flow in [13-admin-oidc.md](13-admin-oidc.md). A private network, VPN, or IP allowlist remains useful defense in depth, but it is not required for correctness. Never expose the container port directly; terminate TLS at a controlled reverse proxy, keep the client secret and break-glass token in a secret store, keep the list of allowed emails short (and preferably pin `sub`), and enforce MFA at the IdP. The data plane remains separately authenticated by router keys.
 
 ## Persistence & backup
 
@@ -943,7 +914,7 @@ to a dump.
 shipped stack — a `pg_dump` is a point-in-time snapshot, not a stream, so your recovery point
 objective equals your backup interval. Run the automated job below on a schedule that matches how
 much re-work (re-minted keys, re-added accounts, lost usage history) you can tolerate losing; hourly
-for an active multi-tenant deployment, daily is often fine for a single-operator one. `claude-config`
+for a busy router, daily is often fine for a small one. `claude-config`
 has no backup story at all by default (see below) — its RPO is "whatever state the volume is in right
 now," which is why reconnect-over-restore is the documented recommendation for it.
 
@@ -1022,8 +993,9 @@ the encryption key itself:
 `/healthz` is unaffected and stays `200` throughout. Liveness is not readiness: the process is up
 and finishing what it has, and restarting it now would truncate exactly what the drain is protecting.
 
-A second signal ends the wait: the router exits with `1` and cuts what is open. It still lets a Claude
-login that is being renewed be saved, at most 35 s; a third signal waits for nothing.
+A second signal ends the wait: the router exits with `1` and cuts what is open, rather than run the flush
+twice against a closing pool. It still lets a Claude login that is being renewed be saved, at most 35 s; a
+third signal waits for nothing.
 
 **Step 2 is what makes step 1 worth doing, and it is off by default.** Once the listener closes, bun
 refuses new connections *and* closes the idle keep-alive connections it already had — so the honest
@@ -1093,9 +1065,6 @@ the same ordered shutdown and exits `1`; an unhandled promise rejection logs and
 the process keeps serving (`services/shutdown/crash-handlers.ts`). A failed migration is captured
 and flushed (bounded by `SENTRY_EXIT_FLUSH_MS`) before the boot exits `1`.
 
-A **second** signal during the drain means "stop waiting": the process logs it and exits non-zero
-immediately, rather than re-entering and running the flush twice against a closing pool.
-
 ### PID 1 and the `claude` subprocess
 
 The image's `ENTRYPOINT` runs the router under [tini](https://github.com/krallin/tini), not directly.
@@ -1126,7 +1095,7 @@ as a successor it would never become ready.
 | Migrations | Run automatically at boot, before the listener opens. Idempotent. A failed migration exits non-zero and does not serve traffic. |
 | Roll back | Pin the previous tag and `docker compose up -d`. On Kubernetes, past the first version that overlaps: [its own procedure](#rolling-back-to-a-version-that-cannot-overlap). Take a `pg_dump` first — a rolled-back binary may not understand a migrated schema, and migrations are forward-only. |
 | Postgres major version | Pinned to `postgres:19.0` and an immutable multi-architecture digest — the same tag and digest CI's test job runs, held together by `image-pins.test.ts`, on the `postgres-data-19` volume mounted at `/var/lib/postgresql` — the parent directory, because PostgreSQL 19 keeps its data under `19/docker` inside it. Updating the router image does not touch this pin. |
-| Postgres major upgrade | **Not a `docker compose pull`.** PostgreSQL cannot start a new major on an older data directory. Deploying the new stack without restoring the data starts a healthy Postgres on an **empty database**, leaving the old data in `postgres-data-18`. Run `docker compose down` (without `-v`) on the legacy stack, then run `bin/pg-upgrade-18-to-19` from the new release. The helper checks the target before stopping any running router and uses a network-isolated `postgres:18` container to dump the legacy data. Keep other writers off the target during the restore. Use the same `ENCRYPTION_KEY` the rows were written under. Delete the legacy volume by hand only after verifying the deployment. A fresh deployment has no legacy volume and needs no migration. |
+| Postgres major upgrade | **Not a `docker compose pull`.** PostgreSQL cannot start a new major on an older data directory. Deploying the new stack without restoring the data starts a healthy Postgres on an **empty database**, leaving the old data in `postgres-data-18`. Run `docker compose down` (without `-v`) on the legacy stack, then run `bin/pg-upgrade-18-to-19` from the new release. The helper checks the target before stopping any running router and uses a network-isolated `postgres:18` container to dump the legacy data. Keep other writers off the target during the restore. Use the same `ENCRYPTION_KEY` the rows were written under. Delete the legacy volume by hand only after verifying the deployment. From router 2.42.0 or older the data is in `postgres-data` (PostgreSQL 16): run `bin/pg-upgrade-16-to-18` instead, which restores straight into `postgres-data-19`. A fresh deployment has no legacy volume and needs no migration. |
 
 ## Image tags
 
@@ -1221,7 +1190,7 @@ are bundles with every dependency inlined; `bin/build` fails when one still impo
 name, and the runtime stage copies no dependency tree. Releases through 2.76.1 did copy one, and it
 was the whole development install — `bun install --production` over an existing tree removes
 nothing — so the image shipped a linter, a compiler, a browser driver and two bundlers beside every
-upstream credential, at 1.65 GB. It is about 0.8 GB without them.
+upstream credential, at 1.65 GB. It is about 0.9 GB without them.
 
 Bun auto-installs an unresolved bare import from the registry when there is no `node_modules`
 beside the entrypoint, which would be a network fetch of unpinned code into the container that
@@ -1244,6 +1213,20 @@ the same layer that installs them, after the right one is staged, so no layer ev
 CI caches one stage of the image, `tools` (the apt packages the build needs), and nothing after it.
 The install layer used to be cached too: fetching and unpacking ~1 GB took 55 s where `bun install`
 takes a few, and its copies are what took the Actions cache past its quota.
+
+### Dependency updates
+
+Dependabot opens updates weekly and waits 14 days after a release (`.github/dependabot.yml`). By hand, keep the
+same wait: `bun install --minimum-release-age=1209600`. The `overrides` in the root `package.json` are security
+pins on transitive packages that `bun outdated` does not list; [07-security.md](07-security.md#dependency-advisories)
+says why each one is there, and `bin/advisory` judges the result.
+
+### The development database
+
+`bin/setup` starts a Postgres for development on loopback port 5433. If something else already listens there and
+`ss` is available, it takes the next free port and records `DEV_DB_PORT` and a matching `DATABASE_URL` in `.env`.
+It never stops or moves the other service. Without `ss` it tries 5433 and Docker reports the failure. An explicit
+`DEV_DB_PORT` always wins.
 
 ### Base image pinning
 
@@ -1345,14 +1328,14 @@ same-dialect passthrough (the common case) does no body parsing at all; see
 | How do I connect a ChatGPT/Codex account? | It connects by device code only | In the connect dialog press **Get a code**, open the page it shows (`https://auth.openai.com/codex/device`) in any browser, sign in, enter the code; the dialog finishes on its own. Leave the dialog open (a background tab is fine) — the router polls only while the console asks. See [03-providers.md](03-providers.md#signing-in-with-a-code-device-code-flow). |
 | ChatGPT "Discover models" or "Test now" fails with `http-status:400` | The router's log line `model discovery failed` / `account test failed` carries the upstream's own message (`upstreamMessage` / `detail`, scrubbed and cut to `LOG_REASON_MAX_CHARS`) | Read that line; it names the field Codex refused. |
 | Container restarts in a loop, log names a migration | A migration failed. Boot is deliberately fatal here rather than serving a half-migrated schema | `docker compose logs router` names the failing migration. Check the database is reachable and the role may create/alter tables. Restore the last `pg_dump` before retrying a migration that partially applied. |
-| Router exits at boot, cannot reach the database | `DATABASE_URL` wrong, or the `postgres` service unhealthy | `docker compose ps` shows the Postgres health state; `docker compose logs postgres` says why. With the bundled service the router waits for `pg_isready`, so this usually means a hand-edited `DATABASE_URL` or a managed instance rejecting the credentials/TLS mode. |
+| Router exits at boot, cannot reach the database | `DATABASE_URL` wrong, or the `postgres` service unhealthy | `docker compose ps` shows the Postgres health state; `docker compose logs postgres` says why. With the bundled service the router waits until Postgres answers a query, so this usually means a hand-edited `DATABASE_URL` or a managed instance rejecting the credentials/TLS mode. |
 | Account shows a stale reset time — the window looks expired but the account is still skipped, or the provider clearly reset early | The stored reset came from the provider's reported value or a computed estimate, and providers do reset early, lift limits broadly, or restore a balance out of band. The router will not sit on its own clock forever, but it does not poll continuously either | Press **Re-check now** on `/accounts` (per account, or for all at once). It publishes a durable recovery generation after the bounded authentication check. Pending/issued progress awaits the designated attempt and does not claim health or a provider reset. A successful attempt retires only captured old quota authority; fresh provider readings remain authoritative. The outcome shows inline; admission/cooldown is durable per account. Note whether the displayed reset is labeled *reported* or *estimated* — an estimate was always a guess. See [05-routing-and-failover.md](05-routing-and-failover.md). |
 | Claude subscription account fails every request while API-key accounts work | The `claude` CLI is missing or cannot exec in the image (a native binary built for a different libc), or `CLAUDE_CONFIG_ROOT` is not on the persistent volume | Read `checks.claudeCli` on `/readyz`: it names the resolution rung that won, or `missing`. The image stages the CLI from the SDK's own platform package and proves it execs at build time, so a custom build is the usual cause — keep builder and runtime on the same libc. Confirm the `claude-config` volume is mounted and owned by the container's uid — a fresh, empty config directory presents as an account that never authenticates. |
 | All accounts `cooling_down`, requests fail | Every candidate hit a `429` or a circuit breaker and none has reset yet | Check reset times on `/accounts`. Add another account to the pool, or move the key to a pool with a paid-API fallback via `priority-failover`. See [05-routing-and-failover.md](05-routing-and-failover.md). |
 | Clients get `401` | Key revoked, expired, wrong value, or both auth headers sent and disagreeing | Re-copy the key from `/keys`. Send exactly one of `Authorization: Bearer` or `x-api-key`. See [04-api-keys-and-access.md](04-api-keys-and-access.md). |
 | Admin sign-in returns “Sign-in failed. Try again.” | Discovery, JWKS, state, token claims, or the configured principal check failed | Start a fresh login and inspect the bounded `[admin-oidc] complete failed: <kind>` server log. Match the kind against [13-admin-oidc.md](13-admin-oidc.md#troubleshooting). Never paste the callback URL, code, state, ID token, or client secret into an issue. |
 | Console login says it succeeded, then every screen bounces back to the login form ("session expired") | The router is reached over plain `http://` (a LAN install, or a proxy that does not forward `X-Forwarded-Proto`), so the browser silently discarded the `Secure` session cookie. The OIDC verification itself was genuinely fine, which is why no provider error names the problem | `docker compose logs router` carries a `warn` from the callback: *"login succeeded but the session cookie is Secure and this request arrived over plain HTTP"*, with the remedy in the same line. Either set `SESSION_COOKIE_INSECURE=true` (plain-HTTP install), or terminate HTTPS in front and forward `X-Forwarded-Proto` — the header is honored for this check whether or not `TRUST_PROXY` is on. See [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie). |
-| A sweep hasn't run — the DB keeps growing, or usage rollups stop appearing | The scheduler runs in-process, so a wedged or crashed task is invisible unless you look at its last-run record | Check the task's last `ScheduledTaskRun` (admin UI, or the row directly): a stale `startedAt` with a null `finishedAt` means a run was killed halfway or is stuck holding the advisory lock; a stale `startedAt` with `outcome: failed` names the error. `outcome: partial` is normal and means the batch limit was hit and the next run continues. If every replica shows nothing, no replica is acquiring the lock — check Postgres connectivity and `JANITOR_INTERVAL_MINUTES`. |
+| A sweep hasn't run — the DB keeps growing | The scheduler runs in-process, so a wedged or crashed task is invisible unless you look at its last-run record | Check the task's last `ScheduledTaskRun` (admin UI, or the row directly): a stale `startedAt` with a null `finishedAt` means a run was killed halfway or is stuck holding the advisory lock; a stale `startedAt` with `outcome: failed` names the error. `outcome: partial` is normal and means the batch limit was hit and the next run continues. If every replica shows nothing, no replica is acquiring the lock — check Postgres connectivity and `JANITOR_INTERVAL_MINUTES`. |
 | `/readyz` red, `/healthz` green | Postgres unreachable, config-directory accounts not acquired yet (`local`: only when the volume itself is refused, never because another process holds it), or a shutdown in progress. Never the accounts: `/readyz` reports a pool with none healthy and stays `200` | Read `reason` in the `/readyz` body, then `docker compose ps postgres`. See [08-observability.md](08-observability.md). |
 | `GET /metrics` returns `401` | `METRICS_TOKEN` is set and Prometheus (or your scrape client) is not sending it, or is sending it as the wrong header | `/metrics` has its own credential, separate from both the admin session and router keys — neither is accepted here. Send `Authorization: Bearer <METRICS_TOKEN>`. Leaving `METRICS_TOKEN` unset removes the check entirely; that is the intended posture for a single-host deployment where `/metrics` is not reachable outside its own network — see [08-observability.md](08-observability.md). |
 | A revoked or edited router key still authenticates for a while, on some but not all replicas | Verified keys are cached in memory per process so verification does not round-trip Postgres on every request; admin revoke/edit calls `invalidate()` on the replica that served the request, and only on that one | Expected, and bounded: the key is dead at once on the replica that served the request, within `KEY_CACHE_TTL_SECONDS` on every other, and up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` later than that on one Postgres does not answer ([How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). Read both from your own environment rather than assuming the defaults. If a key must be dead sooner on every replica, roll them all: a restart empties a replica's key cache. A roll gives in-flight requests on each replica up to `SHUTDOWN_DRAIN_MS` and then ends the rest (long streams included), for every key, and resets in-memory per-key rate-limit windows, so it beats waiting only when the TTL is longer than the roll takes. Lowering the TTL needs a restart too, and only shortens future windows, at a Postgres round-trip per uncached verification. See [`docs/KEYS.md`](../KEYS.md#leaked-or-lost-key). See [04-api-keys-and-access.md](04-api-keys-and-access.md#verification-path). |

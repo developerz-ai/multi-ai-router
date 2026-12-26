@@ -64,25 +64,19 @@ function service(rows: readonly UsageGroupRow[], stub: Stub = {}) {
     },
   }
   const history: UsageHistoryRepository = {
-    clock: async () => ({ dbNow: NOW, earliestAt: NOW }),
+    clock: async () => ({ dbNow: NOW, earliestAt: NOW, detailFrom: null }),
     coverage: async () => ({
       dbNow: NOW,
       earliestAt: NOW,
+      detailFrom: null,
       legacy: false,
-      incomplete: false,
       rawFrom: NOW,
       rawTo: NOW,
-      timeBasis: "event-time",
-      requestsBasis: "terminal",
-      historicalPrecision: "day",
     }),
     withSnapshot: async (callback) => {
       if (stub.snapshots !== undefined) stub.snapshots.count += 1
       return callback(history, raw)
     },
-    backfill: async () => ({ processed: 0, remaining: false }),
-    rollupDay: async () => 0,
-    deleteOlderThan: async () => 0,
     deleteRetainedHistory: async () => 0,
     totals: async () => stub.totals ?? ZERO,
     series: async () => [],

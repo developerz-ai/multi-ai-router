@@ -60,13 +60,13 @@ export interface UsageWeekRead {
 const DAY_MS = 86_400_000
 
 /**
- * The week behind the weekly report, over the same three-source union the summary and the CSV
+ * The week behind the weekly report, over the same facts the summary and the CSV
  * export read (`historySource`, without the hourly flag), so the report's figures are the
  * summary's for the same window. Its own file: `usage-read-repository.ts` is at the file cap and
  * this query shares nothing with it but the source.
  *
- * The window must be whole UTC days. A fractional window would pull the contributions edge branch
- * of the source in, and the report is dated by day.
+ * The window must be whole UTC days. A fractional one would read raw rows for the days it
+ * cuts, and the report is dated by day.
  */
 export async function readUsageWeekRows(
   db: Database,

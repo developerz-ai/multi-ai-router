@@ -26,7 +26,6 @@ export type {
   Sweep,
   SweepOptions,
   SweepReport,
-  UsageRollupDeps,
 } from "./tasks"
 export {
   type BalanceReadDeps,
@@ -41,7 +40,6 @@ export {
   createPlanQuotaReadTask,
   createQuotaFloorTask,
   createScheduledTasks,
-  createUsageRollupTask,
   IDLE_PROBE_MODELS,
   type PlanQuotaReadDeps,
   type PlanQuotaReadPorts,

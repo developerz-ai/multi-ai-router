@@ -14,6 +14,10 @@
 const CODE_LINE =
   'export function handle(request: Request): Response {\n\tconst value = request.headers.get("x-trace")\n\treturn new Response(JSON.stringify({ ok: true, value }), { status: 200 })\n}\n'
 
+/** What a model says between two calls: a paragraph, so a long run of text with nothing to escape. */
+const REASONING =
+  "The handler reads the trace header but never forwards it, so the next service starts a new trace and the two halves of the request cannot be joined. I will carry the value through the response first, then check the callers that build their own headers, because one of them drops everything it does not know. After that the tests for the route need a case with the header and one without it."
+
 const TOOLS = ["Read", "Edit", "Bash", "Grep", "Glob", "Write"].map((name) => ({
   name,
   description: `${name} a file or run a command in the workspace. Paths are absolute.`,
@@ -131,7 +135,11 @@ export function agentSteps(input: {
     }
     const call = { name: "Edit", arguments: JSON.stringify(edit) }
     return [
-      { role: "assistant", content: null, tool_calls: [{ id, type: "function", function: call }] },
+      {
+        role: "assistant",
+        content: REASONING,
+        tool_calls: [{ id, type: "function", function: call }],
+      },
       { role: "tool", tool_call_id: id, content: codeText(6, index) },
     ]
       .map((message) => JSON.stringify(message))

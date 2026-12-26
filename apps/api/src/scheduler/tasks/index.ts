@@ -21,7 +21,6 @@ import { createPoolRosterCheckTasks } from "./pool-roster-check"
 import { createQuotaFloorTask } from "./quota-floor"
 import { createReportTasks } from "./report-tasks"
 import { createTranscriptSweepTask } from "./sdk-transcript-sweep"
-import { createUsageRollupTask } from "./usage-rollup"
 import { createVendRefillTasks } from "./vend-refill"
 
 export type { ScheduledTaskDeps } from "./deps"
@@ -62,12 +61,6 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
       retention: env.retention,
       intervalMs: intervals.janitor_sweep,
       batchSize,
-    }),
-    createUsageRollupTask({
-      history: deps.history,
-      batchSize,
-      intervalMs: intervals.usage_rollup,
-      fullScanEveryMs: env.usageBackfillFullScanHours * HOUR_MS,
     }),
     createOauthPurgeTask({
       oauthStates: deps.oauthStates,

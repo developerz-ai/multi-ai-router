@@ -21,6 +21,7 @@ import { createRelayTerminal, UpstreamTruncatedError } from "./relay-terminal"
 import { relayTranslatedResponse } from "./relay-translate"
 import { refusedStatus } from "./relay-translate-held"
 import { streamCapSignal } from "./stream-cap"
+import { classifyStatedError } from "./success-wall-classify"
 
 export type { AttemptClock, AttemptRelay, SuccessClock } from "./chain-relay-types"
 
@@ -73,6 +74,13 @@ export function relaySuccess(
     contentType: observedType,
     maximumObservationBytes: ctx.runtime.responseObservationMaxBytes ?? 65_536,
     descriptor,
+    // The Agent-SDK transport words its own refusals and has no HTTP rules.
+    ...(servable.kind === "http"
+      ? {
+          classifyError: (payload: unknown) =>
+            classifyStatedError(servable, response.headers, payload),
+        }
+      : {}),
   })
   // Only inference has a completion to price, or an answer to judge whole.
   const priced = ctx.runtime.operation === "messages"

@@ -7,9 +7,9 @@ import {
   quotaWindows,
   scheduledTaskRuns,
   sessions,
-  usageContributions,
-  usageDaily,
+  usageAttemptDailyV2,
   usageRecords,
+  usageRequestDailyV2,
 } from "../../src/schema/index"
 
 /** Index columns are columns or raw SQL; only the former carry a name. */
@@ -85,24 +85,19 @@ describe("the indexes the access patterns actually need", () => {
   })
 
   test("indexes nothing reads are gone (0044)", () => {
-    // Each had no reader in src/repositories (the only place SQL lives), and two had a write cost:
-    // `accounts_last_used_at_idx` made every usage flush's stamp a non-HOT update, and
-    // `usage_contributions_source_idx` was a third btree insert on the hottest insert table.
+    // Each had no reader in src/repositories (the only place SQL lives), and one had a write cost:
+    // `accounts_last_used_at_idx` made every usage flush's stamp a non-HOT update.
     const dead: readonly [PgTable, string][] = [
       [accounts, "accounts_provider_idx"],
       [accounts, "accounts_status_idx"],
       [accounts, "accounts_last_used_at_idx"],
-      [usageContributions, "usage_contributions_source_idx"],
       [quotaWindows, "quota_windows_resets_at_idx"],
       [modelCatalog, "model_catalog_model_id_idx"],
     ]
     for (const [table, name] of dead) expect(namesOf(table)).not.toContain(name)
   })
 
-  test("the rare legacy receipts and the open task runs each have a partial index", () => {
-    expect(indexShape(usageContributions, "usage_contributions_legacy_day_idx").columns).toEqual([
-      "day",
-    ])
+  test("the open task runs have a partial index", () => {
     expect(indexShape(scheduledTaskRuns, "scheduled_task_runs_open_idx").columns).toEqual([
       "task",
       "started_at",
@@ -137,20 +132,20 @@ describe("the indexes the access patterns actually need", () => {
     expect(indexShape(sessions, "sessions_last_used_at_idx").columns).toEqual(["last_used_at"])
   })
 
-  test("the daily rollup is idempotent per (day, key, account, pool, model)", () => {
-    const index = indexShape(usageDaily, "usage_daily_grain_key")
-    expect(index.unique).toBe(true)
-    expect(index.columns[0]).toBe("day")
-    expect(index.columns[1]).toBe("api_key_id")
-    expect(index.columns[2]).toBe("account_id")
-    expect(index.columns[4]).toBe("model")
-  })
-
-  test("the rollup grain coalesces a null pool, or every unscoped total would double", () => {
-    // Two NULLs are distinct in Postgres, so a bare nullable `pool_id` in a unique index would
-    // let the hourly rollup insert a fresh "no pool" row on every run instead of upserting.
-    const index = indexShape(usageDaily, "usage_daily_grain_key")
-    expect(index.columns[3]).toContain("coalesce")
-    expect(index.columns[3]).toContain("pool_id")
+  test("a day counter is one row per (day, key, account, pool, model, basis), NULLs included", () => {
+    // Two NULLs are distinct in Postgres by default, so without NULLS NOT DISTINCT every flush of a
+    // pool-less key would add a row instead of adding to its counter.
+    for (const table of [usageAttemptDailyV2, usageRequestDailyV2]) {
+      const [grain] = getTableConfig(table).uniqueConstraints
+      expect(grain?.columns.map((column) => column.name)).toEqual([
+        "day",
+        "api_key_id",
+        "account_id",
+        "pool_id",
+        "model",
+        "basis",
+      ])
+      expect(grain?.nullsNotDistinct).toBe(true)
+    }
   })
 })

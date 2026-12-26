@@ -1,5 +1,11 @@
 import type { AccountStatus } from "@multi-ai-router/core"
-import { type AccountSort, type NextBack, nextBack, sortAccounts } from "./account-sort"
+import {
+  type AccountSort,
+  type NextBack,
+  needsSignIn,
+  nextBack,
+  sortAccounts,
+} from "./account-sort"
 import {
   isCredentialRejected,
   isRoutableNow,
@@ -14,7 +20,8 @@ import { describeLoginExpiry, isLoginExpiringSoon, isSubscriptionLogin } from ".
 //
 // Pooling is the product — six Claude subscriptions side by side is the normal fleet — so the
 // list is read per provider, and the providers are ordered by what the operator has to *do*:
-// the group with an account no clock will fix comes first, then the biggest fleet.
+// the group with a lost login comes first, then one with another account no clock will fix, then
+// the biggest fleet.
 
 export interface ProviderGroup {
   readonly provider: string
@@ -83,7 +90,13 @@ export function groupAccountsByProvider(
 
   return [...byProvider.entries()]
     .map(([provider, members]) => describeGroup(provider, members, nowMs, sort))
-    .sort(compareGroups)
+    .sort((a, b) => urgency(a, nowMs) - urgency(b, nowMs) || compareSizes(a, b))
+}
+
+/** A lost login, then anything else that needs a person, then the rest. */
+function urgency(group: ProviderGroup, nowMs: number): number {
+  if (group.accounts.some((account) => needsSignIn(account, nowMs))) return 0
+  return group.attention > 0 ? 1 : 2
 }
 
 function describeGroup(
@@ -141,9 +154,8 @@ function soonestBack(members: readonly AccountView[], nowMs: number): NextBack |
   return soonest
 }
 
-/** Problems first, then the bigger fleet, then a stable name order so the page does not reshuffle. */
-function compareGroups(a: ProviderGroup, b: ProviderGroup): number {
-  if (a.attention > 0 !== b.attention > 0) return a.attention > 0 ? -1 : 1
+/** The bigger fleet first, then a stable name order so the page does not reshuffle. */
+function compareSizes(a: ProviderGroup, b: ProviderGroup): number {
   if (a.accounts.length !== b.accounts.length) return b.accounts.length - a.accounts.length
   return a.name.localeCompare(b.name)
 }

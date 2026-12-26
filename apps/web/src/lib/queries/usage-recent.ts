@@ -17,7 +17,7 @@ import { queryKeys } from "./query-keys"
  * an operator comes back to should not be showing the traffic from when they
  * left it.
  */
-export const RECENT_POLL_MS = 10_000
+const RECENT_POLL_MS = 10_000
 
 export function useRecentAttempts(query: Accessor<RecentQuery>) {
   return useQuery(() => ({

@@ -1,25 +1,14 @@
 import { type SQL, sql } from "drizzle-orm"
-import { usageAttemptDailyV2, usageRequestDailyV2 } from "../schema/usage-aggregate-v2"
-import { usageContributions } from "../schema/usage-contributions"
-import { usageDaily } from "../schema/usage-daily"
-import { usageHistoryState } from "../schema/usage-history-state"
 import { andAll, filterConditions } from "./usage-filter"
-import { payloadMeasures, unpricedSinceSql } from "./usage-history-shared"
+import {
+  historyMeasures,
+  rawBeforeDaySql,
+  unpricedSinceSql,
+  usageRowKinds,
+  utcDay,
+} from "./usage-history-shared"
 import type { UsageFilter, UsageWindow } from "./usage-read-types"
 
-const measures = [
-  "requests",
-  "attempts",
-  "errors",
-  "tokens_in",
-  "tokens_out",
-  "cache_read_tokens",
-  "cache_write_tokens",
-  "cost_metered",
-  "cost_notional",
-  "unpriced_attempts",
-]
-export const historyMeasures = measures
 export const historyDimensions = {
   apiKeyId: "api_key_id",
   accountId: "account_id",
@@ -35,11 +24,22 @@ export const historyDimensions = {
  */
 export const rankTokens = sql`sum(tokens_in) + sum(cache_read_tokens) + sum(cache_write_tokens) + sum(tokens_out)`
 const dayMs = 86400000
-/** Full days use materialized facts; exact partial edges use durable receipts, not retained raw. */
+const either = (conditions: readonly SQL[]) =>
+  conditions.length === 0 ? sql`false` : sql`(${sql.join([...conditions], sql` or `)})`
+
+/**
+ * Every usage fact of the window, from the two places one is kept.
+ *
+ * - A UTC day wholly inside the window is read from the day counters.
+ * - A day the window cuts, and every day of an hourly series, is summed from the raw rows, which
+ *   alone know the hour. Once retention has deleted that day's rows only its counters are left, so
+ *   the day is then read whole, at its midnight: more than was asked for, never a silent zero.
+ *   `coverage` carries the horizon (`detailFrom`) that says which one a window got.
+ */
 export function historySource(window: UsageWindow, hourly: boolean, filter: UsageFilter): SQL {
-  // The predicate rides inside each of the four sources, so totals, breakdown and both series
-  // read the same filtered facts and cannot disagree.
-  const tableFilter = andAll(
+  // The predicate rides inside every source, so totals, breakdown and both series read the same
+  // filtered facts and cannot disagree.
+  const matches = andAll(
     filterConditions(filter, {
       apiKeyId: sql`api_key_id`,
       accountId: sql`account_id`,
@@ -47,62 +47,51 @@ export function historySource(window: UsageWindow, hourly: boolean, filter: Usag
       model: sql`model`,
     }),
   )
-  const payloadFilter = andAll(
-    filterConditions(filter, {
-      apiKeyId: sql`(payload->>'apiKeyId')::uuid`,
-      accountId: sql`(payload->>'accountId')::uuid`,
-      poolId: sql`(payload->>'poolId')::uuid`,
-      model: sql`payload->>'model'`,
-    }),
-  )
-  const first = new Date(Math.ceil(window.from.getTime() / dayMs) * dayMs)
-    .toISOString()
-    .slice(0, 10)
-  const end = new Date(Math.floor(window.to.getTime() / dayMs) * dayMs).toISOString().slice(0, 10)
-  // The first and last UTC day any instant of the window can fall on. Every receipt the window
-  // admits has `day` in [startDay, endDay] (its event-time is in [from, to)), so bounding the
-  // contributions scan to that range drops no row the event-time filter would have kept — it only
-  // stops `day_idx` from walking back to the retention horizon for the partial start edge.
-  const startDay = new Date(Math.floor(window.from.getTime() / dayMs) * dayMs)
-    .toISOString()
-    .slice(0, 10)
-  const endDay = new Date(Math.floor((window.to.getTime() - 1) / dayMs) * dayMs)
-    .toISOString()
-    .slice(0, 10)
-  const horizon = sql`coalesce((select retention_before_day from ${usageHistoryState} where id = 'v2'), '-infinity'::date)`
-  const since = unpricedSinceSql()
-  // The unpriced measure counts only days on or after `since`, in every branch that can carry it —
-  // a legacy-adopted pre-`since` day has the value but the day was never fully measured.
-  const attemptProjection = sql`${sql.raw(measures.slice(0, 9).join(","))}, case when day >= ${since} then unpriced_attempts end as unpriced_attempts`
-  const unmeasuredProjection = sql`${sql.raw(measures.slice(0, 9).join(","))}, null::numeric as unpriced_attempts`
-  const parts: SQL[] = []
-  if (!hourly) {
-    const bounds = sql`where day >= ${first}::date and day < ${end}::date and day >= ${horizon} ${tableFilter}`
-    for (const table of [usageDaily, usageRequestDailyV2])
-      parts.push(
-        sql`select day::timestamp at time zone 'UTC' as event_at, api_key_id, account_id, pool_id, model, ${unmeasuredProjection} from ${table} ${bounds}`,
-      )
-    parts.push(
-      sql`select day::timestamp at time zone 'UTC' as event_at, api_key_id, account_id, pool_id, model, ${attemptProjection} from ${usageAttemptDailyV2} ${bounds}`,
+  const from = window.from.getTime()
+  const to = window.to.getTime()
+  const midnightBefore = (at: number) => Math.floor(at / dayMs) * dayMs
+  const midnightAfter = (at: number) => Math.ceil(at / dayMs) * dayMs
+  const first = midnightAfter(from)
+  const end = midnightBefore(to)
+  const days = (start: number, stop: number) =>
+    sql`(day >= ${utcDay(start)}::date and day < ${utcDay(stop)}::date)`
+
+  const cuts = (
+    hourly || first > end ? [[from, to] as const] : [[from, first] as const, [end, to] as const]
+  ).filter(([start, stop]) => start < stop)
+  const rawBefore = rawBeforeDaySql()
+  const counted = [
+    ...(!hourly && first < end ? [days(first, end)] : []),
+    ...cuts.map(
+      ([start, stop]) =>
+        sql`(${days(midnightBefore(start), midnightAfter(stop))} and day < ${rawBefore})`,
+    ),
+  ]
+  const fields = [
+    "api_key_id",
+    "account_id",
+    "pool_id",
+    "model",
+    ...historyMeasures.slice(0, 9),
+  ].join(", ")
+  const parts = Object.values(usageRowKinds).flatMap(({ counters, unpriced, rows, at, facts }) => {
+    const within = cuts.map(
+      ([start, stop]) =>
+        sql`(${at} >= ${new Date(start).toISOString()} and ${at} < ${new Date(stop).toISOString()})`,
     )
-  }
-  // Whole days have no partial edge: the branch below would add no row, and Postgres would read
-  // every receipt of the window to find that out.
-  const wholeDays = window.from.getTime() % dayMs === 0 && window.to.getTime() % dayMs === 0
-  if (!hourly && wholeDays) return sql.join(parts, sql` union all `)
-  parts.push(sql`select (payload->>'eventAt')::timestamptz as event_at, (payload->>'apiKeyId')::uuid as api_key_id, (payload->>'accountId')::uuid as account_id, (payload->>'poolId')::uuid as pool_id, payload->>'model' as model,
-    ${sql.join(
-      payloadMeasures.map(
-        (name, index) =>
-          sql`(payload->>${name})::numeric as ${sql.identifier(measures[index] as string)}`,
+    return [
+      sql`select day::timestamp at time zone 'UTC' as event_at, ${sql.raw(fields)}, ${unpriced} from ${counters}
+        where ${either(counted)}${matches}`,
+      facts(
+        sql`${rows} where ${either(within)} and ${at} >= ${rawBefore}::timestamp at time zone 'UTC'${matches}`,
       ),
-      sql`, `,
-    )}, case when day >= ${since} then (payload->>'unpricedAttempts')::numeric end as unpriced_attempts
-    from ${usageContributions} where source in ('live','legacy_unbanked','legacy_overlap') and day >= ${horizon}
-      and day >= ${startDay}::date and day <= ${endDay}::date
-      and (payload->>'eventAt')::timestamptz >= ${window.from.toISOString()} and (payload->>'eventAt')::timestamptz < ${window.to.toISOString()}
-      ${hourly ? sql`` : sql`and (day < ${first}::date or day >= ${end}::date)`}${payloadFilter}`)
-  return sql.join(parts, sql` union all `)
+    ]
+  })
+  // The unpriced measure counts only days on or after its first measured one, wherever they are
+  // read from.
+  return sql`select event_at, ${sql.raw(fields)},
+      case when (event_at at time zone 'UTC')::date >= ${unpricedSinceSql()} then unpriced_attempts end as unpriced_attempts
+    from (${sql.join(parts, sql` union all `)}) usage`
 }
 export function historySums(window: UsageWindow) {
   const names = [
@@ -124,7 +113,7 @@ export function historySums(window: UsageWindow) {
     .slice(0, 10)
   return sql.join(
     [
-      ...measures
+      ...historyMeasures
         .slice(0, 9)
         .map(
           (column, index) =>

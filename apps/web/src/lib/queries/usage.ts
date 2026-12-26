@@ -22,7 +22,7 @@ import { queryKeys } from "./query-keys"
  * re-ran all of them. A minute-old aggregate is not a stale one; a mutation that changes usage
  * still invalidates it at once.
  */
-export const USAGE_SUMMARY_STALE_MS = 60_000
+const USAGE_SUMMARY_STALE_MS = 60_000
 
 export function useUsageSummary(range: Accessor<UsageRange>, filters?: Accessor<UsageFilters>) {
   return useQuery(() => {

@@ -1,6 +1,16 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/mixins" as *;
 
 .root {
+  // On a phone a cell is a step smaller, so a day's 24 hours fit the card without scrolling.
+  --cell: 0.625rem;
+  --cell-gap: 2px;
+
+  @include bp.respond-to("sidebar") {
+    --cell: 0.75rem;
+    --cell-gap: 3px;
+  }
+
   display: grid;
   gap: var(--space-2);
   min-width: 0;
@@ -25,7 +35,7 @@
 
 .grid {
   border-collapse: separate;
-  border-spacing: 3px;
+  border-spacing: var(--cell-gap);
 }
 
 .mark,
@@ -44,10 +54,10 @@
   white-space: nowrap;
 }
 
-// A column mark sits in a 0.75rem column; it may run over the next column
+// A column mark sits in a cell-wide column; it may run over the next column
 // rather than widen this one.
 .mark {
-  max-width: 0.75rem;
+  max-width: var(--cell);
   overflow: visible;
 }
 
@@ -66,8 +76,8 @@
 .cell,
 .swatch {
   display: block;
-  width: 0.75rem;
-  height: 0.75rem;
+  width: var(--cell);
+  height: var(--cell);
   padding: 0;
   border: 0;
   border-radius: 2px;

@@ -16,9 +16,9 @@ export const HOUR_MS = 3_600_000
 export const PAST_MS = 2 * HOUR_MS
 export const FOCUS_MS = 12 * HOUR_MS
 export const WEEK_MS = 7 * 24 * HOUR_MS
-export const DAY_AXIS_MS = 24 * HOUR_MS
+const DAY_AXIS_MS = 24 * HOUR_MS
 /** How much wider an hour is inside the past and focus strip than in the compressed week. */
-export const ZOOM_FACTOR = 5
+const ZOOM_FACTOR = 5
 
 export interface AxisSegment {
   /** Offsets from now, in ms. */
@@ -28,7 +28,7 @@ export interface AxisSegment {
   readonly weight: number
 }
 
-export function axisSegments(mode: AxisMode): readonly AxisSegment[] {
+function axisSegments(mode: AxisMode): readonly AxisSegment[] {
   switch (mode) {
     case "zoom":
       return [

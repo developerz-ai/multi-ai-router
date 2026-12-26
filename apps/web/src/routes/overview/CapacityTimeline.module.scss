@@ -107,6 +107,8 @@
 
 .name {
   min-width: 0;
+  // Less the status dot and the gap, so a long name wraps beside its dot and not under it.
+  max-width: calc(100% - 0.5rem - var(--space-2));
   overflow-wrap: anywhere;
   font-weight: var(--weight-semibold);
 }
@@ -209,6 +211,13 @@
   font-size: var(--text-xs);
   text-align: end;
   white-space: nowrap;
+}
+
+// On a spent bar the words sit over the hatch, so they bring their own ground.
+.onSpent {
+  padding-inline: var(--space-1);
+  border-radius: 2px;
+  background: var(--lane-track);
 }
 
 // The 5h bar's use, beside its end on the top row; the reset label owns the bottom row.

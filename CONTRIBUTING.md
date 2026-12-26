@@ -12,30 +12,24 @@ guess at.
 ## Getting started
 
 ```
+bin/doctor  # what is wrong with this machine, with each fix, and what else is in bin/
 bin/setup   # fresh clone → prereqs, install, OIDC-ready .env, dev Postgres, migrate
 bin/dev     # each session: API + web, watch mode
 bin/check   # before every commit: lint + typecheck + test + build
 ```
 
-`bin/setup` generates the encryption key and development database URL, but it cannot invent an identity provider: the `ADMIN_OIDC_*` values it writes are placeholders. The app starts with them, but to sign in, run `bin/admin set-password` or point them at a real OIDC client as described in [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md).
+`bin/setup` is safe to run again, and is the fix when the dev database is down (it is after a reboot) or its port was
+taken. It generates the encryption key and development database URL, but it cannot invent an identity provider: the
+`ADMIN_OIDC_*` values it writes are placeholders. The app starts with them, but to sign in, run `bin/admin set-password`
+or point them at a real OIDC client as described in [`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md).
 
-Those three commands are the house contract. If a task is worth running
-twice, it belongs in `bin/`, not a one-off shell invocation copy-pasted into
-a PR description.
+While you work, `bin/check --fast` runs lint, typecheck and the tests your change reaches; `bin/test <pattern>` runs one
+file and `bin/fmt` formats. Every other command is in
+[`docs/agent-reference/commands.md`](docs/agent-reference/commands.md). If a task is worth running twice, it belongs in
+`bin/`, not a one-off shell invocation copy-pasted into a PR description.
 
-Other commands you'll use often:
-
-| Task | Command |
-|---|---|
-| Single test by pattern | `bin/test <pattern>` |
-| Only the tests your change reaches | `bin/test --changed` · `bin/test --changed=origin/main` |
-| Inner loop: lint + typecheck + changed tests (not the gate) | `bin/check --fast` |
-| Lint only | `bin/lint` |
-| Format | `bin/fmt` |
-| Dev DB shell / migrate / reset | `bin/db psql` · `bin/db migrate` · `bin/db reset` |
-| Overhead budget (p50/p95/p99 + TTFT) | `bin/bench` |
-| Version agrees everywhere, and with a tag | `bin/verify-version [vX.Y.Z]` |
-| Move the version everywhere at once | `bin/bump X.Y.Z` · `bin/bump --print-pin` for the published image pin |
+A quick check before each push is optional: `git config core.hooksPath .githooks`. It runs `bin/check --fast` and needs a
+clean checkout.
 
 ## Workflow
 

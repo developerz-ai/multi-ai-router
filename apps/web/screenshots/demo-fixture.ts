@@ -92,7 +92,7 @@ export const providers: ProviderListResponse = {
   ],
 }
 
-const account = (
+export const account = (
   over: Partial<AccountView> & Pick<AccountView, "id" | "label" | "provider">,
 ): AccountView => ({
   status: "active",
@@ -113,7 +113,7 @@ const account = (
   ...over,
 })
 
-const quota = (
+export const quota = (
   kind: QuotaWindowView["window"],
   utilization: number,
   resetsInMs: number,
@@ -131,7 +131,7 @@ const quota = (
   ...over,
 })
 
-const login = (renewsInDays: number, over: Partial<SubscriptionCredentialView> = {}) => ({
+export const login = (renewsInDays: number, over: Partial<SubscriptionCredentialView> = {}) => ({
   expiresAt: iso(renewsInDays * DAY),
   subscriptionType: "max",
   rateLimitTier: "default_claude_max_20x",
@@ -147,7 +147,7 @@ const login = (renewsInDays: number, over: Partial<SubscriptionCredentialView> =
 })
 
 /** One Claude Max subscription: a login, its windows, and whatever the router observed. */
-const claude = (
+export const claude = (
   n: number,
   windows: readonly QuotaWindowView[],
   over: Partial<AccountView> = {},
@@ -174,7 +174,7 @@ const claude = (
     ...over,
   })
 
-const cooling = (resetsInMs: number) => ({
+export const cooling = (resetsInMs: number) => ({
   configuredStatus: "active" as const,
   resetsAt: iso(resetsInMs),
   resetSource: "provider-reported" as const,

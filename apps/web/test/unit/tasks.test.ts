@@ -68,7 +68,6 @@ describe("task health", () => {
 
   test("the scheduled_task enum values all have a label, and an unknown one is humanised", () => {
     expect(taskLabel("janitor_sweep")).toBe("Janitor")
-    expect(taskLabel("usage_rollup")).toBe("Usage rollup")
     expect(taskLabel("oauth_state_purge")).toBe("OAuth state purge")
     expect(taskLabel("quota_floor_refresh")).toBe("Quota floor refresh")
     expect(taskLabel("config_dir_reap")).toBe("Orphaned config directory reap")
@@ -106,7 +105,7 @@ describe("describeTaskRun", () => {
 
   test("a failure says so rather than leaving it to the outcome column", () => {
     const row = taskRow({
-      task: "usage_rollup",
+      task: "config_dir_reap",
       health: "failing",
       lastRun: {
         startedAt: "2026-07-25T11:00:00.000Z",
@@ -117,7 +116,7 @@ describe("describeTaskRun", () => {
       },
     })
     expect(describeTaskRun(row, NOW)).toBe(
-      "Usage rollup last ran 1h ago and failed after 0 records rolled up.",
+      "Orphaned config directory reap last ran 1h ago and failed after 0 directories removed.",
     )
   })
 

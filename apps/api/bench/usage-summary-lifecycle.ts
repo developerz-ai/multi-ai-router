@@ -22,7 +22,6 @@ export interface Options {
   url: string
   budgetMs: number
   buffersBudget: number
-  lifetimeBuffersBudget: number
   explain: boolean
   keepDb: boolean
   dbName: string | undefined
@@ -38,7 +37,6 @@ export const DEFAULTS: Options = {
   // raise --budget-ms there rather than reading an inflated wall as a regression.
   budgetMs: 60_000,
   buffersBudget: 1_200_000,
-  lifetimeBuffersBudget: 50_000,
   explain: true,
   keepDb: false,
   dbName: undefined,
@@ -46,8 +44,19 @@ export const DEFAULTS: Options = {
   dropExisting: false,
 }
 
+const VALUE_FLAGS = ["--url", "--db", "--budget-ms", "--buffers-budget"]
+const SWITCHES = ["--reuse-db", "--drop-existing", "--keep-db", "--no-explain"]
+
 export function parseArgs(argv: string[]): Options {
   const options = { ...DEFAULTS }
+  // A flag that does nothing must say so: a budget nobody checks reads as one that passed.
+  const unknown = argv.find(
+    (arg, at) =>
+      !VALUE_FLAGS.includes(arg) &&
+      !SWITCHES.includes(arg) &&
+      !VALUE_FLAGS.includes(argv[at - 1] ?? ""),
+  )
+  if (unknown !== undefined) throw new Error(`unknown option ${unknown} (see --help)`)
   const numberFlag = (name: string, set: (v: number) => void) => {
     const at = argv.indexOf(name)
     if (at === -1) return
@@ -64,7 +73,6 @@ export function parseArgs(argv: string[]): Options {
   }
   numberFlag("--budget-ms", (v) => (options.budgetMs = v))
   numberFlag("--buffers-budget", (v) => (options.buffersBudget = v))
-  numberFlag("--lifetime-buffers-budget", (v) => (options.lifetimeBuffersBudget = v))
   stringFlag("--url", (v) => (options.url = v))
   stringFlag("--db", (v) => (options.dbName = v))
   options.reuseDb = argv.includes("--reuse-db")
@@ -89,10 +97,7 @@ export const USAGE = `Usage: bin/bench-usage [options]
                          wall, not the buffers, so raise this there and read --buffers-budget
                          as the load-insensitive gate)
   --buffers-budget N     shared-buffer budget, all queries (default ${DEFAULTS.buffersBudget})
-  --lifetime-buffers-budget N
-                         shared-buffer budget for the banked lifetime pending check (#275;
-                         default ${DEFAULTS.lifetimeBuffersBudget})
-  --no-explain           skip the EXPLAIN pass, buffers, the per-query table, and the lifetime leg
+  --no-explain           skip the EXPLAIN pass, buffers and the per-query table
   --keep-db              keep the throwaway database (prints its URL)
 `
 

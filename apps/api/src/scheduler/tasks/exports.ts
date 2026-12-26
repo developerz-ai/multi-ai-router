@@ -37,7 +37,5 @@ export type {
 export { createTranscriptSweepTask, planTranscriptSweep } from "./sdk-transcript-sweep"
 export type { Sweep, SweepOptions, SweepReport } from "./sweep"
 export { runSweeps } from "./sweep"
-export type { UsageRollupDeps } from "./usage-rollup"
-export { createUsageRollupTask } from "./usage-rollup"
 export type { UsageWeeklyReportDeps } from "./usage-weekly-report"
 export { createUsageWeeklyReportTask } from "./usage-weekly-report"

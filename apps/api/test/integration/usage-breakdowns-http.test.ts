@@ -5,8 +5,8 @@ import {
   createApiKeyTombstoneRepository,
   createAuditRepository,
   createUsageRecentRepository,
-  usageDaily,
 } from "@multi-ai-router/db"
+import { usageAttemptDailyV2 } from "@multi-ai-router/db/schema"
 import { Hono } from "hono"
 import {
   historyAttempt,
@@ -410,12 +410,11 @@ describe.skipIf(!historyUrl)("usage owner and tool breakdowns over HTTP and Post
   )
 
   test(
-    "a window served from usage_daily groups the same way",
+    "a window of days counted before 2.16 groups the same way",
     async () => {
-      const sql = fixture.get().sql
-      await sql.unsafe("alter table usage_daily disable trigger usage_history_baseline_seal")
       const account = crypto.randomUUID()
-      await fixture.db().insert(usageDaily).values({
+      await fixture.db().insert(usageAttemptDailyV2).values({
+        basis: "legacy",
         day: "1984-03-01",
         apiKeyId: ids.aliceEditor,
         accountId: account,
@@ -423,7 +422,8 @@ describe.skipIf(!historyUrl)("usage owner and tool breakdowns over HTTP and Post
         requests: 6,
         attempts: 6,
       })
-      await fixture.db().insert(usageDaily).values({
+      await fixture.db().insert(usageAttemptDailyV2).values({
+        basis: "legacy",
         day: "1984-03-02",
         apiKeyId: ids.ghost,
         accountId: account,
@@ -431,7 +431,6 @@ describe.skipIf(!historyUrl)("usage owner and tool breakdowns over HTTP and Post
         requests: 2,
         attempts: 2,
       })
-      await sql.unsafe("alter table usage_daily enable trigger usage_history_baseline_seal")
       const { body } = await get(app, "from=1984-02-28T00:00:00.000Z&to=1984-03-05T00:00:00.000Z")
       expect(byId(body.byOwner, "person/alice")?.totals.attempts).toBe(6)
       expect(byId(body.byOwner, null, "deleted")?.totals.attempts).toBe(2)

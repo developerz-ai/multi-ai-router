@@ -31,7 +31,7 @@ import { stubUpstream } from "../../bench/upstream"
  *
  * So this drives the real harness at a size that fits in a test run and asserts the things that are
  * true regardless of how loaded the machine is: every scenario answered, every request landed a
- * sample on the histogram, and the two egress paths under test really are two different paths.
+ * sample on the histogram, and the egress paths under test really are different paths.
  *
  * **What it does not assert is the 5 ms number, or the TTFT ceiling.** A timing threshold on a
  * shared CI runner is a flaky test, and a flaky gate teaches people to skip it. The budget is
@@ -151,14 +151,14 @@ describe("the overhead bench", () => {
     expect(Math.min(...driven.overheadMs)).toBeGreaterThanOrEqual(before)
   }, 30_000)
 
-  test("covers both non-SDK egress paths — the labels prove it was not passthrough twice", async () => {
+  test("covers every non-SDK egress path — the labels prove it was not passthrough each time", async () => {
     const results = await Promise.all(SCENARIOS.map((scenario) => runScenario(scenario, OPTIONS)))
 
     for (const result of results) {
       expect(result.exposition).toContain(`path="${result.scenario.path}"`)
     }
     expect(new Set(results.map((result) => result.scenario.path))).toEqual(
-      new Set(["passthrough", "translate"]),
+      new Set(["passthrough", "translate", "claude_fast"]),
     )
   }, 30_000)
 

@@ -6,8 +6,8 @@ import {
   createApiKeyTombstoneRepository,
   createAuditRepository,
   createUsageRecentRepository,
-  usageDaily,
 } from "@multi-ai-router/db"
+import { usageAttemptDailyV2 } from "@multi-ai-router/db/schema"
 import { Hono } from "hono"
 import {
   historyAttempt,
@@ -318,10 +318,9 @@ describe.skipIf(!historyUrl)("usage filters over HTTP and Postgres", () => {
     }
   })
 
-  test("a window spanning legacy usage_daily days honours the filter", async () => {
-    const sql = fixture.get().sql
-    await sql.unsafe("alter table usage_daily disable trigger usage_history_baseline_seal")
-    await fixture.db().insert(usageDaily).values({
+  test("a window spanning days counted before 2.16 honours the filter", async () => {
+    await fixture.db().insert(usageAttemptDailyV2).values({
+      basis: "legacy",
       day: "1984-03-01",
       apiKeyId: ids.aliceeditor,
       accountId: ACCOUNT_API,
@@ -330,7 +329,8 @@ describe.skipIf(!historyUrl)("usage filters over HTTP and Postgres", () => {
       attempts: 6,
       costMetered: "0.600000",
     })
-    await fixture.db().insert(usageDaily).values({
+    await fixture.db().insert(usageAttemptDailyV2).values({
+      basis: "legacy",
       day: "1984-03-02",
       apiKeyId: ids.bobcli,
       accountId: ACCOUNT_API,
@@ -338,7 +338,6 @@ describe.skipIf(!historyUrl)("usage filters over HTTP and Postgres", () => {
       requests: 2,
       attempts: 2,
     })
-    await sql.unsafe("alter table usage_daily enable trigger usage_history_baseline_seal")
     const range = "from=1984-02-28T00:00:00.000Z&to=1984-03-05T00:00:00.000Z"
     const alice = await get(`${range}&owner=alice`)
     expect(alice.body.totals).toMatchObject({ attempts: 6, requests: 6 })

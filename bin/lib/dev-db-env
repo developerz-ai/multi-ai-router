@@ -1,6 +1,7 @@
 # shellcheck shell=sh
-# Sourced by bin/setup and bin/db (from the repo root): one answer to "which
-# port is the dev Postgres on" and one wait-until-ready loop.
+# Sourced by bin/setup, bin/dev, bin/db and bin/doctor (from the repo root): one
+# answer to "which port is the dev Postgres on", one wait-until-ready loop, and
+# one diagnosis of a Docker that cannot run it.
 #
 # `DEV_DB_PORT=5434 bin/setup` exists for a developer whose 5433 is taken. The
 # port has to outlive that one command: bin/db re-derived it from a bare
@@ -100,6 +101,24 @@ dev_db_port() {
     esac
   fi
   printf '5433\n'
+}
+
+# What keeps Docker from running the dev database, and the way out; nothing when
+# it can. `docker info` fails alike for a daemon that is down and a user who may
+# not talk to it, so its own last line is part of the answer.
+dev_db_docker_problem() {
+  if ! command -v docker >/dev/null 2>&1; then
+    printf '%s\n' "docker is not installed, and the dev database runs in a container" \
+      "   install it:       https://docs.docker.com/engine/install/" \
+      "   or do without:    DATABASE_URL=postgres://… bin/check, on a PostgreSQL 19 of your own"
+  elif ! docker_said="$(docker info 2>&1 >/dev/null)"; then
+    printf '%s\n' "docker does not answer: $(printf '%s\n' "$docker_said" | tail -n 1)" \
+      "   not running:      sudo systemctl start docker, or open Docker Desktop" \
+      "   permission denied: sudo usermod -aG docker \"\$USER\", then log in again"
+  elif ! docker compose version >/dev/null 2>&1; then
+    printf '%s\n' "docker has no compose plugin" \
+      "   install it:       https://docs.docker.com/compose/install/linux/"
+  fi
 }
 
 dev_db_url() {

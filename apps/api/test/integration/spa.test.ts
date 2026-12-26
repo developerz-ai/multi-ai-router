@@ -2,10 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { gunzipSync, gzipSync } from "node:zlib"
 import type { Database, PendingClaudeLoginToken } from "@multi-ai-router/db"
 import { type AppDeps, createApp } from "../../src/app"
 import { readEgressProxyEnv } from "../../src/config/egress-proxy"
 import { createLogger } from "../../src/logging/logger"
+import { CONSOLE_PATHS } from "../../src/routes/console-paths"
 import {
   type AccountModelsService,
   createAccountsService,
@@ -99,6 +101,7 @@ beforeAll(() => {
   mkdirSync(join(root, "assets"))
   writeFileSync(join(root, "index.html"), INDEX_HTML)
   writeFileSync(join(root, ASSET_PATH.slice(1)), BUNDLE_JS)
+  writeFileSync(join(root, `${ASSET_PATH.slice(1)}.gz`), gzipSync(BUNDLE_JS))
 
   secretDir = mkdtempSync(join(tmpdir(), "router-secret-"))
   secretPath = join(secretDir, "env")
@@ -136,6 +139,37 @@ describe("the built console", () => {
     expect((await app.request("/")).headers.get("Cache-Control")).toBe("no-cache")
   })
 
+  test("sends the compressed copy the build wrote to a client that takes it", async () => {
+    const res = await harness().request(ASSET_PATH, { headers: { "Accept-Encoding": "gzip, br" } })
+
+    expect(res.status).toBe(200)
+    // Only `.gz` exists here: a missing `.br` is passed over, never an error.
+    expect(res.headers.get("Content-Encoding")).toBe("gzip")
+    expect(res.headers.get("Content-Type")).toContain("javascript")
+    expect(gunzipSync(await res.arrayBuffer()).toString()).toBe(BUNDLE_JS)
+  })
+
+  test("tells a shared cache that the encoding varies, on the plain copy too", async () => {
+    const app = harness()
+    for (const encoding of ["identity", "gzip"]) {
+      const res = await app.request(ASSET_PATH, { headers: { "Accept-Encoding": encoding } })
+      expect(res.headers.get("Vary")).toBe("Accept-Encoding")
+    }
+  })
+
+  test("revalidates the shell with a 304 until its bytes change", async () => {
+    const app = harness()
+    const etag = (await app.request("/accounts")).headers.get("ETag") ?? ""
+    expect(etag).not.toBe("")
+
+    const same = await app.request("/usage", { headers: { "If-None-Match": etag } })
+    expect(same.status).toBe(304)
+    expect(await same.text()).toBe("")
+
+    const other = await app.request("/usage", { headers: { "If-None-Match": '"older"' } })
+    expect(other.status).toBe(200)
+  })
+
   test("is absent entirely when no webRoot is configured", async () => {
     const res = await harness({ webRoot: undefined }).request("/")
 
@@ -145,18 +179,52 @@ describe("the built console", () => {
 })
 
 describe("history-API fallback", () => {
-  test("returns the shell for a client route that is not a file", async () => {
-    const res = await harness().request("/accounts")
+  // `apps/web/test/unit/routes.test.ts` holds this list equal to the console's own route tree.
+  test("returns the shell for every console screen, its query and a trailing slash", async () => {
+    const app = harness()
+    for (const path of CONSOLE_PATHS) {
+      for (const url of [path, `${path}?window=30d`, path === "/" ? path : `${path}/`]) {
+        const res = await app.request(url)
+        expect({ url, status: res.status }).toEqual({ url, status: 200 })
+        expect(await res.text()).toBe(INDEX_HTML)
+      }
+    }
+  })
 
+  test("answers HEAD as it answers GET", async () => {
+    const app = harness()
+    expect((await app.request("/accounts", { method: "HEAD" })).status).toBe(200)
+    expect((await app.request("/env", { method: "HEAD" })).status).toBe(404)
+  })
+
+  // Every one of these answered 200 with the console's page in production: to a scanner, a hit.
+  test("returns the shell by its own filename", async () => {
+    const res = await harness().request("/index.html")
     expect(res.status).toBe(200)
     expect(await res.text()).toBe(INDEX_HTML)
   })
 
-  test("returns the shell for a nested client route — a reload on a deep link must work", async () => {
-    const res = await harness().request("/usage/by-key/key-1")
-
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe(INDEX_HTML)
+  test("a path that is no console screen is a 404, never the shell", async () => {
+    const app = harness()
+    for (const path of [
+      "/actuator/env",
+      "/env",
+      "/config.json",
+      "/credentials.json",
+      "/gcp-service-account.json",
+      "/wp-config.php~",
+      "/wp-content/debug.log",
+      "/favicon.ico",
+      "/index.htm",
+      "/accounts/x",
+      "/usage/by-key/key-1",
+      "/settings.json",
+      "/login.php",
+    ]) {
+      const res = await app.request(path, { headers: { Accept: "text/html" } })
+      expect({ path, status: res.status }).toEqual({ path, status: 404 })
+      expect(res.headers.get("Content-Type")).toContain("application/json")
+    }
   })
 
   test("returns the shell for the page a client's login sends a person to", async () => {
@@ -175,14 +243,14 @@ describe("history-API fallback", () => {
 })
 
 /**
- * The fallback answers *every* unclaimed document path, so it is the one handler an unauthenticated
- * caller can aim anything at. Two ways that goes wrong, and both are asserted below rather than
- * assumed from the middleware's documentation:
+ * The asset route reads a file named by the URL, so it is the one handler an unauthenticated caller
+ * can aim at the disk. Two ways that goes wrong, and both are asserted below rather than assumed
+ * from the middleware's documentation:
  *
  * - It reads a file outside the web root, which on this host is a credential.
  * - It is handed a path the filesystem cannot name and *throws*, which reaches the client as a
  *   `500` with a stack in the error log — a log flood and a fingerprinting oracle, one URL at a
- *   time. A path that cannot name a file names no document either: the shell is the honest answer.
+ *   time. A path that cannot name a file is a missing file.
  */
 describe("a path that could never be a client route", () => {
   /** Every spelling of "leave the web root" a proxy or a browser might not normalise away. */
@@ -202,12 +270,14 @@ describe("a path that could never be a client route", () => {
       `/../${secretBase}/env`,
       `/%2e%2e%2f${secretBase}%2fenv`,
       `/assets/..%2f..%2f${secretBase}%2fenv`,
+      `/assets/%2e%2e%2f%2e%2e%2f${secretBase}%2fenv`,
+      `/assets/..%2f..%2f..%2f${secretBase}%2fenv`,
       // Absolute, on the chance the join treats it as one and discards the root.
       `${secretPath}`,
     ]
   }
 
-  // A dot-segment or an `assets/` miss is a 404 since 12.15 / 09.2; anything else is the shell.
+  // `new Request` resolves some of these itself, so what is left may be a console path.
   test("hands out the shell or a 404, never a file outside the root, for every traversal spelling", async () => {
     const app = harness()
 
@@ -223,7 +293,7 @@ describe("a path that could never be a client route", () => {
     }
   })
 
-  test("answers the shell for a path the filesystem cannot name, never a 500", async () => {
+  test("answers 404 for a path the filesystem cannot name, never a 500", async () => {
     const app = harness()
     const unnameable = [
       // A NUL byte: `Bun.file` rejects the argument outright rather than reporting a miss.
@@ -239,19 +309,7 @@ describe("a path that could never be a client route", () => {
 
     for (const path of unnameable) {
       const res = await app.request(path)
-      const body = await res.text()
-      // Under `assets/` a miss is a 404 (09.2); elsewhere the shell.
-      const expected = path.startsWith("/assets/")
-        ? { status: 404 }
-        : { status: 200, body: INDEX_HTML }
-
-      expect({
-        path,
-        ...(res.status === 404 ? { status: 404 } : { status: res.status, body }),
-      }).toEqual({
-        path,
-        ...expected,
-      })
+      expect({ path, status: res.status }).toEqual({ path, status: 404 })
     }
   })
 

@@ -1,8 +1,25 @@
 import { afterAll, beforeAll } from "bun:test"
+import { cp, mkdtemp, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createDatabase, type DatabaseHandle } from "../../src/client"
 import { defaultMigrationsFolder, runMigrations } from "../../src/migrate"
 
 export const ownDatabaseUrl = process.env.DATABASE_URL ?? ""
+
+/**
+ * The shipped migrations up to and including `lastIdx`, as a folder of their own, so a test can put
+ * rows in front of the next one. The caller removes it.
+ */
+export async function migrationsThrough(lastIdx: number): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), `mar-migrate-${lastIdx}-`))
+  await cp(defaultMigrationsFolder(), folder, { recursive: true })
+  const journalPath = join(folder, "meta", "_journal.json")
+  const journal = (await Bun.file(journalPath).json()) as { entries: { idx: number }[] }
+  journal.entries = journal.entries.filter((entry) => entry.idx <= lastIdx)
+  await writeFile(journalPath, JSON.stringify(journal))
+  return folder
+}
 
 /**
  * A disposable, fully migrated database per suite, dropped afterwards: the dev database is shared

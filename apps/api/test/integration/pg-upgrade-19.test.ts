@@ -411,6 +411,18 @@ describe("PostgreSQL 18 to 19 major upgrade", () => {
     }
   })
 
+  test("a deployment still on its 16 volume is sent to the 16 script, not told it is fresh", () => {
+    const dir = makeFixture()
+    try {
+      const result = runScript(dir, { discoverVolume: true, volume: "project_postgres-data" })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("bin/pg-upgrade-16-to-18")
+      expect(readFileSync(join(dir, "commands"), "utf8")).not.toContain("stop router")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("does not discover another project's legacy dev volume", () => {
     const dir = makeFixture()
     try {

@@ -14,6 +14,7 @@ import {
   EXPIRED_CODE,
 } from "./demo-connect"
 import { accounts, keys, pools, providers, session, settings } from "./demo-fixture"
+import { largeFleet, largePools } from "./demo-fleet-large"
 import { audit, egress, tasks } from "./demo-settings"
 import { demoUsage } from "./demo-usage"
 
@@ -29,13 +30,21 @@ const GET: Readonly<Record<string, (url: URL) => unknown>> = {
   "/api/admin/accounts": () => accounts,
   "/api/admin/keys": () => keys,
   "/api/admin/pools": () => pools,
-  "/api/admin/usage": (url) => demoUsage(url.searchParams.get("window") ?? "7d"),
+  "/api/admin/usage": ({ searchParams }) =>
+    demoUsage(searchParams.has("from") ? "custom" : (searchParams.get("window") ?? "7d")),
   "/api/admin/egress-proxies": () => egress,
   "/api/admin/tasks": () => tasks,
   "/api/admin/audit": () => audit,
   "/api/admin/usage/recent": () => recent,
   "/api/admin/usage/reports": () => ({ reports: [] }),
   [`/api/admin/connect/${CONNECT_CODE}`]: () => connectRequest,
+}
+
+/** The same API over a fleet the size of a busy deployment. */
+const GET_LARGE: typeof GET = {
+  ...GET,
+  "/api/admin/accounts": () => largeFleet,
+  "/api/admin/pools": () => largePools,
 }
 
 /** The one change a screenshot presses for: a client's request, approved. */
@@ -45,9 +54,10 @@ const APPROVE = `/api/admin/connect/${CONNECT_CODE}/approve`
 export async function installDemoMock(
   context: BrowserContext,
   origin: string,
-  options: { readonly signedIn: boolean },
+  options: { readonly signedIn: boolean; readonly largeFleet?: boolean },
 ): Promise<() => readonly string[]> {
   const violations: string[] = []
+  const answers = options.largeFleet === true ? GET_LARGE : GET
 
   // Registered first so the admin handler below takes precedence (reverse registration order).
   await context.route("**/*", (route) => {
@@ -73,7 +83,7 @@ export async function installDemoMock(
       void route.fulfill({ json: approvedKey })
       return
     }
-    const answer = GET[url.pathname]
+    const answer = answers[url.pathname]
     if (url.origin !== origin || route.request().method() !== "GET" || answer === undefined) {
       // A screenshot run only reads; anything else is a fixture gap or a page acting on its own.
       violations.push(`unmocked admin call: ${route.request().method()} ${url.href}`)

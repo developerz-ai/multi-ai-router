@@ -91,8 +91,19 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   line-height: var(--line-tight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  // Narrow, a second line: cut to thirteen characters, a fleet named by one scheme reads the same
+  // on every row. The usage column already makes the row that tall.
+  display: -webkit-box;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+
+  @container accounts (min-width: 60rem) {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 // The whole name, over the row, while a cut-short row has keyboard focus.

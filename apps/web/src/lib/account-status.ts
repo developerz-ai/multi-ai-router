@@ -85,10 +85,6 @@ export function statusPresentation(status: AccountStatus): StatusPresentation {
   return PRESENTATION[status]
 }
 
-export function statusToken(status: AccountStatus): StatusToken {
-  return PRESENTATION[status].token
-}
-
 export function statusLabel(status: AccountStatus): string {
   return PRESENTATION[status].label
 }

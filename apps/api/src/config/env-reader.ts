@@ -70,15 +70,14 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
   const usageDailyDays = raw.RETENTION_USAGE_DAILY_DAYS ?? 730
   if (usageDailyDays < usageDays) {
     // Not clamped, because either value could be the one the operator meant and guessing which
-    // silently discards history. A shorter history horizon permits deletion of unregistered
-    // raw rows that should still be retained by the longer detail window.
+    // silently discards history.
     ctx.addIssue({
       code: "custom",
       path: ["RETENTION_USAGE_DAILY_DAYS"],
       message:
-        `must be at least RETENTION_USAGE_DAYS (${usageDays}): daily aggregates are the long ` +
-        `half of usage retention, and a shorter history horizon would permit deletion of ` +
-        `unregistered raw detail that should still be retained`,
+        `must be at least RETENTION_USAGE_DAYS (${usageDays}): day totals are the long half of ` +
+        `usage retention, and a shorter window would delete the totals of days whose raw rows ` +
+        `are still kept`,
     })
     return z.NEVER
   }
@@ -237,7 +236,6 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
     scheduler: {
       lockPoolMaxConnections: raw.SCHEDULER_LOCK_POOL_MAX_CONNECTIONS ?? 1,
       localCapacityRetryMs: raw.SCHEDULER_LOCAL_CAPACITY_RETRY_MS ?? 1_000,
-      usageRollupIntervalMinutes: raw.USAGE_ROLLUP_INTERVAL_MINUTES ?? 60,
       usageReportIntervalMinutes: usageReport.usageReportIntervalMinutes,
       oauthStatePurgeIntervalMinutes: raw.OAUTH_STATE_PURGE_INTERVAL_MINUTES ?? 5,
       quotaFloorIntervalMinutes: raw.QUOTA_FLOOR_INTERVAL_MINUTES ?? 30,

@@ -25,7 +25,7 @@ describe.skipIf(!historyUrl)("the history series carries both spends per bucket"
           outcome: "upstream_error",
           costEstimate: "0.125000",
         }),
-        // On the window's partial last day: served from receipts, not the daily rollup.
+        // On the window's partial last day: served from raw rows, not the day counters.
         historyAttempt({
           createdAt: at("1984-03-04T01:00:00Z"),
           costEstimate: "2.000000",

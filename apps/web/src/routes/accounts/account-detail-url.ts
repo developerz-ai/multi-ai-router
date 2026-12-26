@@ -5,7 +5,7 @@
 // are removed from the URL once consumed. `account` is different: it is view state that must
 // survive a refresh, so it is kept until the pane is dismissed.
 
-export const ACCOUNT_PARAM = "account"
+const ACCOUNT_PARAM = "account"
 
 /** The id named by a detail link, or null when there is none. Empty values are not links. */
 export function detailIdFromSearch(search: string): string | null {

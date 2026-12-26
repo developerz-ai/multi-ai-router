@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Local gate only. CI also runs layout, advisory, benchmark and image checks.
-# ACTIVATE IT (once, per clone): git config core.hooksPath .githooks
+# Optional: lint, typecheck and the tests your commits reach, before they leave the machine. CI is the
+# gate, so this stays quick; run bin/check yourself before the commit.
+#
+# Not turned on by bin/setup. It refuses a dirty checkout, because it can only grade the files on
+# disk, and a checkout that several agents share is dirty all day.
+#   turn it on, once per clone:  git config core.hooksPath .githooks
 set -euo pipefail
 cd "$(dirname "$0")/.."
 head_commit="$(git rev-parse HEAD)"
@@ -17,4 +21,4 @@ if [[ -n "$worktree_status" ]]; then
   echo "pre-push: checkout must be clean to validate outgoing commits" >&2
   exit 1
 fi
-exec bin/check </dev/null
+exec bin/check --fast </dev/null

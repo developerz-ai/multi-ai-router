@@ -66,6 +66,13 @@ describe("withProviderPreferences, the merge first", () => {
     expect(sent.tools).toEqual(JSON.parse(body).tools)
   })
 
+  test("only the opening of a body that never says provider is read, however long the rest is", () => {
+    // Cut off where admission would have refused it: an edit that walked the transcript to its end
+    // would find no end and leave the body as it came.
+    const cut = '{"model":"m","messages":[{"role":"user","content":"hel'
+    expect(edit(cut)).toBe(`{"provider":${JSON.stringify(CODING)},${cut.slice(1)}`)
+  })
+
   test("an empty object body still becomes valid JSON", () => {
     expect(JSON.parse(edit(" {  } "))).toEqual({ provider: CODING })
   })

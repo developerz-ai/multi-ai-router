@@ -149,12 +149,11 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "responseStatus",
       "errorClass",
       "outcome",
-      "ingestedAt",
       "createdAt",
     ],
   },
   {
-    table: schema.usageDaily,
+    table: schema.usageRequestDailyV2,
     columns: [
       "id",
       "day",
@@ -162,6 +161,7 @@ const TABLE_COLUMNS: ReadonlyArray<{ table: Table; columns: readonly string[] }>
       "accountId",
       "poolId",
       "model",
+      "basis",
       "requests",
       "attempts",
       "errors",

@@ -22,14 +22,8 @@ export const usageRequestTerminals = pgTable(
       .notNull(),
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
     settledAt: timestamp("settled_at", { withTimezone: true, mode: "date" }).notNull(),
-    ingestedAt: timestamp("ingested_at", { withTimezone: true, mode: "date" })
-      .notNull()
-      .defaultNow(),
   },
   (table) => [index("usage_request_terminals_settled_idx").on(table.settledAt)],
 )
 export type UsageRequestTerminalRow = typeof usageRequestTerminals.$inferSelect
-export type UsageRequestTerminalInsert = Omit<
-  typeof usageRequestTerminals.$inferInsert,
-  "ingestedAt"
-> & { readonly correlationId: string }
+export type UsageRequestTerminalInsert = typeof usageRequestTerminals.$inferInsert

@@ -8,6 +8,7 @@ import { failoverKind, UPSTREAM_INCOMPLETE } from "./attempt-failure"
 import { failureOutcome } from "./records"
 import { ClientCancelledError } from "./relay-cancellation"
 import { cleanEndFault } from "./relay-clean-end"
+import { UNNAMED_ERROR } from "./success-wall-classify"
 
 export interface RelayVerdict {
   readonly outcome: UsageOutcome
@@ -44,10 +45,12 @@ const unanswered = (errorClass: string): RelayVerdict => ({
   recovery: "uncertain",
 })
 
-/** The hook's closed signal when a driver hook answered, else the protocol default. */
+/** The closed signal of the driver's hook or rule that read the error, else the protocol default. */
 function explicitErrorClass(facts: ResponseObservationFacts): string {
   const signal = facts.provider?.signal
-  return signal !== undefined && HOOK_SIGNAL.test(signal) ? signal : UPSTREAM_PROTOCOL_ERROR
+  return signal !== undefined && signal !== UNNAMED_ERROR && HOOK_SIGNAL.test(signal)
+    ? signal
+    : UPSTREAM_PROTOCOL_ERROR
 }
 
 /** What an in-stream failure proves about the account: the same reading as `chain-recovery.ts`. */
@@ -99,7 +102,12 @@ export function createRelayTerminal(cleanEnd?: { readonly contentType: string | 
           failure:
             facts.failure === null || kind === null
               ? null
-              : { kind, status: facts.failure.status, message: "upstream protocol failure" },
+              : {
+                  kind,
+                  status: facts.failure.status,
+                  message: "upstream protocol failure",
+                  ...(facts.provider?.modelScoped === true ? { modelScoped: true } : {}),
+                },
           recovery: kind === null ? "uncertain" : streamRecovery(kind),
         })
       }

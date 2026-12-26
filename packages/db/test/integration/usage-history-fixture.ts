@@ -57,6 +57,8 @@ export function usageHistoryFixture() {
         .set({ unpricedSince: day })
         .where(eq(usageHistoryState.id, "v2"))
     },
+    /** The retention, in days, whose first kept UTC day is this one. */
+    keepingFrom: (day: string) => Math.floor((Date.now() - Date.parse(day)) / 86_400_000),
     window: { from: new Date("1984-01-01"), to: new Date("1984-02-01") },
   }
 }

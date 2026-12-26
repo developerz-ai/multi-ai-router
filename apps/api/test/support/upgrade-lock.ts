@@ -13,6 +13,12 @@ export const realUpgrades = (env: Record<string, string | undefined> = process.e
   env.PG_UPGRADE_REAL === "1" || (Boolean(env.CI) && env.PG_UPGRADE_REAL !== "0")
 
 /**
+ * For `sh -c` in a new server's container: returns once the router database answers over TCP, which is
+ * the compose files' health check. `up --wait` asks that check only every five seconds.
+ */
+export const UNTIL_READY = `until PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc 'select 1' >/dev/null 2>&1; do sleep 0.1; done`
+
+/**
  * A `docker` that gives one test's upgrades a lock of their own.
  *
  * `bin/pg-upgrade-*` take one lock per host, by a fixed container name, because two of them on one
@@ -22,6 +28,9 @@ export const realUpgrades = (env: Record<string, string | undefined> = process.e
  *
  * That neither script takes the name from its environment is `pg-upgrade-19.test.ts`'s to prove
  * (`OTHER_LOCK`): it runs both against a held lock with no shim in front.
+ *
+ * It also keeps a finished upgrade's `up -d` to the database: the router beside it is a 300 MB image
+ * to pull, and these tests ask it nothing. `pg-upgrade.test.ts` asserts the command itself.
  */
 export function upgradeLockShim(project: string): { path: string; remove: () => void } {
   const docker = spawnSync("which", ["docker"], { encoding: "utf8" }).stdout.trim()
@@ -35,6 +44,7 @@ for arg in "$@"; do
   [ "$arg" != ${HOST_LOCK} ] || arg=${project}-lock
   args+=("$arg")
 done
+[ "$*" != "compose -f docker-compose.yml up -d" ] || args+=(postgres)
 exec ${JSON.stringify(docker)} "\${args[@]}"
 `,
   )

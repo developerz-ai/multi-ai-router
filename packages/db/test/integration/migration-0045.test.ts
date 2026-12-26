@@ -1,18 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { rm } from "node:fs/promises"
 import { createDatabase } from "../../src/client"
-import {
-  defaultMigrationsFolder,
-  MigrationPreconditionError,
-  runMigrations,
-} from "../../src/migrate"
+import { MigrationPreconditionError, runMigrations } from "../../src/migrate"
 import {
   ApiKeyNameTakenError,
   createApiKeyRepository,
 } from "../../src/repositories/api-key-repository"
-import { ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
+import { migrationsThrough, ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
 
 /**
  * 0045 makes key names unique. On a database that already holds a duplicate it must refuse to
@@ -21,17 +15,6 @@ import { ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
  */
 const migrated = ownDatabaseFixture("migration_0045")
 
-/** The shipped migrations up to and including `lastIdx`, as a folder of their own. */
-async function folderThrough(lastIdx: number): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "mar-migrate-0045-"))
-  await cp(defaultMigrationsFolder(), folder, { recursive: true })
-  const journalPath = join(folder, "meta", "_journal.json")
-  const journal = (await Bun.file(journalPath).json()) as { entries: { idx: number }[] }
-  journal.entries = journal.entries.filter((entry) => entry.idx <= lastIdx)
-  await writeFile(journalPath, JSON.stringify(journal))
-  return folder
-}
-
 describe.skipIf(ownDatabaseUrl === "")("migration 0045: unique key names", () => {
   test("a duplicate already present fails the boot by name, and applies once it is fixed", async () => {
     const admin = createDatabase({ url: ownDatabaseUrl, maxConnections: 1 })
@@ -39,7 +22,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0045: unique key names", () =>
     const uri = new URL(ownDatabaseUrl)
     uri.pathname = `/${name}`
     const url = uri.toString()
-    const before = await folderThrough(44)
+    const before = await migrationsThrough(44)
     try {
       await admin.sql.unsafe(`create database "${name}"`)
       await runMigrations({ url, migrationsFolder: before })

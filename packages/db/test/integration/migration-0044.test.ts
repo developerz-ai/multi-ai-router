@@ -52,8 +52,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0044", () => {
   test("closed-set CHECKs refuse an out-of-set value on write", async () => {
     const sql = fixture.sql()
     const refused = await sql`
-      insert into usage_contributions (id, kind, day, source, payload_hash, payload)
-      values (gen_random_uuid(), 'attempt', '2026-11-10', 'made_up', 'h', '{}'::jsonb)`.catch(
+      insert into usage_attempt_daily_v2 (day, basis) values ('2026-11-10', 'made_up')`.catch(
       (error: unknown) => error,
     )
     expect(Reflect.get(refused as object, "code")).toBe("23514")

@@ -128,12 +128,14 @@ export function createResponseObserver(spec: ResponseObservationSpec): ResponseO
       // A whole body parses with no diagnostics; the salvage scanner's shallow object has them.
       else if (diag === undefined) answerBody = isAnswerBody(spec.dialect, body)
       const observed = readResponseTerminal(spec.dialect, body, event, diag)
-      const providerClassification = spec.descriptor?.inspectPayload?.(body, event) ?? null
+      const hooked = spec.descriptor?.inspectPayload?.(body, event) ?? null
       if (terminal === "explicit_error") {
         // A driver-classified refusal is an error frame; keep its diagnostic and leave the
         // classification to the driver's existing hook. Never add message text to the log line.
         return
       }
+      const providerClassification =
+        hooked ?? (observed.failure === null ? null : (spec.classifyError?.(body) ?? null))
       if (providerClassification !== null || observed.failure !== null) {
         const detected = providerClassification ?? observed.failure
         terminal = "explicit_error"

@@ -88,9 +88,7 @@ export function UsageChart(props: UsageChartProps) {
 
       <Show when={ticks().length > 0}>
         <div class={styles.axis}>
-          <For each={ticks()}>
-            {(tick) => <span class={styles.tick}>{formatTick(tick.at)}</span>}
-          </For>
+          <For each={ticks()}>{(tick) => <span>{formatTick(tick.at)}</span>}</For>
         </div>
       </Show>
 

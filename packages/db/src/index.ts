@@ -165,15 +165,13 @@ export { createScheduledTaskRepository } from "./repositories/scheduled-task-rep
 export type { SessionRepository, UpsertSessionInput } from "./repositories/session-repository"
 export { createSessionRepository } from "./repositories/session-repository"
 export type { UsageBatchInsert, UsageBatchResult } from "./repositories/usage-batch-mutation"
-export {
-  UsageHistoryExpired,
-  UsageIdentityConflict,
-} from "./repositories/usage-contribution-values"
+export { UsageHistoryExpired } from "./repositories/usage-batch-mutation"
 export type { UsageExportRow } from "./repositories/usage-export-repository"
 export type { UsageHistoryRepositoryOptions } from "./repositories/usage-history-repository"
 export { createUsageHistoryRepository } from "./repositories/usage-history-repository"
 export type { UsageSummaryAggregates } from "./repositories/usage-history-summary"
 export type {
+  UsageHistoryClock,
   UsageHistoryCoverage,
   UsageHistoryRepository,
 } from "./repositories/usage-history-types"
@@ -289,7 +287,6 @@ export type {
   SessionRow,
 } from "./schema/sessions"
 export { sessions } from "./schema/sessions"
-export { type NewUsageDailyRow, type UsageDailyRow, usageDaily } from "./schema/usage-daily"
 export { type NewUsageRecordRow, type UsageRecordRow, usageRecords } from "./schema/usage-records"
 export { type NewUsageReportRow, type UsageReportRow, usageReports } from "./schema/usage-reports"
 export type {

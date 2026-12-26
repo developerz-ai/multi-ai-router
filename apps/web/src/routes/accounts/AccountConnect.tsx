@@ -8,6 +8,7 @@ import type {
 import { isApiError } from "../../lib/api/errors"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../../lib/api/types"
+import { loadedData } from "../../lib/loaded"
 import {
   useBeginConnect,
   useBeginDeviceConnect,
@@ -79,11 +80,10 @@ export function AccountConnect(props: AccountConnectProps) {
   /** Read off the provider's own declaration — the console never names a provider here. */
   const deviceSignIn = () => {
     const account = props.account
-    const list = Array.isArray(providers.data) ? providers.data : []
     return (
       props.connectFlow === "oauth" &&
       account !== null &&
-      findProvider(list, account.provider)?.deviceSignIn === true
+      findProvider(loadedData(providers) ?? [], account.provider)?.deviceSignIn === true
     )
   }
 
@@ -156,14 +156,13 @@ export function AccountConnect(props: AccountConnectProps) {
       autoPending()
         ? {
             flow: props.connectFlow,
-            data: providers.data,
-            isError: providers.isError,
+            settled: loadedData(providers) !== undefined || providers.isError,
             device: deviceSignIn(),
           }
         : null,
     (pending) => {
       if (pending === null) return
-      if (pending.flow === "oauth" && pending.data === undefined && !pending.isError) return
+      if (pending.flow === "oauth" && !pending.settled) return
       setAutoPending(false)
       if (pending.device) beginDeviceLogin()
       else beginLogin()

@@ -92,11 +92,8 @@ export function nestUnpriced<T extends UnpricedRow>(
 /**
  * How many attempts ended in one outcome.
  *
- * Read from raw rows only, and never from `usage_daily`: the rollup's grain is a key *and* an
- * account, so every attempt that never reached one — nothing in scope, a revoked key, a body over
- * the ceiling — is skipped there by construction. Those are exactly the failures an operator comes
- * to this surface to find, so widening the rollup would not fix it either. The consequence is
- * stated where it is read (`usage-read/failures.ts`), not hidden here.
+ * Read from raw rows only: the day counters have no outcome in their grain. The consequence, a
+ * floor once rows have aged out, is stated where it is read (`usage-read/failures.ts`).
  */
 export interface UsageOutcomeCount {
   readonly outcome: UsageOutcome

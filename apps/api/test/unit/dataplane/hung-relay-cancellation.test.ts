@@ -103,7 +103,7 @@ for (const protocolErrorFirst of [false, true]) {
       httpStatus: 200,
       responseStatus: 200,
       outcome: protocolErrorFirst ? "upstream_error" : "client_error",
-      errorClass: protocolErrorFirst ? "upstream_protocol_error" : "client_cancelled",
+      errorClass: protocolErrorFirst ? "anthropic:api_error" : "client_cancelled",
     })
     expect(health.stateOf("offline").inFlight).toBe(0)
     expect(health.stateOf("offline").breaker.consecutiveFailures).toBe(protocolErrorFirst ? 1 : 0)

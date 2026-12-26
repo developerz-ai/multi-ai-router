@@ -147,7 +147,7 @@ export function isLoginExpiringSoon(account: AccountView, nowMs: number): boolea
 }
 
 /** How many labels a sentence spells out before "and N more". Three reads; eleven is a wall. */
-export const NAMED_LIMIT = 3
+const NAMED_LIMIT = 3
 
 /** `"a, b, c and 3 more"` — never a wall of eleven labels in a sentence. */
 export function listNames(labels: readonly string[], limit = NAMED_LIMIT): string {

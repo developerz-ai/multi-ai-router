@@ -8,14 +8,14 @@ allowed-tools: Write, Read, Glob, Grep, Agent, Bash
 
 Produce a concise plan another AI can execute with zero extra context. **Plan only** — no implementation, no edits outside the plan dir. The executor is typically [`/feature`](feature.md), which takes the plan dir as its request.
 
-`CLAUDE.md` is authoritative: the **Non-negotiables**, the **Layers** table and the **NEVER** list bind every plan. A plan that proposes breaking one is wrong, not bold.
+`CLAUDE.md` is authoritative: the **Non-negotiables**, the **Code ownership** table and the **NEVER** list bind every plan. A plan that proposes breaking one is wrong, not bold.
 
 ## Goal
 $ARGUMENTS
 
 **Two modes, read from the goal:**
 - **Feature** — "add X", "support Y". Slices = areas of work.
-- **Bug sweep** — "find bugs", "audit", "deep dive". Slices = the Layers table (one file per layer). The plan *is* the bug ledger: every finding documented with `file:line`, defect, concrete failure scenario, fix, test. Nothing is fixed while planning.
+- **Bug sweep** — "find bugs", "audit", "deep dive". Slices = the Code ownership table (one file per layer). The plan *is* the bug ledger: every finding documented with `file:line`, defect, concrete failure scenario, fix, test. Nothing is fixed while planning.
 
 ## Steps
 
@@ -23,7 +23,7 @@ $ARGUMENTS
 
 2. **Distrust the paperwork.** `git log --oneline -30` for the area; `gh issue list --state all --search <area>` — the work may already be tracked or decided. `docs/idea/` is the spec but *never claim something is implemented*: check claims against code. Any doc still saying SQLite / `DATABASE_PATH` is stale — note it as a finding.
 
-3. **Explore.** Spawn `Agent`s over **disjoint** areas, partitioned by the Layers table. Feature mode: one `Explore` agent (very thorough) is usually enough — ask for patterns + files to touch (`file:line`), tests (unit vs integration), `packages/core` types/errors, `packages/db` repositories/migrations, gotchas. Bug-sweep mode: one `general-purpose` agent per layer group (≤8), **read-only on code**, each writing **its own slice file directly into the plan dir** (disjoint paths — the file set is the lock) and returning only a short summary, so your context survives. Never `isolation: worktree`.
+3. **Explore.** Spawn `Agent`s over **disjoint** areas, partitioned by the Code ownership table. Feature mode: one `Explore` agent (very thorough) is usually enough — ask for patterns + files to touch (`file:line`), tests (unit vs integration), `packages/core` types/errors, `packages/db` repositories/migrations, gotchas. Bug-sweep mode: one `general-purpose` agent per layer group (≤8), **read-only on code**, each writing **its own slice file directly into the plan dir** (disjoint paths — the file set is the lock) and returning only a short summary, so your context survives. Never `isolation: worktree`.
 
    Every bug-sweep brief requires, per finding: severity (`critical|high|medium|low`), `file:line`, one-sentence defect, **concrete failure scenario** (inputs/state → wrong outcome), suggested fix, the test that proves it (failure case first). Rank non-negotiable violations (credential leak, host-tool execution, model substitution, scope widening, `cooling_down`/`exhausted` conflation, buffered stream, Postgres on the critical path) above everything else. Also require: doc claims **falsified**, and what the agent **could not cover**. Speculation is labelled `unverified`; a finding the code contradicts is dropped, not softened.
 

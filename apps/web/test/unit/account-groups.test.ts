@@ -49,6 +49,18 @@ describe("groupAccountsByProvider", () => {
     expect(groups[0]?.worst).toBe("exhausted")
   })
 
+  test("the group with a lost login leads a bigger one that is only out of credit", () => {
+    const groups = groupAccountsByProvider(
+      [
+        account({ label: "k1", provider: "kimi", status: "exhausted" }),
+        account({ label: "k2", provider: "kimi" }),
+        account({ label: "c1", provider: "openai-oauth", status: "needs_reauth" }),
+      ],
+      NOW,
+    )
+    expect(groups.map((group) => group.provider)).toEqual(["openai-oauth", "kimi"])
+  })
+
   test("counts routable now, not merely active — a spent window is not capacity", () => {
     const [group] = groupAccountsByProvider(
       [

@@ -60,10 +60,12 @@ export const USAGE_REPORT_CONFIG: UsageReportConfig = {
 
 /** What `scheduledTaskIntervals(env)` returns — the same map the running tasks are built from. */
 export const INTERVALS: Readonly<
-  Record<Exclude<ScheduledTaskName, "pool_roster_check" | "openrouter_price_refresh">, number>
+  Record<
+    Exclude<ScheduledTaskName, "pool_roster_check" | "openrouter_price_refresh" | "usage_rollup">,
+    number
+  >
 > = {
   janitor_sweep: 60 * MINUTE_MS,
-  usage_rollup: 60 * MINUTE_MS,
   oauth_state_purge: 5 * MINUTE_MS,
   quota_floor_refresh: 30 * MINUTE_MS,
   config_dir_reap: 360 * MINUTE_MS,

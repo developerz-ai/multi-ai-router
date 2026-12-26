@@ -31,7 +31,6 @@ const task = (
 export const tasks: { readonly tasks: readonly TaskHealthRow[] } = {
   tasks: [
     task("janitor_sweep", 15, 4 * MINUTE, 812),
-    task("usage_rollup", 60, 22 * MINUTE, 3140),
     task("credential_keepalive", 3, MINUTE, 1),
     task("idle_account_probe", 360, 2 * HOUR, 6),
     task("model_catalog_refresh", 60, 31 * MINUTE, 10),

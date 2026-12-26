@@ -21,6 +21,7 @@ export interface Screen {
   readonly only?: Viewport["name"]
   readonly storage?: Readonly<Record<string, string>>
   readonly signedIn?: boolean
+  readonly largeFleet?: boolean
   /** The screen is about a refusal the router gives (`DemoPage.refused`). */
   readonly refused?: boolean
   /** Presses that reach the state. With one, the viewport is shot, not the whole page. */
@@ -117,6 +118,17 @@ export const SCREENS: readonly Screen[] = [
     ready: ACCOUNTS,
     act: (page) => openDialog(page, "Add account"),
   },
+  // Production size: whether what needs a person still stands out among 36 accounts.
+  { name: "fleet-overview", path: "/", ready: "text=Re-check all", largeFleet: true },
+  { name: "fleet-accounts", path: "/accounts", ready: ACCOUNTS, largeFleet: true },
+  {
+    name: "fleet-accounts-list",
+    path: "/accounts",
+    ready: { ...ACCOUNTS, laptop: ROWS, desktop: ROWS },
+    storage: { [ACCOUNT_VIEW_STORAGE_KEY]: "list" },
+    largeFleet: true,
+  },
+  { name: "fleet-pools", path: "/pools", ready: "text=review-bots", largeFleet: true },
   { name: "pools", path: "/pools", ready: "text=api-failover" },
   {
     name: "pool-add",
@@ -138,6 +150,11 @@ export const SCREENS: readonly Screen[] = [
     act: (page) => openDialog(page, "key"),
   },
   { name: "usage", path: "/usage?window=30d", ready: 'section[aria-label="Daily heatmaps"]' },
+  {
+    name: "usage-custom",
+    path: "/usage?from=2026-10-20T12:00:00Z&to=2026-11-18T14:20:00Z",
+    ready: 'section[aria-label="Daily heatmaps"]',
+  },
   { name: "settings", path: "/settings", ready: "main h2" },
   { name: "not-found", path: "/no-such-page", ready: "main h1" },
 ]

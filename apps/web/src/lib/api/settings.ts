@@ -151,7 +151,7 @@ export function priceRowId(provider: string, model: string, accountId?: string |
   return accountId == null ? `${provider}:${model}` : `${accountId}/${provider}:${model}`
 }
 
-export function sameRates(a: ModelRates, b: ModelRates): boolean {
+function sameRates(a: ModelRates, b: ModelRates): boolean {
   return RATE_FIELDS.every((field) => a[field] === b[field])
 }
 

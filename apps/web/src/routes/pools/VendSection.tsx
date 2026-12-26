@@ -6,6 +6,7 @@ import { statusPresentation } from "../../lib/account-status"
 import type { LeaseView, VendAccountStatus } from "../../lib/api/vend"
 import { cx } from "../../lib/cx"
 import { formatTimestamp } from "../../lib/format"
+import { loadedData } from "../../lib/loaded"
 import { useLeases, useVendStatus } from "../../lib/queries/vend"
 import {
   describeVendReset,
@@ -42,7 +43,7 @@ export function VendSection(props: VendSectionProps) {
         <h3 class={styles.title} id={headingId}>
           Key vending
         </h3>
-        <Show when={status.data}>
+        <Show when={loadedData(status)}>
           {(view) => <span class={styles.summary}>{vendReadySummary(view().accounts)}</span>}
         </Show>
       </header>

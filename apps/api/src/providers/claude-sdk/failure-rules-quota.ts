@@ -116,12 +116,21 @@ export const SDK_QUOTA_FAILURE_RULES: readonly SdkRule[] = [
     // "You're out of extra usage" beside the same link: the same signal, but a top-up or a window's
     // reset clears it, so it is not permanent for the request and a one-account chain keeps its `429`
     // (CLI 2.1.319 still carries the sentence as a limit).
+    //
+    // A member of a workspace is sent to their admin instead of the link: `400 You're out of extra
+    // usage. Ask your workspace admin to add more so you can keep going.` (prod 2026-12-26, no window
+    // header beside it; the next account refused the same body as a third-party app's). Blast radius:
+    // without the second wording it reads as `overage-required` below, which cools a seat that is
+    // serving and answers a retryable `429` for a body every account refuses.
     kind: "rate-limited",
     signal: "claude-sdk:extra-usage-gated",
     status: 429,
     clientMessage: EXTRA_USAGE_SPENT,
     requestAttributable: true,
-    match: all("extra usage", "claude.ai/settings/usage"),
+    match: any(
+      all("extra usage", "claude.ai/settings/usage"),
+      all("out of extra usage", "ask your workspace admin"),
+    ),
   },
   {
     // Cooling down, not `credits-exhausted`: the request asked for a variant the account's plan

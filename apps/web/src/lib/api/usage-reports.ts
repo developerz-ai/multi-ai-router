@@ -6,7 +6,7 @@ import { request } from "./client"
 // stored week through the same claim the task uses.
 
 /** The four states `usage_reports.delivery_status` can hold (`UsageReportDeliveryStatus` in core). */
-export const REPORT_DELIVERY_STATUSES = ["pending", "not_configured", "sent", "failed"] as const
+const REPORT_DELIVERY_STATUSES = ["pending", "not_configured", "sent", "failed"] as const
 export type ReportDeliveryStatus = (typeof REPORT_DELIVERY_STATUSES)[number]
 
 /**

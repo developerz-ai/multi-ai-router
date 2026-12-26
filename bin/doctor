@@ -1,0 +1,75 @@
+#!/bin/sh
+# What is wrong with this machine or checkout, with the command that fixes each thing, and what else
+# is in bin/. Read-only; takes a second. The place to start when a script here fails.
+#
+#   bin/doctor     exit 0: nothing stands in the way of bin/dev or bin/check; 1: each ✘ does
+set -eu
+
+cd "$(dirname "$0")/.."
+
+# shellcheck source=bin/lib/dev-db-env
+. bin/lib/dev-db-env
+
+broken=0
+good() { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
+# Worth knowing, stops nothing.
+note() { printf '\033[0;33m–\033[0m  %s\n' "$*"; }
+bad() {
+  broken=1
+  printf '\033[0;31m✘\033[0m  %s\n' "$*"
+}
+
+if said="$(bin/lib/require-bun 2>&1)"; then good "bun $(cat .bun-version)"; else bad "$said"; fi
+
+said="$(dev_db_docker_problem)"
+if [ -z "$said" ]; then good "docker answers"; else bad "$said"; fi
+
+if [ "$(uname -s)" = Linux ]; then
+  if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    good "C compiler"
+  else
+    bad "no C compiler, which the Linux CLI guardian is built with: sudo apt-get install build-essential"
+  fi
+fi
+
+if [ ! -d node_modules/.bun ]; then
+  bad "dependencies are not installed: bin/setup"
+else
+  good "dependencies are installed"
+  # A store directory is `name@version`, `/` written `+`, and maybe a hash of its peers.
+  stale="$(ls node_modules/.bun | sed -e 's/+[0-9a-f]\{16\}$//' -e 's/^\(@[^+]*\)+/\1\//' | awk '
+    NR == FNR { while (match($0, /"[^" ]+@[^" ]+"/)) { known[substr($0, RSTART + 1, RLENGTH - 2)]; $0 = substr($0, RSTART + RLENGTH) } next }
+    /@/ && !($0 in known) { stale++ }
+    END { print stale + 0 }' bun.lock -)"
+  [ "$stale" -eq 0 ] ||
+    note "node_modules keeps $stale old package versions ($(du -sh node_modules/.bun | cut -f1) in all): bin/setup --reinstall, with nothing else running here"
+fi
+
+if [ ! -f .env ]; then
+  bad "no .env: bin/setup"
+elif command -v bun >/dev/null 2>&1; then
+  url="$(bin/lib/database-url)"
+  if [ -z "$url" ]; then
+    bad "no DATABASE_URL in .env: bin/setup"
+  # On stdin, never as an argument: the URL carries a password.
+  elif said="$(printf '%s' "$url" | bun bin/lib/probe-test-database.ts 2>&1)"; then
+    good "the database in .env answers"
+  else
+    bad "${said#bin/test: }"
+  fi
+fi
+
+command -v shellcheck >/dev/null 2>&1 ||
+  note "no shellcheck: bin/lint skips the scripts in bin/, and CI does not"
+
+cat <<'THERE_IS'
+
+   bin/setup             fix the above, or prepare a fresh clone
+   bin/dev               API on :8080 and console on :5173, reloading
+   bin/test <pattern>    one test file; --changed: what your change reaches
+   bin/check --fast      while working: lint, typecheck, changed tests
+   bin/check             the gate, before a commit
+   everything else       docs/agent-reference/commands.md
+THERE_IS
+
+exit "$broken"

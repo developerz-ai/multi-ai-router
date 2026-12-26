@@ -43,7 +43,7 @@ export interface ScheduledTaskDeps
   /** The janitor's sweep of stored weekly reports. The report task itself uses `usageReports`. */
   readonly usageReportRows: Pick<UsageReportRepository, "deleteOlderThan">
   readonly oauthStates: Pick<OauthStateRepository, "deleteExpiredBefore">
-  readonly history: Pick<UsageHistoryRepository, "backfill" | "deleteRetainedHistory">
+  readonly history: Pick<UsageHistoryRepository, "deleteRetainedHistory">
   /**
    * The admin console's session store, over the shared `admin_sessions` table. Handed in as the
    * store rather than its repository because the store also evicts what the sweep deletes from
@@ -63,7 +63,7 @@ export interface ScheduledTaskDeps
   >
   /**
    * The janitor's sweep of the task run log. The runner uses this repository separately to
-   * persist task outcomes; contribution backfill tracks progress through durable receipts.
+   * persist task outcomes.
    */
   readonly scheduledTasks: Pick<ScheduledTaskRepository, "deleteOlderThan">
   /** The quota floor's freshness read. It never writes health — see that task's note. */
@@ -155,7 +155,6 @@ export interface ScheduledTaskDeps
     | "retention"
     | "janitorIntervalMinutes"
     | "schedulerLimits"
-    | "usageBackfillFullScanHours"
     | "poolRoster"
     | "poolRosterCheckIntervalMinutes"
     | "vend"

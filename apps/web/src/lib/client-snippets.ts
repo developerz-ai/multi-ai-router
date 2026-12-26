@@ -83,7 +83,7 @@ export function clientRecipes(
       label: "Claude Code",
       lead: "Start it with the claudes launcher, which keeps the key out of the session environment and checks the wiring with claudes doctor. Or export two variables yourself.",
       steps: [
-        "With claudes: run the block below, paste this key at the login prompt, then start sessions with claudes instead of claude.",
+        "With claudes (Node 22 or newer): run the block below, paste this key at the login prompt, then start sessions with claudes instead of claude.",
         "With variables: export exactly these two in the shell that runs claude. The base URL carries no /v1 suffix — Claude Code appends /v1/messages itself. Unset ANTHROPIC_API_KEY there — a second, different key is a rejected request, not a fallback.",
         "Scope this key to a pool that contains the Claude subscriptions (anthropic-oauth accounts). That is what puts a Claude Code turn onto a subscription; a scope with none reaches API-key accounts only.",
       ],
@@ -91,13 +91,11 @@ export function clientRecipes(
         {
           label: "claudes (recommended)",
           // The key is typed at the prompt, never here: a command line ends up in shell history.
-          // One chain: where a `claudes` directory already exists the clone fails, and whatever is
-          // in it must not be run.
+          // The scope is part of the name: plain `claudes` on npm is somebody else's package.
           text: [
-            "git clone https://github.com/developerz-ai/claudes.git",
-            "cd claudes",
-            "bin/setup && bin/check && npm i -g .",
+            "npm i -g @developerz.ai/claudes",
             `claudes login --url "${origin}"`,
+            "claudes doctor",
           ].join(" && \\\n"),
         },
         {
@@ -158,11 +156,11 @@ export function clientRecipes(
       label: "lol",
       lead: "One command with this router's address, then a sign-in here, where you choose what lol may use.",
       steps: [
-        "Run the command below in a terminal, on the machine where lol runs. It works over ssh too.",
+        "Run the command below in a terminal, on the machine where lol runs. It works over ssh too. A lol older than 1.10 has no connect: use lol init with the same address.",
         "Open the link it prints, check that the code is the same, and approve.",
       ],
       snippets: [
-        { label: "Terminal (recommended)", text: `lol init ${origin}` },
+        { label: "Terminal (recommended)", text: `lol connect ${origin}` },
         { label: "~/.lol/config.toml", text: `[router]\nurl = "${origin}"\nkey = "${keyValue}"` },
       ],
       caveat:

@@ -40,7 +40,7 @@ export function PriceAddForm(props: PriceAddFormProps) {
         value={props.accountId ?? ""}
         onChange={(event) => props.onAccount?.(event.currentTarget.value)}
         options={[
-          { value: "", label: "All accounts for this provider" },
+          { value: "", label: "Every account" },
           ...(props.accounts ?? [])
             .filter((account) => props.provider === "" || account.provider === props.provider)
             .map((account) => ({ value: account.id, label: account.label })),

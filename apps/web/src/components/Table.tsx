@@ -81,7 +81,7 @@ export function Table<T>(props: TableProps<T>) {
         <Show when={captionText()}>
           {(caption) => (
             <caption class={styles.caption} id={captionId}>
-              {caption()}
+              <span class={styles.pinned}>{caption()}</span>
             </caption>
           )}
         </Show>
@@ -105,7 +105,7 @@ export function Table<T>(props: TableProps<T>) {
             fallback={
               <tr>
                 <td class={styles.empty} colspan={merged.columns.length}>
-                  {merged.emptyMessage}
+                  <span class={styles.pinned}>{merged.emptyMessage}</span>
                 </td>
               </tr>
             }

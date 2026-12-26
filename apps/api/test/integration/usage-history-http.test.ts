@@ -45,13 +45,11 @@ describe.skipIf(!historyUrl)("historical usage through actual HTTP and Postgres"
       attempts: [old, failed, current],
       terminals: [oldTerminal, currentTerminal],
     })
-    await writer.deleteOlderThan(new Date("2000-01-01"), 100)
-    expect(await writer.insertBatch({ attempts: [old, failed], terminals: [oldTerminal] })).toEqual(
-      {
-        insertedAttempts: 0,
-        insertedTerminals: 0,
-      },
-    )
+    const replay = { attempts: [old, failed], terminals: [oldTerminal] }
+    expect(await writer.insertBatch(replay)).toEqual({ insertedAttempts: 0, insertedTerminals: 0 })
+    const retentionDays = fixture.keepingFrom("2000-01-01")
+    expect(await writer.deleteRetainedBatch({ retentionDays, limit: 100 })).toBe(3)
+    await expect(writer.insertBatch(replay)).rejects.toThrow("retained history horizon")
     const service = createUsageService({
       exportMaxRows: 50_000,
       history: fixture.history(),
@@ -85,6 +83,7 @@ describe.skipIf(!historyUrl)("historical usage through actual HTTP and Postgres"
       requestsBasis: "terminal",
       legacy: false,
       incomplete: false,
+      wholeDays: false,
       maxChartPoints: 2,
       retainedDetail: {
         from: currentAt.toISOString(),
@@ -110,5 +109,15 @@ describe.skipIf(!historyUrl)("historical usage through actual HTTP and Postgres"
     const range = (await custom.json()) as UsageSummary
     expect(range.axis.length).toBeLessThanOrEqual(2)
     expect(range.series.reduce((sum, row) => sum + row.requests, 0)).toBe(2)
+
+    // Two hours of a day whose raw rows are gone: the day is all there is, and the answer says so.
+    const cut = await app.request(
+      `${ADMIN_USAGE_BASE_PATH}?from=1984-01-02T01:00:00.000Z&to=1984-01-02T03:00:00.000Z`,
+    )
+    const day = (await cut.json()) as UsageSummary
+    expect(day.bucket).toBe("day")
+    expect(day.coverage).toMatchObject({ wholeDays: true, retainedDetail: { partial: true } })
+    expect(day.totals.attempts).toBe(2)
+    expect(day.series).toMatchObject([{ at: "1984-01-02T00:00:00.000Z", attempts: 2 }])
   })
 })

@@ -76,7 +76,6 @@ describe("parseEnv", () => {
       emptyPoolDays: 7,
     })
     expect(env.scheduler).toEqual({
-      usageRollupIntervalMinutes: 60,
       usageReportIntervalMinutes: 60,
       oauthStatePurgeIntervalMinutes: 5,
       quotaFloorIntervalMinutes: 30,
@@ -145,7 +144,6 @@ describe("parseEnv", () => {
       RETENTION_SDK_TRANSCRIPT_HOURS: "12",
       RETENTION_EMPTY_POOL_DAYS: "14",
       JANITOR_INTERVAL_MINUTES: "15",
-      USAGE_ROLLUP_INTERVAL_MINUTES: "120",
       OAUTH_STATE_PURGE_INTERVAL_MINUTES: "10",
       QUOTA_FLOOR_INTERVAL_MINUTES: "45",
       COOLDOWN_RECHECK_INTERVAL_MINUTES: "90",
@@ -221,7 +219,6 @@ describe("parseEnv", () => {
     expect(env.retention.emptyPoolDays).toBe(14)
     expect(env.janitorIntervalMinutes).toBe(15)
     expect(env.scheduler).toEqual({
-      usageRollupIntervalMinutes: 120,
       usageReportIntervalMinutes: 60,
       oauthStatePurgeIntervalMinutes: 10,
       quotaFloorIntervalMinutes: 45,
@@ -810,10 +807,15 @@ describe("parseEnv", () => {
   })
 
   describe("scheduler knobs", () => {
-    test("names USAGE_ROLLUP_INTERVAL_MINUTES when it is not a whole number", () => {
-      expect(expectEnvError({ ...base, USAGE_ROLLUP_INTERVAL_MINUTES: "soon" }).variables).toEqual([
-        "USAGE_ROLLUP_INTERVAL_MINUTES",
-      ])
+    test("a variable of a task that is gone is ignored, whatever it says: it never stops a boot", () => {
+      for (const value of ["60", "0", "soon", ""])
+        expect(
+          parseEnv({
+            ...base,
+            USAGE_ROLLUP_INTERVAL_MINUTES: value,
+            USAGE_BACKFILL_FULL_SCAN_HOURS: value,
+          }),
+        ).toEqual(parseEnv(base))
     })
 
     test("names OAUTH_STATE_PURGE_INTERVAL_MINUTES when it is not a whole number", () => {

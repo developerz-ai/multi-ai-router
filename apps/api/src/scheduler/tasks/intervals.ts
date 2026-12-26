@@ -3,6 +3,9 @@ import type { ScheduledTaskDeps } from "./deps"
 
 const MINUTE_MS = 60_000
 
+/** Tasks that no longer exist. The enum keeps the name, because past run rows carry it. */
+type RetiredTask = "usage_rollup"
+
 /**
  * Tasks whose cadence is not read from `env` here: `pool_roster_check` exists only with a roster
  * ({@link poolRosterCheckIntervalMs}), and `egress_proxy_check` and `openrouter_price_refresh` take
@@ -24,10 +27,9 @@ type PortScheduledTask = "pool_roster_check" | "egress_proxy_check" | "openroute
  */
 export function scheduledTaskIntervals(
   env: ScheduledTaskDeps["env"],
-): Readonly<Record<Exclude<ScheduledTaskName, PortScheduledTask>, number>> {
+): Readonly<Record<Exclude<ScheduledTaskName, PortScheduledTask | RetiredTask>, number>> {
   return {
     janitor_sweep: env.janitorIntervalMinutes * MINUTE_MS,
-    usage_rollup: env.scheduler.usageRollupIntervalMinutes * MINUTE_MS,
     oauth_state_purge: env.scheduler.oauthStatePurgeIntervalMinutes * MINUTE_MS,
     quota_floor_refresh: env.scheduler.quotaFloorIntervalMinutes * MINUTE_MS,
     config_dir_reap: env.scheduler.configDirReapIntervalMinutes * MINUTE_MS,

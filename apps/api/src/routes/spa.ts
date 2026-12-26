@@ -2,7 +2,9 @@ import { serveStatic } from "@hono/bun"
 import { CONSOLE_POLICY } from "@multi-ai-router/core"
 import type { MiddlewareHandler } from "hono"
 import { Hono } from "hono"
+import { etag } from "hono/etag"
 import type { AppEnv } from "../types"
+import { CONSOLE_PATHS } from "./console-paths"
 import { setPageHeaders } from "./page-headers"
 
 /**
@@ -12,37 +14,18 @@ import { setPageHeaders } from "./page-headers"
  * session cookie, so a second origin would mean CORS, a relaxed cookie policy, and a CSRF story
  * that is weaker than the one we have. One process, one origin, no proxy to configure.
  *
- * Two behaviours, and both are what makes a client-routed app work over plain HTTP:
+ * It answers two things and nothing else:
  *
- * - **Files win.** `assets/<name>-<hash>.js` is answered from disk with its own MIME type.
- * - **Everything else is `index.html`** — except a missing `assets/` file and a dot-path, which
- *   are `404`s. `/accounts` is a route in the SolidJS router, not a file;
- *   a reload on it must return the shell and let the client decide. That is the history-API
- *   fallback, and without it every deep link is a 404.
+ * - **A console screen** (`CONSOLE_PATHS`) is `index.html`. `/accounts` is a route in the SolidJS
+ *   router, not a file, so a deep link or a reload has to return the page and let it decide.
+ * - **A built file** under `/assets/` is read from disk with its own MIME type.
  *
- * **It can never answer for the API.** The mount is registered last, after every API route, so a
- * path a route already claimed is answered by that route and the chain stops before it gets here.
- * The prefix guard below covers the other half — an *unknown* path under an API prefix, which
- * would otherwise be handed a page of HTML by the fallback. `POST /accounts` is not a document
- * request either, so a wrong-method call to a real API path still gets JSON rather than a page.
+ * Every other path falls through to `notFoundHandler`. A page answered `200` for `/env` or
+ * `/credentials.json` told every scanner the file exists, and a missing asset answered as HTML
+ * fails its module load in a way the console cannot tell from a broken build; the `404` is what
+ * lets a tab left open across a release see a stale bundle and reload. The mount is registered
+ * last, so it can never answer for an API route either.
  */
-
-/**
- * Prefixes the API owns. A path under one of these is never answered from disk and never gets the
- * shell: it falls through to `notFoundHandler`, which renders the dialect-appropriate JSON.
- *
- * Kept here rather than derived from the mounted routers because it must hold for paths no router
- * claims — the exact case a derived list could not see. It mirrors `apps/web/vite.config.ts`'s
- * `API_PREFIXES`, which is the same statement made to the dev proxy.
- */
-const API_PREFIXES = [
-  "/api",
-  "/v1",
-  "/healthz",
-  "/readyz",
-  "/metrics",
-  "/.well-known/oauth-authorization-server",
-] as const
 
 /** The document methods a browser navigates with. Anything else is an API call, wrong. */
 const DOCUMENT_METHODS = ["GET", "HEAD"]
@@ -50,10 +33,19 @@ const DOCUMENT_METHODS = ["GET", "HEAD"]
 const INDEX_DOCUMENT = "index.html"
 
 /**
+ * `/accounts/` is the screen `/accounts` is: the console's own router ignores the last slash. The
+ * page also answers to its own filename.
+ */
+const SCREEN_PATHS = [
+  ...CONSOLE_PATHS.flatMap((path) => (path === "/" ? [path] : [path, `${path}/`])),
+  `/${INDEX_DOCUMENT}`,
+]
+
+/**
  * Vite content-hashes everything under `assets/`, so a byte change is a name change and the old
  * name is never reused. That makes a year-long immutable cache correct rather than optimistic.
  */
-const IMMUTABLE_ASSET_PREFIX = "/assets/"
+const ASSET_PATHS = "/assets/*"
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 /**
@@ -63,24 +55,6 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
  */
 const DOCUMENT_CACHE_CONTROL = "no-cache"
 
-/**
- * Errors that mean *this path is not a filename*, rather than *this server is broken*.
- *
- * A path carrying a NUL byte or overrunning the platform's `PATH_MAX` cannot name a file, so the
- * read throws before it can look — and the throw escaped `serveStatic`, so an unauthenticated
- * `GET /%00` answered `500` and wrote a stack to the error log, one crafted URL at a time. It is a
- * request for a document that does not exist, which is exactly what the shell answers.
- *
- * Named rather than caught wholesale, and the list is deliberately short: an `EACCES` on a real
- * asset or an `EIO` off a failing volume is a fault the operator has to see, so it is rethrown and
- * rendered as the `500` it genuinely is. Deferring to the platform's own errno beats guessing its
- * limits — `PATH_MAX` is not ours to hard-code.
- */
-const UNNAMEABLE_PATH_CODES: ReadonlySet<string> = new Set([
-  "ERR_INVALID_ARG_VALUE",
-  "ENAMETOOLONG",
-])
-
 export interface SpaRoutesDeps {
   /** Directory holding the Vite build — `index.html` plus `assets/`. */
   readonly root: string
@@ -89,17 +63,20 @@ export interface SpaRoutesDeps {
 export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
   const routes = new Hono<AppEnv>()
 
-  const file = serveStatic({
+  // The build writes a `.br` and a `.gz` beside each script and stylesheet (`vite.config.ts`).
+  const asset = serveStatic({
     root: deps.root,
+    precompressed: true,
     onFound: (_path, c) => {
-      c.header("Cache-Control", cacheControlFor(c.req.path))
+      c.header("Cache-Control", IMMUTABLE_CACHE_CONTROL)
+      // Also on the plain copy, or a shared cache would hand that one to everybody.
+      c.header("Vary", "Accept-Encoding")
       setPageHeaders(c, CONSOLE_POLICY)
     },
   })
 
-  // A fixed `path` — never the request's — so the fallback cannot be steered at a file, whatever
-  // the URL says. Hono's static middleware already refuses `..` segments; this needs no traversal
-  // defence because it reads one name.
+  // A fixed `path` — never the request's — so it cannot be steered at another file, whatever the
+  // URL says.
   const shell = serveStatic({
     root: deps.root,
     path: INDEX_DOCUMENT,
@@ -109,65 +86,32 @@ export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
     },
   })
 
-  // Two registrations, in this order: the file server answers what exists, and hands anything
-  // missing to the shell by calling `next()`.
-  routes.on(DOCUMENT_METHODS, "*", exceptApiPaths(exceptDotPaths(unnameableFallsThrough(file))))
-  routes.on(DOCUMENT_METHODS, "*", exceptApiPaths(exceptDotPaths(exceptAssets(shell))))
+  routes.on(DOCUMENT_METHODS, ASSET_PATHS, unnameableIsMissing(asset))
+  routes.on(DOCUMENT_METHODS, SCREEN_PATHS, etag(), shell)
 
   return routes
 }
 
 /**
- * Wraps the file server so a path the filesystem cannot name is treated as a miss — `next()`, on
- * to the shell — instead of a `500`. The lookup throws before it calls `next()`, so the shell is
- * still reached exactly once.
+ * What a read throws for a path that is not a filename at all: a NUL byte, or past the platform's
+ * `PATH_MAX`. Every other missing file is a miss, and uncaught these let an unauthenticated caller
+ * mint a `500` and a stack in the error log one URL at a time. Only these two: an `EACCES` on a
+ * real asset or an `EIO` off a failing volume is a fault the operator has to see.
  */
-function unnameableFallsThrough(handler: MiddlewareHandler): MiddlewareHandler {
+const UNNAMEABLE_PATH_CODES: ReadonlySet<unknown> = new Set([
+  "ERR_INVALID_ARG_VALUE",
+  "ENAMETOOLONG",
+])
+
+function unnameableIsMissing(handler: MiddlewareHandler): MiddlewareHandler {
   return async (c, next) => {
     try {
       return await handler(c, next)
     } catch (error) {
-      if (!isUnnameablePath(error)) throw error
+      const unnameable =
+        error instanceof Error && "code" in error && UNNAMEABLE_PATH_CODES.has(error.code)
+      if (!unnameable) throw error
       return next()
     }
   }
-}
-
-function isUnnameablePath(error: unknown): boolean {
-  if (!(error instanceof Error) || !("code" in error)) return false
-  const { code } = error
-  return typeof code === "string" && UNNAMEABLE_PATH_CODES.has(code)
-}
-
-/** Wraps a static handler so a path the API owns is passed straight through, never answered. */
-function exceptApiPaths(handler: MiddlewareHandler): MiddlewareHandler {
-  return (c, next) => (isApiPath(c.req.path) ? next() : handler(c, next))
-}
-
-/**
- * A missing hashed asset is a `404`, not the shell. A tab left open across a release imports
- * `assets/Route-<oldhash>.js`; answered with `index.html` as `text/html`, the module load fails in a
- * way the console cannot tell from a broken build, and it goes blank. A `404` is what lets it see a
- * stale bundle and reload (09.2).
- */
-function exceptAssets(handler: MiddlewareHandler): MiddlewareHandler {
-  return (c, next) => (c.req.path.startsWith(IMMUTABLE_ASSET_PREFIX) ? next() : handler(c, next))
-}
-
-/**
- * A path with a dot-segment (`/.git/config`, `/.env`) is a scanner, never a console route, and the
- * build ships no such file. Answering it `200` with the shell told every scanner the file exists
- * (12.15); it falls through to the `404` instead.
- */
-function exceptDotPaths(handler: MiddlewareHandler): MiddlewareHandler {
-  return (c, next) =>
-    c.req.path.split("/").some((segment) => segment.startsWith(".")) ? next() : handler(c, next)
-}
-
-function isApiPath(path: string): boolean {
-  return API_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
-}
-
-function cacheControlFor(path: string): string {
-  return path.startsWith(IMMUTABLE_ASSET_PREFIX) ? IMMUTABLE_CACHE_CONTROL : DOCUMENT_CACHE_CONTROL
 }

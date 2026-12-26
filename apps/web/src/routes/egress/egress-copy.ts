@@ -10,7 +10,7 @@ export const TEST_CLOCK_MS = 5_000
 
 export const REPLACE_OPTIONS: readonly { readonly value: ReplaceMode; readonly label: string }[] = [
   { value: "manual", label: "Keep it" },
-  { value: "on-failure", label: "Replace it if it dies" },
+  { value: "on-failure", label: "Replace it" },
 ]
 
 const OUTCOME: Readonly<

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { UsageFilter } from "../../src/repositories/usage-read-types"
-import { usageDaily } from "../../src/schema/usage-daily"
+import { usageAttemptDailyV2 } from "../../src/schema/usage-aggregate-v2"
 import {
   historyAttempt,
   historyTerminal,
@@ -10,8 +10,7 @@ import {
 
 /**
  * The usage filter (issue #225) against real Postgres, over every source `historySource` unions:
- * the legacy `usage_daily` days, the v2 daily rollups (full days) and the receipt contributions
- * (partial-day edges). Expected values are hand-folded from the same fixture list in JS, never
+ * the day counters, legacy and live (full days), and the raw rows (partial-day edges). Expected values are hand-folded from the same fixture list in JS, never
  * read back from the code under test.
  */
 const fixture = usageHistoryFixture()
@@ -30,7 +29,7 @@ interface Fact {
   readonly outcome?: "success" | "upstream_error"
 }
 const facts: Fact[] = [
-  // Full days 03-10 / 03-11 (rollup path) and the 03-09 evening edge (receipt path).
+  // Full days 03-10 / 03-11 (counters) and the 03-09 evening edge (raw rows).
   {
     at: "1984-03-09T18:00:00Z",
     key: K[0],
@@ -97,7 +96,7 @@ const facts: Fact[] = [
     basis: "notional",
   },
 ]
-// Legacy `usage_daily` days: attempts only, no unpriced measure, no pool-less rows.
+// Days counted before 2.16: attempts only, no unpriced measure, no pool-less rows.
 const legacy = [
   {
     day: "1984-03-01",
@@ -190,10 +189,9 @@ async function seed() {
       }),
     ),
   })
-  const sql = fixture.get().sql
-  await sql.unsafe("alter table usage_daily disable trigger usage_history_baseline_seal")
   for (const l of legacy)
-    await fixture.db().insert(usageDaily).values({
+    await fixture.db().insert(usageAttemptDailyV2).values({
+      basis: "legacy",
       day: l.day,
       apiKeyId: l.key,
       accountId: l.account,
@@ -203,7 +201,6 @@ async function seed() {
       attempts: l.attempts,
       costMetered: l.cost,
     })
-  await sql.unsafe("alter table usage_daily enable trigger usage_history_baseline_seal")
 }
 
 const wholeDays = { from: new Date("1984-03-09T12:00:00Z"), to: new Date("1984-03-12T00:00:00Z") }
@@ -225,9 +222,9 @@ describe.skipIf(!historyUrl)("usage filter against every history source", () => 
   test("seed", seed)
 
   for (const [name, window] of [
-    ["whole days + edge (rollup and receipts)", wholeDays],
-    ["a partial day (receipts only)", partialDay],
-    ["spanning legacy usage_daily days", withLegacy],
+    ["whole days + edge (counters and raw rows)", wholeDays],
+    ["a partial day (raw rows only)", partialDay],
+    ["spanning days counted before 2.16", withLegacy],
   ] as const) {
     for (const [label, filter] of filters) {
       test(`${name}: ${label}`, async () => {

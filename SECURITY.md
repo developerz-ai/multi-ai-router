@@ -1,51 +1,56 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-Self-hosted software, one running version per deployment — there is no LTS branch to track. Security
-fixes land on `main` and ship in the next tagged `v*` release. Only the latest tagged release is
-supported; upgrade to it before reporting an issue against an older tag.
+| Version | Supported |
+|---|---|
+| The [latest release](https://github.com/developerz-ai/multi-ai-router/releases/latest) | Yes |
+| Anything older | No. Update first, then report what is still there |
 
-## Reporting a vulnerability
+There are no maintenance branches. A fix lands on `main` and ships in the next `v*` release; a fix for a
+published advisory rated high or critical gets a release of its own.
 
-**Report privately, through GitHub Security Advisories — do not open a public issue.**
+## Report a vulnerability
 
-Use [Report a vulnerability](https://github.com/developerz-ai/multi-ai-router/security/advisories/new)
-on this repository (it needs the setting recorded in [`.github/SETTINGS.md`](.github/SETTINGS.md)). This
-opens a private advisory visible only to maintainers until a fix is ready, so a live exploit path
-isn't disclosed while it's still exploitable.
+**Report in private, through GitHub:
+[Report a vulnerability](https://github.com/developerz-ai/multi-ai-router/security/advisories/new).**
+Do not open a public issue. The report is visible only to you and the maintainers until a fix is out.
 
-Include what you'd want if you were on the other end: affected version/commit, reproduction steps,
-and impact (what an attacker gains — see the threat model and blast-radius table in
-[`docs/idea/07-security.md`](docs/idea/07-security.md) for the shapes we already reason about, e.g.
-`ENCRYPTION_KEY` exposure, admin-plane access, or the Agent-SDK tool-execution path).
+Please include:
 
-## Response
+- the version (`GET /healthz` shows it) or the commit;
+- the steps to reproduce it;
+- what an attacker gains. The [threat model](docs/idea/07-security.md#threat-model) and the
+  [blast radius](docs/idea/07-security.md#blast-radius) table list the cases we already plan for.
 
-- Acknowledgement: within **3 business days**.
-- Triage and severity call: within **7 days** of acknowledgement.
-- Fix or mitigation timeline communicated once triaged; critical issues (anything reaching the
-  blast-radius table's higher rows — credential exposure, host tool execution) are prioritized over
-  everything else in flight.
+Leave out real keys, tokens and prompts.
 
-## Scope
+## What to expect
 
-This is self-hosted software with a **single admin**, run by whoever deploys it — there is no
-multi-tenant hosted service and no bug bounty program.
+- An acknowledgement within **3 business days**.
+- A first assessment and a severity within **7 days** after that.
+- A date for the fix once it is assessed. Leaked credentials and tools running on the router host come
+  before all other work.
 
-In scope:
-- The router itself: data plane (`/v1/**`), admin plane (`/api/admin/**`), the Agent-SDK tool
-  passthrough path, credential handling, redaction, and the provider drivers in this repository.
+There is no bug bounty.
 
-Out of scope:
-- Deployment mistakes covered by the [hardening checklist](docs/idea/07-security.md#hardening-checklist)
-  — e.g. running without HTTPS or a reverse proxy, misconfiguring the OIDC client or principal pins,
-  or losing `ENCRYPTION_KEY`. The admin plane may be internet-facing by design when protected by the
-  documented OIDC flow; exposure is not itself a vulnerability. A bypass of OIDC, PKCE, ID-token
-  verification, the configured email/subject match, session protections, or CSRF is in scope.
-- Vulnerabilities in upstream providers (Anthropic, OpenAI, etc.) — report those to the provider.
-- Social engineering, physical access, or anything requiring prior compromise of the host itself.
+## In scope
 
-Full threat model, admin OIDC controls, redaction rules, and secrets handling:
-[`docs/idea/07-security.md`](docs/idea/07-security.md) and
-[`docs/idea/13-admin-oidc.md`](docs/idea/13-admin-oidc.md).
+The code in this repository and the published image. For example:
+
+- a router key that reaches an account, an admin route or another key's data outside its scope;
+- an upstream credential, a refresh token or a router key in a response, a log line or an error, except where
+  the [security model](docs/idea/07-security.md) says so;
+- prompt or answer text stored or logged beyond
+  [the documented exceptions](docs/idea/07-security.md#what-is-stored-and-what-is-not);
+- a request that makes the Agent SDK run a tool on the router host;
+- a way around the console sign-in: OIDC, PKCE, ID-token checks, the email, subject or claim rules, the local
+  password, sessions or CSRF.
+
+## Out of scope
+
+- Setups that skip the [hardening checklist](docs/idea/07-security.md#hardening-checklist): no HTTPS, a
+  misconfigured identity provider, a lost `ENCRYPTION_KEY`. A console on the internet behind OIDC is a
+  supported setup, so its exposure alone is not a finding.
+- Bugs at Anthropic, OpenAI or another provider. Report those to them.
+- Social engineering, physical access, and attacks that start from control of the host.

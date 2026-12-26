@@ -23,9 +23,8 @@ import { historyAttempt, historyTerminal, usageHistoryFixture } from "./usage-hi
  * (`usage-read-repository.ts` documents the hazard). Each of them has to run against a live
  * planner at least once, which is this file — the class of gap that let #77 ship broken.
  *
- * Each suite owns a disposable database and drops it after the assertions. Direct
- * raw fixtures deliberately have no receipts; production deletion guards remain
- * active, and repeated runs cannot retain their rows in the shared router database.
+ * Each suite owns a disposable database and drops it after the assertions. Raw rows
+ * are inserted directly, so no day counter knows them: only the raw reads are under test here.
  */
 const url = process.env.DATABASE_URL ?? ""
 const runnable = url !== ""

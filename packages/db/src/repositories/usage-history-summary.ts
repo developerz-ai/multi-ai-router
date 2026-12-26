@@ -1,6 +1,7 @@
 import { type SQL, sql } from "drizzle-orm"
 import { attributionRelation, bucketSql } from "./usage-attribution"
-import { historyMeasures, historySource, historySums, rankTokens } from "./usage-history-source"
+import { historyMeasures } from "./usage-history-shared"
+import { historySource, historySums, rankTokens } from "./usage-history-source"
 import {
   nestUnpriced,
   type UnpricedRow,
@@ -38,7 +39,7 @@ type Row = Omit<UsageGroupRow, "unpriced"> & UnpricedRow & { readonly setMask: n
 
 /**
  * One statement for what a summary load used to ask in seven (`totals` + six `breakdown`s), each
- * of which rebuilt the four-source `facts` union and, for owner/tool, re-joined the key labels.
+ * of which rebuilt the `facts` union and, for owner/tool, re-joined the key labels.
  *
  * Facts are folded once to the (key, account, pool, model) grain — sums of sums are exact, the
  * same argument the owner/tool fold already rests on — labelled once with both the owner and the

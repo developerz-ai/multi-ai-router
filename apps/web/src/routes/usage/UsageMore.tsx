@@ -21,7 +21,7 @@ export interface UsageMoreProps {
  * opens the fold on arrival, so a view narrowed by a link never hides what narrowed it.
  *
  * The reports sit outside the summary's `QueryBoundary` on purpose (they have their own query and
- * error state), so a failing rollup cannot take them down.
+ * error state), so a failing summary cannot take them down.
  */
 export function UsageMore(props: UsageMoreProps) {
   const narrowed = () => isCustomRange(props.range) || hasUsageFilters(props.filters)

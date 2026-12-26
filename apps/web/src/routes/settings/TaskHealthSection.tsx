@@ -132,7 +132,7 @@ export function TaskHealthSection() {
           <Show
             fallback={
               <EmptyState
-                description="The scheduler has registered no tasks in this process. That is itself worth checking: retention sweeps, the usage rollup and the OAuth state purge all run here."
+                description="The scheduler has registered no tasks in this process. That is itself worth checking: retention sweeps, account probes and the OAuth state purge all run here."
                 icon="settings"
                 title="No scheduled tasks"
               />

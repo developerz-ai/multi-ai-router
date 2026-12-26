@@ -14,9 +14,6 @@ export const ESCAPE_CLASS = new Uint8Array(256)
 for (const byte of [34, 92, 47, 98, 102, 110, 114, 116]) ESCAPE_CLASS[byte] = 1
 ESCAPE_CLASS[117] = 2
 
-/** Escape-free bytes after which a native search beats the table loop. */
-export const NATIVE_RUN_BYTES = 256
-
 /**
  * The string grammar only. UTF-8 is validated natively per pushed chunk by the scanner, so nothing
  * here follows code points.
@@ -57,19 +54,14 @@ export function createStringValidation() {
      * Skips string content from `start` and returns the first byte the per-byte path must see:
      * the closing quote, an escape it must finish (split across chunks, or malformed), or the
      * chunk's end. Well-formed escapes are consumed here (plan 101, 02.1): code and transcripts
-     * carry one every few bytes. Long plain runs go to native searches.
+     * carry one every few bytes.
      */
     skipString(chunk: Uint8Array, start: number) {
       const n = chunk.length
       let i = start
       for (;;) {
-        const limit = Math.min(n, i + NATIVE_RUN_BYTES)
-        while (i < limit && STRING_CLASS[chunk[i] ?? 0] === PLAIN) i++
+        while (i < n && STRING_CLASS[chunk[i] ?? 0] === PLAIN) i++
         if (i >= n) return n
-        if (i === limit) {
-          i = this.skipLongRun(chunk, i)
-          continue
-        }
         const byte = chunk[i] ?? 0
         if (byte === 34) return i
         if (byte !== 92) {
@@ -81,24 +73,6 @@ export function createStringValidation() {
         if (consumed === 0) return i
         i += consumed
       }
-    },
-    /** The next quote or backslash at or after `start`, found natively; controls between are refused. */
-    skipLongRun(chunk: Uint8Array, start: number): number {
-      const quote = chunk.indexOf(34, start)
-      const end = quote < 0 ? chunk.length : quote
-      const slash = chunk.subarray(start, end).indexOf(92)
-      const stop = slash < 0 ? end : start + slash
-      if (stop - start <= 64) {
-        for (let i = start; i < stop; i++) if ((chunk[i] ?? 0) < 32) this.invalid = true
-        return stop
-      }
-      const run = chunk.subarray(start, stop)
-      for (let control = 0; control < 32; control++) {
-        if (run.indexOf(control) < 0) continue
-        this.invalid = true
-        break
-      }
-      return stop
     },
   }
 }

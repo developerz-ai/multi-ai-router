@@ -46,7 +46,6 @@ export interface Env {
   readonly upstreamStreamCapMinSeconds: number
   readonly migrationLockTimeoutMs: number
   readonly accountLastUsedStampIntervalSeconds: number
-  readonly usageBackfillFullScanHours: number
   readonly oidcCache: RuntimeLimitsConfig["oidcCache"]
   readonly schedulerLimits: RuntimeLimitsConfig["schedulerLimits"]
   /** `CONNECT_*`: how long, how often and how many clients may wait for an operator's approval. */

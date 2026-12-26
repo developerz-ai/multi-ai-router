@@ -70,7 +70,8 @@ describe("bin/lib/dev-db-env dev_db_wait", () => {
     const run = waitFor(1000)
     expect(run.status).toBe(1)
     expect(run.tcpProbes).toBe(60)
-  })
+    // Sixty probes are some two hundred processes: past bun's five seconds on a busy machine.
+  }, 30_000)
 })
 
 describe("the compose healthchecks", () => {

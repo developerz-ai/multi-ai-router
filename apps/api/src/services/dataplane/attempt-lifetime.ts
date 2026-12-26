@@ -21,6 +21,7 @@ export function attemptLifetime(
   let opened = dispatchedAt
   let started = false
   let ended = false
+  const waited = () => (started || servable.kind === "sdk" ? runtime.clock.elapsed() - opened : 0)
   const end = () => {
     if (ended) return
     ended = true
@@ -35,11 +36,7 @@ export function attemptLifetime(
       runtime.record(
         attemptRecord({
           ...(started ? runtime.attribution(attempt, servable) : runtime.preflightAttribution()),
-          timing: runtime.timing(
-            at.startedAt,
-            at.started,
-            at.upstreamMs + (started ? runtime.clock.elapsed() - opened : 0),
-          ),
+          timing: runtime.timing(at.startedAt, at.started, at.upstreamMs + waited()),
           outcome: "router_error",
           streamed: false,
           httpStatus: null,
@@ -55,6 +52,11 @@ export function attemptLifetime(
     started: () => started,
     /** When this attempt's upstream wait began. */
     opened: () => opened,
+    /**
+     * How long it has waited so far. An Agent-SDK attempt that never started had its slot wait all
+     * the same; an HTTP one that never called its upstream waited on nothing.
+     */
+    waited,
     end,
     onStarted() {
       if (started) return

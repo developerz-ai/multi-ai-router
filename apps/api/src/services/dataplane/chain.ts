@@ -161,6 +161,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
         : undefined
     /** Gives back all an attempt with no verdict still holds, before any way out of this turn. */
     const giveBack = () => {
+      upstreamMs += lifetime.waited()
       quota?.close()
       lifetime.end()
       if (recovery?.started()) recovery.finish(unprovenRecovery(ctx.request.signal))
@@ -228,7 +229,6 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
 
     if (ctx.request.signal.aborted && (outcome.kind === "success" || isCancelledOutcome(outcome))) {
       giveBack()
-      upstreamMs += runtime.clock.elapsed() - lifetime.opened()
       return cancelledBeforeRelay(runtime, servable, decision.attempt, outcome, {
         ...at,
         upstreamMs,
@@ -272,7 +272,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     lifetime.end()
     // Release only after cooling the account, preventing another immediate probe.
     probe.release()
-    upstreamMs += runtime.clock.elapsed() - lifetime.opened()
+    upstreamMs += lifetime.waited()
 
     lastFailure = outcome.failure
     failureKinds.push(outcome.failure.kind)

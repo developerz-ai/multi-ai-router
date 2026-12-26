@@ -1,56 +1,41 @@
 ---
-description: Prove a change in developerz-ai/multi-ai-router before committing or opening a pull request — the repo's own install, run and check commands. Use before every commit.
+description: Prove a change in this repository — which check to run when, and what a red, a refused or a skipped one means. Use before every commit or pull request, and when bin/check or bin/test fails, refuses to run or skips suites.
 applies: [typescript, javascript, bun]
 ---
 
-# Verify a change in developerz-ai/multi-ai-router
+# Verify a change
 
-> House skill — established by the developerz.ai maintainer agent for the maintainers of this repository from this repo’s own
-> detected commands. Correct it in place; setup never overwrites a skill that exists.
+Something refuses to run? `bin/doctor` names what is wrong with the machine and the command that fixes it.
 
-## The gate, fast and full
+| When | Command | What it proves |
+|---|---|---|
+| after an edit | `bin/test <pattern>` · `bunx biome check <files>` | the files you touched |
+| while working | `bin/check --fast` | lint, typecheck, the tests the change reaches. Not the gate |
+| once, before the commit | `bin/check` | the gate: frozen install, lint, typecheck, full suite, build |
+| the request path moved | `bin/bench` | the overhead budget, against `bench/baseline.json` |
+| the console moved | `bin/ui-geometry` · `bin/shots <screen>` | the layout gate, and what it looks like |
+| you want it running | `bin/dev`, in the background | `bin/stop` leaves the shared database up, on purpose |
 
-`bin/check` is the local gate and a subset of CI. CI also runs `bin/ui-geometry`,
-`bin/advisory`, `bin/bench` (report), and the Docker image build.
-
-| Form | Command | When |
-|------|---------|------|
-| fast | `bin/check --fast` | inner loop: lint, typecheck and changed tests; not the full gate |
-| full | `bin/check` | once, before the change ships. CI and the pre-push hook also run this |
-
-- Run one full gate at a time per machine: several full suites at once exhaust its memory. A `bin/check` that setup wrote enforces it with a lock, and a second run waits.
-- Several agents in one checkout: Each agent runs the test runner and the linter on its own paths, never `bin/check`: here it is the whole-repository gate.
-  Never a check that diffs the working tree to decide what to run: it grades the other
-  agents' half-written files. The full gate runs once, at the end, by whoever spawned them.
-
-| Step | Command | What it is |
-|------|---------|------------|
-| install | `bin/setup` | (command -v mise >/dev/null 2>&1 && mise install bun@1.5.0 >/dev/null 2>&1 \|\| true) && (dpkg -s gcc libc6-dev >/dev/null 2>&1 \|\| (sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends gcc libc6-dev)) && bin/setup |
-| run | `bin/dev` | bin/dev — on developerz.ai runs, start it with code_bash_background when you need a running stack |
-| prove | `bin/check` | bin/check |
-| stop | `bin/stop` | Leaves shared dev services running so another session is not interrupted. An operator may stop Compose when no sessions need it. |
+CI also runs `bin/advisory`, `bin/ui-geometry`, `bin/bench` (a report) and the image build. `bin/check` does not.
 
 ## Rules
 
-- Run every command from the repo root — the scripts `cd` there themselves.
-- `bin/check` red is not a pull request. Fix the cause, never silence the gate.
+- **Red is not a pull request.** Fix the cause. Never silence the gate.
+- **The failing test comes first.** A green run that never went red proves nothing.
+- **A dependency changed?** `bin/setup` first, or you are proving a stale tree.
+- **One full gate at a time on a machine.** Several exhaust its memory.
+- **In a shared checkout** each agent checks its own paths, never `bin/check`. The gate runs once, at the end, by
+  whoever spawned them.
+- **A skipped suite looks like a pass.** Without a `DATABASE_URL` the live-Postgres suites skip, and `bin/check`
+  refuses to run. `bin/lib/database-url` prints the URL the tests really use.
 
-## Exit codes `bin/check` must use
+## Exit codes of `bin/check`
 
-A coding box runs this gate before it commits, and it has to tell a FAILING change
-from a gate it could not run — otherwise correct work is thrown away as if it were
-red. Exit 1 cannot carry that difference, so two codes are reserved:
+The platform acts on these, so a change to `bin/check` keeps them.
 
-| Exit | Means | What the platform does |
-|------|-------|------------------------|
-| 0 | the change passes | commit it |
-| 75 | a resource the gate NEEDS is unreachable (a database, a service, a credential) — it refused to grade | refuse the commit, and blame the environment, never the change |
-| 79 | every check the gate ran PASSED, but it cannot grade the whole change here (a scoped gate meeting a change whose dependents are the whole suite) | commit it and open the pull request; CI grades the rest |
-| any other non-zero | the gate ran and the change is red | refuse the commit, and blame the change |
-
-- Guard preconditions FIRST and `exit 75` when one is unmet. `exit 1` there tells the
-  platform your change is broken when it is your environment that is.
-- `exit 79` only when every check you ran passed. Anything failed is `exit 1`;
-  a deferral never hides a red.
-- Changed a dependency? Re-run `bin/setup` before `bin/check`, or you are proving a stale tree.
-- Add the test that fails first, then the fix — a green run that never went red proves nothing.
+| Exit | Means |
+|---|---|
+| 0 | the change passes |
+| 75 | not graded: this machine lacks something the gate needs. Never the change's fault |
+| 79 | reserved, not used here: all that ran passed, but only CI can grade the rest. Never when anything failed |
+| other | the change is red |

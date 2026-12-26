@@ -21,7 +21,7 @@ import styles from "./UsageReports.module.scss"
  * claim-before-post path the task uses. The button says what it does, and the outcome the server
  * returns — including a delivery that *failed* — is shown against the row, never guessed.
  *
- * Its own query and its own error state, outside the summary's boundary: a failing rollup should
+ * Its own query and its own error state, outside the summary's boundary: a failing summary should
  * not hide whether last week's report went out, and the reverse.
  */
 export function UsageReports() {
