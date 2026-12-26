@@ -78,6 +78,10 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
   )
   const self = createSelfMetrics(s.registry)
   countDropped = self.seriesDropped
+  self.seedSeriesDrops(s.registry.familyNames())
+  s.usageRecordsDropped.seed({})
+  s.usageWriteFailures.seed({ disposition: "retried" })
+  s.usageWriteFailures.seed({ disposition: "discarded" })
   const consecutiveFailures = new Map<string, number>()
   let droppedSeen = 0
   let retriedSeen = 0
@@ -117,6 +121,10 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     },
 
     observeUsage,
+
+    seedTaskFailures(tasks) {
+      for (const task of tasks) s.taskRuns.seed({ task, outcome: "failed" })
+    },
 
     observeTask(tick) {
       const task = tick.task

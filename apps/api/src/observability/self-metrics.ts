@@ -1,4 +1,5 @@
 import { monitorEventLoopDelay } from "node:perf_hooks"
+import type { FastFallbackReason } from "../providers/claude-fast/invoker-types"
 import type { Registry } from "./registry"
 
 /**
@@ -57,6 +58,11 @@ export function createProcessSampler(): ProcessSampler {
 }
 
 const SERIES_DROPPED = "router_metric_series_dropped_total"
+const FAST_FALLBACK_REASONS = Object.keys({
+  credential: true,
+  model: true,
+  profile: true,
+} satisfies Record<FastFallbackReason, true>)
 
 export function createSelfMetrics(registry: Registry) {
   const seriesDropped = registry.counter({
@@ -74,6 +80,7 @@ export function createSelfMetrics(registry: Registry) {
     help: "Claude subscription requests fast mode handed to the Agent SDK, by reason. A steady count for one reason means an account never takes the fast path.",
     labels: ["reason"],
   })
+  for (const reason of FAST_FALLBACK_REASONS) fastFallbacks.seed({ reason })
   const clientReleaseLookups = registry.counter({
     name: "router_client_release_lookups_total",
     help: "Lookups of the client release a gated model listing names (the Codex CLI on npm), by outcome. A failed one fails that listing; catalogs stay as they were.",
@@ -117,12 +124,15 @@ export function createSelfMetrics(registry: Registry) {
     },
     seedClientReleaseLookups(releases: readonly string[]): void {
       for (const release of releases)
-        for (const outcome of ["success", "failed"])
-          clientReleaseLookups.inc({ release, outcome }, 0)
+        for (const outcome of ["success", "failed"]) clientReleaseLookups.seed({ release, outcome })
+    },
+    seedSeriesDrops(familyNames: readonly string[]): void {
+      for (const metric of familyNames) {
+        if (metric !== SERIES_DROPPED) seriesDropped.seed({ metric })
+      }
     },
     seriesDropped(metric: string): void {
-      // Its own refusal would re-enter here without end; one series per metric name never fills
-      // a sane ceiling, so the case is only reachable with a ceiling below the metric count.
+      // Its own refusal would re-enter here without end if a caller has not seeded the names.
       if (metric !== SERIES_DROPPED) seriesDropped.inc({ metric })
     },
     setProcess(sample: ProcessSample): void {

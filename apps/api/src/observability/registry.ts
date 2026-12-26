@@ -12,9 +12,9 @@
  *   series is written through `Labels<L>`, so a `session_id` or a `request_id` cannot be attached
  *   to a metric by accident — the label discipline in docs/idea/08-observability.md is a type
  *   error here, not a review comment.
- * - **Cardinality is bounded.** A label value that turns out to be unbounded stops creating
- *   series at `maxSeriesPerMetric` and reports every refusal, rather than growing until the
- *   process dies.
+ * - **Cardinality is bounded.** Observations stop creating series at `maxSeriesPerMetric` and
+ *   report every refusal. Explicit counter seeds reserve only finite, known tuples outside that
+ *   budget.
  *   Metrics are diagnostics; they may degrade, they may not take the router with them.
  *
  * Everything is synchronous and allocation-light: an observation is a map lookup and an add.
@@ -38,6 +38,8 @@ export interface HistogramSpec<L extends LabelNames> extends MetricSpec<L> {
 }
 
 export interface Counter<L extends LabelNames> {
+  /** Reserves a known tuple at zero without changing an existing total. Not for runtime labels. */
+  seed(labels: Labels<L>): void
   /** Adds to a monotonic total. A negative delta is ignored — a counter never goes backwards. */
   inc(labels: Labels<L>, value?: number): void
 }
@@ -73,6 +75,8 @@ export interface Registry {
   counter<const L extends LabelNames>(spec: MetricSpec<L>): Counter<L>
   gauge<const L extends LabelNames>(spec: MetricSpec<L>): Gauge<L>
   histogram<const L extends LabelNames>(spec: HistogramSpec<L>): Histogram<L>
+  /** Registered family names, in exposition order, including families with no samples yet. */
+  familyNames(): readonly string[]
   /**
    * Registers a callback run at the start of every `expose()`, in registration order. This is
    * where a gauge sampled from live state belongs: reading the account catalog once per scrape
@@ -85,6 +89,7 @@ export interface Registry {
 
 /** One metric family: how it renders itself, given whatever series it has accumulated. */
 interface Family {
+  readonly name: string
   render(out: string[]): void
 }
 
@@ -98,23 +103,34 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
    * two metrics never collide and the rendered order is the order series first appeared.
    */
   const store = <T>(spec: MetricSpec<LabelNames>, make: () => T) => {
-    const series = new Map<string, { readonly values: readonly string[]; readonly state: T }>()
+    const series = new Map<
+      string,
+      { readonly values: readonly string[]; readonly state: T; reserved: boolean }
+    >()
+    let observed = 0
     let reported = false
     return {
       series,
       clear: () => {
         series.clear()
+        observed = 0
         reported = false
       },
       /** The series for these labels, or null once the metric is at its ceiling. */
-      find: (labels: Readonly<Record<string, string>>): T | null => {
+      find: (labels: Readonly<Record<string, string>>, reserve = false): T | null => {
         const values = spec.labels.map((name) => labels[name] ?? "")
         // NUL-joined: a separator a label value could itself contain would let
         // {a="x y",b="z"} and {a="x",b="y z"} collapse into one series.
         const key = values.join("\u0000")
         const existing = series.get(key)
-        if (existing !== undefined) return existing.state
-        if (series.size >= maxSeries) {
+        if (existing !== undefined) {
+          if (reserve && !existing.reserved) {
+            existing.reserved = true
+            observed--
+          }
+          return existing.state
+        }
+        if (!reserve && observed >= maxSeries) {
           options.onSeriesDropped?.(spec.name)
           if (!reported) {
             reported = true
@@ -123,7 +139,8 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
           return null
         }
         const state = make()
-        series.set(key, { values, state })
+        series.set(key, { values, state, reserved: reserve })
+        if (!reserve) observed++
         return state
       },
     }
@@ -133,6 +150,7 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     counter(spec) {
       const held = store(spec, () => ({ value: 0 }))
       families.push({
+        name: spec.name,
         render(out) {
           header(out, spec, "counter")
           for (const { values, state } of held.series.values()) {
@@ -141,6 +159,9 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
         },
       })
       return {
+        seed(labels) {
+          held.find(labels, true)
+        },
         inc(labels, value = 1) {
           if (value < 0) return
           const state = held.find(labels)
@@ -152,6 +173,7 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     gauge(spec) {
       const held = store(spec, () => ({ value: 0 }))
       families.push({
+        name: spec.name,
         render(out) {
           header(out, spec, "gauge")
           for (const { values, state } of held.series.values()) {
@@ -176,6 +198,7 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
         count: 0,
       }))
       families.push({
+        name: spec.name,
         render(out) {
           header(out, spec, "histogram")
           for (const { values, state } of held.series.values()) {
@@ -207,6 +230,10 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
           if (index >= 0) state.counts[index] = (state.counts[index] ?? 0) + 1
         },
       }
+    },
+
+    familyNames() {
+      return families.map(({ name }) => name)
     },
 
     onCollect(collect) {

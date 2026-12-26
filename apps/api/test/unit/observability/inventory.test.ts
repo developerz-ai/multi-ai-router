@@ -90,7 +90,9 @@ describe("configured inventory", () => {
     metrics.setInventory({ ...snapshot(), pools: [] })
     expect(metrics.expose()).not.toContain('pool_id="primary",model="model",admission=')
     metrics.observeRequest(request({ outcome: "upstream_error" }))
-    expect(metrics.expose()).not.toContain('pool_id="primary",model="model",result=')
+    expect(poolRequests(metrics.expose())).toEqual([
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"} 0',
+    ])
     const empty = snapshot()
     metrics.setInventory({ ...empty, accounts: [] })
     expect(metrics.expose()).toContain('pool_id="primary",model="model",admission="ordinary"} 0')
@@ -144,17 +146,26 @@ describe("configured inventory", () => {
     expect(text).toContain('pool_id="secondary",model="model",result="success_here"} 1')
     expect(text).toContain('pool_id="primary",model="model",result="failure"} 1')
   })
+  test("only live configured pairs have a zero baseline before their first failure", () => {
+    const metrics = createMetrics({ metricInventory: inventory })
+    expect(poolRequests(metrics.expose())).toEqual([])
+
+    metrics.setInventory(snapshot())
+    const failure =
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"}'
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 0`])
+
+    metrics.observeRequest(request({ outcome: "upstream_error" }))
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
+    metrics.setInventory(snapshot())
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
+  })
   test("unknown models and unpooled scopes cannot create pair series", () => {
     const metrics = createMetrics({ metricInventory: inventory })
     metrics.observeRequest(request({ model: "caller-invented" }))
     metrics.observeRequest(request({ requestedPoolIds: ["constructor"] }))
     metrics.observeRequest(request({ model: null }))
-    expect(
-      metrics
-        .expose()
-        .split("\n")
-        .filter((line) => line.startsWith("router_pool_model_requests_total{")),
-    ).toEqual([])
+    expect(poolRequests(metrics.expose())).toEqual([])
   })
   test("boot rejects malformed, duplicate, oversized or unbounded configuration", () => {
     const field = METRIC_INVENTORY_ENV_FIELDS.METRIC_POOL_MODEL_INVENTORY
@@ -170,3 +181,7 @@ describe("configured inventory", () => {
     }
   })
 })
+
+function poolRequests(body: string): string[] {
+  return body.split("\n").filter((line) => line.startsWith("router_pool_model_requests_total{"))
+}

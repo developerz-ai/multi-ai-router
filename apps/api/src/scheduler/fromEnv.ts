@@ -29,14 +29,18 @@ export interface SchedulerFromEnvDeps extends ScheduledTaskDeps {
   readonly schedulerLock: SchedulerLockPoolHandle
   readonly logger: Logger
   readonly now?: () => Date
+  /** Called at setup with the actual task names, before any ticks. */
+  readonly onConfiguredTasks?: (tasks: readonly TickResult["task"][]) => void
   /** Called once per settled tick, including skips. Feeds the `router_task_*` series. */
   readonly onTick?: (result: TickResult) => void
 }
 
 export function schedulerFromEnv(deps: SchedulerFromEnvDeps): Scheduler {
   const lock = advisoryTaskLock(deps.schedulerLock)
+  const tasks = createScheduledTasks(deps)
+  deps.onConfiguredTasks?.(tasks.map(({ name }) => name))
   return createScheduler({
-    tasks: createScheduledTasks(deps),
+    tasks,
     repo: deps.scheduledTasks,
     lock,
     beforeTick: createInterruptedRunMaintenance({
