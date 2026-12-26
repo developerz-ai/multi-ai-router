@@ -19,6 +19,7 @@
  * while it was down.
  */
 
+import { hungHold } from "./hung-model"
 import { removalOf, resolveModel } from "./model"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD, findSpentWindow } from "./quota"
 import { hasRecoveryPermit, recoveryAllowsQuota, recoveryIsGated } from "./recovery-filter"
@@ -104,9 +105,16 @@ export function evaluateCandidate(
   const refused = account.refusedModels?.get(resolution.upstreamModel)
   const held = refused !== undefined && refused.until.getTime() > now.getTime()
   if (held && refused.reason === "unsupported") return drop({ reason: "model-unsupported" })
+  const hung =
+    options.ignoreHungModels === true
+      ? null
+      : hungHold(account.hungModels?.get(resolution.upstreamModel), now)
+  const outlasted = (until: Date) =>
+    hung !== null && (hung.resetsAt === undefined || hung.resetsAt > until)
   // Throttled on this model only: clock-recoverable, so a `429` with its reset, and the account
   // still serves every other model (prod 2026-11-14, a `:free` 429 cooled a paid model's account).
-  if (held && refused.reason === "rate-limited")
+  // Unless the model also hangs for longer (NVIDIA throttles between hangs): that hold is named below.
+  if (held && refused.reason === "rate-limited" && !outlasted(refused.until))
     return drop({
       reason: "cooling-down",
       modelHold: true,
@@ -175,6 +183,17 @@ export function evaluateCandidate(
   }
 
   if (spentDrop !== null) return spentDrop
+
+  // Last, because it is the router's own estimate about one model: whatever keeps the whole account
+  // out is the truer reason and the truer wait.
+  if (hung !== null)
+    return drop({
+      reason: "cooling-down",
+      modelHold: true,
+      hung: true,
+      ...hung,
+      resetSource: "estimated",
+    })
 
   return {
     ok: true,

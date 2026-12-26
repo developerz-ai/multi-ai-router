@@ -44,6 +44,7 @@ export type AttemptOutcome =
       readonly response: Response
       readonly rateLimit: RateLimitSignal | null
       readonly evidence?: AttemptEvidence
+      readonly silent?: boolean // the client left before any body byte
       /**
        * The SDK turn resumed a session carried over from the account it was bound to, so no
        * upstream context was lost and no session restart is surfaced (`session-restart.ts`).
@@ -53,6 +54,7 @@ export type AttemptOutcome =
   | {
       readonly kind: "failure"
       readonly failure: AttemptFailure
+      readonly silent?: boolean // `false`: a body byte came before it broke off
       readonly classification: FailureClassification | null
       readonly rateLimit: RateLimitSignal | null
       /** Present whenever the upstream answered at all. Absent on a connect failure or timeout. */
@@ -194,6 +196,7 @@ async function decideAnswer(
     // Watched first, so the idle clock bounds the peek as it bounds the relay after it.
     const watched = deadline?.watch(response) ?? response
     let peeked: Awaited<ReturnType<typeof peekSuccess>>
+    let silent = true
     try {
       const signals = [request.signal, input.abandon].filter((signal) => signal !== undefined)
       peeked = await peekSuccess(watched, {
@@ -206,6 +209,7 @@ async function decideAnswer(
           ? {}
           : { preambleMaxBytes: input.stream.wallPreambleMaxBytes }),
         signal: AbortSignal.any(signals),
+        onBody: () => (silent = false),
         ...(input.clientStreams === true && input.stream !== undefined
           ? { hold: { ms: input.stream.wallHoldMs, silence: input.silentHold } }
           : {}),
@@ -216,9 +220,9 @@ async function decideAnswer(
       // own cancellation paths account for an answered attempt. The peek already cancelled the body.
       if (input.signal?.aborted === true || input.abandon?.aborted === true) {
         const answered = new Response(null, { status: response.status, headers: response.headers })
-        return { kind: "success", response: answered, rateLimit }
+        return { kind: "success", response: answered, rateLimit, silent }
       }
-      return { ...unanswered(input, error), rateLimit }
+      return { ...unanswered(input, error), rateLimit, silent }
     }
     if (peeked.kind === "clear") {
       input.onPeekCommit?.(peeked.commit)

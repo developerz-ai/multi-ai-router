@@ -66,7 +66,7 @@ function relay(
     operation: "messages",
     requestStarted: 0,
   })
-  const subject = createRelayHealth({ runtime }, servable, {
+  const subject = createRelayHealth({ runtime, log: undefined }, servable, {
     startedAt: NOW,
     started: 0,
     upstreamMs: 0,

@@ -103,6 +103,41 @@ describe("the breaker's environment reaches the breaker", () => {
     expect(waited).toBeLessThanOrEqual(5_000 * (1 + JITTER_FRACTION))
   })
 
+  test("ROUTING_HUNG_MODEL_* decide what counts as a hang and how long the model is held", () => {
+    const { health } = runtimeWith({
+      ROUTING_FAILURE_THRESHOLD: "1",
+      ROUTING_HUNG_MODEL_AFTER_MS: "5000",
+      ROUTING_HUNG_MODEL_HOLD_MS: "10000",
+      ROUTING_HUNG_MODEL_MAX_HOLD_MS: "15000",
+    })
+    const after = (ms: number) => new Date(NOW.getTime() + ms)
+    const hang = (waitedMs: number, now: Date) =>
+      health.modelUnanswered("a", "m", { waitedMs }, now, now)
+
+    expect(hang(4_999, NOW)).toBeNull()
+    expect(hang(5_000, NOW)?.heldUntil).toEqual(after(10_000))
+    expect(hang(5_000, after(10_000))?.heldUntil).toEqual(after(25_000))
+  })
+
+  test("a probe of a hung model keeps its turn for as long as its attempt may last", () => {
+    const probedFor = (buffered: number, streamed: number) => {
+      const { health } = runtimeWith({
+        ROUTING_FAILURE_THRESHOLD: "1",
+        UPSTREAM_TIMEOUT_MS: String(buffered),
+        UPSTREAM_STREAM_TIMEOUT_MS: String(streamed),
+        UPSTREAM_FIRST_BYTE_TIMEOUT_MS: "60000",
+        UPSTREAM_IDLE_TIMEOUT_MS: "20000",
+      })
+      health.modelUnanswered("a", "m", "deadline", NOW, NOW)
+      const probeAt = new Date(NOW.getTime() + 120_000)
+      health.admitHungModel("a", "m", probeAt)
+      const claim = health.stateOf("a").hungModels?.get("m")?.probe
+      return (claim?.until.getTime() ?? 0) - probeAt.getTime()
+    }
+    expect(probedFor(100_000, 700_000)).toBe(700_000)
+    expect(probedFor(800_000, 700_000)).toBe(800_000)
+  })
+
   test("ROUTING_AUTH_FAILURE_MAX_COOLDOWN_MS caps how far a refused key's re-test cadence grows", () => {
     const { health } = runtimeWith({
       ROUTING_AUTH_FAILURE_COOLDOWN_MS: "120000",

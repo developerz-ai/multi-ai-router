@@ -33,6 +33,12 @@ export interface HealthStoreOptions {
    * a request can always wait one out. Absent: `maxBackoffMs`.
    */
   readonly modelThrottleMaxHoldMs?: number
+  /** `ROUTING_HUNG_MODEL_*`: when a silent attempt counts, and how long the pair is then held. */
+  readonly hungModelAfterMs?: number
+  readonly hungModelHoldMs?: number
+  readonly hungModelMaxHoldMs?: number
+  /** The longest an attempt may last: a probe that never reports keeps its turn this long. */
+  readonly hungModelProbeMs?: number
   readonly failureThreshold?: number
   readonly baseBackoffMs?: number
   readonly maxBackoffMs?: number

@@ -13,6 +13,7 @@ import {
 import { type KeyCapRefusal, keyCapResetFor } from "../routing/plan-reset"
 import { mergeQuotaWindows } from "../routing/quota"
 import { createHealthDurability } from "./health-durability"
+import { type HungModelStore, hungModelMethods } from "./health-hung-models"
 import { modelHoldMethods } from "./health-model-holds"
 import {
   createHealthObservations,
@@ -25,11 +26,10 @@ import { foldRateLimit } from "./health-reading"
 import { type AccountHealthState, FRESH } from "./health-state"
 import { rotateTokens } from "./health-tokens"
 
+export type { HealthStoreOptions } from "./health-options"
 export type { AccountHealthState } from "./health-state"
 
 export const DEFAULT_PROBE_HOLD_MS = 30_000
-
-export type { HealthStoreOptions } from "./health-options"
 
 export interface ProbeAdmission {
   readonly admitted: boolean
@@ -40,7 +40,7 @@ export interface ProbeAdmission {
 const ADMITTED_WITHOUT_HOLD: ProbeAdmission = { admitted: true, held: false }
 const REFUSED: ProbeAdmission = { admitted: false, held: false }
 
-export interface HealthStore extends ProbeHistoryStore {
+export interface HealthStore extends ProbeHistoryStore, HungModelStore {
   stateOf(accountId: string): AccountHealthState
   /**
    * The same verified, fresh `spend_limit` reset the breaker uses to cool `failure`, for the client
@@ -116,7 +116,6 @@ export function createHealthStore(options: HealthStoreOptions = {}): HealthStore
   let probeRefused = 0
 
   const configured = configuredBreaker(options)
-
   const breakerOptions = (caller?: BreakerOptions): BreakerOptions => ({
     ...configured,
     jitter: jitter(),
@@ -244,6 +243,7 @@ export function createHealthStore(options: HealthStoreOptions = {}): HealthStore
     },
 
     ...modelHoldMethods(read, write, options, configured, breakerOptions),
+    ...hungModelMethods(read, write, options),
     ...probeHistoryMethods(read, write),
 
     admitProbe(accountId, now) {

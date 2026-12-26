@@ -84,6 +84,8 @@ export interface RejectedCandidate {
    * (`dataplane/recovery-wait.ts`, `awaitsModelHold`). Absent: the account's own state.
    */
   readonly modelHold?: true
+  /** With {@link modelHold}: held because the model stopped answering here (`hung-model.ts`). */
+  readonly hung?: true
 }
 
 /** What a policy wants the operator and the logs to know about the ordering it produced. */

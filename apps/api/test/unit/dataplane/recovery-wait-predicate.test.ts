@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { awaitsModelHold } from "../../../src/services/dataplane/model-hold-wait"
 import { awaitsRouterRecovery } from "../../../src/services/dataplane/recovery-wait"
 import type {
   BindingDecision,
@@ -118,4 +119,16 @@ describe("awaitsRouterRecovery", () => {
     }
     expect(awaitsRouterRecovery(decision([routerHold("b")], binding), DEADLINE)).toBe(false)
   })
+})
+
+test("a throttle's hold on one model is waited out, a hung model's never is", () => {
+  const throttled: RejectedCandidate = {
+    accountId: "a",
+    label: "a",
+    reason: "cooling-down",
+    modelHold: true,
+    resetsAt: at(1_000),
+  }
+  expect(awaitsModelHold(decision([throttled]), DEADLINE)).toBe(true)
+  expect(awaitsModelHold(decision([{ ...throttled, hung: true }]), DEADLINE)).toBe(false)
 })

@@ -86,6 +86,18 @@ export {
 export { servesNamedModel } from "./free-tail"
 export { rendezvousRank, rendezvousScore, scoreWithSeed, sessionSeed } from "./hash"
 export {
+  DEFAULT_HUNG_MODEL_AFTER_MS,
+  DEFAULT_HUNG_MODEL_HOLD_MS,
+  DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+  forgiveHung,
+  type HungModel,
+  type HungModelOptions,
+  hungHold,
+  isHung,
+  strikeHung,
+  type UnansweredAttempt,
+} from "./hung-model"
+export {
   advertisedModels,
   type ModelRefusal,
   type ModelRemoval,

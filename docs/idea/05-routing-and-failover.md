@@ -246,6 +246,53 @@ holds nothing, because the router invents none.
 The client picks the model (non-negotiable 4): no wait moves a request onto another model. A client
 that wants a different model when its pinned one is throttled names it on its next request.
 
+### A model that takes requests and never answers
+
+A host can accept every request for one model, send nothing, and answer its other models at once.
+Prod, 2026-12-19 to 26: NVIDIA's free `moonshotai/kimi-k3.1-pro`, in seven pools under the alias `free`,
+hung 307 attempts for 861 minutes and answered none. In 268 of them the client gave up first, mostly at
+120 or 180 s, which counted as nothing, so the next request asked it again.
+
+So an attempt that ends with **no response byte** is a strike on that (account, model) pair, never on
+the account (`routing/hung-model.ts`, kept in `AccountSnapshot.hungModels` by
+`dataplane/health-hung-models.ts`):
+
+| How it ended | Counts |
+|---|---|
+| The router's own deadline, before any output: first byte, total, or headers and then silence | always |
+| The client hung up, before the headers or on a stream still empty behind them | after `ROUTING_HUNG_MODEL_AFTER_MS` (60 s) of silence; sooner is never counted |
+| The gateway's own `504` | after the same wait. A quick one is the account's failure, as before |
+
+`ROUTING_FAILURE_THRESHOLD` (3) strikes in a row hold the pair for `ROUTING_HUNG_MODEL_HOLD_MS`
+(2 min). Then **one** request probes it, taken at attempt time as the account's own probe is
+(`dataplane/probe.ts`), while the ones beside it go to the next account. Another hang doubles the hold,
+to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output forgets the pair.
+
+- **What was sent before a hold belongs to it.** Such an attempt may end minutes later, even while the
+  probe is out or after an answer: it neither starts nor doubles a hold, nor takes the probe's turn.
+- **Only an answer clears a strike.** A `429` does not: NVIDIA's limiter answers for a model that hangs.
+  That is also why these strikes are kept beside the throttle hold and not in it.
+- **What it looks like.** One `model_hung` warn line per hold, and with no other account a `429` whose
+  `Retry-After` is the hold's end, or `ROUTING_UNKNOWN_RESET_RETRY_AFTER_SECONDS` while the probe is out.
+- **The account's own state comes first.** One that is cooling or spent says so, with that reset. Before
+  both comes the billing rule: an account that may not be billed for the model is no reason to wait.
+- **Nobody waits a hold out.** `ROUTING_MODEL_THROTTLE_WAIT_MS` is for a throttle, which ends in an answer.
+  A pair that is throttled as well reports whichever of the two ends last.
+- **Not judged this way, nor held by it:** a token count, an embedding, and a Claude subscription, whose
+  silence is its own process or session. Those stay the account's failure. So does a timeout on an account that is itself on
+  trial, which still owes its verdict.
+
+Replayed over the 90 days of rows before it shipped, the rule avoids 541 of 1679 hung attempts (1940
+minutes), 258 of kimi's 362 among them, and holds back 305 requests that were answered: 267 of them one
+NVIDIA model's, out of its 108,416. It held no model on a flat-rate plan. With two strikes instead of
+three, 52 more are avoided and models on the plans reached over HTTP (z.ai's `glm-5.3-flash`, Kimi's
+`k3`) start being held.
+
+**No shorter first-byte deadline for `free`.** The first byte of a non-streamed answer is the whole answer,
+and that is how nearly every `free` answer in the rows arrived. Gemini's took up to 334 s: a deadline of
+240 s would have cut 6% of the ones that came, 120 s 20%, 60 s 35%. A client that waits 120 s needs one
+near 60 s to have time left for the next account. No value serves both.
+
 ### Context tags — a client hint, not part of the name
 
 Claude Code appends a context-window tag to the model it sends — `opus[1m]`, `claude-opus-5-5[1m]`,
@@ -380,6 +427,8 @@ The one name the router resolves to several models, and only because the client 
   the plan is cut into consecutive **legs** of distinct accounts (`dataplane/chain-legs.ts`), each an ordinary chain. A
   plan with no repeat, which is every request naming a real model, is one leg and behaves as it always did.
   Before a later leg the selection runs again, so an account an earlier leg cooled is not asked again.
+- **A model that hangs** delays the walk by as long as the client or a deadline waits, three times; then it is held
+  and the walk passes it ([above](#a-model-that-takes-requests-and-never-answers)).
 - **When it stops.** At the first answer; when the client leaves; when the last leg fails, whose failure the client
   hears; or when two legs refused the request for its own content (`400`, `413`, `422`). Two rather than one,
   because another model may take what the first could not. Once bytes are on the wire nothing is retried.
@@ -702,7 +751,7 @@ that pool — the policy never runs across the union.
 | **A wall inside a `2xx`**, streaming or not (MiniMax `base_resp`, an `event: error` or Codex `response.failed` before any output) | Classified **before** the response is committed, from the front of the body (*A wall inside a 2xx* below), then exactly as the matching row of this table. With no candidate left, the client hears the real `429` / `402` / `503`, never a `200`. |
 | `5xx`, `408`, `425` | Retry the next candidate. Count toward the breaker's failure streak. `408 Request Timeout` and `425 Too Early` are the server declining *this attempt*, not the request, so they fail over like a `5xx` (OpenRouter needed a rule of its own for `408` until the default covered it). |
 | `529` | Retry with the overload budget, as `overloaded` — whether or not Anthropic's `overloaded_error` body survived a rewriting proxy. Never a breaker strike. |
-| Connection failure / timeout | Retry the next candidate. Count toward the failure streak. A **streamed** HTTP attempt's timeout before response headers is the first-byte clock (see *Upstream deadlines* below). |
+| Connection failure / timeout | Retry the next candidate. A failed connection counts toward the account's failure streak; a timeout with no response byte counts against that model on that account ([above](#a-model-that-takes-requests-and-never-answers)). A **streamed** HTTP attempt's timeout before response headers is the first-byte clock (see *Upstream deadlines* below). |
 | `4xx` other than `429`, `408`, `425` | **Do not retry.** A bad request is bad at every account; returning the upstream's error is the honest answer. |
 | a `4xx` about the vendor's wire (`providerScoped`, driver-classified: Gemini refusing a missing thought signature or a field outside Google's schema, Groq refusing a body property it does not name) | **Skip that provider's remaining candidates and retry the next one of another provider.** No breaker strike, no model hold, no recovery probe. The skip lasts the whole chain. When no other provider is left the chain stops as `provider-wall` and the client hears that upstream `4xx` itself; an account that answered `overloaded` earlier is still asked again first. The vendor switch alone loops for a missing thought signature: the other vendor's unsigned tool call lands in the client's history and refuses every later turn at Gemini, so the router signs foreign tool calls before Gemini sees them ([03-providers.md](03-providers.md), *Foreign tool calls are signed*) and this row is the backstop. |
 | a `4xx` about this account's own settings (`accountScoped`: an OpenRouter provider filter or data policy that leaves no endpoint, a request larger than the account's in-flight budget, Groq's `413` for a prompt over the organization tier's per-minute allowance, OpenRouter's max-price filter under a router key's price ceiling, any OpenRouter `403` that names neither a spend wall nor a declined prompt, such as a guardrail's `Request blocked`) | **Retry the next candidate, same provider included.** No strike, no hold. With none left the chain stops as `provider-wall` and the upstream's own `4xx` is the answer, with two exceptions. A price-ceiling refusal is restated as a `400` naming the ceiling (`03-providers.md`). An OpenRouter `403` (a guardrail, a missing permission) is a router `400` `upstream declined the request`, because a `403` from the router means a key without access and this key has it. |
@@ -856,7 +905,7 @@ finds `model`, never a second parse), or the surface forces a stream — runs on
 
 | Clock | Default | On expiry |
 |---|---|---|
-| `UPSTREAM_FIRST_BYTE_TIMEOUT_MS` — response headers | 5 min | Nothing reached the client: a `timeout` failure, the breaker struck, and the chain fails over. A hung upstream costs this window, not the total. |
+| `UPSTREAM_FIRST_BYTE_TIMEOUT_MS` — response headers | 5 min | Nothing reached the client: a `timeout` failure, the model struck on that account, and the chain fails over. A hung upstream costs this window, not the total. |
 | `UPSTREAM_IDLE_TIMEOUT_MS` — silence between body chunks | 55 s | Failover is over (bytes may be out): the upstream is aborted and the client's stream ends with an error, recorded `upstream_timeout`, breaker struck. Measured only while the router is waiting on the upstream — a client that stops reading is backpressure, never an upstream stall. |
 | `UPSTREAM_STREAM_TIMEOUT_MS` — the whole attempt | 1 h | As idle. Separate so a long healthy generation is not cut by a clock sized for hangs. |
 
@@ -990,7 +1039,7 @@ Account cooldown deadlines, their reason/reset provenance and breaker backoff ev
 as well as warm. Observations coalesce per account on `ACCOUNT_STATUS_WRITE_INTERVAL_MS`, off the
 normal request-critical SQL path. Boot and routing-catalog refresh hydrate the persisted evidence;
 a fresh process need not send a failing request to rediscover a stored cooldown. Local in-flight
-counts, recent-token accounting and model refusals/throttles remain local. The half-open probe hold
+counts, recent-token accounting and model refusals, throttles and hangs remain local. The half-open probe hold
 is stored too, and a hold this replica released is not taken back from a row read before that release
 was stored. A release names every unlapsed hold its replica took, because the flush keeps one entry per
 account and an earlier release may never have been written; the row clears only while it stores one of

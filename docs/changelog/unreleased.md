@@ -1,1 +1,13 @@
 # Unreleased
+
+## Upgrade notes
+
+- **A model that never answers is now skipped.** No migration and nothing to set. A key whose only account for a model is the one that hangs gets a `429` with a `Retry-After` after three silent attempts, where every request used to wait for minutes. A timeout with no response byte no longer cools the whole account.
+
+## Added
+
+- `ROUTING_HUNG_MODEL_AFTER_MS` (default `60000`), `ROUTING_HUNG_MODEL_HOLD_MS` (`120000`) and `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (`900000`): from what wait on a client's hang-up or a gateway's `504` counts as silence, the first hold, and the longest. `0` is refused at boot.
+
+## Fixed
+
+- **A model that takes requests and never answers no longer holds up every request.** NVIDIA's free `moonshotai/kimi-k3.1-pro` hung 307 attempts in a week for 861 minutes and answered none. Most ended when the client hung up, which counted as nothing, so the next request asked it again. Now three attempts in a row with no byte (a router deadline, or a client's hang-up or a gateway's `504` after a minute) hold that model off that account for 2 minutes. Then one request tries it, and each further silence doubles the hold, up to 15 minutes. One answer ends it, a quick hang-up never counts, and the account's other models keep serving. Each hold is one `model_hung` warn line. Pinned by `test/integration/hung-model.test.ts`, `test/integration/hung-model-billing.test.ts`, `test/unit/routing/hung-model.test.ts`, `test/unit/dataplane/health-hung-models.test.ts` and `test/unit/dataplane/hung-attempt.test.ts`.

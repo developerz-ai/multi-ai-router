@@ -92,6 +92,10 @@ export function createWarmState(
     ...(env.failover.modelThrottleWaitMs > 0
       ? { modelThrottleMaxHoldMs: env.failover.modelThrottleWaitMs }
       : {}),
+    hungModelAfterMs: env.failover.hungModelAfterMs,
+    hungModelHoldMs: env.failover.hungModelHoldMs,
+    hungModelMaxHoldMs: env.failover.hungModelMaxHoldMs,
+    hungModelProbeMs: Math.max(env.failover.upstreamTimeoutMs, env.upstreamStream.totalMs),
     authFailureCooldownMs: env.failover.authFailureCooldownMs,
     authFailureMaxCooldownMs: env.failover.authFailureMaxCooldownMs,
     probeHoldMs: env.failover.halfOpenHoldMs,

@@ -7,6 +7,7 @@ import type { AttemptOutcome } from "./attempt"
  */
 export type CandidateDropReason =
   | "half-open-probe-in-flight"
+  | "hung-model-held"
   | "recovery-admission-refused"
   | "preparation-failed"
 

@@ -66,6 +66,7 @@ export function overlayHealth(
       ...(state.probeHeldUntil === null ? {} : { probeHeldUntil: state.probeHeldUntil }),
     },
     ...(state.refusedModels === undefined ? {} : { refusedModels: state.refusedModels }),
+    ...(state.hungModels === undefined ? {} : { hungModels: state.hungModels }),
   }
 }
 

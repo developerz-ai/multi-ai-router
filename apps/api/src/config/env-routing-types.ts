@@ -131,7 +131,19 @@ export interface FailoverConfig {
   readonly modelThrottleWaitMs: number
   /** Successes in a row on a throttled (account, model) that step its hold down one strike. */
   readonly modelThrottleSuccessesPerStep: number
-  /** Consecutive 5xx or connection failures before an account's breaker trips. */
+  /**
+   * A client that hung up, or a gateway's own `504`, after this long with no response byte counts as
+   * the model not answering. Sooner says nothing. The router's own deadlines always count.
+   */
+  readonly hungModelAfterMs: number
+  /** How long an (account, model) that hung `failureThreshold` times in a row is held; doubles. */
+  readonly hungModelHoldMs: number
+  /** Ceiling on that doubling: how often a model that never comes back costs one request. */
+  readonly hungModelMaxHoldMs: number
+  /**
+   * Consecutive 5xx or connection failures before an account's breaker trips, and hung attempts in a
+   * row before one model is held off its account.
+   */
   readonly failureThreshold: number
   /** First cooldown step. Doubles per consecutive failure. */
   readonly baseBackoffMs: number

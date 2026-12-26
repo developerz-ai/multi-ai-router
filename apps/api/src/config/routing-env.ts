@@ -1,6 +1,11 @@
 import type { ProviderPreferences } from "@multi-ai-router/core"
 import { DEFAULT_MAX_BODY_BYTES } from "../services/dataplane/body/read"
 import { DEFAULT_UPSTREAM_TIMEOUT_MS } from "../services/dataplane/dispatcher-config"
+import {
+  DEFAULT_HUNG_MODEL_AFTER_MS,
+  DEFAULT_HUNG_MODEL_HOLD_MS,
+  DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+} from "../services/routing"
 import type { DataPlaneConfig, FailoverConfig, TranslationConfig } from "./env-routing-types"
 import type { ParsedEnv } from "./env-schema"
 import { type OpenRouterPriceCeiling, readOpenRouterEnv } from "./openrouter-env"
@@ -55,6 +60,9 @@ export function readRoutingEnv(raw: ParsedEnv): {
       gatewayRetryWithinMs: raw.ROUTING_GATEWAY_RETRY_WITHIN_MS ?? 3_000,
       modelThrottleWaitMs: raw.ROUTING_MODEL_THROTTLE_WAIT_MS ?? 30_000,
       modelThrottleSuccessesPerStep: raw.ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP ?? 3,
+      hungModelAfterMs: raw.ROUTING_HUNG_MODEL_AFTER_MS ?? DEFAULT_HUNG_MODEL_AFTER_MS,
+      hungModelHoldMs: raw.ROUTING_HUNG_MODEL_HOLD_MS ?? DEFAULT_HUNG_MODEL_HOLD_MS,
+      hungModelMaxHoldMs: raw.ROUTING_HUNG_MODEL_MAX_HOLD_MS ?? DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
       failureThreshold: raw.ROUTING_FAILURE_THRESHOLD ?? 3,
       baseBackoffMs: raw.ROUTING_BASE_BACKOFF_MS ?? 1_000,
       maxBackoffMs: raw.ROUTING_MAX_BACKOFF_MS ?? 300_000,

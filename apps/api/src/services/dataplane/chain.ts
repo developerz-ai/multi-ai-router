@@ -39,7 +39,7 @@ import { dispatch } from "./dispatch"
 import { forcedToolOn } from "./forced-tool-coercion"
 import { accountHealthFacts } from "./health-observation"
 import { pause } from "./pause"
-import { admitHalfOpenProbe } from "./probe"
+import { admitAttempt } from "./probe"
 import { ClientCancelledError } from "./relay-cancellation"
 
 /**
@@ -104,12 +104,12 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
     )
     const attemptStartedAt = runtime.clock.now()
     // A refused probe is not an attempt; another request already owns recovery.
-    const probe = admitHalfOpenProbe(runtime.health, decision.candidate, attemptStartedAt)
+    const probe = admitAttempt(runtime, servable, attemptStartedAt)
     if (!probe.admitted) {
       refusals.record(accountId)
-      runtime.recovery?.hint(accountId, "cooldown-expired")
+      if (probe.refusal !== "hung-model-held") runtime.recovery?.hint(accountId, "cooldown-expired")
       ordered = ordered.filter((candidate) => candidate.account.id !== accountId)
-      logCandidateDropped(ctx.log, accountId, decision.attempt, "half-open-probe-in-flight")
+      logCandidateDropped(ctx.log, accountId, decision.attempt, probe.refusal)
       continue
     }
 
@@ -229,7 +229,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
 
     if (ctx.request.signal.aborted && (outcome.kind === "success" || isCancelledOutcome(outcome))) {
       giveBack()
-      return cancelledBeforeRelay(runtime, servable, decision.attempt, outcome, {
+      return cancelledBeforeRelay(ctx, servable, decision.attempt, outcome, {
         ...at,
         upstreamMs,
       })
@@ -266,6 +266,7 @@ export async function runChain(ctx: ChainContext): Promise<Response> {
       recovery,
       servable.kind !== "sdk",
       inPlaceReason(decision) === "reset",
+      attemptStartedAt,
     )
     if (recovery?.designated)
       ordered = ordered.filter((candidate) => candidate.account.id !== accountId)

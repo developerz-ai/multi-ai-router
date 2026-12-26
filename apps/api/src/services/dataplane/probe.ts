@@ -1,5 +1,10 @@
 import type { Candidate } from "../routing"
+import type { CandidateDropReason } from "./chain-drop-log"
 import type { HealthStore } from "./health"
+import { ADMITTED } from "./health-hung-models"
+import { judgesModel } from "./hung-attempt"
+import type { ServableCandidate } from "./plan"
+import type { DispatchRuntime } from "./runtime"
 
 /**
  * The half-open probe gate, as the failover chain sees it.
@@ -55,5 +60,45 @@ export function admitHalfOpenProbe(
     release: admission.held
       ? () => health.releaseProbe(accountId, admission.token)
       : NOTHING_TO_RELEASE,
+  }
+}
+
+/** Whether the chain may send this attempt, and if not, which gate said so. */
+export type AttemptAdmission =
+  | { readonly admitted: true; release(): void }
+  | {
+      readonly admitted: false
+      readonly refusal: Extract<
+        CandidateDropReason,
+        "half-open-probe-in-flight" | "hung-model-held"
+      >
+    }
+
+/**
+ * The account's gate, then the model's: a pair that hung (`routing/hung-model.ts`) takes one request
+ * once its hold lapsed, and a pair held since this request selected it is dropped here.
+ */
+export function admitAttempt(
+  runtime: Pick<DispatchRuntime, "health" | "operation">,
+  servable: Pick<ServableCandidate, "kind" | "candidate">,
+  now: Date,
+): AttemptAdmission {
+  const { health } = runtime
+  const { candidate } = servable
+  const account = admitHalfOpenProbe(health, candidate, now)
+  if (!account.admitted) return { admitted: false, refusal: "half-open-probe-in-flight" }
+  const model = judgesModel(runtime, servable)
+    ? health.admitHungModel(candidate.account.id, candidate.upstreamModel, now)
+    : ADMITTED
+  if (!model.admitted) {
+    account.release()
+    return { admitted: false, refusal: "hung-model-held" }
+  }
+  return {
+    admitted: true,
+    release() {
+      model.release()
+      account.release()
+    },
   }
 }

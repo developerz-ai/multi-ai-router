@@ -10,6 +10,7 @@ import { walkLegs } from "./chain-legs"
 import { preflightRefusal } from "./chain-preparation"
 import { countTokensEstimateResponse } from "./count-estimate"
 import type { Dispatcher, DispatcherDeps, DispatchInput } from "./dispatcher-config"
+import { selectionFor } from "./hung-attempt"
 import { keyRateLimitedError } from "./limits"
 import type { RequestProgress } from "./observe"
 import { planCandidates } from "./plan"
@@ -152,10 +153,10 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       recovery: deps.recovery,
       clock,
       rotation,
-      selection: {
+      selection: selectionFor(operation, {
         ...options.selection,
         billingRule: billingRuleFor(deps.billingRules, input.key, { body: body.bytes }),
-      },
+      }),
       request: {
         sessionKey: session.key,
         model,

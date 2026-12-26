@@ -19,6 +19,8 @@ export function hintRecoveryRejections(
   if (recovery === undefined || rejected.length === 0) return
   const seen = new Set<string>()
   for (const refusal of rejected) {
+    // A hold on one model is no state of its account: nothing there to recover.
+    if (refusal.modelHold === true) continue
     if (!HINTED.has(refusal.reason) || seen.has(refusal.accountId)) continue
     seen.add(refusal.accountId)
     const account = recovery.currentSnapshot(refusal.accountId)
