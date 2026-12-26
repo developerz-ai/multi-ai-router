@@ -59,6 +59,7 @@ const WALL_OF: Readonly<Record<RouterErrorCode, { wall: Wall; scope: WallScope }
   model_not_found: { wall: "scope", scope: "key" },
   request_too_large: { wall: "request", scope: "request" },
   invalid_request: { wall: "request", scope: "request" },
+  price_ceiling_exceeded: { wall: "request", scope: "request" },
   unsupported_content_encoding: { wall: "request", scope: "request" },
   // Key vending (`/v1/leases`): the caller named something that is not there, or a dead lease.
   pool_not_found: { wall: "scope", scope: "key" },

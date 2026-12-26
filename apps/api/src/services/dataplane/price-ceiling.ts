@@ -36,10 +36,7 @@ export function priceCeilingSentence(model: string, ceiling: ProviderPriceCeilin
 }
 
 /** `$1/M in, $5/M out`: USD per million tokens, the unit `max_price` is stated in. */
-export function describePrice(price: {
-  readonly prompt?: number | undefined
-  readonly completion?: number | undefined
-}): string {
+export function describePrice(price: ProviderPriceCeiling): string {
   const parts = [
     price.prompt === undefined ? null : `$${price.prompt}/M in`,
     price.completion === undefined ? null : `$${price.completion}/M out`,

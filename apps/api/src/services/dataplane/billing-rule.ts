@@ -2,7 +2,7 @@ import type { ProviderPriceCeiling } from "@multi-ai-router/core"
 import { exceedsCeiling, hasNoFixedPrice, type ModelPrice } from "../openrouter-prices/over-ceiling"
 import { type BilledAccount, type BillingRule, routingVariantBase } from "../routing"
 import type { ModelMatcher } from "../routing/model-globs"
-import { NAMES_MAX, type NamedModels, namedModels } from "./body/named-models"
+import { NAMES_MAX, type NamedModels, namedModels, TOOLS_MAX_BYTES } from "./body/named-models"
 import { MODEL_NAME_MAX_BYTES } from "./body/scanner-types"
 import {
   type CeilingKey,
@@ -91,7 +91,7 @@ export function billingRuleFor(
     named ??= namedModels(body)
     const { names, unnamed } = named
     if (names === null)
-      return `the request names more models beside its own than are read (${NAMES_MAX}): name fewer`
+      return `the models the request names beside its own were not read (more than ${NAMES_MAX}, or an OpenRouter tool in over ${TOOLS_MAX_BYTES / 1024} KiB of tools), so it is not billed by the token: name fewer, or send fewer tools`
     if (namedByVendor === undefined) namedByVendor = firstRefusal(names, byVendor)
     if (namedByVendor !== null || !atOpenRouter) return namedByVendor
     if (unnamed !== null)
@@ -139,10 +139,7 @@ function openRouterRefusal(
     return `${id} has no fixed price: OpenRouter picks another model for each request, so nothing bounds the bill; name the model itself`
   if (price === null) return unknownPrice === "refuse" ? `${id} has no known price yet` : null
   if (ceiling === undefined || !exceedsCeiling(price, ceiling)) return null
-  const listed = describePrice({
-    prompt: price.promptPerMtok ?? undefined,
-    completion: price.completionPerMtok ?? undefined,
-  })
+  const listed = describePrice({ prompt: price.promptPerMtok, completion: price.completionPerMtok })
   return `${priceCeilingSentence(model, ceiling)}: OpenRouter lists it at ${listed}; ${PRICE_WAY_OUT}`
 }
 

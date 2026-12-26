@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import type { ProviderPriceCeiling } from "@multi-ai-router/core"
 import type { AccountRow } from "@multi-ai-router/db"
+import { recoveryProbeSender } from "../../../src/composition/recovery"
 import {
   createSdkQuotaStore,
   type RateLimitSignal,
@@ -49,6 +51,7 @@ function harness(options: {
   readonly sdkProbe?: SdkTestProbe
   readonly cooldownSeconds?: number
   readonly billingRule?: BillingRule
+  readonly priceCeiling?: ProviderPriceCeiling
 }) {
   const row = options.row ?? accountRow()
   const audited: AuditEventInput[] = []
@@ -70,6 +73,7 @@ function harness(options: {
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.sdkProbe === undefined ? {} : { sdkProbe: options.sdkProbe }),
     billingRule: options.billingRule,
+    priceCeiling: options.priceCeiling,
     quota,
     health: {
       applyRateLimit: (accountId, signal) => void folded.push({ accountId, signal }),
@@ -111,6 +115,39 @@ describe("createTestNowService — HTTP accounts", () => {
     expect(result.value.outcome).not.toBe("ok")
     expect(result.value.message).toContain("over the price")
     expect(asked).toBe(0)
+  })
+
+  test("a test is sent under the ceiling a client's request would be, and only where one is read", async () => {
+    const sent: { provider?: unknown }[] = []
+    const capped = (provider: "openrouter" | "zai", priceCeiling?: ProviderPriceCeiling) =>
+      harness({
+        row: accountRow({ provider }),
+        fetch: async (request) => {
+          sent.push(JSON.parse(await request.text()) as { provider?: unknown })
+          return jsonResponse(200, { choices: [], content: [] })
+        },
+        ...(priceCeiling === undefined ? {} : { priceCeiling }),
+      }).service
+    const ceiling = { prompt: 1, completion: 5 }
+
+    // The rule let it through because nobody has a price for it: only OpenRouter can refuse it.
+    await capped("openrouter", ceiling).test("acc-1", { model: "newvendor/unpriced-yet" })
+    // The recovery probe and the cooldown re-check: this sender is all either has.
+    await recoveryProbeSender(capped("openrouter", ceiling))({
+      accountId: "acc-1",
+      model: "newvendor/unpriced-yet",
+      startGuard: async () => undefined,
+      rateLimitSink: () => undefined,
+    })
+    expect(sent.map((body) => body.provider)).toEqual([
+      { max_price: ceiling },
+      { max_price: ceiling },
+    ])
+
+    sent.length = 0
+    await capped("openrouter").test("acc-1", { model: "a/b" })
+    await capped("zai", ceiling).test("acc-1", { model: "glm-5.4" })
+    expect(sent.map((body) => body.provider)).toEqual([undefined, undefined])
   })
 
   test("reports a real success against the account's own driver", async () => {

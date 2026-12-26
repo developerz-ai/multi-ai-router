@@ -11,9 +11,10 @@ import { numeric, pgTable, text, timestamp } from "drizzle-orm/pg-core"
  * replica's warm copy is read from here — the same way an hourly sweep reaches the warm model
  * catalog — so a restart also has the last prices before its next fetch.
  *
- * Replaced wholesale on each successful read: a model OpenRouter stops listing has to leave. A NULL
- * price is one OpenRouter states as variable (`-1`): the model has no fixed price. One whose price
- * cannot be read has no row.
+ * Replaced wholesale on each successful read: a model OpenRouter stops listing has to leave. `-1` in
+ * both prices is OpenRouter's own mark for a variable one: the model has no fixed price. A model whose
+ * price cannot be read has no row. NULL is no longer written: releases before the mark did, for either
+ * of those two, so a NULL read back is an unknown price.
  */
 const PER_MTOK = { precision: 18, scale: 9, mode: "number" } as const
 

@@ -69,12 +69,12 @@ export function createOpenRouterPriceStore(deps: OpenRouterPriceStoreDeps): Open
 function index(rows: readonly OpenRouterModelPriceRow[]): Snapshot {
   const prices = new Map<string, ModelPrice>()
   let fetchedAt = Number.POSITIVE_INFINITY
-  for (const row of rows) {
-    prices.set(row.modelId, {
-      promptPerMtok: row.promptPerMtok,
-      completionPerMtok: row.completionPerMtok,
-    })
+  for (const { modelId, promptPerMtok, completionPerMtok, ...row } of rows) {
     fetchedAt = Math.min(fetchedAt, row.fetchedAt.getTime())
+    // Unknown, as if unlisted: this release writes no NULL, and an older one did for a price it could
+    // not read (`VARIABLE_PRICE`). The next refresh replaces the row.
+    if (promptPerMtok === null || completionPerMtok === null) continue
+    prices.set(modelId, { promptPerMtok, completionPerMtok })
   }
   return { prices, fetchedAt }
 }

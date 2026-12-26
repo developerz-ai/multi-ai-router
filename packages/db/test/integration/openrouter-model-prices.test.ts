@@ -36,7 +36,7 @@ describe.skipIf(!url)("openrouter model prices", () => {
     const written = await repo.replaceAll(
       [
         { modelId: "anthropic/claude-opus-5.5", promptPerMtok: 0.000123456, completionPerMtok: 20 },
-        { modelId: "openrouter/auto", promptPerMtok: null, completionPerMtok: null },
+        { modelId: "openrouter/auto", promptPerMtok: -1, completionPerMtok: -1 },
       ],
       second,
     )
@@ -50,8 +50,8 @@ describe.skipIf(!url)("openrouter model prices", () => {
       },
       {
         modelId: "openrouter/auto",
-        promptPerMtok: null,
-        completionPerMtok: null,
+        promptPerMtok: -1,
+        completionPerMtok: -1,
         fetchedAt: second,
       },
     ])

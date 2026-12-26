@@ -1,10 +1,17 @@
 import type { ProviderPriceCeiling } from "@multi-ai-router/core"
 
-/** One model's listed price, USD per million tokens; `null` is a variable one. */
+/** One model's listed price, USD per million tokens, or {@link VARIABLE_PRICE} for both. */
 export interface ModelPrice {
-  readonly promptPerMtok: number | null
-  readonly completionPerMtok: number | null
+  readonly promptPerMtok: number
+  readonly completionPerMtok: number
 }
+
+/**
+ * OpenRouter's own mark for a price that depends on the request, kept as it is from the listing to the
+ * stored row to memory. Not `null`: a stored NULL is also what a release before this mark wrote for a
+ * price it could not read, and taken for a variable one it would refuse an ordinary model.
+ */
+export const VARIABLE_PRICE = -1
 
 /**
  * Whether a listed price is above the ceiling on a half the ceiling names. A variable one is never
@@ -16,8 +23,8 @@ export function exceedsCeiling(price: ModelPrice, ceiling: ProviderPriceCeiling)
   )
 }
 
-function over(price: number | null, limit: number | undefined): boolean {
-  return price !== null && limit !== undefined && price > limit
+function over(price: number, limit: number | undefined): boolean {
+  return limit !== undefined && price > limit
 }
 
 /**
@@ -25,5 +32,5 @@ function over(price: number | null, limit: number | undefined): boolean {
  * (`openrouter/auto`, `nvidia/switchyard`: `"-1"`). Whether that is dear, nobody can say beforehand.
  */
 export function hasNoFixedPrice(price: ModelPrice): boolean {
-  return price.promptPerMtok === null || price.completionPerMtok === null
+  return price.promptPerMtok === VARIABLE_PRICE || price.completionPerMtok === VARIABLE_PRICE
 }

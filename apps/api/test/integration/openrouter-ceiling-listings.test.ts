@@ -28,7 +28,7 @@ const PRICES: OpenRouterPriceList = {
   priceOf: (model) => {
     if (model === DEAR) return { promptPerMtok: 4, completionPerMtok: 20 }
     if (model === CHEAP) return { promptPerMtok: 0.1, completionPerMtok: 0.4 }
-    if (model === VARIABLE) return { promptPerMtok: null, completionPerMtok: null }
+    if (model === VARIABLE) return { promptPerMtok: -1, completionPerMtok: -1 }
     return null
   },
 }

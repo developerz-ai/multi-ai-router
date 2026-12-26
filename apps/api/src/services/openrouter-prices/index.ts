@@ -5,7 +5,7 @@ export {
   OPENROUTER_MODELS_URL,
   type OpenRouterPriceFetchDeps,
 } from "./fetch"
-export { exceedsCeiling, hasNoFixedPrice, type ModelPrice } from "./over-ceiling"
+export { exceedsCeiling, hasNoFixedPrice, type ModelPrice, VARIABLE_PRICE } from "./over-ceiling"
 export { type OpenRouterPriceRead, parseOpenRouterPrices, perMillion } from "./parse"
 export {
   createOpenRouterPriceStore,

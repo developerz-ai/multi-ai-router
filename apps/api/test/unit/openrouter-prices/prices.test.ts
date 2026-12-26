@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { OpenRouterModelPriceRow } from "@multi-ai-router/db"
+import { billingRuleFor } from "../../../src/services/dataplane/billing-rule"
 import {
   createOpenRouterPriceStore,
   exceedsCeiling,
@@ -37,7 +38,7 @@ describe("OpenRouter's listing, read as prices per million tokens", () => {
     expect(read).toEqual({
       rows: [
         { modelId: "anthropic/claude-opus-5.5", promptPerMtok: 4, completionPerMtok: 20 },
-        { modelId: "openrouter/auto", promptPerMtok: null, completionPerMtok: null },
+        { modelId: "openrouter/auto", promptPerMtok: -1, completionPerMtok: -1 },
       ],
       unreadable: [],
     })
@@ -84,10 +85,10 @@ describe("a price that is not one number", () => {
 
   test("a variable price stays one, whatever its overrides say", () => {
     expect(read({ prompt: "-1", completion: "-1", overrides: [{ prompt: "0.0000001" }] })).toEqual([
-      [null, null],
+      [-1, -1],
     ])
-    expect(read({ prompt: -1, completion: "0.000002" })).toEqual([[null, null]])
-    expect(hasNoFixedPrice({ promptPerMtok: null, completionPerMtok: null })).toBe(true)
+    expect(read({ prompt: -1, completion: "0.000002" })).toEqual([[-1, -1]])
+    expect(hasNoFixedPrice({ promptPerMtok: -1, completionPerMtok: -1 })).toBe(true)
     expect(hasNoFixedPrice({ promptPerMtok: 0, completionPerMtok: 0 })).toBe(false)
   })
 })
@@ -99,9 +100,8 @@ describe("exceedsCeiling, the pure filter", () => {
     expect(exceedsCeiling({ promptPerMtok: 1, completionPerMtok: 5 }, CEILING)).toBe(false)
   })
 
-  test("an unknown half, or a half the ceiling does not name, never refuses", () => {
-    expect(exceedsCeiling({ promptPerMtok: null, completionPerMtok: null }, CEILING)).toBe(false)
-    expect(exceedsCeiling({ promptPerMtok: null, completionPerMtok: 5 }, CEILING)).toBe(false)
+  test("a variable price, or a half the ceiling does not name, never refuses", () => {
+    expect(exceedsCeiling({ promptPerMtok: -1, completionPerMtok: -1 }, CEILING)).toBe(false)
     expect(exceedsCeiling({ promptPerMtok: 9, completionPerMtok: 1 }, { completion: 5 })).toBe(
       false,
     )
@@ -138,7 +138,7 @@ describe("the warm price store", () => {
 
   test("that a model has no fixed price does not go stale", async () => {
     let now = new Date("2026-12-11T00:00:00Z")
-    const auto = { modelId: "openrouter/auto", promptPerMtok: null, completionPerMtok: null }
+    const auto = { modelId: "openrouter/auto", promptPerMtok: -1, completionPerMtok: -1 }
     const store = createOpenRouterPriceStore({
       load: async () => [{ ...auto, fetchedAt: new Date("2026-12-11T00:00:00Z") }],
       refreshIntervalMs: 30_000,
@@ -147,10 +147,7 @@ describe("the warm price store", () => {
     })
     await store.refresh()
     now = new Date(now.getTime() + 240 * HOUR)
-    expect(store.priceOf("openrouter/auto")).toEqual({
-      promptPerMtok: null,
-      completionPerMtok: null,
-    })
+    expect(store.priceOf("openrouter/auto")).toEqual({ promptPerMtok: -1, completionPerMtok: -1 })
   })
 
   test("a failed reload keeps the last prices", async () => {
@@ -167,5 +164,43 @@ describe("the warm price store", () => {
     fail = true
     await expect(store.refresh()).rejects.toThrow("db down")
     expect(store.priceOf("anthropic/claude-opus-5.5")).not.toBeNull()
+  })
+})
+
+describe("rows a release before the variable mark left in the table", () => {
+  /** What a request is told from such a table, before the first refresh of this release replaces it. */
+  async function judged(
+    model: string,
+    stored: readonly Omit<OpenRouterModelPriceRow, "fetchedAt">[],
+  ) {
+    const prices = createOpenRouterPriceStore({
+      load: async () => stored.map((row) => ({ ...row, fetchedAt: new Date() })),
+      refreshIntervalMs: 30_000,
+      maxAgeMs: 24 * 3_600_000,
+    })
+    await prices.refresh()
+    const rule = billingRuleFor({ priceCeiling: { keyIds: "all", ceiling: CEILING }, prices }, null)
+    return rule?.({ provider: "openrouter", billing: "metered" }, model) ?? null
+  }
+  const NULLS = { promptPerMtok: null, completionPerMtok: null }
+
+  test("an ordinary model stored with no price, or half of one, is served", async () => {
+    // That release wrote NULL for a price it could not read and for a variable one alike.
+    const ordinary = "deepseek/deepseek-v4.1-flash"
+    expect(await judged(ordinary, [{ modelId: ordinary, ...NULLS }])).toBeNull()
+    for (const half of [{ promptPerMtok: 0.1 }, { completionPerMtok: 0.4 }])
+      expect(await judged(ordinary, [{ modelId: ordinary, ...NULLS, ...half }])).toBeNull()
+  })
+
+  test("OpenRouter's own pickers are refused by name, whatever the row says", async () => {
+    for (const stored of [[], [{ modelId: "openrouter/auto", ...NULLS }]])
+      expect(await judged("openrouter/auto", stored)).toContain("no fixed price")
+  })
+
+  test("another vendor's picker is refused once the row says so itself", async () => {
+    const modelId = "nvidia/switchyard"
+    expect(await judged(modelId, [{ modelId, ...NULLS }])).toBeNull()
+    const marked = [{ modelId, promptPerMtok: -1, completionPerMtok: -1 }]
+    expect(await judged(modelId, marked)).toContain("no fixed price")
   })
 })

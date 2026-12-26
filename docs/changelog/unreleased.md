@@ -2,7 +2,7 @@
 
 ## Added
 
-- `SUBSCRIPTION_ONLY_MODELS`: models no account that bills by the token serves, whichever gateway it is. This value keeps GPT and Claude on subscriptions and leaves the open weights alone, and a model released tomorrow needs no edit: `openai/*,anthropic/*,gpt-*,claude-*,chatgpt-*,codex-*,computer-use-*,o1,o1-*,o3,o3-*,o4-*,ft,openai.*,anthropic.*,us.anthropic.*,eu.anthropic.*,apac.anthropic.*,global.anthropic.*,!gpt-oss*,!openai.gpt-oss*,!openai/gpt-oss*,!openai/whisper-*,!text-embedding-*,!gpt-j-*,!gpt-neo*`. The account is passed over and the next one serves; when none is left, a `400` names the model, the setting and the way out. An account that resells a flat-fee plan must have its billing set to `subscription`, or it is passed over too.
+- `SUBSCRIPTION_ONLY_MODELS`: models no account that bills by the token serves, whichever gateway it is. This value keeps GPT and Claude on subscriptions and leaves the open weights alone, and a model released tomorrow needs no edit: `openai/*,anthropic/*,gpt-*,claude-*,chatgpt-*,codex-*,computer-use-*,o1,o1-*,o3,o3-*,o4-*,ft,openai.*,anthropic.*,us.anthropic.*,eu.anthropic.*,apac.anthropic.*,global.anthropic.*,!gpt-oss*,!openai.gpt-oss*,!openai/gpt-oss*,!openai/whisper-*,!text-embedding-*,!gpt-j-*,!gpt-neo*`. The account is passed over and the next one serves. When none is left and a subscription that serves the model is cooling down, the answer is its `429` with `Retry-After`; when no account in scope would serve it but for the setting, a `400` names the model, the setting and the way out. An account that resells a flat-fee plan must have its billing set to `subscription`, or it is passed over too.
 - `OPENROUTER_MAX_PRICE_KEYS=*` puts every router key under the OpenRouter price ceiling, and the router's own requests and model lists with them.
 
 ## Changed
@@ -10,8 +10,8 @@
 - The OpenRouter price ceiling is applied while an account is chosen, not after. A pool's overflow account now serves a model that is over the price at OpenRouter, a session bound to such an account moves, and an out-of-credits OpenRouter account no longer answers "top up" for a model it would be refused anyway.
 - Under a ceiling, an OpenRouter model with no fixed price (`openrouter/auto`, any id listed at `-1`, a preset) is refused; `openrouter/free` is not. A model whose price for long prompts is over the ceiling counts as over it. A request whose `models` fallbacks or OpenRouter server tools would run a refused model is not sent to an OpenRouter account.
 - `router_pool_model_available_accounts` no longer counts an account that would be refused the model by either setting.
-- Discover, the hourly auto-add, Test now and the recovery probes leave out the models the account may not be billed for.
-- The `400` for a model over the ceiling carries `signal: model-unsupported` in `error.router`, as every "nobody here serves this model" does, also when OpenRouter was the one to refuse it. Its `code` is `invalid_request` in both cases.
+- Discover, the hourly auto-add, Test now and the recovery probes leave out the models the account may not be billed for. With the ceiling on every key, the router's own requests to OpenRouter carry `provider.max_price` as a client's do.
+- The `400` for a model over the ceiling now has an `error.router` with `signal: model-unsupported`, also when OpenRouter was the one to refuse it. Its `code` is what it was: `price_ceiling_exceeded` when OpenRouter refused, `invalid_request` when the listed price did. The first no longer has the `x-router-account`, `x-router-provider` and `x-router-served-model` headers of a relayed answer; `error.router.accounts` names the account.
 
 ## Fixed
 

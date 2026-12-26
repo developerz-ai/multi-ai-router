@@ -137,6 +137,7 @@ async function ask(
   const res = await app.request(path, post(body, bearer()))
   return {
     status: res.status,
+    headers: res.headers,
     text: await res.text(),
     hosts: upstream.calls.map((call) => new URL(call.url).host.split(".")[0]),
     bodies: upstream.calls.map((call) => JSON.parse(call.body)),
@@ -344,6 +345,8 @@ describe("the account that would bill is the only one left", () => {
     const result = await ask(chat(GPT), { accounts: [cooling, openrouter()] })
     expect(result.hosts).toEqual([])
     expect(result.status).toBe(429)
+    expect(Number(result.headers.get("retry-after"))).toBeGreaterThan(0)
+    expect(result.text).toContain("SUBSCRIPTION_ONLY_MODELS")
   })
 
   test("a subscription that must be reconnected says so, and the rule is named beside it", async () => {
@@ -352,6 +355,14 @@ describe("the account that would bill is the only one left", () => {
     expect(result.hosts).toEqual([])
     expect(result.status).toBe(503)
     expect(result.text).toContain("sub needs re-auth")
+    expect(result.text).toContain("SUBSCRIPTION_ONLY_MODELS")
+  })
+
+  test("a subscription out of credits is a 402: the account that serves the model is the reason", async () => {
+    const spent = subscription("sub", { status: "exhausted" })
+    const result = await ask(chat(GPT), { accounts: [spent, openrouter()] })
+    expect(result.hosts).toEqual([])
+    expect(result.status).toBe(402)
     expect(result.text).toContain("SUBSCRIPTION_ONLY_MODELS")
   })
 
@@ -435,6 +446,34 @@ describe("a body that makes OpenRouter run another model", () => {
         hosts: ["sub"],
       })
     }
+  })
+
+  test("an agent's sixty long tools are served from OpenRouter, a tools array nobody reads is not", async () => {
+    const functions = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        type: "function",
+        function: {
+          name: `t${i}`,
+          description: "d".repeat(20_000),
+          parameters: { type: "object" },
+        },
+      }))
+    const agent = chat(CHEAP, { tools: functions(60), user: "openrouter:advisor" })
+    const served = await ask(agent, { accounts: [openrouter()] })
+    expect(served).toMatchObject({ status: 200, hosts: ["or"] })
+    expect(served.bodies[0]?.tools).toHaveLength(60)
+
+    const attack = chat(CHEAP, {
+      tools: [...functions(200), { type: "openrouter:advisor", parameters: { model: GPT } }],
+    })
+    expect(await ask(attack, { accounts: [openrouter()] })).toMatchObject({
+      status: 400,
+      hosts: [],
+    })
+    expect(await ask(attack, { accounts: [openrouter(), subscription()] })).toMatchObject({
+      status: 200,
+      hosts: ["sub"],
+    })
   })
 
   test("an account that is not OpenRouter still serves the request", async () => {

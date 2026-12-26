@@ -1,6 +1,7 @@
 import { z } from "zod"
+import { isRecord } from "../../translate/shared/is-record"
 import { mayHold, memberValue, topLevelMembers } from "./members"
-import { MODEL_NAME_MAX_BYTES } from "./scanner-types"
+import { type ByteSpan, MODEL_NAME_MAX_BYTES } from "./scanner-types"
 
 /**
  * What a body makes OpenRouter run **beside** its `model`: the fallbacks in `models`, and the models
@@ -12,7 +13,7 @@ import { MODEL_NAME_MAX_BYTES } from "./scanner-types"
  * account the rule covers; a body that uses none costs a few byte searches and is not walked.
  */
 export interface NamedModels {
-  /** `null`: more than {@link NAMES_MAX}, so they were not read. */
+  /** `null`: more than {@link NAMES_MAX}, or in more than is parsed to find them, so not read. */
   readonly names: readonly string[] | null
   /** The part of the body that lets OpenRouter run a model nothing here names, or `null`. */
   readonly unnamed: string | null
@@ -34,6 +35,15 @@ const MODELS_MAX_BYTES = NAMES_MAX * MODEL_NAME_MAX_BYTES
 
 const SERVER_TOOL = "openrouter:"
 
+/**
+ * A `tools` array that names an OpenRouter tool is decoded and parsed up to here. Parsing it holds the
+ * event loop all requests share, half a millisecond at this size for tools with schemas and some
+ * milliseconds for the smallest, where the body limit would allow sixty times more. It is sixty
+ * functions of eight kilobytes each, and an array that names no OpenRouter tool has no such limit: it
+ * is searched and never decoded.
+ */
+export const TOOLS_MAX_BYTES = 512 * 1024
+
 /** Server tools that run no model. One that appears later is refused until it is known here. */
 const RUNS_NO_MODEL: ReadonlySet<string> = new Set([
   "web_search",
@@ -47,7 +57,6 @@ const RUNS_NO_MODEL: ReadonlySet<string> = new Set([
   "experimental__search_models",
 ])
 
-const Tool = z.object({ type: z.string(), parameters: z.unknown().optional() })
 const Parameters = z.object({ model: z.string().optional(), tools: z.unknown().optional() })
 
 export function namedModels(bytes: Uint8Array): NamedModels {
@@ -57,11 +66,24 @@ export function namedModels(bytes: Uint8Array): NamedModels {
   if (values === undefined) return NONE
 
   const models = values.get("models")
-  if (models !== undefined && models.end - models.start > MODELS_MAX_BYTES) return UNREAD
+  if (sizeOf(models) > MODELS_MAX_BYTES) return UNREAD
   const names = [memberValue(bytes, models)].flat().filter((name) => typeof name === "string")
   if (names.length > NAMES_MAX) return UNREAD
-  const preset = (memberValue(bytes, values.get("preset")) ?? null) !== null ? "its preset" : null
-  return withToolModels(names, preset, memberValue(bytes, values.get("tools")))
+  const preset = statesValue(bytes, values.get("preset")) ? "its preset" : null
+  const tools = values.get("tools")
+  if (tools === undefined || !mayHold(bytes.subarray(tools.start, tools.end), SERVER_TOOL))
+    return { names, unnamed: preset }
+  if (sizeOf(tools) > TOOLS_MAX_BYTES) return UNREAD
+  return withToolModels(names, preset, memberValue(bytes, tools))
+}
+
+function sizeOf(span: ByteSpan | undefined): number {
+  return span === undefined ? 0 : span.end - span.start
+}
+
+/** Whether a member is there and is not `null`, the one value of four bytes that starts with `n`. */
+function statesValue(bytes: Uint8Array, span: ByteSpan | undefined): boolean {
+  return span !== undefined && !(sizeOf(span) === 4 && bytes[span.start] === 0x6e)
 }
 
 /** Adds what the server tools run. A subagent has tools of its own, so the lists are walked as found. */
@@ -72,15 +94,15 @@ function withToolModels(names: string[], preset: string | null, tools: unknown):
   for (const list of lists) {
     if (!Array.isArray(list)) continue
     for (const entry of list) {
-      const tool = Tool.safeParse(entry).data
-      if (tool === undefined || !tool.type.startsWith(SERVER_TOOL)) continue
-      const kind = tool.type.slice(SERVER_TOOL.length)
+      if (!isRecord(entry) || typeof entry.type !== "string") continue
+      if (!entry.type.startsWith(SERVER_TOOL)) continue
+      const kind = entry.type.slice(SERVER_TOOL.length)
       if (RUNS_NO_MODEL.has(kind)) continue
       read++
       if (read > NAMES_MAX) return UNREAD
-      const parameters = Parameters.safeParse(tool.parameters ?? {}).data
+      const parameters = Parameters.safeParse(entry.parameters ?? {}).data
       if (parameters === undefined || !namesItsModel(kind, parameters.model))
-        unnamed ??= `its tool ${kind.length > 64 ? "openrouter:…" : tool.type}`
+        unnamed ??= `its tool ${kind.length > 64 ? "openrouter:…" : entry.type}`
       if (parameters?.model !== undefined) names.push(parameters.model)
       lists.push(parameters?.tools)
     }

@@ -59,6 +59,7 @@ never from a path inside `src/`. Console code takes types from there and runtime
 | `CredentialDecryptError` | `credential_decrypt_failed` | 500 | Wrong/rotated `ENCRYPTION_KEY`, or a corrupt record |
 | `TranslationError` | `translation_failed` | 400 | A cross-dialect conversion would be unfaithful — raised *before* the upstream call |
 | `InvalidRequestError` | `invalid_request` | 400 | Refused at the edge before routing: empty body, no `model`, or a model name past the ceiling. Nothing was translated |
+| `PriceCeilingExceededError` | `price_ceiling_exceeded` | 400 | OpenRouter refused the model by the operator's price ceiling for this router key |
 | `UnsupportedContentEncodingError` | `unsupported_content_encoding` | 415 | The body arrived under a `Content-Encoding`; the router does not decode request bodies |
 | `RequestTooLargeError` | `request_too_large` | 413 | The body is past the configured ceiling |
 | `ModelNotFoundError` | `model_not_found` | 404 | No account in the key's scope serves the named model |

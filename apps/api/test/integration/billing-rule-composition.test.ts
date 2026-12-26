@@ -22,6 +22,10 @@ const CHEAP = "tencent/hy4-flash"
 /** The release after it, which OpenRouter lists beside it. */
 const CHEAPER = "tencent/hy4.1-flash"
 const DEAR = "newvendor/dear-1"
+/** Picks another model for each request, and says so with OpenRouter's `-1`. */
+const PICKER = "nvidia/switchyard"
+/** A row as an older release left it: no price, and no word on why. */
+const UNREAD = "newvendor/cheap-1"
 const VENDOR = "openai/gpt-6-luna"
 
 const logger = silentLogger()
@@ -40,6 +44,7 @@ function composed(overrides: Record<string, string> = {}): Runtime {
       OPENROUTER_MAX_PRICE_KEYS: "*",
       OPENROUTER_MAX_PRICE_PROMPT: "1",
       OPENROUTER_MAX_PRICE_COMPLETION: "5",
+      ACCOUNT_TEST_NOW_COOLDOWN_SECONDS: "0",
       ...overrides,
     }),
     database: database.db,
@@ -89,10 +94,12 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
         { modelId: CHEAP, promptPerMtok: 0.1, completionPerMtok: 0.4 },
         { modelId: CHEAPER, promptPerMtok: 0.1, completionPerMtok: 0.3 },
         { modelId: DEAR, promptPerMtok: 3, completionPerMtok: 15 },
+        { modelId: PICKER, promptPerMtok: -1, completionPerMtok: -1 },
         { modelId: VENDOR, promptPerMtok: 0.2, completionPerMtok: 1 },
       ],
       new Date(),
     )
+    await database.sql`insert into openrouter_model_prices (model_id, fetched_at) values (${UNREAD}, now())`
     runtime = composed()
     await runtime.start()
     const created = await runtime.admin.accounts.create({
@@ -147,6 +154,7 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
     for (const [model, rule] of [
       [VENDOR, "SUBSCRIPTION_ONLY_MODELS"],
       [DEAR, "price ceiling ($1/M in, $5/M out)"],
+      [PICKER, "no fixed price"],
     ] as const) {
       const answer = await ask(model)
       expect(answer.status).toBe(400)
@@ -156,7 +164,7 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
   })
 
   test("any other model is served, under the ceiling on the wire", async () => {
-    for (const model of [CHEAP, "newvendor/listed-a-minute-ago", "openai/gpt-oss-120b"]) {
+    for (const model of [CHEAP, UNREAD, "newvendor/listed-a-minute-ago", "openai/gpt-oss-120b"]) {
       const answer = await ask(model)
       expect(answer.status).toBe(200)
       expect(answer.sent[0]?.body).toMatchObject({
@@ -211,6 +219,12 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
     if (!tested.ok) throw new Error(JSON.stringify(tested.failure))
     expect(tested.value.message).toContain("SUBSCRIPTION_ONLY_MODELS")
     expect(sent).toEqual([])
+
+    // What it does ask for goes under the ceiling: nobody here knows this one's price.
+    await runtime.admin.testNow.test(account, { model: "newvendor/listed-a-minute-ago" })
+    expect(sent.map((call) => call.body)).toMatchObject([
+      { provider: { max_price: { prompt: 1, completion: 5 } } },
+    ])
 
     const found = await runtime.admin.discoverModels.discover(account)
     if (!found.ok) throw new Error(JSON.stringify(found.failure))

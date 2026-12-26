@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { MODEL_NAME_MAX_BYTES } from "../../../src/services/dataplane"
 import { billingRuleFor } from "../../../src/services/dataplane/billing-rule"
-import { NAMES_MAX } from "../../../src/services/dataplane/body/named-models"
+import { NAMES_MAX, TOOLS_MAX_BYTES } from "../../../src/services/dataplane/body/named-models"
 import type { BilledAccount } from "../../../src/services/routing"
 
 /**
@@ -91,6 +91,77 @@ describe("the names a request brings", () => {
       expect(longest).toBeLessThanOrEqual(NAMES_MAX * MODEL_NAME_MAX_BYTES)
     } finally {
       parse.mockRestore()
+    }
+  })
+
+  describe("the tools array", () => {
+    /** What a coding agent sends: a function per tool, each with a schema of some kilobytes. */
+    const functions = (count: number, bytes: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        type: "function",
+        function: { name: `tool_${i}`, description: "d".repeat(bytes), parameters: {} },
+      }))
+    const advisor = { type: "openrouter:advisor", parameters: { model: "openai/gpt-6-luna" } }
+    const said = [{ role: "user", content: "what is openrouter:advisor?" }]
+    /** The longest text the body reader decoded, by whichever way it did. */
+    const longestRead = (act: () => void) => {
+      const parse = spyOn(JSON, "parse")
+      const decode = spyOn(TextDecoder.prototype, "decode")
+      try {
+        act()
+        return Math.max(
+          0,
+          ...parse.mock.calls.map(([text]) => text.length),
+          ...decode.mock.calls.map(([bytes]) => bytes?.byteLength ?? 0),
+        )
+      } finally {
+        parse.mockRestore()
+        decode.mockRestore()
+      }
+    }
+
+    test("too long to read and holding an OpenRouter tool: passed over without decoding it", () => {
+      const { judge } = ruled({ model: "a/b", tools: [...functions(2_000, 4_000), advisor] })
+      const read = longestRead(() => {
+        for (const account of [OPENROUTER, GATEWAY]) expect(judge(account)).toContain("tools")
+        expect(judge(SUBSCRIPTION)).toBeNull()
+      })
+      expect(read).toBeLessThanOrEqual(TOOLS_MAX_BYTES)
+    })
+
+    test("sixty function tools with long schemas are nobody's business, whatever is said of OpenRouter", () => {
+      for (const bytes of [4_000, 40_000]) {
+        const { asked, judge } = ruled({
+          model: "a/b",
+          messages: said,
+          tools: functions(60, bytes),
+        })
+        const read = longestRead(() => {
+          expect(judge(OPENROUTER)).toBeNull()
+          expect(judge(GATEWAY)).toBeNull()
+        })
+        expect(asked).toEqual(["a/b", "a/b"])
+        // Not even decoded, only the body's own keys: no tool of theirs is one of OpenRouter's.
+        expect(read).toBeLessThan(100)
+      }
+    })
+
+    test("sixty of them beside an OpenRouter tool are read, and its model is judged", () => {
+      const { judge } = ruled({ model: "a/b", tools: [...functions(60, 4_000), advisor] })
+      expect(judge(OPENROUTER)).toContain("openai/gpt-6-luna")
+    })
+  })
+
+  test("a preset is seen without being read", () => {
+    const { judge } = ruled({ model: "a/b", preset: "p".repeat(2_000_000) })
+    const decode = spyOn(TextDecoder.prototype, "decode")
+    try {
+      expect(judge(OPENROUTER)).toContain("preset")
+      expect(judge(GATEWAY)).toBeNull()
+      const longest = Math.max(0, ...decode.mock.calls.map(([bytes]) => bytes?.byteLength ?? 0))
+      expect(longest).toBeLessThan(100)
+    } finally {
+      decode.mockRestore()
     }
   })
 

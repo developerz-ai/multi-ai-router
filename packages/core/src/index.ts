@@ -89,6 +89,7 @@ export {
   ModelNotFoundError,
   NoHealthyAccountError,
   PoolNotFoundError,
+  PriceCeilingExceededError,
   QuotaExhaustedError,
   RequestTooLargeError,
   RetryableRouterError,

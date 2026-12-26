@@ -1,5 +1,6 @@
 import type { OpenRouterModelPriceInput } from "@multi-ai-router/db"
 import { z } from "zod"
+import { VARIABLE_PRICE } from "./over-ceiling"
 
 /**
  * OpenRouter's public model list, as far as the billing rule reads it. Provenance:
@@ -21,7 +22,7 @@ const Entry = z.object({
 const Listing = z.object({ data: z.array(z.unknown()) })
 
 export interface OpenRouterPriceRead {
-  /** Each price the dearest the model can charge; both `null` for a variable one. */
+  /** Each price the dearest the model can charge; both `VARIABLE_PRICE` for a variable one. */
   readonly rows: OpenRouterModelPriceInput[]
   /** The models listed with a price nobody here can read. */
   readonly unreadable: readonly string[]
@@ -38,7 +39,11 @@ export function parseOpenRouterPrices(body: unknown): OpenRouterPriceRead | null
     if (!entry.success) continue
     const { id, pricing } = entry.data
     if (isVariable(pricing?.prompt) || isVariable(pricing?.completion)) {
-      rows.set(id, { modelId: id, promptPerMtok: null, completionPerMtok: null })
+      rows.set(id, {
+        modelId: id,
+        promptPerMtok: VARIABLE_PRICE,
+        completionPerMtok: VARIABLE_PRICE,
+      })
       continue
     }
     const promptPerMtok = dearest(pricing, "prompt")
@@ -49,9 +54,11 @@ export function parseOpenRouterPrices(body: unknown): OpenRouterPriceRead | null
   return { rows: [...rows.values()], unreadable }
 }
 
-/** OpenRouter's mark for a price that depends on the request: `"-1"`, and nothing else. */
+/** {@link VARIABLE_PRICE} as the listing spells it, `"-1"`, and nothing else. */
 function isVariable(price: unknown): boolean {
-  return (typeof price === "string" || typeof price === "number") && Number(price) === -1
+  return (
+    (typeof price === "string" || typeof price === "number") && Number(price) === VARIABLE_PRICE
+  )
 }
 
 /** `null` when the model's own price is unreadable; an override that states none changes nothing. */

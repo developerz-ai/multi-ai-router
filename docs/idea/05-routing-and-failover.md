@@ -172,9 +172,11 @@ rule's own sentence (`billing-rule.ts`; the rule is in
 [03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles)).
 It is read before the account's status, because no state changes it: read as `exhausted`, the account
 would ask for a top-up that serves nobody, and as cooling, for a wait that ends in the same refusal. So
-the next account serves, a pool's overflow member is engaged, and a session bound to it moves. When it
-is why nobody is left the answer is a `400`, not the `404`: coding agents answer a `404` with their own
-"no such model" and drop the sentence, and here the model exists.
+the next account serves, a pool's overflow member is engaged, and a session bound to it moves. Like any
+other `model-unsupported` it leaves the answer to the accounts that do serve the model: a cooling one is
+still a `429` with its `Retry-After`. Only when every account in scope is `model-unsupported`, one of them
+by the rule, is the answer a `400`, not the `404`: coding agents answer a `404` with their own "no such
+model" and drop the sentence, and here the model exists.
 
 A model the upstream itself refused as unknown (`model-unsupported`) is learned per account
 (`AccountSnapshot.refusedModels`, keyed by the upstream name after alias mapping, each with an
