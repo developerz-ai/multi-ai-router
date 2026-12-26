@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { VERSION } from "@multi-ai-router/core"
+import { UsageOutcome, VERSION } from "@multi-ai-router/core"
 import { createDatabase, type DatabaseHandle } from "@multi-ai-router/db"
 import { createApp } from "../../src/app"
 import { createRuntime, type Runtime } from "../../src/composition"
@@ -421,6 +421,56 @@ describe("the composed runtime reaches the exposition", () => {
 
   test("the version label is the constant every other surface reports", async () => {
     expect(await scrape({})).toContain(`router_build_info{version="${VERSION}",revision=`)
+  })
+
+  const usageZeros = [
+    "router_usage_records_dropped_total 0",
+    'router_usage_write_failures_total{disposition="retried"} 0',
+    'router_usage_write_failures_total{disposition="discarded"} 0',
+  ]
+  const outcomeZeros = UsageOutcome.options.map(
+    (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 0`,
+  )
+
+  test("the first scrape has failure baselines but no runtime-only series", async () => {
+    const lines = (await scrape({})).split("\n")
+
+    for (const line of [
+      ...usageZeros,
+      ...outcomeZeros,
+      'router_metric_series_dropped_total{metric="router_requests_total"} 0',
+      'router_metric_series_dropped_total{metric="router_event_loop_delay_seconds"} 0',
+      'claude_fast_fallback_total{reason="credential"} 0',
+      'claude_fast_fallback_total{reason="model"} 0',
+      'claude_fast_fallback_total{reason="profile"} 0',
+      'router_task_runs_total{task="janitor_sweep",outcome="failed"} 0',
+    ]) {
+      expect(lines).toContain(line)
+    }
+    expect(
+      lines.filter((line) => /^router_(requests|upstream_errors|failovers)_total\{/.test(line)),
+    ).toEqual([])
+    expect(
+      lines.filter((line) => line.startsWith('router_task_runs_total{task="pool_roster_check"')),
+    ).toEqual([])
+    expect(lines).not.toContain(
+      'router_metric_series_dropped_total{metric="router_metric_series_dropped_total"} 0',
+    )
+  })
+
+  test("the first scrape has all usage loss baselines even at a ceiling of one", async () => {
+    const lines = (await scrape({ METRICS_MAX_SERIES_PER_METRIC: "1" })).split("\n")
+
+    for (const line of [...usageZeros, ...outcomeZeros]) expect(lines).toContain(line)
+    expect(lines).toContain(
+      'router_metric_series_dropped_total{metric="router_usage_write_failures_total"} 0',
+    )
+    expect(lines).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="success"} 0',
+    )
+    expect(lines).toContain(
+      'router_client_release_lookups_total{release="codex-cli",outcome="failed"} 0',
+    )
   })
 
   // Two alarms rest on these, and a series that is missing never fires one: a wire that goes away

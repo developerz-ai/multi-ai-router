@@ -76,6 +76,8 @@ export interface RouterMetrics {
   observeUsageAdmission(milliseconds: number): void
   /** One upstream attempt. Fed from the usage recorder's drain, off the request path. */
   observeUsage(record: UsageRecord): void
+  /** Reserves failure baselines for the tasks configured on this replica. */
+  seedTaskFailures(tasks: readonly TickResult["task"][]): void
   observeTask(tick: TickResult): void
   /** Replaces the account and quota gauges wholesale. Called per scrape, never per request. */
   setInventory(snapshot: RoutingSnapshot): void

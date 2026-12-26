@@ -199,6 +199,54 @@ describe("series cardinality ceiling", () => {
     expect(registry.expose()).toContain('spray{id="a"} 2')
   })
 
+  test("explicit seeds preserve totals and leave room for observed tuples", () => {
+    const limits: string[] = []
+    const dropped: string[] = []
+    const registry = createRegistry({
+      maxSeriesPerMetric: 1,
+      onSeriesLimit: (metric) => limits.push(metric),
+      onSeriesDropped: (metric) => dropped.push(metric),
+    })
+    const c = registry.counter({ name: "spray", help: "h", labels: ["id"] })
+    const samples = () =>
+      registry
+        .expose()
+        .split("\n")
+        .filter((line) => line.startsWith("spray{"))
+
+    c.seed({ id: "seed-a" })
+    c.seed({ id: "seed-b" })
+    c.seed({ id: "seed-c" })
+    expect(samples()).toEqual([
+      'spray{id="seed-a"} 0',
+      'spray{id="seed-b"} 0',
+      'spray{id="seed-c"} 0',
+    ])
+
+    c.inc({ id: "seed-a" }, 2)
+    c.seed({ id: "seed-a" })
+    c.inc({ id: "observed" }, 5)
+    c.seed({ id: "observed" })
+    c.seed({ id: "observed" })
+    c.inc({ id: "new" }, 3)
+    expect(dropped).toEqual([])
+    expect(limits).toEqual([])
+
+    c.inc({ id: "overflow" })
+    c.inc({ id: "overflow" })
+    c.inc({ id: "seed-b" })
+    c.inc({ id: "observed" })
+    expect(samples()).toEqual([
+      'spray{id="seed-a"} 2',
+      'spray{id="seed-b"} 1',
+      'spray{id="seed-c"} 0',
+      'spray{id="observed"} 6',
+      'spray{id="new"} 3',
+    ])
+    expect(dropped).toEqual(["spray", "spray"])
+    expect(limits).toEqual(["spray"])
+  })
+
   test("the default ceiling bounds memory even with no options passed", () => {
     const registry = createRegistry()
     const c = registry.counter({ name: "spray", help: "h", labels: ["id"] })
@@ -232,6 +280,7 @@ describe("collectors and registration order", () => {
     registry.counter({ name: "zeta", help: "h", labels: [] }).inc({})
     registry.counter({ name: "alpha", help: "h", labels: [] }).inc({})
 
+    expect(registry.familyNames()).toEqual(["zeta", "alpha"])
     const body = registry.expose()
     expect(body.indexOf("zeta")).toBeLessThan(body.indexOf("alpha"))
   })

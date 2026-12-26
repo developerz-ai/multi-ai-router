@@ -80,7 +80,10 @@ export function createInventoryMetrics(
             : sample.servedPoolId === poolId
               ? "success_here"
               : "success_elsewhere"
-        requests.inc({ pool_id: poolId, model: sample.model, result })
+        const labels = { pool_id: poolId, model: sample.model, result }
+        // A success can fill the observation budget before the first scrape seeds this tuple.
+        if (result === "failure") requests.seed(labels)
+        requests.inc(labels)
       }
     },
     collect(snapshot: RoutingSnapshot) {
@@ -100,6 +103,7 @@ export function createInventoryMetrics(
       }
       for (const reading of countInventory(snapshot, inventory, options)) {
         const labels = { pool_id: reading.poolId, model: reading.model }
+        requests.seed({ ...labels, result: "failure" })
         available.set({ ...labels, admission: "ordinary" }, reading.ordinary)
         available.set({ ...labels, admission: "recovery" }, reading.recovery)
       }

@@ -13,7 +13,7 @@ export type {
   UsageQueueSample,
 } from "./metric-types"
 
-import { UNKNOWN_REVISION, VERSION } from "@multi-ai-router/core"
+import { UNKNOWN_REVISION, UsageOutcome, VERSION } from "@multi-ai-router/core"
 import { PRICE_TABLE_AS_OF } from "../services/cost"
 import { createFailoverTracker } from "./failovers"
 import { createInventoryMetrics } from "./inventory"
@@ -30,7 +30,7 @@ import { createUsageObservations } from "./usage-observations"
  *
  * That is the point. Attempt-level series are fed from the usage recorder's **background drain**,
  * not from the dispatch loop, so a metric write can never sit between a client and its first
- * token (CLAUDE.md non-negotiable 8). The two client-request series are fed once per request, at
+ * token (CLAUDE.md non-negotiable 8). The client-request series are fed once per request, at
  * the single place a request is known to have ended, because no attempt row can name which
  * attempt the client's answer came from.
  *
@@ -53,6 +53,12 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     options.metricInventory ?? {},
     options.inventorySelectionOptions,
   )
+  const requestOutcomes = s.registry.counter({
+    name: "router_request_outcomes_total",
+    help: "Terminal client requests by outcome, with a zero baseline for every outcome at boot.",
+    labels: ["outcome"],
+  })
+  for (const outcome of UsageOutcome.options) requestOutcomes.seed({ outcome })
   const bindingWait = s.registry.histogram({
     name: "router_session_binding_wait_seconds",
     help: "Elapsed awaited session binding reads, including database pool queue, query and promise wait.",
@@ -78,6 +84,10 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
   )
   const self = createSelfMetrics(s.registry)
   countDropped = self.seriesDropped
+  self.seedSeriesDrops(s.registry.familyNames())
+  s.usageRecordsDropped.seed({})
+  s.usageWriteFailures.seed({ disposition: "retried" })
+  s.usageWriteFailures.seed({ disposition: "discarded" })
   const consecutiveFailures = new Map<string, number>()
   let droppedSeen = 0
   let retriedSeen = 0
@@ -105,6 +115,7 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
         usageAdmission.observe({}, milliseconds / 1_000)
     },
     observeRequest(sample) {
+      requestOutcomes.inc({ outcome: sample.outcome })
       inventory.observe(sample)
       const ingress_dialect = sample.ingressDialect
       // Unset means the producer predates the flag: label as before rather than fold every model.
@@ -117,6 +128,10 @@ export function createMetrics(options: MetricsOptions = {}): RouterMetrics {
     },
 
     observeUsage,
+
+    seedTaskFailures(tasks) {
+      for (const task of tasks) s.taskRuns.seed({ task, outcome: "failed" })
+    },
 
     observeTask(tick) {
       const task = tick.task

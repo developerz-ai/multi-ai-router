@@ -1110,6 +1110,7 @@ There is no quota endpoint on the data plane.
 
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
+| `router_request_outcomes_total` | counter | `outcome` | Terminal client requests, counted once alongside `router_requests_total`. Every shared `UsageOutcome` starts at zero at boot, independently of runtime labels and the observation series ceiling. Use for deployment-wide request alerts |
 | `router_build_info` | gauge | `version`, `revision` | Always `1`; the labels are the payload. First in the exposition. Join on it — `router_build_info * on() group_left(version) …` — to annotate a graph with the build that produced it, instead of putting a `version` label on every other series and multiplying their cardinality to say the same thing once. `revision` is the commit sha the image was built from, because a version is not an identity: a rebuilt `latest`, an rc cut twice and a locally built image all report the same one. `unknown` when nothing stamped the build (`ROUTER_REVISION`) — never a fabricated sha |
 | `router_requests_total` | counter | `ingress_dialect`, `model`, `key_id`, `outcome` | Client-facing requests. `model` is the requested name when this deployment serves it, `other` when it is not known to ([label discipline](#label-discipline)). Every request that reaches an inference route counts once, including one refused **before** dispatch — an unknown key (`key_id="none"`), a key store that could not answer — under its own `outcome`, so an alert on this counter sees them (`middleware/requestCounting.ts`), and a body over `MAX_REQUEST_BODY_BYTES` (`outcome="request_too_large"`): the listener has no ceiling of its own to refuse it first (`config/listen.ts`) |
 | `router_pool_serving_members` | gauge | `pool_id`, `kind`, `pool_name` | Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Every pool, no inventory needed. `kind` is `vend` for a vend-only pool, `inference` for an inference-capable pool (absent pool kind is `inference`). `pool_name` is the operator's name for it, for the alert to say. **Alert at `0` on `kind="inference"`**: the pool has no member left to serve, so every request to it fails over or is refused (13.14). A vend-only pool structurally has `0` inference serving members: its keys are leased, not inferred, so a zero there is not an inference outage. The gauge covers inference availability, not vend readiness, so pair the alert with the absent-success alert below |
@@ -1137,12 +1138,12 @@ There is no quota endpoint on the data plane.
 | `router_usage_queue_depth` | gauge | — | Pending `UsageRecord`s awaiting batch write, the batch held for its retry included. Rising depth means reporting lag, not request lag |
 | `router_usage_admission_seconds` | histogram | — | Background usage admission transaction duration, including database pool and history-lock wait. Observed on successful and failed attempts; excludes the subsequent account last-used stamp |
 | `router_usage_records_dropped_total` | counter | — | Records shed on queue overflow. Non-zero means the reporting path is behind; traffic is unaffected. A **different** failure from the one below, with a different fix: a bigger queue, versus a database that is up |
-| `router_usage_write_failures_total` | counter | `disposition` (`retried`\|`discarded`) | Usage records the database refused. `retried` counts each refused write — the records are kept and retried through the outage (bounded by `USAGE_RETRY_BUFFER_MAX`), reporting is late, nothing is lost. `discarded` counts records **gone**: a row bisected out as unwritable, or the oldest dropped when the retry buffer overflowed. **Never summed**: an alert on the sum pages for every blip. Alert on `discarded` |
+| `router_usage_write_failures_total` | counter | `disposition` (`retried`\|`discarded`) | Usage records the database refused. `retried` counts refused writes for records kept for retry (bounded by `USAGE_RETRY_BUFFER_MAX`). `discarded` counts records **gone**: a row bisected out as unwritable, or the oldest dropped when the retry buffer overflowed. Do not sum the dispositions for a loss alert |
 | `router_claude_accounts_unowned` | gauge | — | Claude accounts this process does not own and so cannot use. Above 0 for the seconds a [release](09-deployment.md#a-release-under-local-same-node-shared-rwo-volume) hands them over. **Alert when it stays above 0 for two minutes**: the process before this one kept them, or this one cannot take them, and `/readyz` stays `200` because everything else is served |
 | `router_sdk_subprocesses` | gauge | — | `claude` subprocesses running on this replica right now. Against `CLAUDE_SDK_MAX_CONCURRENCY` this is **memory in use**, not throughput — every one of them is a ~245 MB native binary ([09-deployment.md](09-deployment.md#sizing)). Per replica, like the gate itself. Counts the console's "Test now" probe too: it spawns the same process and takes the same slot |
 | `router_sdk_subprocess_queue_depth` | gauge | — | Subscription requests **waiting** for a subprocess slot. Zero at any occupancy is a ceiling that fits; sustained depth is the signal to raise `CLAUDE_SDK_MAX_CONCURRENCY` (if RAM allows) or add a replica. Read it with the gauge above: full-and-empty is saturated-but-sufficient, full-and-queuing is not |
-| `router_metric_series_dropped_total` | counter | `metric` | Observations refused because `metric` was at `METRICS_MAX_SERIES_PER_METRIC`. Any increase means that metric under-reports from then on; alert on `> 0` |
-| `claude_fast_fallback_total` | counter | `reason` | Claude subscription requests fast mode handed to the Agent SDK (`credential`, `model`, `profile`, …). A steady count for one reason means an account never takes the fast path; the invoker also warns once per account and reason |
+| `router_metric_series_dropped_total` | counter | `metric` | Observations refused because `metric` was at `METRICS_MAX_SERIES_PER_METRIC`. Starts at `0` for every other registered family, even if that family has no samples yet. The counter does not report refusals for itself. An increase means the named metric is under-reporting |
+| `claude_fast_fallback_total` | counter | `reason` | Claude subscription requests fast mode handed to the Agent SDK. Each of the three reasons (`credential`, `model`, `profile`) starts at `0` at boot. A continuing increase for one reason indicates repeated fallback; the invoker also warns once per account and reason |
 | `router_client_release_lookups_total` | counter | `release`, `outcome` | Lookups of the client release a gated model listing names (`codex-cli`: the latest `@openai/codex` on npm, which the ChatGPT/Codex listing sends as `client_version`), `success` or `failed`. A failed one fails that listing as `client_release_unresolved` and leaves every catalog as it was; the warn line names the URL and the fix. Both series of every release a driver declares exist at `0` from boot, so `increase(router_client_release_lookups_total{outcome="failed"}[2h]) > 0` catches the first failure |
 | `routing_catalog_loaded_at_seconds` | gauge | — | Unix time the warm routing catalog last loaded. A failed periodic refresh keeps the last snapshot and logs `warm snapshot refresh failed`; alert when this falls more than a few `CATALOG_REFRESH_SECONDS` behind |
 | `model_catalog_loaded_at_seconds` | gauge | — | The same for the warm model catalog |
@@ -1150,6 +1151,31 @@ There is no quota endpoint on the data plane.
 | `router_event_loop_delay_seconds` | gauge | `quantile` (`0.5`\|`0.99`\|`1`) | Event-loop lateness **since the previous scrape** (`perf_hooks.monitorEventLoopDelay`, 20 ms resolution; `1` is the maximum). Absent for an interval with no reading rather than repeating a stale one. A blocked loop delays every request on the replica |
 | `router_db_pool_connections` | gauge | `state` (`in_use`\|`idle`\|`waiting`) | Postgres connections against the fixed pool ceiling (`DB_POOL_MAX`, one pool for the admin plane, the scheduler's sweeps, and the off-path writers at once). **Approximated**, not read from the driver: postgres.js exposes no reserved/idle/waiting counts, so this counts concurrently in-flight statements instead (`packages/db/src/pool-metrics.ts`) — below the ceiling that is exactly the connections doing work, at or beyond it the excess is the driver's own internal queue admitting them one at a time. Sustained `waiting` is the signal to raise `DB_POOL_MAX` or find the query holding a connection too long |
 | `router_task_*` | — | `task` | Background task health — see [Scheduled task visibility](#scheduled-task-visibility) |
+
+**Usage-loss alert.** The queue-drop counter and both write-failure dispositions start at `0`
+at boot, so an idle scrape exposes all three samples. A retry alone delays reporting; it is not
+loss. Use this complete alert expression:
+
+```promql
+increase(router_usage_records_dropped_total[15m]) > 0 or increase(router_usage_write_failures_total{disposition="discarded"}[15m]) > 0
+```
+
+`increase()` still needs at least two scrape samples per series in the 15-minute window. To
+see the first loss as an increase, Prometheus must scrape the baseline before the loss and
+the higher value afterward.
+
+**Failed-share alert.** Page when more than 5% of terminal client requests failed over
+15 minutes, including caller, capacity, upstream and router failures:
+
+```promql
+sum(increase(router_request_outcomes_total{outcome!="success"}[15m])) / sum(increase(router_request_outcomes_total[15m])) > 0.05
+```
+
+This outcome-only counter has a zero baseline for every outcome, so a new runtime model or
+key cannot hide the first failure. As with usage loss, Prometheus must scrape before and
+after the increment; failures before the first scrape are not recoverable from `increase()`.
+With no traffic the ratio is undefined and does not fire. Tune the threshold and window
+to the deployment's alert policy.
 
 **Overhead by size.** The serial profiles below show which stages grow with transcript size, but they cannot explain the production tail. `router_overhead_by_size_seconds` adds one bounded dimension, `body_size_bucket`, derived only from the request's byte length (`<32k`, `32k-128k`, `128k-350k`, `350k-1m`, `>=1m`, `unknown`; boundaries at the bench's 350 KB and 1 MB fixtures). It carries no transcript content, prompt text, session id or credential, holds no session state, and is observed from the usage recorder's background drain, so it adds no request work and no time-to-first-token. Compare its per-bucket p99 against the same path's `router_overhead_seconds` p99. A tail concentrated in the large buckets is consistent with size-driven work; a tail in `<32k` too calls for investigating shared overhead. Neither pattern identifies a stage by itself. The original series stays at two labels so `bin/bench` and the cardinality guards keep their exact contract.
 
@@ -1179,8 +1205,8 @@ Temporary in-process timers bracketed `readTrackedRequestBody` in `orchestrator.
 
 For this read-heavy session, most of the growth was in re-encoding the request, reading and scanning it, and decoding and parsing it again for translation. Conversion itself stayed small (0.112 ms at the largest turn), as did routing. The reply shape was held fixed, so these SSE timings do not characterize long or tool-heavy responses. This isolates the local size effect, not the production p99: the replay had no provider, network on the replay path, database, or concurrent load. Use the size histogram to see whether the production tail follows the same size pattern before targeting an optimization; validation and request behavior are unchanged.
 
-**Absent-success alert.** `router_requests_total` already carries `outcome`, so no extra counter is needed. To page when a deployment that normally serves stops serving, use
-`sum(increase(router_requests_total{outcome="success"}[15m])) == 0 and sum(increase(router_requests_total[15m])) > 0`
+**Absent-success alert.** Use the boot-seeded outcome counter rather than runtime-labelled request tuples. To page when a deployment that normally serves stops serving, use
+`sum(increase(router_request_outcomes_total{outcome="success"}[15m])) == 0 and sum(increase(router_request_outcomes_total[15m])) > 0`
 (requests arriving, none succeeding). For each pool, the same expression on `router_pool_model_requests_total{result=~"success.*"}` covers the configured pool/model pairs.
 
 <a id="label-discipline"></a>
@@ -1197,9 +1223,12 @@ series. A real model that no account declares or lists, and any name with a cont
 that first answer. An answer is a success, or any measured output: a stream that broke after it
 began still names its model. The label is also truncated to 64 characters. `router_upstream_ttfb_seconds`
 labels the upstream model name only on a successful attempt, which bounds it by the models the
-deployment's accounts actually serve, under the same 64-character cut. As a backstop every metric stops adding series at `METRICS_MAX_SERIES_PER_METRIC`
-(default 4096) rather than growing without bound. The first refusal logs a `warn` naming the
-metric; every refusal counts on `router_metric_series_dropped_total{metric}`.
+deployment's accounts actually serve, under the same 64-character cut. Each metric caps
+series created by observations at `METRICS_MAX_SERIES_PER_METRIC` (default 4096). Explicit zero
+baselines for known counter labels are separately bounded by their label inventories and do
+not use that budget or count as refusals. Runtime-labelled request, upstream and failover counter tuples still
+appear only when observed. The first refusal logs a `warn` naming the metric; every refusal
+counts on `router_metric_series_dropped_total{metric}`.
 
 ### Where the numbers come from
 
@@ -1209,7 +1238,7 @@ knowing which clock each one is on:
 | Series | Fed from | Reads as |
 |---|---|---|
 | Everything per **attempt** (`router_upstream_*`, `router_tokens_total`, `router_cost_basis_total`, `router_overhead_seconds`, `router_failovers_total`) | The usage recorder's **batch drain** — the same background pass that writes the rows | Lags a scrape by at most one flush interval. Never costs a request anything |
-| `router_requests_total`, `router_request_duration_seconds` | Once per client request, where the request ends | Duration is measured to the response being handed back. A **streamed** body drains after that, so a streamed sample is time-to-response, not time-to-last-token — never average the two `streamed` label values together |
+| `router_requests_total`, `router_request_outcomes_total`, `router_request_duration_seconds` | Once per client request, where the request ends | Duration is measured to the response being handed back. A **streamed** body drains after that, so a streamed sample is time-to-response, not time-to-last-token — never average the two `streamed` label values together |
 | `router_accounts`, `router_breaker_state`, `router_credential_rejected`, `router_account_needs_reauth`, `router_quota_*`, `router_usage_queue_depth`, `router_sdk_subprocess*`, `router_price_overrides_loaded_timestamp_seconds` | Sampled **per scrape** from the same warm state the request path reads | Cannot disagree with the router about which accounts are cooling down, or about how many subprocesses it is holding. A gauge mirrored on every acquire would put bookkeeping on the path the gate exists to bound |
 | `router_price_table_asof_timestamp_seconds` | Set once at construction | The date is compiled into the image; nothing at runtime can move it |
 | `router_task_*` | Each settled scheduler tick | `skipped_locked` (held task exclusion, or an interval another replica already covered) and `skipped_capacity` (local session capacity) record no duration/items and leave the failure streak alone |
@@ -1849,7 +1878,7 @@ in a single-replica deployment the interval is nearly irrelevant. Detail:
 | `router_task_duration_seconds` | histogram | `task` | Run time. Replaces the janitor-specific histogram |
 | `router_task_items_total` | counter | `task` | Items processed — rows deleted, records rolled up, accounts probed, config directories reaped |
 | `router_task_consecutive_failures` | gauge | `task` | Resets to zero on success. Non-zero and climbing is a task failing quietly |
-| `router_task_runs_total` | counter | `task`, `outcome` (`success`\|`partial`\|`failed`\|`skipped_locked`\|`skipped_capacity`) | Held task exclusion keeps its usual interval; local capacity pressure retries after `SCHEDULER_LOCAL_CAPACITY_RETRY_MS`. Neither skip is a task failure |
+| `router_task_runs_total` | counter | `task`, `outcome` (`success`\|`partial`\|`failed`\|`skipped_locked`\|`skipped_capacity`) | Each configured task starts with `outcome="failed"` at `0`; other outcomes appear when observed. Held task exclusion keeps its usual interval; local capacity pressure retries after `SCHEDULER_LOCAL_CAPACITY_RETRY_MS`. Neither skip is a task failure |
 
 ### Pool roster drift
 
@@ -2055,6 +2084,11 @@ or persistence when the writer budget expires. No new whole-runtime shutdown dea
 `METRIC_POOL_MODEL_INVENTORY` is a JSON object mapping pool IDs to arrays of client model names. It defaults to `{}` and accepts at most 256 pairs, with nonempty labels of at most 128 characters, no duplicate models, and at most 65,536 JSON characters. Configure only the pool/model pairs that operators intend to monitor; arbitrary caller model names cannot create these series.
 
 `router_pool_model_requests_total{pool_id,model,result}` counts each configured requested pool once when the logical request terminates. `success_here` means that pool served the successful terminal result, `success_elsewhere` means another requested pool served it, and `failure` includes failed or cancelled terminal responses. Account-scoped and all-account requests remain unpooled. Streaming duration runs through terminal settlement rather than successful response headers.
+
+For each configured pair whose pool exists in the warm catalog, the scrape exposes
+`result="failure"` starting at `0` if no failure has been recorded. Success series appear
+only when observed. An unknown or deleted pool gets no new baseline, and scrapes do not
+reset existing totals.
 
 `router_pool_model_available_accounts{pool_id,model,admission}` is rebuilt from warm catalog and health on each scrape, using the same scope intersection and candidate filter as routing. `ordinary` counts currently selectable ordinary accounts; `recovery` counts currently selectable half-open accounts, including only an actual locally available recovery capability. Pending or foreign-owned recovery does not invent capacity. Scrapes neither acquire permits, publish recovery hints, nor query the database. Counts are replica-local; a fleet-wide dashboard must aggregate replicas rather than treating one replica's zero recovery count as a fleet-wide absence. Deleted membership is reflected on the next scrape. A deleted or unknown configured pool has no availability series; an existing empty pool reports zero. After a scrape observes a pool absent, terminal samples do not create new counters for it; existing counters retain bounded historical totals. Removing configured pairs requires reloading the process configuration.
 

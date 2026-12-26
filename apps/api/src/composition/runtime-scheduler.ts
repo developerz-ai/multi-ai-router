@@ -219,6 +219,7 @@ export function createRuntimeScheduler(
     schedulerLock,
     logger,
     now,
+    onConfiguredTasks: (tasks) => metrics.seedTaskFailures(tasks),
     onTick: (result) => metrics.observeTask(result),
   })
 

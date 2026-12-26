@@ -45,18 +45,19 @@ function harness() {
 }
 
 describe("router_usage_write_failures_total", () => {
-  test("a router whose writes all landed reports no failure at all, not a fabricated zero", () => {
-    const body = harness().scrape({ written: 4_000 })
+  test("a healthy scrape reports a zero baseline for each usage loss counter", () => {
+    const lines = harness().scrape({ written: 4_000 }).split("\n")
 
-    expect(body).toContain("# TYPE router_usage_write_failures_total counter")
-    expect(body).not.toContain("router_usage_write_failures_total{")
+    expect(lines).toContain("router_usage_records_dropped_total 0")
+    expect(lines).toContain('router_usage_write_failures_total{disposition="retried"} 0')
+    expect(lines).toContain('router_usage_write_failures_total{disposition="discarded"} 0')
   })
 
   test("a refused batch reads as retried — reporting is late, nothing is lost", () => {
-    const body = harness().scrape({ depth: 200, writeFailures: 200 })
+    const lines = harness().scrape({ depth: 200, writeFailures: 200 }).split("\n")
 
-    expect(body).toContain('router_usage_write_failures_total{disposition="retried"} 200')
-    expect(body).not.toContain('disposition="discarded"')
+    expect(lines).toContain('router_usage_write_failures_total{disposition="retried"} 200')
+    expect(lines).toContain('router_usage_write_failures_total{disposition="discarded"} 0')
   })
 
   test("records lost after the retry failed are counted apart from the blip before them", () => {
@@ -73,12 +74,28 @@ describe("router_usage_write_failures_total", () => {
     // what happened since the last one, or the counter would climb with the scrape interval and
     // an idle minute would read as a failure rate.
     const scrapes = harness()
-    scrapes.scrape({ writeFailures: 400, writeDiscarded: 200 })
-    scrapes.scrape({ writeFailures: 400, writeDiscarded: 200 })
-    const body = scrapes.scrape({ writeFailures: 800, writeDiscarded: 400 })
+    expect(scrapes.scrape().split("\n")).toContain("router_usage_records_dropped_total 0")
+    const firstLoss = { dropped: 256, writeFailures: 400, writeDiscarded: 200 }
+    const usageSamples = (body: string) =>
+      body
+        .split("\n")
+        .filter((line) =>
+          /^router_usage_(records_dropped_total |write_failures_total\{)/.test(line),
+        )
+    const first = usageSamples(scrapes.scrape(firstLoss))
+    expect(first).toEqual([
+      "router_usage_records_dropped_total 256",
+      'router_usage_write_failures_total{disposition="retried"} 200',
+      'router_usage_write_failures_total{disposition="discarded"} 200',
+    ])
+    expect(usageSamples(scrapes.scrape(firstLoss))).toEqual(first)
+    const lines = scrapes
+      .scrape({ dropped: 512, writeFailures: 800, writeDiscarded: 400 })
+      .split("\n")
 
-    expect(body).toContain('router_usage_write_failures_total{disposition="retried"} 400')
-    expect(body).toContain('router_usage_write_failures_total{disposition="discarded"} 400')
+    expect(lines).toContain("router_usage_records_dropped_total 512")
+    expect(lines).toContain('router_usage_write_failures_total{disposition="retried"} 400')
+    expect(lines).toContain('router_usage_write_failures_total{disposition="discarded"} 400')
   })
 
   test("keeps the queue's own losses on their own counter", () => {

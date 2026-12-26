@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { UsageOutcome } from "@multi-ai-router/core"
 import { METRIC_INVENTORY_ENV_FIELDS } from "../../../src/config/metric-inventory"
 import { countInventory } from "../../../src/observability/inventory"
 import { createMetrics } from "../../../src/observability/metrics"
@@ -90,7 +91,9 @@ describe("configured inventory", () => {
     metrics.setInventory({ ...snapshot(), pools: [] })
     expect(metrics.expose()).not.toContain('pool_id="primary",model="model",admission=')
     metrics.observeRequest(request({ outcome: "upstream_error" }))
-    expect(metrics.expose()).not.toContain('pool_id="primary",model="model",result=')
+    expect(poolRequests(metrics.expose())).toEqual([
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"} 0',
+    ])
     const empty = snapshot()
     metrics.setInventory({ ...empty, accounts: [] })
     expect(metrics.expose()).toContain('pool_id="primary",model="model",admission="ordinary"} 0')
@@ -144,17 +147,59 @@ describe("configured inventory", () => {
     expect(text).toContain('pool_id="secondary",model="model",result="success_here"} 1')
     expect(text).toContain('pool_id="primary",model="model",result="failure"} 1')
   })
+  test("only live configured pairs have a zero baseline before their first failure", () => {
+    const metrics = createMetrics({ metricInventory: inventory })
+    expect(poolRequests(metrics.expose())).toEqual([])
+
+    metrics.setInventory(snapshot())
+    const failure =
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"}'
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 0`])
+
+    metrics.observeRequest(request({ outcome: "upstream_error" }))
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
+    metrics.setInventory(snapshot())
+    expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
+  })
+  test("a success before the first scrape cannot crowd out a pool failure", () => {
+    const metrics = createMetrics({
+      metricInventory: { primary: ["model"] },
+      maxSeriesPerMetric: 1,
+    })
+    metrics.observeRequest(request({ requestedPoolIds: ["primary"] }))
+    metrics.observeRequest(request({ requestedPoolIds: ["primary"], outcome: "upstream_error" }))
+    expect(poolRequests(metrics.expose())).toEqual([
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="success_elsewhere"} 1',
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"} 1',
+    ])
+  })
+  test("every outcome counts once independent of runtime labels and their ceiling", () => {
+    const metrics = createMetrics({ maxSeriesPerMetric: 1 })
+    const samples = () =>
+      metrics
+        .expose()
+        .split("\n")
+        .filter((line) => line.startsWith("router_request_outcomes_total{"))
+    expect(samples()).toEqual(
+      UsageOutcome.options.map(
+        (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 0`,
+      ),
+    )
+    for (const outcome of UsageOutcome.options) {
+      metrics.observeRequest(request({ outcome, model: outcome, keyId: outcome }))
+    }
+    const expected = UsageOutcome.options.map(
+      (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 1`,
+    )
+    expect(samples()).toEqual(expected)
+    expect(samples()).toEqual(expected)
+  })
   test("unknown models and unpooled scopes cannot create pair series", () => {
     const metrics = createMetrics({ metricInventory: inventory })
     metrics.observeRequest(request({ model: "caller-invented" }))
     metrics.observeRequest(request({ requestedPoolIds: ["constructor"] }))
     metrics.observeRequest(request({ model: null }))
-    expect(
-      metrics
-        .expose()
-        .split("\n")
-        .filter((line) => line.startsWith("router_pool_model_requests_total{")),
-    ).toEqual([])
+    expect(poolRequests(metrics.expose())).toEqual([])
   })
   test("boot rejects malformed, duplicate, oversized or unbounded configuration", () => {
     const field = METRIC_INVENTORY_ENV_FIELDS.METRIC_POOL_MODEL_INVENTORY
@@ -170,3 +215,7 @@ describe("configured inventory", () => {
     }
   })
 })
+
+function poolRequests(body: string): string[] {
+  return body.split("\n").filter((line) => line.startsWith("router_pool_model_requests_total{"))
+}
