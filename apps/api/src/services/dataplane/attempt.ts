@@ -44,7 +44,7 @@ export type AttemptOutcome =
       readonly response: Response
       readonly rateLimit: RateLimitSignal | null
       readonly evidence?: AttemptEvidence
-      readonly silent?: boolean // the client left, and no body byte had followed the headers
+      readonly silent?: boolean // the client left before any body byte
       /**
        * The SDK turn resumed a session carried over from the account it was bound to, so no
        * upstream context was lost and no session restart is surfaced (`session-restart.ts`).
@@ -54,6 +54,7 @@ export type AttemptOutcome =
   | {
       readonly kind: "failure"
       readonly failure: AttemptFailure
+      readonly silent?: boolean // `false`: a body byte came before it broke off
       readonly classification: FailureClassification | null
       readonly rateLimit: RateLimitSignal | null
       /** Present whenever the upstream answered at all. Absent on a connect failure or timeout. */
@@ -221,7 +222,7 @@ async function decideAnswer(
         const answered = new Response(null, { status: response.status, headers: response.headers })
         return { kind: "success", response: answered, rateLimit, silent }
       }
-      return { ...unanswered(input, error), rateLimit }
+      return { ...unanswered(input, error), rateLimit, silent }
     }
     if (peeked.kind === "clear") {
       input.onPeekCommit?.(peeked.commit)

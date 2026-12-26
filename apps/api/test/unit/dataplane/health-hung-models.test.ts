@@ -48,6 +48,7 @@ describe("the hold", () => {
 
     const hang = () => health.modelUnanswered("a", MODEL, "deadline", at(1), at(6))
     expect([hang(), hang()]).toEqual([{ strikes: 1 }, { strikes: 2 }])
+    expect(health.modelUnanswered("a", MODEL, "deadline", at(-1), at(6))).toEqual({ strikes: 2 })
     expect(health.admitHungModel("a", MODEL, at(6)).admitted).toBe(true)
     expect(health.admitHungModel("a", MODEL, at(6)).admitted).toBe(true)
     expect(hang()).toEqual({ strikes: 3, heldUntil: at(8) })

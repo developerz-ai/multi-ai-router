@@ -200,6 +200,27 @@ describe("a model that takes requests and never answers, failure case first", ()
     }
   })
 
+  test("a stream that stalls after a byte is the account's failure, as before", async () => {
+    const stalls = () =>
+      new Response(
+        new ReadableStream({ start: (body) => body.enqueue(new TextEncoder().encode('data: {"')) }),
+        { headers: { "content-type": "text/event-stream" } },
+      )
+    const router = setup(stalls, {
+      upstreamStream: {
+        firstByteMs: 30,
+        idleMs: 30,
+        totalMs: 60_000,
+        wallHoldMs: 1_000,
+        wallPreambleMaxBytes: 2_097_152,
+      },
+    })
+    await (await router.chat("free", undefined, true)).text()
+    expect(router.asked()).toEqual([HUNG, BACKUP])
+    expect(router.health.stateOf("nim").hungModels).toBeUndefined()
+    expect(router.health.stateOf("nim").breaker.consecutiveFailures).toBe(1)
+  })
+
   test("a client that leaves a stream which sent headers counts, if it waited and no byte came", async () => {
     const encoder = new TextEncoder()
     const streaming = (first?: string) => () =>

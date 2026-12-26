@@ -74,7 +74,8 @@ export function recordChainFailure(
 
   // No response byte for as long as anybody waited: this model's silence, and the account's others
   // may be answering. An account already on trial still owes its own verdict.
-  const hung = recordHungAttempt(ctx, servable, unansweredBy(outcome.failure), startedAt)
+  const ending = outcome.silent === false ? null : unansweredBy(outcome.failure)
+  const hung = recordHungAttempt(ctx, servable, ending, startedAt)
   if (hung && !(recovery?.designated ?? servable.candidate.halfOpen)) {
     recovery?.finish("uncertain")
     return null
