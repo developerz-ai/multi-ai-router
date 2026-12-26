@@ -8,24 +8,235 @@ import { createUsageHistoryRepository } from "../../src/repositories/usage-histo
 import { historySource } from "../../src/repositories/usage-history-source"
 import { createUsageRecordRepository } from "../../src/repositories/usage-repository"
 import { migrationsThrough, ownDatabaseUrl } from "./own-database-fixture"
-import {
-  type Attempt,
-  admit,
-  adopt,
-  bankAll,
-  factsSql,
-  insertRaw,
-  purgeHistory,
-  purgeRaw,
-  type Sql,
-  type Terminal,
-} from "./release-2-103"
+import { historyAttempt, historyTerminal } from "./usage-history-fixture"
 
 /**
- * 0073 empties `usage_contributions` and moves `usage_daily`, on databases of any age. What was
- * counted stays counted, once: through the upgrade, a replay of the file, a redelivery, and 2.103.0
- * running on the new schema, beside this release or after a rollback.
+ * Historical SQL seeds migration 72 only. 0073 must preserve every era of usage before 0074
+ * retires compatibility objects. The supported predecessor is 2.104.0, not 2.103.0.
  */
+type Sql = DatabaseHandle["sql"]
+interface Attempt {
+  readonly id: string
+  readonly correlationId: string
+  readonly createdAt: string
+  readonly model: string
+  readonly keyId: string
+  readonly accountId: string
+  readonly poolId: string | null
+  readonly outcome: "success" | "upstream_error"
+  readonly basis: "metered" | "notional" | "unknown"
+  readonly tokens: number
+}
+interface Terminal {
+  readonly of: Attempt
+  readonly settledAt: string
+}
+const cost = "0.250000"
+const subjects = (row: Attempt) => ({
+  model: row.model,
+  apiKeyId: row.keyId,
+  accountId: row.accountId,
+  poolId: row.poolId,
+  correlationId: row.correlationId,
+})
+const attemptPayload = (row: Attempt) => ({
+  ...subjects(row),
+  eventAt: row.createdAt,
+  requests: 0,
+  attempts: 1,
+  errors: row.outcome === "success" ? 0 : 1,
+  tokensIn: row.tokens,
+  tokensOut: row.tokens,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costMetered: row.basis === "metered" ? cost : "0",
+  costNotional: row.basis === "notional" ? cost : "0",
+  unpricedAttempts: row.basis === "unknown" && row.tokens > 0 ? 1 : 0,
+})
+
+async function insertRaw(sql: Sql, row: Attempt, ingested: boolean): Promise<boolean> {
+  const inserted = await sql`
+    insert into usage_records (id, correlation_id, created_at, model, api_key_id, account_id, pool_id,
+      outcome, cost_basis, cost_estimate, tokens_in, tokens_out, ingested_at)
+    values (${row.id}, ${row.correlationId}, ${row.createdAt}, ${row.model}, ${row.keyId}, ${row.accountId},
+      ${row.poolId}, ${row.outcome}, ${row.basis}, ${row.basis === "unknown" ? null : cost}, ${row.tokens},
+      ${row.tokens}, ${ingested ? row.createdAt : null})
+    on conflict (id) do nothing returning id`
+  return inserted.length === 1
+}
+
+/** Pre-upgrade receipts count only the sources the historical writer admitted. */
+async function receipt(
+  sql: Sql,
+  id: string,
+  kind: "attempt" | "terminal",
+  at: string,
+  source: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const stored = await sql`
+    insert into usage_contributions (id, kind, day, source, payload_hash, payload)
+    values (${id}, ${kind}, ${at.slice(0, 10)}, ${source}, 'hash', ${JSON.stringify(payload)}::text::jsonb)
+    on conflict (kind, id) do update set source = excluded.source
+      where usage_contributions.source = 'legacy_pending'
+    returning id`
+  if (stored.length === 0 || !["live", "legacy_unbanked", "legacy_overlap"].includes(source)) return
+  const table = kind === "attempt" ? "usage_attempt_daily_v2" : "usage_request_daily_v2"
+  const measures = [
+    ["requests", "requests"],
+    ["attempts", "attempts"],
+    ["errors", "errors"],
+    ["tokens_in", "tokensIn"],
+    ["tokens_out", "tokensOut"],
+    ["cache_read_tokens", "cacheReadTokens"],
+    ["cache_write_tokens", "cacheWriteTokens"],
+    ["cost_metered", "costMetered"],
+    ["cost_notional", "costNotional"],
+    ...(kind === "attempt" ? [["unpriced_attempts", "unpricedAttempts"] as const] : []),
+  ] as const
+  await sql.unsafe(
+    `insert into ${table} (day, api_key_id, account_id, pool_id, model, basis, ${measures.map(([column]) => column).join(",")})
+      select $1::date, (p->>'apiKeyId')::uuid, (p->>'accountId')::uuid, (p->>'poolId')::uuid, p->>'model', $2,
+        ${measures.map(([, field]) => `(p->>'${field}')::numeric`).join(",")}
+      from (select $3::text::jsonb as p) input
+      on conflict (day, api_key_id, account_id, pool_id, model, basis) do update set
+        ${measures.map(([column]) => `${column} = coalesce(${table}.${column}, 0) + excluded.${column}`).join(",")}`,
+    [at.slice(0, 10), source === "live" ? "live" : "legacy", JSON.stringify(payload)],
+  )
+}
+
+async function admit(
+  sql: Sql,
+  batch: { readonly attempts: readonly Attempt[]; readonly terminals: readonly Terminal[] },
+): Promise<void> {
+  for (const row of batch.attempts) {
+    const fresh = await insertRaw(sql, row, true)
+    await receipt(
+      sql,
+      row.id,
+      "attempt",
+      row.createdAt,
+      fresh ? "live" : "legacy_overlap",
+      attemptPayload(row),
+    )
+  }
+  for (const { of, settledAt } of batch.terminals) {
+    const inserted = await sql`
+      insert into usage_request_terminals (correlation_id, winner_event_id, api_key_id, account_id,
+        pool_id, model, outcome, attribution_kind, started_at, settled_at, ingested_at)
+      values (${of.correlationId}, ${of.id}, ${of.keyId}, ${of.accountId}, ${of.poolId}, ${of.model},
+        'success', 'winning-attempt', ${of.createdAt}, ${settledAt}, clock_timestamp())
+      on conflict (correlation_id) do nothing returning correlation_id`
+    if (inserted.length === 0) continue
+    await receipt(sql, of.correlationId, "terminal", settledAt, "live", {
+      ...subjects(of),
+      eventAt: settledAt,
+      requests: 1,
+      attempts: 0,
+      errors: 0,
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costMetered: "0",
+      costNotional: "0",
+    })
+  }
+}
+
+async function adopt(
+  sql: Sql,
+  known: readonly Attempt[],
+  { fullScan }: { readonly fullScan: boolean },
+): Promise<number> {
+  const rows = await sql<{ id: string; ingested: boolean; baseline: boolean }[]>`
+    select id, ingested_at is not null as ingested,
+      exists (select 1 from usage_daily b where b.day = (created_at at time zone 'UTC')::date) as baseline
+    from usage_records, (select banked_through_at as at, banked_through_id as banked from usage_history_state where id = 'v2') w
+    where not exists (select 1 from usage_contributions c where c.kind = 'attempt' and c.id = usage_records.id and c.source <> 'legacy_pending')
+      and (${fullScan} or w.at is null or (created_at, id) > (w.at, w.banked))
+    order by created_at, id`
+  for (const { id, ingested, baseline } of rows) {
+    const row = known.find((candidate) => candidate.id === id)
+    if (row === undefined) throw new Error("the historical seed does not know this row")
+    const source = ingested ? "legacy_overlap" : baseline ? "legacy_baseline" : "legacy_unbanked"
+    await receipt(sql, id, "attempt", row.createdAt, source, attemptPayload(row))
+  }
+  return rows.length
+}
+
+async function bankAll(sql: Sql): Promise<void> {
+  await sql`update usage_history_state set (banked_through_at, banked_through_id) =
+    (select created_at, id from usage_records order by created_at desc, id desc limit 1) where id = 'v2'`
+}
+
+async function purgeRaw(sql: Sql, before: string): Promise<number> {
+  return sql.begin(async (tx) => {
+    const attempts = await tx`
+      delete from usage_records where created_at < ${before} and (
+        exists (select 1 from usage_contributions c where c.kind = 'attempt' and c.id = usage_records.id and c.source <> 'legacy_pending')
+        or created_at < (select retention_before_day from usage_history_state where id = 'v2')::timestamp at time zone 'UTC')`
+    const terminals = await tx`delete from usage_request_terminals where settled_at < ${before}`
+    return attempts.count + terminals.count
+  })
+}
+
+/** Historical reads, only before migration 73, for the data-preservation comparison. */
+function factsSql(window: { from: string; to: string }, hourly: boolean): string {
+  const dayMs = 86_400_000
+  const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
+  const first = iso(Math.ceil(Date.parse(window.from) / dayMs) * dayMs)
+  const end = iso(Math.floor(Date.parse(window.to) / dayMs) * dayMs)
+  const columns =
+    "requests,attempts,errors,tokens_in,tokens_out,cache_read_tokens,cache_write_tokens,cost_metered,cost_notional"
+  const since =
+    "coalesce((select unpriced_since from usage_history_state where id = 'v2'), 'infinity'::date)"
+  const horizon =
+    "coalesce((select retention_before_day from usage_history_state where id = 'v2'), '-infinity'::date)"
+  const daily = (table: string, unpriced: string) =>
+    `select day::timestamp at time zone 'UTC' as event_at, api_key_id, account_id, pool_id, model, ${columns}, ${unpriced} as unpriced_attempts
+      from ${table} where day >= '${first}' and day < '${end}' and day >= ${horizon}`
+  const fields =
+    "requests,attempts,errors,tokensIn,tokensOut,cacheReadTokens,cacheWriteTokens,costMetered,costNotional".split(
+      ",",
+    )
+  const receipts = `select (payload->>'eventAt')::timestamptz as event_at, (payload->>'apiKeyId')::uuid as api_key_id,
+    (payload->>'accountId')::uuid as account_id, (payload->>'poolId')::uuid as pool_id, payload->>'model' as model,
+    ${columns
+      .split(",")
+      .map((column, index) => `(payload->>'${fields[index]}')::numeric as ${column}`)
+      .join(",")},
+    case when day >= ${since} then (payload->>'unpricedAttempts')::numeric end as unpriced_attempts
+    from usage_contributions where source in ('live','legacy_unbanked','legacy_overlap') and day >= ${horizon}
+      and (payload->>'eventAt')::timestamptz >= '${window.from}' and (payload->>'eventAt')::timestamptz < '${window.to}'
+      ${hourly ? "" : `and (day < '${first}' or day >= '${end}')`}`
+  return [
+    ...(hourly
+      ? []
+      : [
+          daily("usage_daily", "null::numeric"),
+          daily("usage_request_daily_v2", "null::numeric"),
+          daily("usage_attempt_daily_v2", `case when day >= ${since} then unpriced_attempts end`),
+        ]),
+    receipts,
+  ].join(" union all ")
+}
+
+const currentAttempt = (row: Attempt) =>
+  historyAttempt({
+    id: row.id,
+    correlationId: row.correlationId,
+    createdAt: new Date(row.createdAt),
+    model: row.model,
+    apiKeyId: row.keyId,
+    accountId: row.accountId,
+    poolId: row.poolId,
+    outcome: row.outcome,
+    costBasis: row.basis,
+    costEstimate: row.basis === "unknown" ? null : cost,
+    tokensIn: row.tokens,
+    tokensOut: row.tokens,
+  })
 const KEY = crypto.randomUUID()
 const ACCOUNT = crypto.randomUUID()
 const POOL = crypto.randomUUID()
@@ -213,7 +424,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
         })
         .catch((error: Error) => expect(error.message).toBe("only looking"))
 
-      await upgrade()
+      await upgrade(73)
 
       for (const [name, window] of WINDOWS)
         expect({ name, rows: await read(sql, window, false) }).toEqual({
@@ -283,7 +494,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
       await insertRaw(sql, attempt("2026-10-02T10:00:00Z"), false)
       await insertRaw(sql, attempt("2026-10-03T10:00:00Z"), false)
       await insertRaw(sql, attempt("2026-10-04T10:00:00Z"), true)
-      await upgrade()
+      await upgrade(73)
       expect(await read(sql, LIFETIME, false)).toMatchObject([
         { at: "2026-10-02 00:00", requests: "7", attempts: "9" },
         { at: "2026-10-03 00:00", attempts: "1" },
@@ -304,7 +515,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
       await insertRaw(sql, attempt("2026-12-02T10:00:00Z"), true)
       await bankAll(sql)
       await insertRaw(sql, attempt("2026-12-03T10:00:00Z"), true)
-      await upgrade()
+      await upgrade(73)
       expect(await read(sql, LIFETIME, false)).toMatchObject([
         { at: "2026-12-03 00:00", attempts: "1" },
       ])
@@ -312,12 +523,16 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
   }, 60_000)
 
   test("the file replayed over a database that has run it changes nothing", async () => {
-    await on2103(async ({ sql, upgrade }) => {
+    await on2103(async ({ sql, handle, upgrade }) => {
       await seedEveryEra(sql)
       await upgrade(73)
       // Written since, without a receipt, above the old watermark: what a second run could recount.
       const fresh = attempt("2026-12-26T09:00:00Z")
-      await admit(sql, { attempts: [fresh], terminals: [settled(fresh, "2026-12-26T09:01:00Z")] })
+      const row = currentAttempt(fresh)
+      await createUsageRecordRepository(handle.db).insertBatch({
+        attempts: [row],
+        terminals: [historyTerminal(row, { settledAt: new Date("2026-12-26T09:01:00Z") })],
+      })
       await sql`truncate usage_contributions`
       const before = await read(sql, LIFETIME, false)
       const state = await sql`select * from usage_history_state`
@@ -361,7 +576,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
       await on2103(async ({ sql, upgrade }) => {
         await seed(sql)
         await purgeRaw(sql, "2026-12-01T12:00:00Z")
-        await upgrade()
+        await upgrade(73)
         expect(await rawBefore(sql)).toBe("2026-12-02")
         const evening = { from: "2026-12-01T20:00:00Z", to: "2026-12-02T12:00:00Z" }
         expect(await read(sql, evening, false)).toMatchObject([
@@ -387,7 +602,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
             await bankAll(sql)
             for (const row of twins.slice(0, gone))
               await sql`delete from ${sql(table)} where correlation_id = ${row.correlationId}`
-            await upgrade()
+            await upgrade(73)
             expect(await rawBefore(sql)).toBe("2026-12-02")
             const morning = { from: "2026-12-01T08:00:00Z", to: "2026-12-01T10:00:00Z" }
             expect(await read(sql, morning, false)).toMatchObject([
@@ -416,7 +631,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
         ["2026-12-04T12:00:00Z", 1],
         ["2026-12-05T00:00:00Z", 2],
       ] as const)
-        await on2103(async ({ sql, upgrade }) => {
+        await on2103(async ({ sql, handle, upgrade }) => {
           // Its retention deletes only an attempt with a settled receipt, so it leaves these two and
           // deletes newer ones.
           await insertRaw(sql, attempt("2026-12-01T11:00:00Z"), true)
@@ -429,7 +644,12 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
           expect(await rawBefore(sql)).toBe("2026-12-05")
           const before = await read(sql, LIFETIME, false)
           expect(before).toMatchObject([{ attempts: "2" }, { attempts: "2" }, { attempts: "1" }])
-          await admit(sql, { attempts: [morning], terminals: [] })
+          await expect(
+            createUsageRecordRepository(handle.db).insertBatch({
+              attempts: [currentAttempt(morning)],
+              terminals: [],
+            }),
+          ).rejects.toBeInstanceOf(UsageHistoryExpired)
           expect(await read(sql, LIFETIME, false)).toEqual(before)
           const evening = { from: "2026-12-04T20:00:00Z", to: "2026-12-05T00:00:00Z" }
           expect(await read(sql, evening, false)).toMatchObject([
@@ -453,7 +673,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
       await on2103(async ({ sql, handle, upgrade }) => {
         await sealDay(sql, "2026-10-01")
         await seed(sql)
-        await upgrade()
+        await upgrade(73)
         const noon = { from: "2026-10-01T11:00:00Z", to: "2026-10-01T13:00:00Z" }
         for (const hourly of [false, true])
           expect(await read(sql, noon, hourly)).toMatchObject([
@@ -485,142 +705,142 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0073: usage without receipts",
     }, 60_000)
   })
 
-  // Beside this release while a rolling update hands over, and after a rollback.
-  describe("2.103.0 on the new schema", () => {
-    test("counts its own requests, and no row it finds a second time", async () => {
-      await on2103(async ({ sql, upgrade }) => {
-        const known = [...(await seedEveryEra(sql))]
-        await upgrade(73)
-        const before = await read(sql, LIFETIME, false)
-
-        // One insert carrying a new row beside two the new schema holds without receipts.
-        const mine = attempt("2026-12-26T10:00:00Z")
-        const again = known.filter((row) => row.createdAt.startsWith("2026-12-01T09"))
-        known.push(mine)
-        await admit(sql, {
-          attempts: [mine, ...again],
-          terminals: [
-            settled(mine, "2026-12-26T10:01:00Z"),
-            settled(again[1] as Attempt, "2026-12-01T09:32:00Z"),
-          ],
-        })
-        const live = await read(sql, LIFETIME, false)
-        expect(live).toHaveLength(before.length + 1)
-        expect(live.slice(0, -1)).toEqual(before)
-        expect(live.at(-1)).toMatchObject({ at: "2026-12-26 00:00", requests: "1", attempts: "1" })
-        const [receipts] = await sql`select count(*)::int as n from usage_contributions`
-        expect(receipts).toEqual({ n: 2 })
-
-        // Its hourly sweep, then its daily full scan: every row but its own looks unadopted.
-        expect(await adopt(sql, known, { fullScan: false })).toBe(10)
-        expect(await adopt(sql, known, { fullScan: true })).toBe(17)
-        expect(await read(sql, LIFETIME, false)).toEqual(live)
-        // And it reads the same history back, day by day.
-        expect(await readBy2103(sql, LIFETIME, false)).toEqual(live)
+  test("0074 preserves retained facts and retires every compatibility object, including on replay", async () => {
+    await on2103(async ({ sql, handle, upgrade }) => {
+      await seedEveryEra(sql)
+      await upgrade(73)
+      const window = { from: new Date(LIFETIME.from), to: new Date(LIFETIME.to) }
+      const history = createUsageHistoryRepository(handle.db)
+      const snapshot = async () => ({
+        totals: await history.totals(window, {}),
+        days: await read(sql, LIFETIME, false),
+        hours: await read(sql, LIFETIME, true),
+        horizon: await rawBefore(sql),
+        attempts: [...(await sql`select * from usage_attempt_daily_v2 order by id`)],
+        requests: [...(await sql`select * from usage_request_daily_v2 order by id`)],
+        raw: [
+          ...(await sql`select id, created_at, tokens_in, tokens_out, cost_estimate from usage_records order by id`),
+        ],
+        terminals: [
+          ...(await sql`select correlation_id, settled_at from usage_request_terminals order by correlation_id`),
+        ],
       })
-    }, 60_000)
-
-    const morning = attempt("2026-12-01T09:00:00Z")
-    const night = attempt("2026-12-01T21:00:00Z", { outcome: "upstream_error" })
-    const next = attempt("2026-12-02T10:00:00Z")
-    const batch = (...rows: Attempt[]) => ({
-      attempts: rows,
-      terminals: rows.map((row) => settled(row, row.createdAt)),
+      const before = await snapshot()
+      expect(before.horizon).toBe("2026-10-02")
+      expect(before.days[0]).toMatchObject({ at: "2026-10-01 00:00", requests: "7", attempts: "9" })
+      expect(before.raw).not.toHaveLength(0)
+      await upgrade()
+      const retired = async () => {
+        const [tables] = await sql`select to_regclass('public.usage_contributions') as receipts,
+          to_regclass('public.usage_daily') as sealed`
+        expect(tables).toEqual({ receipts: null, sealed: null })
+        expect([
+          ...(await sql`select tgname from pg_trigger where not tgisinternal
+          and tgname = 'usage_horizon_follow' and tgrelid in
+          ('usage_records'::regclass, 'usage_request_terminals'::regclass,
+           'usage_attempt_daily_v2'::regclass, 'usage_request_daily_v2'::regclass)`),
+        ]).toEqual([])
+        const [functions] =
+          await sql`select to_regprocedure('public.usage_horizon_follow()') as horizon,
+          to_regprocedure('public.usage_receipts_skip()') as receipts,
+          to_regprocedure('public.usage_history_seal_baseline()') as baseline`
+        expect(functions).toEqual({ horizon: null, receipts: null, baseline: null })
+        expect([
+          ...(await sql`select table_name, column_name from information_schema.columns
+          where table_schema = 'public' and ((table_name = 'usage_history_state' and column_name in
+          ('revision', 'retention_before_day', 'banked_through_at', 'banked_through_id'))
+          or (table_name in ('usage_records', 'usage_request_terminals') and column_name = 'ingested_at'))`),
+        ]).toEqual([])
+      }
+      await retired()
+      expect(await snapshot()).toEqual(before)
+      const schema = async () => ({
+        columns: [
+          ...(await sql`select table_name, column_name, data_type from information_schema.columns
+          where table_schema = 'public' order by table_name, ordinal_position`),
+        ],
+        indexes: [
+          ...(await sql`select indexname, indexdef from pg_indexes where schemaname = 'public' order by indexname`),
+        ],
+      })
+      const active = await schema()
+      const file = await Bun.file(
+        new URL("../../migrations/0074_retire_legacy_usage.sql", import.meta.url),
+      ).text()
+      for (let replay = 0; replay < 2; replay++) {
+        for (const statement of file.split("--> statement-breakpoint"))
+          if (statement.trim()) await sql.unsafe(statement)
+        await retired()
+        expect(await snapshot()).toEqual(before)
+        expect(await schema()).toEqual(active)
+      }
     })
-    // Cuts both days: the 1st, its rows gone, is read whole, and the 2nd from its row.
-    const cut = { from: "2026-12-01T20:00:00Z", to: "2026-12-02T12:00:00Z" }
-    const cutOf = (days: Awaited<ReturnType<typeof read>>) =>
-      days.map((day, index) => (index === 1 ? { ...day, at: "2026-12-02 10:00" } : day))
+  }, 60_000)
 
-    test("does not count an event again whose rows went before the upgrade", async () => {
-      await on2103(async ({ sql, upgrade }) => {
-        await admit(sql, batch(morning, night, next))
-        await bankAll(sql)
-        expect(await purgeRaw(sql, "2026-12-01T12:00:00Z")).toBe(2)
-        await upgrade(73)
-        const before = await read(sql, LIFETIME, false)
-        expect(before).toMatchObject([{ attempts: "2" }, { attempts: "1" }])
-
-        await admit(sql, batch(morning))
-        expect(await read(sql, LIFETIME, false)).toEqual(before)
-        expect(await readBy2103(sql, LIFETIME, false)).toEqual(before)
-        // Its row is stored again. The day is read from its counters, so it adds nothing there.
-        await upgrade()
-        expect(await read(sql, cut, false)).toEqual(cutOf(before))
-      })
-    }, 60_000)
-
-    test("deletes raw rows with its own retention, and neither release counts or misses one", async () => {
+  for (const boundary of [73, 74])
+    test(`2.104.0 operations work at migration ${boundary}: admission, reads and both retentions`, async () => {
       await on2103(async ({ sql, handle, upgrade }) => {
-        // One day written before the upgrade, one by the release that was rolled back to.
-        await admit(sql, batch(morning))
-        await upgrade(73)
-        await admit(sql, batch(night, next))
-        const before = await read(sql, LIFETIME, false)
-        expect(await rawBefore(sql)).toBeNull()
-
-        // It has no receipt for the first attempt, so only that request row goes.
-        expect(await purgeRaw(sql, "2026-12-01T12:00:00Z")).toBe(1)
-        expect(await rawBefore(sql)).toBe("2026-12-02")
-        // Then its own rows of that evening, both kinds.
-        expect(await purgeRaw(sql, "2026-12-01T23:00:00Z")).toBe(2)
-        await admit(sql, batch(morning, night))
-        expect(await read(sql, LIFETIME, false)).toEqual(before)
-
-        await upgrade()
-        expect(await read(sql, LIFETIME, false)).toEqual(before)
-        expect(await read(sql, cut, false)).toEqual(cutOf(before))
-        await expect(
-          createUsageRecordRepository(handle.db).insertBatch({
-            attempts: [{ ...morning, outcome: "success", createdAt: new Date(morning.createdAt) }],
-            terminals: [],
-          }),
-        ).rejects.toBeInstanceOf(UsageHistoryExpired)
-      })
-    }, 60_000)
-
-    test("deletes counters with its own retention, and no hour outlives its day", async () => {
-      const both = batch(morning, next)
-      for (const [when, rows] of [
-        ["before the upgrade", both],
-        ["after it", { attempts: both.attempts, terminals: [] }],
-        ["after it", { attempts: [], terminals: both.terminals }],
-      ] as const)
-        await on2103(async ({ sql, upgrade }) => {
-          if (when === "after it") await upgrade()
-          await admit(sql, rows)
-          await purgeHistory(sql, "2026-12-02")
-          if (when !== "after it") await upgrade()
-          expect(await rawBefore(sql)).toBe("2026-12-02")
-          for (const hourly of [false, true])
-            expect(await read(sql, LIFETIME, hourly)).toMatchObject([
-              { at: hourly ? "2026-12-02 10:00" : "2026-12-02 00:00" },
-            ])
-        })
-    }, 60_000)
-
-    test("a delete by hand never closes today", async () => {
-      await on2103(async ({ sql, upgrade }) => {
-        await upgrade()
-        const [now] = await sql<{ at: string; today: string }[]>`
-          select now()::text as at, (now() at time zone 'UTC')::date::text as today`
-        const row = attempt(new Date(now?.at as string).toISOString())
-        await admit(sql, batch(row))
-        await sql`delete from usage_records`
-        expect(await rawBefore(sql)).toBe(now?.today as string)
-        await sql`delete from usage_request_terminals where false`
-        expect(await rawBefore(sql)).toBe(now?.today as string)
-      })
-    }, 60_000)
-
-    test("reads a day cut by the window from its own receipts alone", async () => {
-      await on2103(async ({ sql, upgrade }) => {
         await seedEveryEra(sql)
         await upgrade(73)
-        const today = { from: "2026-12-25T00:00:00Z", to: "2026-12-25T12:00:00Z" }
-        expect(await readBy2103(sql, today, false)).toEqual([])
-        expect(await read(sql, today, false)).not.toEqual([])
+        if (boundary === 74) await upgrade()
+        const usage = createUsageRecordRepository(handle.db)
+        const history = createUsageHistoryRepository(handle.db)
+        const window = { from: new Date("2026-12-02"), to: new Date("2026-12-03") }
+        const before = await history.totals(window, {})
+        const row = currentAttempt(attempt("2026-12-02T10:00:00Z"))
+        const terminal = historyTerminal(row, { settledAt: new Date("2026-12-02T10:01:00Z") })
+        const batch = { attempts: [row], terminals: [terminal] }
+        expect(await usage.insertBatch(batch)).toEqual({
+          insertedAttempts: 1,
+          insertedTerminals: 1,
+        })
+        expect(await usage.insertBatch(batch)).toEqual({
+          insertedAttempts: 0,
+          insertedTerminals: 0,
+        })
+        const counted = await history.totals(window, {})
+        expect(counted.attempts).toBe(before.attempts + 1)
+        expect(counted.requests).toBe(before.requests + 1)
+        const keepingFrom = async (day: string) => {
+          const [days] = await sql<
+            { n: number }[]
+          >`select (clock_timestamp() at time zone 'UTC')::date - ${day}::date as n`
+          if (days === undefined) throw new Error("database clock missing")
+          return days.n
+        }
+        const retentionDays = await keepingFrom("2026-12-02")
+        expect(await usage.deleteRetainedBatch({ retentionDays, limit: 1000 })).toBeGreaterThan(0)
+        expect(await rawBefore(sql)).toBe("2026-12-02")
+        expect(await history.totals(window, {})).toEqual(counted)
+        expect([
+          ...(await sql`select id from usage_records where created_at < '2026-12-02'`),
+        ]).toEqual([])
+        expect([
+          ...(await sql`select correlation_id from usage_request_terminals where settled_at < '2026-12-02'`),
+        ]).toEqual([])
+        const expired = currentAttempt(attempt("2026-12-01T23:59:59Z"))
+        for (const input of [
+          { attempts: [expired], terminals: [] },
+          { attempts: [], terminals: [historyTerminal(expired, { settledAt: expired.createdAt })] },
+        ])
+          await expect(usage.insertBatch(input)).rejects.toBeInstanceOf(UsageHistoryExpired)
+        const kept = currentAttempt(attempt("2026-12-02T00:00:00Z"))
+        expect(
+          (await usage.insertBatch({ attempts: [kept], terminals: [] })).insertedAttempts,
+        ).toBe(1)
+        // A shorter history window must not discard days whose raw rows are still readable.
+        expect(
+          await history.deleteRetainedHistory({
+            retentionDays: await keepingFrom("2026-12-03"),
+            limit: 1000,
+          }),
+        ).toBeGreaterThan(0)
+        for (const table of ["usage_attempt_daily_v2", "usage_request_daily_v2"])
+          expect([...(await sql`select day from ${sql(table)} where day < '2026-12-02'`)]).toEqual(
+            [],
+          )
+        expect(await history.totals(window, {})).toMatchObject({ requests: 1, attempts: 2 })
+        expect(await history.series(window, "hour", undefined, {})).toHaveLength(2)
       })
     }, 60_000)
-  })
 })

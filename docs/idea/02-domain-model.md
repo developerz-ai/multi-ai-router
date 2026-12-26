@@ -379,6 +379,12 @@ numbers look wrong. Rows are enqueued in memory and batch-written off the reques
 | `outcome` | enum | Success, or the `RouterError` subclass that ended it |
 | `createdAt` | timestamp | Kept for `RETENTION_USAGE_DAYS` (90). The totals per day are counted when the row is written and kept longer: [Usage is counted once](08-observability.md#usage-is-counted-once) |
 
+Retained usage lives in raw rows and the v2 daily counters. Migration `0074`, the successor to released
+2.104.0, physically retires the obsolete accounting tables, compatibility triggers and functions, and
+unused columns without changing this logical UsageRecord shape or retained totals. The supported
+rollback floor is 2.104.0; 2.103.0 must not start against that schema. See
+[Usage upgrades and rollback](08-observability.md#usage-upgrades-and-rollback).
+
 ## KeyLease
 
 Key vending ([14-key-vending.md](14-key-vending.md)): one hand-out of a vend account's key to a

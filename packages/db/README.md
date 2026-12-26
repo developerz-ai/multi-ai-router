@@ -83,7 +83,6 @@ Modeling decisions worth knowing:
 | `sessions.account_id` is `ON DELETE SET NULL` | A binding is *invalidated*, never migrated: another account cannot resume an SDK session id. The FK is the backstop; the service clears `sdk_session_id` and lineage with it |
 | `pools.overflow_account_id` is `ON DELETE SET NULL`, while `pool_members` **cascades** | Deleting the overflow account must drop the pool's fallback, never the pool and every key bound to it. A `pool_members` row is the opposite case — it has no meaning without both ends |
 | "the overflow is one of the pool's members" is enforced in `services/pools` and `services/routing/scope.ts`, not by a constraint | Candidates are `pool_members ∩ key_scope` and nothing widens that, so the rule is real — but a composite FK cannot express it: `replaceMembers` empties the membership mid transaction, and a dropped membership needs `set null` on one column of a two-column reference. Migration `0010` backfills the rows written before the rule |
-| `usage_contributions` and `usage_daily` exist in the database but not in `src/schema` | Migration `0073` emptied them. 2.103.0 still writes to them, so they stay for one release and the next one drops them |
 | Closed sets are `pgEnum`; open labels are `text` typed against core | An unknown `account_status` is a bug worth a migration to change. A new quota window kind or `RouterError` code is a core-only change |
 
 Enum values are built from `@multi-ai-router/core`'s Zod `.options`, so the Postgres type and the
@@ -109,8 +108,16 @@ Generated SQL is committed. drizzle-kit never runs in the container.
 replicas starting against the same database converge instead of racing the same DDL (a replica that
 has to wait says so first). Re-running is a no-op: drizzle's journal skips already-applied files —
 that, not the SQL, is the idempotency. From `0044` on every statement is additionally guarded
-(`IF NOT EXISTS`, `DROP … IF EXISTS` before `ADD CONSTRAINT`), so replaying a file over a schema that
-has it is also a no-op; `test/unit/migration-guards.test.ts` enforces it.
+(`IF NOT EXISTS`, `DROP … IF EXISTS` before `ADD CONSTRAINT`). Historical replay tests use the schema
+boundary where the objects a migration needs still exist, not the latest schema after those objects
+have been retired. `test/unit/migration-guards.test.ts` checks statement guards and requires a
+previous-release compatibility comment for destructive SQL; it does not prove runtime compatibility.
+
+Migration `0074`, the successor to released 2.104.0, removes the obsolete usage accounting tables,
+compatibility triggers and functions, and unused columns. Retained usage stays in raw rows and v2 daily
+counters, with `raw_before_day` unchanged. **2.104.0 is the supported rollback floor. Do not start
+2.103.0 against the successor schema.** Its writes require the retired objects. See the
+[usage upgrade explanation](../../docs/idea/08-observability.md#usage-upgrades-and-rollback).
 
 drizzle applies **all pending files in one transaction**, so every lock a migration takes is held
 until the whole upgrade commits. Order DDL so `CREATE INDEX` (SHARE) comes before `DROP INDEX` /
@@ -159,8 +166,10 @@ outcome with a fixed HTTP status, and a missing `DATABASE_URL` has no client to 
 | `test/unit/schema-shape.test.ts` | Every table exposes exactly its documented columns; uuid PKs with database-side defaults; every timestamp carries a time zone; `sessions` has both `account_id` and `sdk_session_id`; `usage_records` has `correlation_id`, cache tokens, and router overhead |
 | `test/unit/indexes.test.ts` | The indexes the access patterns need, by column — key display-prefix lookup, per-account usage, session lookup, the grain of the day totals — and the absence of the ones nothing reads (no key/session-led usage index; the six dropped in `0044`) |
 | `test/unit/stored-content.test.ts` | Every column that can hold text is listed under what it holds. A new one fails until it is reviewed: the router stores no request content |
-| `test/unit/migration-guards.test.ts` | Every schema-changing statement from `0044` on is replay-safe, and `0044` builds indexes before it takes ACCESS EXCLUSIVE locks |
+| `test/unit/migration-guards.test.ts` | Statement guards from `0044` on, previous-release comments for destructive SQL, and `0044` building indexes before it takes ACCESS EXCLUSIVE locks. Not behavioral compatibility proof |
 | `test/integration/migrations.test.ts` | Migrations apply, are idempotent when run twice, and produce every expected table. Skips cleanly when `DATABASE_URL` is unset or no SQL has been generated |
+| `test/integration/migration-0044.test.ts` / `migration-0073.test.ts` | Historical replay and data-preservation assertions at their own schema boundaries, before later migrations retire objects they use |
+| `test/integration/` successor usage upgrade regression | Upgrade from `0072` through `0073` and `0074` preserves retained totals and the raw horizon, removes obsolete objects, and permits replay of `0074`. Unchanged 2.104.0 repository operations cover admission, duplicate admission, reads and both retentions on the predecessor and successor schemas |
 
 ## See also
 

@@ -519,6 +519,13 @@
       "when": 1798258338349,
       "tag": "0073_usage_without_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798270555671,
+      "tag": "0074_retire_legacy_usage",
+      "breakpoints": true
     }
   ]
 }

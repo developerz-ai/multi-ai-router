@@ -1989,16 +1989,20 @@ database, 40 to 75 MB more each day. What they did, and what does it now:
 | Which days had lost raw rows before the upgrade | Migration 0073 sets `raw_before_day` once. A counted day before the oldest raw row has none left, and the oldest row's own day has lost some when it counted more than it holds. Attempts are also checked by receipt, because 2.103.0 left an attempt without one where it was and deleted newer ones |
 | Days counted before 2.16, in a table of their own (`usage_daily`) | Moved into `usage_attempt_daily_v2` with basis `legacy`. `coverage.legacy` says when a window holds such a day: its requests are the old figure, and its unpriced attempts were never measured |
 
-To know when you upgrade or roll back:
+### Usage upgrades and rollback
+
+Migration `0073`, shipped in 2.104.0, saved sealed-day totals before emptying the old tables: a day
+whose raw rows were already gone kept its counters, including legacy totals moved from `usage_daily`.
+The compatibility behavior below belongs to that migration and release, before `0074` is applied:
 
 - **Rows written by a 2.15 or older replica** while a newer one runs are stored but never counted. The
   summary then finds more raw attempts than counted ones and sets `incomplete`. Stop such replicas
   before upgrading.
-- **The emptied tables stay for one release**, because 2.103.0 still writes to them and must keep
-  working if you roll back. It then counts new requests correctly, once, and shows whole past days
+- **2.104.0 kept the emptied tables for rollback to 2.103.0**, because 2.103.0 still writes to them.
+  On that schema, it counts new requests correctly, once, and shows whole past days
   correctly. Part of a day, today included, shows only what it counted itself since the rollback, and is
   marked incomplete. Upgrading again brings the rest back.
-- **Triggers from 0073 hold 2.103.0 to the rules above**, beside this release and after a rollback. Its
+- **Triggers from 0073 hold 2.103.0 to the rules above**, beside 2.104.0 and after a rollback from it. Its
   receipt is skipped for a row that is stored already and for an event of a day before `raw_before_day`,
   and without a receipt it counts nothing. That also skips, without a log line, an event of such a day
   that arrives for the first time. Accepted: it cannot be told apart from a replay, it is as old as raw
@@ -2006,7 +2010,18 @@ To know when you upgrade or roll back:
   batch. Whatever its own retention deletes, raw rows or counters,
   moves `raw_before_day` past that day in the same transaction, never past today. A `DELETE` by hand
   does the same, so it costs the hours of every day up to the last one it touched.
-- **The release after drops** `usage_contributions`, `usage_daily` and these triggers.
+
+**Migration `0074`, in the successor to 2.104.0, removes the compatibility schema.** It drops
+`usage_contributions`, `usage_daily`, the four horizon triggers, their three named functions, and six
+obsolete columns. Retained history remains in `usage_records`, `usage_request_terminals` and the v2
+daily counters. Neither those figures nor `usage_history_state.raw_before_day` is discarded or reset;
+the current repositories continue to enforce the horizon and advance it explicitly during retention.
+
+**2.104.0 is the supported rollback floor after `0074`. Do not start 2.103.0 against the successor
+schema:** it requires the removed accounting objects. The 2.103.0 rollback behavior described above
+applies only before `0074`, not to the successor schema. Historical migration tests keep testing `0073`
+at its own boundary; the `0074` regression separately checks preserved totals, retired objects,
+replay safety and unchanged 2.104.0 admission, reads and retention against both schemas.
 
 ## Read next
 
