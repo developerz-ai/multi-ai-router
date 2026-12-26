@@ -1,12 +1,18 @@
-import { describe, expect, test } from "bun:test"
-import { ownDatabaseFixture, ownDatabaseUrl } from "./own-database-fixture"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { rm } from "node:fs/promises"
+import { createDatabase, type DatabaseHandle } from "../../src/client"
+import { runMigrations } from "../../src/migrate"
+import { migrationsThrough, ownDatabaseUrl } from "./own-database-fixture"
 
 /**
  * 0044 is hand-ordered and guarded statement by statement. Replaying it over a schema that
- * already has it — a restore replayed over a newer database — must change nothing and fail on
- * nothing, and the resulting indexes must be exactly the ones the slice promised.
+ * already has it must change nothing and fail on nothing. Migration 73 is the last boundary
+ * with receipt tables, so the historical replay must stop there.
  */
-const fixture = ownDatabaseFixture("migration_0044")
+let admin: DatabaseHandle | undefined
+let handle: DatabaseHandle
+let folder: string | undefined
+const name = `migration_0044_${crypto.randomUUID().replaceAll("-", "")}`
 
 const DROPPED = [
   "accounts_provider_idx",
@@ -28,8 +34,30 @@ async function statements(): Promise<string[]> {
 }
 
 describe.skipIf(ownDatabaseUrl === "")("migration 0044", () => {
+  beforeAll(async () => {
+    admin = createDatabase({ url: ownDatabaseUrl, maxConnections: 1 })
+    await admin.sql.unsafe(`create database "${name}"`)
+    const uri = new URL(ownDatabaseUrl)
+    uri.pathname = `/${name}`
+    folder = await migrationsThrough(73)
+    await runMigrations({ url: uri.toString(), migrationsFolder: folder })
+    handle = createDatabase({ url: uri.toString(), maxConnections: 1 })
+  }, 60_000)
+  afterAll(async () => {
+    try {
+      await handle?.close()
+    } finally {
+      try {
+        await admin?.sql.unsafe(`drop database if exists "${name}" with (force)`)
+      } finally {
+        await admin?.close()
+        if (folder !== undefined) await rm(folder, { recursive: true, force: true })
+      }
+    }
+  }, 30_000)
+
   test("leaves the promised indexes and constraints, and replays as a no-op", async () => {
-    const sql = fixture.sql()
+    const sql = handle.sql
     const snapshot = async () =>
       sql<{ indexname: string; indexdef: string }[]>`
         select indexname, indexdef from pg_indexes where schemaname = 'public' order by indexname`
@@ -50,7 +78,7 @@ describe.skipIf(ownDatabaseUrl === "")("migration 0044", () => {
   })
 
   test("closed-set CHECKs refuse an out-of-set value on write", async () => {
-    const sql = fixture.sql()
+    const sql = handle.sql
     const refused = await sql`
       insert into usage_attempt_daily_v2 (day, basis) values ('2026-11-10', 'made_up')`.catch(
       (error: unknown) => error,
