@@ -141,11 +141,22 @@ describe("a 400 about what the model wrote", () => {
 
   test("inside a 200 stream, before any output, reads the same", async () => {
     const inStream = { error: { ...badTool.error, status_code: 400 } }
-    const pool = setup(["groq", "nvidia"], [stream(inStream), ok])
-    expect(await pool.ask({ stream: true })).toMatchObject({
-      status: 200,
-      asked: ["groq", "nvidia"],
+    const chunk = (delta: object, finish_reason: string | null) => ({
+      id: "chatcmpl_1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "served",
+      choices: [{ index: 0, delta, finish_reason }],
     })
+    const served = stream(
+      chunk({ role: "assistant", content: "from nvidia" }, null),
+      chunk({}, "stop"),
+    )
+    const pool = setup(["groq", "nvidia"], [stream(inStream), served])
+    const answer = await pool.ask({ stream: true })
+    expect(answer).toMatchObject({ status: 200, asked: ["groq", "nvidia"] })
+    // NVIDIA's stream whole, and nothing of Groq's.
+    expect(answer.text).toBe(await served().text())
     pool.untouched()
   })
 
@@ -154,6 +165,12 @@ describe("a 400 about what the model wrote", () => {
     const answer = await pool.ask()
     expect(answer).toMatchObject({ status: 400, asked: ["groq"] })
     expect(JSON.parse(answer.text)).toMatchObject(badTool)
+    pool.untouched()
+  })
+
+  test("unless an earlier account's failure says more: a timeout can be asked again", async () => {
+    const pool = setup(["gemini", "groq"], [timedOut, status(400, badTool)])
+    expect(await pool.ask()).toMatchObject({ status: 504, asked: ["gemini", "groq"] })
     pool.untouched()
   })
 })
