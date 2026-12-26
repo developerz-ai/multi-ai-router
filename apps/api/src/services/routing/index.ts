@@ -28,6 +28,7 @@ export {
   DEFAULT_MAX_REPORTED_RESET_SECONDS,
   JITTER_FRACTION,
 } from "./backoff"
+export type { BilledAccount, BillingRule } from "./billing-rule"
 export { carryBlockedBinding, decideBinding } from "./binding"
 export {
   type BreakerOptions,

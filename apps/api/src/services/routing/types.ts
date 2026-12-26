@@ -17,6 +17,7 @@ import type {
   RoutingPolicy,
   UtilizationSource,
 } from "@multi-ai-router/core"
+import type { BillingRule } from "./billing-rule"
 import type { CooldownReason } from "./breaker"
 import type { HungModel } from "./hung-model"
 import type { ModelRefusal, ModelRemoval } from "./model"
@@ -128,14 +129,12 @@ export interface AccountSnapshot {
    * instant the refusal stops being trusted. Learned in memory by the health store (plan 101,
    * 10.16: a delisted OpenRouter model kept being routed, one client-visible `404` per request).
    * Keyed by the upstream name after alias mapping — the name the provider actually refused.
-   *
    * Also a model this account is **throttled** on (`reason: "rate-limited"`): a `429` the driver
    * scopes to one model (OpenRouter's upstream-provider throttle, any `:free` variant) holds that
    * model here until its reset, and leaves the account serving every other one.
    */
   readonly refusedModels?: ReadonlyMap<string, ModelRefusal>
-  /** Models that stopped answering here, by upstream name (`hung-model.ts`). */
-  readonly hungModels?: ReadonlyMap<string, HungModel>
+  readonly hungModels?: ReadonlyMap<string, HungModel> // by upstream name too (`hung-model.ts`)
   /** Ids recently removed from {@link supportedModels}: explains a refusal, never decides one. */
   readonly removedModels?: ReadonlyMap<string, ModelRemoval>
   /** Client model name -> this account's upstream name. Absent means pass the name through. */
@@ -248,11 +247,12 @@ export interface SelectionOptions {
   /**
    * The `Retry-After` a 429 carries when every candidate is out for a clock-recoverable reason
    * but no reset instant is known. A pause rather than a countdown — nothing is scheduled to
-   * clear the condition, so a short value is a standing retry storm.
-   * Default: `no-candidates.ts`, `DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS`.
+   * clear the condition, so a short value is a standing retry storm. Default: `no-candidates.ts`.
    */
   readonly unknownResetRetryAfterSeconds?: number
   readonly ignoreHungModels?: boolean // not inference (`dataplane/hung-attempt.ts`, `selectionFor`)
+  /** Which models an account may not be billed for. Absent: any. */
+  readonly billingRule?: BillingRule | undefined
 }
 
 /** One in-scope account, carrying the membership values the policies rank on. */

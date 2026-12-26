@@ -58,6 +58,9 @@ export type ChainFailure = { readonly winner?: UsageRecord } & (
     }
 )
 
+/** The provider's own words: under a router-shaped verdict, over a single account's refusal. */
+const UPSTREAM_ANSWERED = 40
+
 /**
  * Higher wins. Total over the code union deliberately: a new `RouterError` class does not compile
  * until someone has decided what it means for a caller holding one of these instead.
@@ -96,7 +99,9 @@ const RANK: Readonly<Record<RouterErrorCode, number>> = {
   upstream_timeout: 50,
   // Thrown only when the chain ends with nothing held, so never folded; ranked with the timeout.
   upstream_unavailable: 50,
-  // `UPSTREAM_ANSWERED` sits here: the provider's own reply, relayed.
+  // The provider's own reply sits here, relayed, or restated where it named nobody's ceiling
+  // (`chain-price-ceiling.ts`): a clock later in the chain is still the better answer.
+  price_ceiling_exceeded: UPSTREAM_ANSWERED,
   //
   // Nothing was attempted and nothing was decided — the floor of the router-shaped answers, but
   // still an answer about the whole pool rather than about one account.
@@ -109,9 +114,6 @@ const RANK: Readonly<Record<RouterErrorCode, number>> = {
   // the floor.
   credential_decrypt_failed: 10,
 }
-
-/** The provider's own words: under a router-shaped verdict, over a single account's refusal. */
-const UPSTREAM_ANSWERED = 40
 
 /**
  * Folds one attempt's failure into what the chain is holding. Pure, and never destructive: `null`

@@ -19,6 +19,16 @@ export interface TopLevel {
   readonly values: ReadonlyMap<string, ByteSpan>
 }
 
+/**
+ * Whether the body may hold one of `texts` in its strings: a cheap look, so its members are stepped
+ * over only when it may. JSON may spell a letter as an escape (`"provi\u0064er"` is `"provider"` to
+ * every parser); each starts `\u006` or `\u007`, and both are rare in real bodies, so either counts.
+ */
+export function mayHold(bytes: Uint8Array, ...texts: readonly string[]): boolean {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return [...texts, "\\u006", "\\u007"].some((needle) => buffer.includes(needle))
+}
+
 const QUOTE = 0x22
 const BACKSLASH = 0x5c
 const COMMA = 0x2c

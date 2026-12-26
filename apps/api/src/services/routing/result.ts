@@ -74,6 +74,11 @@ export interface RejectedCandidate {
    */
   readonly freeTailOff?: true
   /**
+   * `model-unsupported` only: the account would serve the model, and the installation's billing rule
+   * does not let it be billed for it (`billing-rule.ts`). The rule's own sentence.
+   */
+  readonly billingRefusal?: string
+  /**
    * `cooling-down` on the requested model alone, the router's own throttle hold for this
    * (account, model) (`types.ts`, `ModelRefusal`): a request may wait it out
    * (`dataplane/recovery-wait.ts`, `awaitsModelHold`). Absent: the account's own state.

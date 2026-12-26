@@ -11,10 +11,10 @@ import type { UsageRecorder } from "../usage"
 import type { UsageRequestIdentity } from "../usage/request-identity"
 import type { ActiveRequestLease, ActiveRequestRegistry } from "./active-requests"
 import type { VerifiedKey } from "./auth/verifier"
+import type { BillingRules } from "./billing-rule"
 import type { BodyReadOptions } from "./body/read"
 import type { HealthStore } from "./health"
 import type { RateLimiter } from "./limits"
-import type { OpenRouterPriceList, PriceCeilingOptions } from "./price-ceiling"
 import type { RecoveryAccess } from "./recovery-access"
 import type { TranslationMemoryOptions } from "./translation-memory"
 import type {
@@ -70,8 +70,6 @@ export interface DispatchOptions {
    * `RECOVERY_REQUEST_WAIT_MS`, and a dispatcher built without it (a test) keeps the immediate `429`.
    */
   readonly recoveryWait?: RecoveryWaitOptions
-  /** `OPENROUTER_MAX_PRICE_*`: the router keys whose OpenRouter egress carries `max_price`. */
-  readonly priceCeiling?: PriceCeilingOptions
 }
 
 export interface RecoveryWaitOptions {
@@ -150,8 +148,8 @@ export interface DispatcherDeps {
    * Omitted, no seal is offered and a translator carries no reasoning across turns.
    */
   readonly reasoningSealer?: ReasoningSealer
-  /** OpenRouter's warm price list, for a capped key's pre-check. Absent: no pre-check. */
-  readonly openRouterPrices?: OpenRouterPriceList
+  /** What this installation refuses to pay for by the token (`billing-rule.ts`). Absent: nothing. */
+  readonly billingRules?: BillingRules
   /** Warm upstream-side metadata; no database lookup during dispatch. */
   readonly modelMetadata?: Pick<ModelCatalogStore, "describe">
 

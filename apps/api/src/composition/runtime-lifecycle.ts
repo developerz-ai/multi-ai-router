@@ -142,8 +142,8 @@ export function assembleRuntimeLifecycle(
         })
       })
       modelCatalogStore.start()
-      // Not awaited either: an unloaded price list only skips the pre-check, and `max_price` still
-      // rides every capped request.
+      // Not awaited either: without the list the billing rule knows no price, and `max_price`
+      // still rides every capped request.
       void openRouterPriceStore?.refresh().catch((error: unknown) => {
         logger.warn("openrouter prices did not load at boot", {
           component: "runtime",

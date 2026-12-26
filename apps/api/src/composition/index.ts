@@ -116,6 +116,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     // connected, through the same refresh the hourly sweep runs.
     refreshSubscriptionModels,
     clientRelease,
+    billingRules: warm.billingRules,
     sessionStore: adminSessions,
     coherence: {
       refreshCatalog: () => catalog.refreshAfterMutation(),
@@ -177,7 +178,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     statusWriter,
     models: modelCatalogStore,
     prices,
-    overCeiling: request.overCeiling,
+    billingRule: request.billingRule,
     keyUsage: createKeyDayReader({
       history: createUsageHistoryRepository(database, {
         snapshotStatementTimeoutMs: env.usageRead.keyDayTimeoutMs,

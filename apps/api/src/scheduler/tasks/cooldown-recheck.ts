@@ -16,7 +16,7 @@ import { strikeProbeFailure } from "../../services/dataplane/probe-verdict"
 import { probeModel, type RecoveryProbeSend } from "../../services/dataplane/recovery-probe"
 import { modelFailure } from "../../services/dataplane/recovery-probe-verdict"
 import type { RoutableAccount } from "../../services/dataplane/types"
-import type { AccountSnapshot } from "../../services/routing"
+import type { AccountSnapshot, BillingRule } from "../../services/routing"
 import {
   cooldownRecheckDue,
   providerReportedSpent,
@@ -76,6 +76,7 @@ export interface CooldownRecheckPorts {
   readonly usage?: (row: AccountRow) => Promise<SdkUsageGaugeProbeOutcome>
   /** Each provider's fallback probe model, for accounts declaring none. */
   readonly models: Readonly<Record<string, string>>
+  readonly billingRule?: BillingRule | undefined
   readonly quotaSpentThreshold: number
   /** "Re-check now" for an `exhausted` account, attributed to this task (`exhausted-retest.ts`). */
   readonly recheckExhausted: ExhaustedRetestPorts["recheck"]
@@ -212,7 +213,12 @@ async function byRequest(
   before: AccountSnapshot,
   now: Date,
 ): Promise<Verdict> {
-  const choice = probeModel(before, deps.models, deps.health.probeHistory(account.id))
+  const choice = probeModel(
+    before,
+    deps.models,
+    deps.health.probeHistory(account.id),
+    deps.billingRule,
+  )
   if (choice === undefined) return "skipped"
   const observation = deps.health.captureAttempt(account.id, accountHealthFacts(account))
   const seen: { reading?: RateLimitSignal } = {}

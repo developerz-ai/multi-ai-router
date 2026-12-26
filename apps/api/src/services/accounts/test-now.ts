@@ -12,7 +12,7 @@ import { type AdminResult, invalid, notFound, ok } from "../admin/result"
 import type { CredentialCipher } from "../crypto/cipher"
 import type { FetchLike, HealthStore } from "../dataplane"
 import { describeProvider } from "./providers"
-import { runHttpProbe, runSdkProbe } from "./test-now-probes"
+import { type ProbeRules, runHttpProbe, runSdkProbe } from "./test-now-probes"
 
 /**
  * The operator's **Test now** — a second, opt-in button beside "Re-check now"
@@ -97,7 +97,7 @@ export interface TestNowService {
   lastCheckedAt(accountId: string): Date | null
 }
 
-export interface TestNowServiceDeps {
+export interface TestNowServiceDeps extends ProbeRules {
   /** Internal background-only factory; no admin DTO or ordinary request calls it. */
   readonly createBackgroundStartGuard?: (
     expected: AccountRow,

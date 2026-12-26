@@ -150,6 +150,7 @@ const OUTCOME_BY_ERROR_CODE: Readonly<Record<RouterErrorCode, UsageOutcome>> = {
   // (`model` is non-nullable) — these entries only label the refusal on `router_requests_total`.
   // The caller sent something no account could have been asked to serve: the `client_error` family.
   invalid_request: "client_error",
+  price_ceiling_exceeded: "client_error",
   unsupported_content_encoding: "client_error",
   admin_auth_failed: "router_error",
   csrf_token_invalid: "router_error",

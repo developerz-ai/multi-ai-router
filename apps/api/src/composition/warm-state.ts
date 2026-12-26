@@ -13,11 +13,13 @@ import {
   createHealthStore,
   createQuotaWindowWriter,
 } from "../services/dataplane"
+import { type BillingRules, billingRuleFor } from "../services/dataplane/billing-rule"
 import { createBreakerWriter } from "../services/dataplane/breaker-writer"
 import { accountHealthFacts } from "../services/dataplane/health-observation"
 import { quotaCatalogReconciler } from "../services/dataplane/quota-catalog"
 import { createModelCatalogStore } from "../services/models"
 import { createOpenRouterPriceStore } from "../services/openrouter-prices"
+import { billingRulesFromEnv } from "./billing-rules"
 import { createRecoveryComponents } from "./recovery"
 
 import type { createRuntimeRepositories } from "./runtime-repositories"
@@ -204,6 +206,19 @@ export function createWarmState(
     onRefreshError: refreshFailed("routing-catalog"),
     now,
   })
+  // OpenRouter's listed prices, for the billing rule; only with a rule to read them.
+  // The catalog's staleness bound brings another replica's read here; a price older than two refresh
+  // intervals is not trusted (`services/openrouter-prices/store.ts`).
+  const openRouterPriceStore = env.readsOpenRouterPrices
+    ? createOpenRouterPriceStore({
+        load: () => repositories.openRouterPrices.list(),
+        refreshIntervalMs: env.dataPlane.catalogRefreshSeconds * 1_000,
+        maxAgeMs: 2 * env.openRouterPriceRefreshHours * 3_600_000,
+        onRefreshError: refreshFailed("openrouter-prices"),
+        now,
+      })
+    : undefined
+  const billingRules: BillingRules = { ...billingRulesFromEnv(env), prices: openRouterPriceStore }
   recoveryComponents = createRecoveryComponents({
     database,
     accounts,
@@ -215,6 +230,7 @@ export function createWarmState(
     logger,
     now,
     probeModels: IDLE_PROBE_MODELS,
+    billingRule: billingRuleFor(billingRules, null),
   })
   // The shipped price table plus the operator's overrides, held in memory for the same reason the
   // catalog is: every attempt is priced while the request is still being served. It shares the
@@ -238,20 +254,6 @@ export function createWarmState(
     now,
   })
 
-  // OpenRouter's listed prices, for a capped key's pre-check; only with a ceiling to check against.
-  // The catalog's staleness bound brings another replica's read here; a price older than two refresh
-  // intervals is not trusted (`services/openrouter-prices/store.ts`).
-  const openRouterPriceStore =
-    env.openRouterPriceCeiling === null
-      ? undefined
-      : createOpenRouterPriceStore({
-          load: () => repositories.openRouterPrices.list(),
-          refreshIntervalMs: env.dataPlane.catalogRefreshSeconds * 1_000,
-          maxAgeMs: 2 * env.openRouterPriceRefreshHours * 3_600_000,
-          onRefreshError: refreshFailed("openrouter-prices"),
-          now,
-        })
-
   return {
     sdkQuota,
     quotaWriter,
@@ -263,5 +265,6 @@ export function createWarmState(
     prices,
     modelCatalogStore,
     openRouterPriceStore,
+    billingRules,
   }
 }

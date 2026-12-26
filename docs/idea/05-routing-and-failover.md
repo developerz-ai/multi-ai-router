@@ -155,7 +155,7 @@ instead misreports the account: a seven-day window spent until 2026-10-08 read a
 recovery probe, earliest reset <1s (estimated)", the `probe-in-flight` rejection hinted
 `cooldown-expired`, a fresh recovery generation spent a probe on a known-spent account every gate
 cycle, and a bound session waited on the hold instead of moving (prod, 2026-10-06). The order is
-therefore: status → model → provider-reported cooldown → provider-reported spent window → recovery
+therefore: billing rule → status → model → provider-reported cooldown → provider-reported spent window → recovery
 gate → remaining cooldown → probe hold → remaining spent window. Estimated and unknown clocks stay
 behind the gates on purpose: re-testing them is what a recovery probe is for, and the designated
 permit holder may still bypass exactly the quota revisions its generation captured.
@@ -166,6 +166,17 @@ and which error depends on *why* it is empty. When every in-scope account was dr
 echoes the client's model name: `no account serves model "glm-5.3" — a client change (3 accounts in
 scope: …)`. A `404`, the status both vendors give an unknown model: through 2.55.0 it was a `503`,
 which invited retries and paged as a server fault for what is a client change (plan 101, 10.21).
+
+An account that serves the model but **may not be billed for it** is `model-unsupported` too, with the
+rule's own sentence (`billing-rule.ts`; the rule is in
+[03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles)).
+It is read before the account's status, because no state changes it: read as `exhausted`, the account
+would ask for a top-up that serves nobody, and as cooling, for a wait that ends in the same refusal. So
+the next account serves, a pool's overflow member is engaged, and a session bound to it moves. Like any
+other `model-unsupported` it leaves the answer to the accounts that do serve the model: a cooling one is
+still a `429` with its `Retry-After`. Only when every account in scope is `model-unsupported`, one of them
+by the rule, is the answer a `400`, not the `404`: coding agents answer a `404` with their own "no such
+model" and drop the sentence, and here the model exists.
 
 A model the upstream itself refused as unknown (`model-unsupported`) is learned per account
 (`AccountSnapshot.refusedModels`, keyed by the upstream name after alias mapping, each with an

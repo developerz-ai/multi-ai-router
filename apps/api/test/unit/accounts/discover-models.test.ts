@@ -5,6 +5,7 @@ import {
   type SupportedModelsEdit,
 } from "../../../src/services/accounts"
 import type { AuditEventInput } from "../../../src/services/admin"
+import type { BillingRule } from "../../../src/services/routing"
 import { accountRow as durableAccountRow } from "../../support/account-row"
 import { testSupportedModelsWriter } from "../../support/supported-models-writer"
 
@@ -67,6 +68,7 @@ function harness(options: {
   readonly row?: AccountRow
   readonly fetch?: (request: Request) => Promise<Response>
   readonly log?: { warn: (message: string, fields?: Record<string, unknown>) => void }
+  readonly billingRule?: BillingRule
 }) {
   const repository = oneRowRepository(options.row ?? accountRow())
   const audited: AuditEventInput[] = []
@@ -85,6 +87,7 @@ function harness(options: {
     cipher: { decrypt: (envelope) => envelope },
     audit,
     timeoutMs: 5_000,
+    billingRule: options.billingRule,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.log === undefined ? {} : { log: options.log }),
   })
@@ -347,5 +350,36 @@ describe("a discovery never removes an id (prod 2026-11-15)", () => {
     await service.discover("acc-1")
     expect(stored()).toEqual(["glm-4.7"])
     expect(audited.map((event) => event.kind)).toEqual(["account.models_discovered"])
+  })
+})
+
+describe("what the account may not be billed for", () => {
+  const billingRule: BillingRule = (_account, model) =>
+    model.startsWith("dear") ? "over the price" : null
+  const listing = (...ids: string[]) => ({
+    fetch: async () => jsonResponse(200, { data: ids.map((id) => ({ id })) }),
+    billingRule,
+  })
+
+  test("is neither offered nor written, and the message counts it", async () => {
+    const { service, stored } = harness({
+      ...listing("cheap", "dear-1", "dear-2"),
+      // On the list already: the upstream does list it, so it is no stale entry.
+      row: accountRow({ supportedModels: ["dear-1"] }),
+    })
+    const result = await service.discover("acc-1")
+    if (!result.ok) throw new Error("expected an answer")
+    expect(result.value.models).toEqual(["cheap"])
+    expect(result.value.message).toContain("2 more it does not")
+    expect(result.value.message).not.toContain("not in")
+    expect(stored()).toEqual(["dear-1", "cheap"])
+  })
+
+  test("all of it: nothing is written, so a passthrough account is not narrowed", async () => {
+    const { service, stored } = harness(listing("dear-1"))
+    const result = await service.discover("acc-1")
+    if (!result.ok) throw new Error("expected an answer")
+    expect(result.value.saved).toBe(false)
+    expect(stored()).toBeNull()
   })
 })

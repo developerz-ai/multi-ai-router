@@ -112,6 +112,16 @@ export class InvalidRequestError extends RouterError {
 }
 
 /**
+ * OpenRouter refused the model by the price ceiling the operator set for this router key
+ * (`OPENROUTER_MAX_PRICE_*`). `400`, not its own `404`: the model exists, and another model or a
+ * subscription account is the remedy.
+ */
+export class PriceCeilingExceededError extends RouterError {
+  readonly code = "price_ceiling_exceeded"
+  readonly status = 400
+}
+
+/**
  * The request body arrived under a `Content-Encoding` the router does not decode. `415`, the
  * status RFC 9110 gives exactly this, and its own class because the remedy is not "fix a field":
  * the body may be perfectly well formed underneath, and the caller only has to stop compressing it.

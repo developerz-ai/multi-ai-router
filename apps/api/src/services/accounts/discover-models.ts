@@ -6,6 +6,7 @@ import type { CredentialCipher } from "../crypto/cipher"
 import type { FetchLike } from "../dataplane"
 import { bounded } from "../dataplane/attempt-log"
 import { type ClientReleaseLookup, listUpstreamModels, type UpstreamListing } from "../models"
+import type { BillingRule } from "../routing"
 import { describeProvider } from "./providers"
 import type { SupportedModelsWriter } from "./supported-models-writer"
 
@@ -79,6 +80,8 @@ export interface DiscoverModelsServiceDeps {
   readonly models: Pick<SupportedModelsWriter, "write">
   readonly cipher: Pick<CredentialCipher, "decrypt">
   readonly audit: AuditRecorder
+  /** What an account may not be billed for (`dataplane/billing-rule.ts`). Absent: no rule. */
+  readonly billingRule?: BillingRule | undefined
   /** Bounds the one outbound call — the same ceiling a normal attempt gets. */
   readonly timeoutMs: number
   /** Injected so a test never opens a socket. Defaults to global `fetch`. */
@@ -119,7 +122,9 @@ export function createDiscoverModelsService(
       const latencyMs = Math.round(performance.now() - started)
       if (!listed.ok) return listed
 
-      const models = listed.value
+      // What the account may not be billed for is not offered: no request for it is served there.
+      const models = listed.value.filter((id) => deps.billingRule?.(account, id) == null)
+      const withheld = listed.value.length - models.length
       const declared = account.supportedModels ?? []
       await deps.audit.record({
         kind: AUDIT_KINDS.accountModelsDiscovered,
@@ -138,10 +143,11 @@ export function createDiscoverModelsService(
           added: [],
           notInCatalogue: [],
           supportedModels: account.supportedModels,
-          message:
+          message: `the upstream listed no models${withheldNote(withheld)} — nothing was written, ${
             declared.length === 0
-              ? "the upstream listed no models — nothing was written, so this account still accepts any model name"
-              : "the upstream listed no models — nothing was written, and the account keeps its list",
+              ? "so this account still accepts any model name"
+              : "and the account keeps its list"
+          }`,
           latencyMs,
         })
       }
@@ -152,7 +158,7 @@ export function createDiscoverModelsService(
         "discover",
       )
       if (!merged.ok) return merged
-      const listedIds = new Set(models)
+      const listedIds = new Set(listed.value)
       const { change } = merged.value
       const notInCatalogue = change.before.filter((id) => !listedIds.has(id))
 
@@ -163,15 +169,25 @@ export function createDiscoverModelsService(
         added: change.added,
         notInCatalogue,
         supportedModels: change.after,
-        message: mergedMessage(models.length, change.added.length, notInCatalogue.length),
+        message: mergedMessage(
+          `${models.length} model(s)${withheldNote(withheld)}`,
+          change.added.length,
+          notInCatalogue.length,
+        ),
         latencyMs,
       })
     },
   }
 }
 
-function mergedMessage(listed: number, added: number, unlisted: number): string {
-  const head = `the upstream listed ${listed} model(s); ${added} added to this account's list`
+function withheldNote(count: number): string {
+  return count === 0
+    ? ""
+    : ` this router pays for (${count} more it does not, or has no price for yet)`
+}
+
+function mergedMessage(listed: string, added: number, unlisted: number): string {
+  const head = `the upstream listed ${listed}; ${added} added to this account's list`
   if (unlisted === 0) return head
   return `${head}; ${unlisted} id(s) on the list are not in the catalogue and were kept — remove them explicitly if they are no longer served`
 }

@@ -16,7 +16,7 @@ import { createRecoveryProbe, type RecoveryProbeSend } from "../services/datapla
 import { createReachability } from "../services/dataplane/recovery-reach"
 import type { RoutableAccount } from "../services/dataplane/types"
 import { createRecoveryCoordinator } from "../services/recovery"
-import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
+import { type BillingRule, DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
 
 export function createRecoveryComponents(deps: {
   database: Database
@@ -32,6 +32,8 @@ export function createRecoveryComponents(deps: {
   now: () => Date
   /** Each provider's fallback probe model (`IDLE_PROBE_MODELS`), for accounts declaring none. */
   probeModels: Readonly<Record<string, string>>
+  /** The router's own requests are held to it as a client's are (`dataplane/billing-rule.ts`). */
+  billingRule?: BillingRule | undefined
   quotaSpentThreshold?: number
 }) {
   const quotaSpentThreshold = deps.quotaSpentThreshold ?? DEFAULT_QUOTA_SPENT_THRESHOLD
@@ -101,6 +103,7 @@ export function createRecoveryComponents(deps: {
     }),
     health: deps.health,
     models: deps.probeModels,
+    billingRule: deps.billingRule,
     graceMs: deps.config.requestWaitMs,
     yieldGraceMs: deps.config.retryAfterMs,
     ...(longestWaitMs > 0 ? { deadlineMs: longestWaitMs } : {}),

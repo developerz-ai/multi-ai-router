@@ -111,7 +111,8 @@ export function describe(entry: RejectedCandidate): string {
         : `, re-checked after ${entry.resetsAt.toISOString()}${qualifier(entry.resetSource)}`
     return `${entry.label} credential rejected upstream${retest}`
   }
-  return `${entry.label} ${entry.reason}`
+  const refusal = entry.billingRefusal === undefined ? "" : ` (${entry.billingRefusal})`
+  return `${entry.label} ${entry.reason}${refusal}`
 }
 
 /** ` (estimated)` beside an instant the provider did not report itself; nothing beside one it did. */
@@ -144,6 +145,8 @@ export function unsupportedCause(entries: readonly RejectedCandidate[]): string 
           `"${entry.removedFromList.model}" was removed from ${entry.label}'s supported models at ${entry.removedFromList.at.toISOString()} by ${entry.removedFromList.by}`,
         ],
   )
-  const causes = [...freeCause, ...removals]
+  // One sentence for all the accounts it was given for: a pool of OpenRouter keys is refused alike.
+  const rules = new Set(entries.flatMap((entry) => entry.billingRefusal ?? []))
+  const causes = [...freeCause, ...removals, ...rules]
   return causes.length === 0 ? "a client change" : causes.join("; ")
 }

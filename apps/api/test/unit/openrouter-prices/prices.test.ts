@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { InvalidRequestError } from "@multi-ai-router/core"
 import type { OpenRouterModelPriceRow } from "@multi-ai-router/db"
-import { overCeilingRefusal } from "../../../src/services/dataplane/price-ceiling"
+import { billingRuleFor } from "../../../src/services/dataplane/billing-rule"
 import {
   createOpenRouterPriceStore,
   exceedsCeiling,
+  hasNoFixedPrice,
   parseOpenRouterPrices,
   perMillion,
 } from "../../../src/services/openrouter-prices"
@@ -26,23 +26,76 @@ describe("OpenRouter's listing, read as prices per million tokens", () => {
     }
   })
 
-  test("entries are read, unreadable ones dropped, a non-listing refused", () => {
-    const rows = parseOpenRouterPrices({
+  test("entries are read, a non-listing refused", () => {
+    const read = parseOpenRouterPrices({
       data: [
         { id: "anthropic/claude-opus-5.5", pricing: { prompt: "0.000004", completion: "0.00002" } },
         { id: "openrouter/auto", pricing: { prompt: "-1", completion: "-1" } },
-        { id: "no/pricing" },
         { name: "no id" },
         "junk",
       ],
     })
-    expect(rows).toEqual([
-      { modelId: "anthropic/claude-opus-5.5", promptPerMtok: 4, completionPerMtok: 20 },
-      { modelId: "openrouter/auto", promptPerMtok: null, completionPerMtok: null },
-      { modelId: "no/pricing", promptPerMtok: null, completionPerMtok: null },
-    ])
+    expect(read).toEqual({
+      rows: [
+        { modelId: "anthropic/claude-opus-5.5", promptPerMtok: 4, completionPerMtok: 20 },
+        { modelId: "openrouter/auto", promptPerMtok: -1, completionPerMtok: -1 },
+      ],
+      unreadable: [],
+    })
     expect(parseOpenRouterPrices({ error: "nope" })).toBeNull()
     expect(parseOpenRouterPrices("<html>")).toBeNull()
+  })
+
+  test.each([
+    ["no pricing", undefined],
+    ["a renamed field", { input: "0.0000001", output: "0.0000004" }],
+    ["one half missing", { prompt: "0.0000001" }],
+    ["an object where the string was", { prompt: { usd: "0.0000001" }, completion: "0.0000004" }],
+    ["an empty string", { prompt: "", completion: "" }],
+    ["null", { prompt: null, completion: null }],
+    ["a negative price that is not the mark", { prompt: "-2", completion: "0.0000004" }],
+  ])("%s is an unknown price, never a variable one", (_name, pricing) => {
+    // Stored as variable, it refused the model: one renamed field would have stopped them all.
+    const good = { id: "c/d", pricing: { prompt: "0", completion: "0" } }
+    expect(parseOpenRouterPrices({ data: [{ id: "a/b", pricing }, good] })).toEqual({
+      rows: [{ modelId: "c/d", promptPerMtok: 0, completionPerMtok: 0 }],
+      unreadable: ["a/b"],
+    })
+  })
+})
+
+describe("a price that is not one number", () => {
+  const read = (pricing: object) =>
+    parseOpenRouterPrices({ data: [{ id: "a/b", pricing }] })?.rows.map((row) => [
+      row.promptPerMtok,
+      row.completionPerMtok,
+    ])
+
+  test("a dearer price for a long prompt is the price, a cheaper one at night is not", () => {
+    const base = { prompt: "0.0000003", completion: "0.0000019" }
+    expect(
+      read({ ...base, overrides: [{ min_prompt_tokens: 256000, prompt: "0.0000013" }] }),
+    ).toEqual([[1.3, 1.9]])
+    expect(
+      read({ ...base, overrides: [{ utc_start: 1500, prompt: "0.0000001", completion: "0" }] }),
+    ).toEqual([[0.3, 1.9]])
+    // An override nobody can read costs that override, never the row.
+    expect(read({ ...base, overrides: "soon" })).toEqual([[0.3, 1.9]])
+    expect(read({ ...base, overrides: [null, { prompt: "0.0000013" }, 7] })).toEqual([[1.3, 1.9]])
+  })
+
+  test("a million overrides are a price like any other", () => {
+    const overrides = Array.from({ length: 1_000_000 }, () => ({}))
+    expect(read({ prompt: "0.0000003", completion: "0.0000019", overrides })).toEqual([[0.3, 1.9]])
+  })
+
+  test("a variable price stays one, whatever its overrides say", () => {
+    expect(read({ prompt: "-1", completion: "-1", overrides: [{ prompt: "0.0000001" }] })).toEqual([
+      [-1, -1],
+    ])
+    expect(read({ prompt: -1, completion: "0.000002" })).toEqual([[-1, -1]])
+    expect(hasNoFixedPrice({ promptPerMtok: -1, completionPerMtok: -1 })).toBe(true)
+    expect(hasNoFixedPrice({ promptPerMtok: 0, completionPerMtok: 0 })).toBe(false)
   })
 })
 
@@ -53,33 +106,11 @@ describe("exceedsCeiling, the pure filter", () => {
     expect(exceedsCeiling({ promptPerMtok: 1, completionPerMtok: 5 }, CEILING)).toBe(false)
   })
 
-  test("an unknown half, or a half the ceiling does not name, never refuses", () => {
-    expect(exceedsCeiling({ promptPerMtok: null, completionPerMtok: null }, CEILING)).toBe(false)
-    expect(exceedsCeiling({ promptPerMtok: null, completionPerMtok: 5 }, CEILING)).toBe(false)
+  test("a variable price, or a half the ceiling does not name, never refuses", () => {
+    expect(exceedsCeiling({ promptPerMtok: -1, completionPerMtok: -1 }, CEILING)).toBe(false)
     expect(exceedsCeiling({ promptPerMtok: 9, completionPerMtok: 1 }, { completion: 5 })).toBe(
       false,
     )
-  })
-})
-
-describe("overCeilingRefusal", () => {
-  const prices = {
-    priceOf: (model: string) =>
-      model === "anthropic/claude-opus-5.5" ? { promptPerMtok: 4, completionPerMtok: 20 } : null,
-  }
-  const refuse = overCeilingRefusal(CEILING, prices)
-
-  test("an OpenRouter candidate listed above the ceiling is refused with a 400 naming it", () => {
-    const error = refuse("openrouter", "anthropic/claude-opus-5.5")
-    expect(error).toBeInstanceOf(InvalidRequestError)
-    expect(error?.status).toBe(400)
-    expect(error?.message).toContain("price ceiling ($1/M in, $5/M out)")
-    expect(error?.message).toContain("OpenRouter lists it at $4/M in, $20/M out")
-  })
-
-  test("another vendor, and an unknown price, are never refused", () => {
-    expect(refuse("anthropic-api", "anthropic/claude-opus-5.5")).toBeNull()
-    expect(refuse("openrouter", "deepseek/deepseek-v4.1-flash")).toBeNull()
   })
 })
 
@@ -111,6 +142,20 @@ describe("the warm price store", () => {
     expect(store.priceOf("anthropic/claude-opus-5.5")).toBeNull()
   })
 
+  test("that a model has no fixed price does not go stale", async () => {
+    let now = new Date("2026-12-11T00:00:00Z")
+    const auto = { modelId: "openrouter/auto", promptPerMtok: -1, completionPerMtok: -1 }
+    const store = createOpenRouterPriceStore({
+      load: async () => [{ ...auto, fetchedAt: new Date("2026-12-11T00:00:00Z") }],
+      refreshIntervalMs: 30_000,
+      maxAgeMs: 24 * HOUR,
+      now: () => now,
+    })
+    await store.refresh()
+    now = new Date(now.getTime() + 240 * HOUR)
+    expect(store.priceOf("openrouter/auto")).toEqual({ promptPerMtok: -1, completionPerMtok: -1 })
+  })
+
   test("a failed reload keeps the last prices", async () => {
     let fail = false
     const store = createOpenRouterPriceStore({
@@ -125,5 +170,43 @@ describe("the warm price store", () => {
     fail = true
     await expect(store.refresh()).rejects.toThrow("db down")
     expect(store.priceOf("anthropic/claude-opus-5.5")).not.toBeNull()
+  })
+})
+
+describe("rows a release before the variable mark left in the table", () => {
+  /** What a request is told from such a table, before the first refresh of this release replaces it. */
+  async function judged(
+    model: string,
+    stored: readonly Omit<OpenRouterModelPriceRow, "fetchedAt">[],
+  ) {
+    const prices = createOpenRouterPriceStore({
+      load: async () => stored.map((row) => ({ ...row, fetchedAt: new Date() })),
+      refreshIntervalMs: 30_000,
+      maxAgeMs: 24 * 3_600_000,
+    })
+    await prices.refresh()
+    const rule = billingRuleFor({ priceCeiling: { keyIds: "all", ceiling: CEILING }, prices }, null)
+    return rule?.({ provider: "openrouter", billing: "metered" }, model) ?? null
+  }
+  const NULLS = { promptPerMtok: null, completionPerMtok: null }
+
+  test("an ordinary model stored with no price, or half of one, is served", async () => {
+    // That release wrote NULL for a price it could not read and for a variable one alike.
+    const ordinary = "deepseek/deepseek-v4.1-flash"
+    expect(await judged(ordinary, [{ modelId: ordinary, ...NULLS }])).toBeNull()
+    for (const half of [{ promptPerMtok: 0.1 }, { completionPerMtok: 0.4 }])
+      expect(await judged(ordinary, [{ modelId: ordinary, ...NULLS, ...half }])).toBeNull()
+  })
+
+  test("OpenRouter's own pickers are refused by name, whatever the row says", async () => {
+    for (const stored of [[], [{ modelId: "openrouter/auto", ...NULLS }]])
+      expect(await judged("openrouter/auto", stored)).toContain("no fixed price")
+  })
+
+  test("another vendor's picker is refused once the row says so itself", async () => {
+    const modelId = "nvidia/switchyard"
+    expect(await judged(modelId, [{ modelId, ...NULLS }])).toBeNull()
+    const marked = [{ modelId, promptPerMtok: -1, completionPerMtok: -1 }]
+    expect(await judged(modelId, marked)).toContain("no fixed price")
   })
 })

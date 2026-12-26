@@ -1,6 +1,7 @@
 import { noteRequestFacts } from "../../errors/router-object"
 import { type FailoverOptions, poolNames, reconnectDetail } from "../routing"
 import { createRequestIdentity, type UsageRequestIdentity } from "../usage/request-identity"
+import { billingRuleFor } from "./billing-rule"
 import { admitRoutingModel, refuseEncodedBody } from "./body/preflight"
 import { DEFAULT_SESSION_HEADERS, resolveSessionKey } from "./body/session"
 import { readTrackedRequestBody } from "./body-progress"
@@ -13,6 +14,7 @@ import { selectionFor } from "./hung-attempt"
 import { keyRateLimitedError } from "./limits"
 import type { RequestProgress } from "./observe"
 import { planCandidates } from "./plan"
+import { priceCeilingFor } from "./price-ceiling"
 import { createRequestRecovery } from "./recovery-wait"
 import { costRequested } from "./relay-cost-optin"
 import { logRemovedModelRefusal } from "./removed-model-log"
@@ -133,7 +135,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       requestId: input.requestId,
       clientRequestId: input.identity.clientRequestId,
       apiKeyId: input.key.id,
-      viaConnect: input.key.viaConnect,
+      priceCeiling: priceCeilingFor(deps.billingRules?.priceCeiling, input.key),
       sessionKey: session.key,
       model,
       ingressDialect: input.ingress,
@@ -151,7 +153,10 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       recovery: deps.recovery,
       clock,
       rotation,
-      selection: selectionFor(operation, options.selection),
+      selection: selectionFor(operation, {
+        ...options.selection,
+        billingRule: billingRuleFor(deps.billingRules, input.key, { body: body.bytes }),
+      }),
       request: {
         sessionKey: session.key,
         model,
@@ -178,13 +183,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       // A `blocked` binding is kept: its account returns on a clock (`invalidated`: see below).
       if (!selection.ok) return fail(logRemovedModelRefusal(log, selection, model))
 
-      const plan = planCandidates(
-        selection.candidates,
-        deps.catalog,
-        input.ingress,
-        operation,
-        runtime.overCeiling,
-      )
+      const plan = planCandidates(selection.candidates, deps.catalog, input.ingress, operation)
       if (plan.servable.length === 0) {
         const outcome = emptyChainOutcome({
           plan,

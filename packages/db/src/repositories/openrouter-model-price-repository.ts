@@ -15,10 +15,11 @@ export interface OpenRouterModelPriceRepository {
   replaceAll(rows: readonly OpenRouterModelPriceInput[], fetchedAt: Date): Promise<number>
 }
 
+/** No NULL: one read back is a row an older release wrote (`schema/openrouter-model-prices.ts`). */
 export interface OpenRouterModelPriceInput {
   readonly modelId: string
-  readonly promptPerMtok: number | null
-  readonly completionPerMtok: number | null
+  readonly promptPerMtok: number
+  readonly completionPerMtok: number
 }
 
 export type { OpenRouterModelPriceRow }

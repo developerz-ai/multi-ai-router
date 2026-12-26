@@ -23,9 +23,9 @@ export function taskHealthIntervals(env: Env): Partial<Record<ScheduledTaskName,
     // Carried by its port rather than listed (`scheduler/tasks/intervals.ts`); it always runs here.
     egress_proxy_check: env.egressProxy.checkIntervalMinutes * 60_000,
     ...(rosterIntervalMs === null ? {} : { pool_roster_check: rosterIntervalMs }),
-    // Only with a price ceiling configured, like the task itself (`runtime-scheduler.ts`).
-    ...(env.openRouterPriceCeiling === null
-      ? {}
-      : { openrouter_price_refresh: env.openRouterPriceRefreshHours * 3_600_000 }),
+    // Only with a billing rule configured, like the task itself (`runtime-scheduler.ts`).
+    ...(env.readsOpenRouterPrices
+      ? { openrouter_price_refresh: env.openRouterPriceRefreshHours * 3_600_000 }
+      : {}),
   }
 }

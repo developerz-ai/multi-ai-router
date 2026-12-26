@@ -22,6 +22,7 @@ export const ROUTER_ERROR_CODES = [
   "model_not_found",
   "request_too_large",
   "invalid_request",
+  "price_ceiling_exceeded",
   "unsupported_content_encoding",
   "pool_not_found",
   "lease_not_found",
