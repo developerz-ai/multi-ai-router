@@ -236,6 +236,10 @@ export const ENV_FIELDS = {
     .optional(),
   // Refuses zero: a hold stepped down on every success never paces anything.
   ROUTING_MODEL_THROTTLE_SUCCESSES_PER_STEP: atLeastOne.optional(),
+  // All three refuse zero: every quick client cancel would count, or a hold would hold nothing.
+  ROUTING_HUNG_MODEL_AFTER_MS: atLeastOne.optional(),
+  ROUTING_HUNG_MODEL_HOLD_MS: atLeastOne.optional(),
+  ROUTING_HUNG_MODEL_MAX_HOLD_MS: atLeastOne.optional(),
   ROUTING_FAILURE_THRESHOLD: atLeastOne.optional(),
   ROUTING_BASE_BACKOFF_MS: atLeastOne.optional(),
   ROUTING_MAX_BACKOFF_MS: atLeastOne.optional(),

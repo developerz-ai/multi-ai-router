@@ -52,15 +52,18 @@ export function remainder(rejected: readonly RejectedCandidate[], described: num
 /**
  * What the recoverable group is waiting on. A recovery-probe hold is the router's own and says
  * nothing about the provider's quota, so it is never worded as quota (prod, 2026-10-04: an account
- * at 18% of its window read "rate limited or out of quota" while it waited on a probe).
+ * at 18% of its window read "rate limited or out of quota" while it waited on a probe). Nor is a model
+ * that stopped answering.
  */
 export function recoverableCondition(entries: readonly RejectedCandidate[]): string {
   const probe = entries.some((entry) => entry.reason === "probe-in-flight")
-  const quota = entries.some((entry) => entry.reason !== "probe-in-flight")
-  if (!probe) return "rate limited or out of quota"
-  return quota
-    ? "rate limited or out of quota, or settling a recovery probe"
-    : "settling a recovery probe"
+  const hung = entries.some((entry) => entry.hung === true)
+  const quota = entries.some((entry) => entry.reason !== "probe-in-flight" && entry.hung !== true)
+  return [
+    ...(quota ? ["rate limited or out of quota"] : []),
+    ...(hung ? ["not answering requests for this model"] : []),
+    ...(probe ? ["settling a recovery probe"] : []),
+  ].join(", or ")
 }
 
 /** The condition the message names — `cooling down` for every blocked reason misnamed two of them. */

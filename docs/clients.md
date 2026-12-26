@@ -509,6 +509,10 @@ The router's clocks (operator-configurable; defaults shown, `docs/idea/09-deploy
 | `CLAUDE_SDK_STREAM_IDLE_SECONDS`: a Claude-subscription stream with no event | 90 s | `504`. A quiet subscription stream sends an SSE `: ping` comment every 15 s meanwhile |
 | `RECOVERY_REQUEST_WAIT_MS`: wait inside the request for the router's own recovery probe | 5 s | Then served, or the honest `429` |
 
+A model that brings no byte three times in a row, by these clocks or because clients hung up after a
+minute or more, is skipped on that account for 2 to 15 minutes at a time. If no other account serves it
+you get a `429` with a `Retry-After` at once.
+
 Each clock bounds **one attempt**. There is no deadline for the whole request: a request that
 fails over walks several accounts, each with its own clock. So:
 

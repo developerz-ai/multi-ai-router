@@ -1,0 +1,95 @@
+import {
+  DEFAULT_FAILURE_THRESHOLD,
+  DEFAULT_HUNG_MODEL_AFTER_MS,
+  DEFAULT_HUNG_MODEL_HOLD_MS,
+  DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+  type HungModel,
+  type HungModelOptions,
+  hungHold,
+  isHung,
+  strikeHung,
+  type UnansweredAttempt,
+} from "../routing"
+import type { HealthStoreOptions } from "./health-options"
+import type { AccountHealthState } from "./health-state"
+
+/** Leave to send one request to a pair. `release` gives a probe's turn back; else it does nothing. */
+export interface HungModelTurn {
+  readonly admitted: boolean
+  release(): void
+}
+
+const NOTHING_HELD = (): void => undefined
+const ADMITTED: HungModelTurn = { admitted: true, release: NOTHING_HELD }
+const REFUSED: HungModelTurn = { admitted: false, release: NOTHING_HELD }
+
+/** What the health store remembers of models that stopped answering (`routing/hung-model.ts`). */
+export interface HungModelStore {
+  /**
+   * An attempt on this pair ended with no response byte. `null`: too soon to say it hung, and nothing
+   * is counted. `heldUntil`: this one started a hold.
+   */
+  modelUnanswered(
+    accountId: string,
+    upstreamModel: string,
+    ending: UnansweredAttempt,
+    now: Date,
+  ): { readonly strikes: number; readonly heldUntil?: Date } | null
+  /** The model produced output here, so whatever hung before it is over. */
+  modelAnswered(accountId: string, upstreamModel: string): void
+  /** Taken at attempt time, as the account's own gate (`probe.ts`): past a hold, one at a time. */
+  admitHungModel(accountId: string, upstreamModel: string, now: Date): HungModelTurn
+}
+
+export function hungModelMethods(
+  read: (accountId: string) => AccountHealthState,
+  write: (accountId: string, patch: Partial<AccountHealthState>) => void,
+  store: HealthStoreOptions,
+): HungModelStore {
+  const options: HungModelOptions = {
+    afterMs: store.hungModelAfterMs ?? DEFAULT_HUNG_MODEL_AFTER_MS,
+    threshold: store.failureThreshold ?? DEFAULT_FAILURE_THRESHOLD,
+    holdMs: store.hungModelHoldMs ?? DEFAULT_HUNG_MODEL_HOLD_MS,
+    maxHoldMs: store.hungModelMaxHoldMs ?? DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+  }
+  let tokens = 0
+  const of = (accountId: string, model: string) => read(accountId).hungModels?.get(model)
+  const put = (accountId: string, model: string, next: HungModel | null): void => {
+    const hungModels = new Map(read(accountId).hungModels)
+    if (next === null) hungModels.delete(model)
+    else hungModels.set(model, next)
+    write(accountId, { hungModels })
+  }
+  return {
+    modelUnanswered(accountId, model, ending, now) {
+      if (!isHung(ending, options)) return null
+      const prior = of(accountId, model)
+      const next = strikeHung(prior, now, options)
+      if (next === prior) return { strikes: next.strikes }
+      put(accountId, model, next)
+      const { strikes, until } = next
+      return until === undefined ? { strikes } : { strikes, heldUntil: until }
+    },
+    modelAnswered(accountId, model) {
+      if (of(accountId, model) !== undefined) put(accountId, model, null)
+    },
+    admitHungModel(accountId, model, now) {
+      const hung = of(accountId, model)
+      if (hung === undefined) return ADMITTED
+      if (hungHold(hung, now) !== null) return REFUSED
+      const { strikes, until } = hung
+      if (until === undefined) return ADMITTED
+      // The claim outlives any attempt at the defaults, so one probe is one; it is only a backstop.
+      const token = ++tokens
+      const claim = { token, until: new Date(now.getTime() + options.maxHoldMs) }
+      put(accountId, model, { strikes, until, probe: claim })
+      return {
+        admitted: true,
+        release() {
+          if (of(accountId, model)?.probe?.token === token)
+            put(accountId, model, { strikes, until })
+        },
+      }
+    },
+  }
+}

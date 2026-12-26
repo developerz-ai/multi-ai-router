@@ -18,6 +18,7 @@ import type {
   UtilizationSource,
 } from "@multi-ai-router/core"
 import type { CooldownReason } from "./breaker"
+import type { HungModel } from "./hung-model"
 import type { ModelRefusal, ModelRemoval } from "./model"
 import type { ModelFamily } from "./model-family"
 
@@ -133,6 +134,8 @@ export interface AccountSnapshot {
    * model here until its reset, and leaves the account serving every other one.
    */
   readonly refusedModels?: ReadonlyMap<string, ModelRefusal>
+  /** Models that stopped answering here, by upstream name (`hung-model.ts`). */
+  readonly hungModels?: ReadonlyMap<string, HungModel>
   /** Ids recently removed from {@link supportedModels}: explains a refusal, never decides one. */
   readonly removedModels?: ReadonlyMap<string, ModelRemoval>
   /** Client model name -> this account's upstream name. Absent means pass the name through. */

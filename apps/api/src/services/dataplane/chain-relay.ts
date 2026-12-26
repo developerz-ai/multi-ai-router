@@ -97,6 +97,7 @@ export function relaySuccess(
     (observation.terminal === "completed" || observation.terminal === "explicit_incomplete")
   let firstByteAt: number | undefined
   let relayedBytes = 0
+  let heard = false
   let settled = false
   /**
    * The settle that wins the abort race — registered at `:170`, before the relay exists, so the
@@ -127,7 +128,7 @@ export function relaySuccess(
         : null
     ctx.runtime.health.endAttempt(servable.account.id, counts.tokensOut)
     try {
-      accountHealth.settle(verdict)
+      accountHealth.settle(verdict, heard)
       // What the router's own probe asks next time: a chat model that answered here, on the evidence
       // that settles a recovery, never one whose stream only opened.
       if (priced && verdict.recovery === "succeeded" && verdict.failure === null)
@@ -188,6 +189,7 @@ export function relaySuccess(
       firstByteAt = ctx.runtime.clock.elapsed()
     },
     onChunk: (chunk: Uint8Array) => {
+      heard = true
       observation.observe(chunk)
       // Only an SSE body completes a frame mid-body; a JSON one is read at `finish`. The live
       // getters say whether a verdict landed, so the snapshot is taken only then (02.2).

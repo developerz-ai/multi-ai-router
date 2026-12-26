@@ -41,6 +41,16 @@ test("an unhinted refusal ahead of a hinted one for the same account does not hi
   expect(hints).toEqual(["a:cooldown-expired"])
 })
 
+test("a hold on one model asks for no recovery of its account, its reset known or not", () => {
+  const { reads, hints } = hinted([
+    { accountId: "a", reason: "cooling-down", modelHold: true },
+    { accountId: "b", reason: "cooling-down", modelHold: true, resetsAt: NOW },
+    { accountId: "a", reason: "probe-in-flight" },
+  ])
+  expect(reads).toEqual(["a"])
+  expect(hints).toEqual(["a:cooldown-expired"])
+})
+
 test("a cooldown whose reset is known is left to its clock", () => {
   expect(hinted([{ accountId: "a", reason: "cooling-down", resetsAt: NOW }]).hints).toEqual([])
 })

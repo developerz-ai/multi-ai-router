@@ -4,6 +4,7 @@ import type { AttemptOutcome } from "./attempt"
 import type { ChainContext } from "./chain"
 import { breakerOptionsFor } from "./health"
 import type { HealthObservation } from "./health-observation"
+import { recordHungAttempt, unansweredBy } from "./hung-attempt"
 import type { ServableCandidate } from "./plan"
 import type { RecoveryAttempt } from "./recovery-access"
 
@@ -68,6 +69,14 @@ export function recordChainFailure(
     // One millisecond past the instant: a timer may fire a hair early, and a retry refused inside
     // the hold it waited for reads as a sibling of the first refusal (`throttleHeld`).
     return until === undefined ? null : Math.max(0, until.getTime() - now.getTime()) + 1
+  }
+
+  // No response byte for as long as anybody waited: this model's silence, and the account's others
+  // may be answering. An account already on trial still owes its own verdict.
+  const hung = recordHungAttempt(ctx, servable, unansweredBy(outcome.failure))
+  if (hung && !(recovery?.designated ?? servable.candidate.halfOpen)) {
+    recovery?.finish("uncertain")
+    return null
   }
 
   ctx.runtime.health.recordFailure(

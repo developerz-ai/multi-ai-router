@@ -48,8 +48,16 @@ account. Routeway and IteraCompute no longer give away what they were listed for
 ## Smartest first
 
 **What answers, then what is smart.** `"model": "free"` tries these in order, and a host that says nothing
-holds the request until it gives up, so a model that did not answer ranks below every one that did,
-whatever its index. Last reviewed on **2026-12-25** (`ranking_as_of`).
+holds the request until the host, the router or the client gives up, so a model that did not answer ranks
+below every one that did, whatever its index. Last reviewed on **2026-12-25** (`ranking_as_of`).
+
+**When a model hangs**, the router stops asking it: three attempts in a row with no byte hold that model off
+that account for 2 minutes, then one request tries it again, and each further silence doubles the hold up to
+15 minutes. The account's other models keep serving, and one answer ends it. The same goes for an alias named
+`free`, and for any other model name. Until the third silence a request waits as long as it always did: there
+is no shorter deadline for `free`, because a good free answer can take five minutes
+([why](idea/05-routing-and-failover.md#a-model-that-takes-requests-and-never-answers)). A pool with a second
+free account is what turns a held model into an answer instead of a `429`.
 
 The IDs below are the exact strings to send. They differ by gateway: the same weights are free under
 one provider's ID and billed under another's. Never substitute a different ID for one on this list.
@@ -100,10 +108,16 @@ One request is a sample, not a promise: a throttled model may answer the next mi
 | OpenRouter, Kilo | `prime-intellect/intellect-4:free` | `429`, throttled upstream |
 | OpenRouter | `z-ai/glm-5.3:free`, `google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free` | `429`, throttled upstream |
 
+NVIDIA's speed changes by the day. On 2026-12-26 the same ids all answered correctly and much later:
+`qwen/qwen4-35b-a3b` in 35 to 80 s, `nvidia/nemotron-3.5-super-vl-120b-a12b` in 4 to 16 s and
+`nvidia/nemotron-3.5-lightning-30b-a3b` in 16 to 60 s. They answered, so the order stands.
+
 Not asked, for want of an account: Token Harbor's two models, which answered in 2 to 4 s on 2026-11-23,
 and every other preset. `step-5-preview` answered in 11 to 14 s that day, so it stays, last.
-`z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` and `moonshotai/kimi-k3.1-pro` are free at NVIDIA and
-stay off the ranking until somebody sees them answer; name one yourself to try it.
+`z-ai/glm-5.3-flash` and `minimaxai/minimax-m3.1-flash` are free at NVIDIA and stay off the ranking until
+somebody sees them answer. So does `moonshotai/kimi-k3.1-pro`: it answered 557 requests here, half of them
+within 40 s, the last on 2026-12-17, and none of the 307 that waited on it since 2026-12-19. Name one yourself to
+try it.
 
 ## Provenance
 

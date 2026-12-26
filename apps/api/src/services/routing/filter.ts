@@ -18,6 +18,7 @@
  * while it was down.
  */
 
+import { hungHold } from "./hung-model"
 import { removalOf, resolveModel } from "./model"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD, findSpentWindow } from "./quota"
 import { hasRecoveryPermit, recoveryAllowsQuota, recoveryIsGated } from "./recovery-filter"
@@ -103,6 +104,16 @@ export function evaluateCandidate(
       modelHold: true,
       resetsAt: refused.until,
       ...(refused.resetSource === undefined ? {} : { resetSource: refused.resetSource }),
+    })
+  // It takes requests for this model and never answers them; its other models still serve.
+  const hung = hungHold(account.hungModels?.get(resolution.upstreamModel), now)
+  if (hung !== null)
+    return drop({
+      reason: "cooling-down",
+      modelHold: true,
+      hung: true,
+      ...hung,
+      resetSource: "estimated",
     })
 
   const threshold = options.quotaSpentThreshold ?? DEFAULT_QUOTA_SPENT_THRESHOLD

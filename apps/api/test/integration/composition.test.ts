@@ -103,6 +103,22 @@ describe("the breaker's environment reaches the breaker", () => {
     expect(waited).toBeLessThanOrEqual(5_000 * (1 + JITTER_FRACTION))
   })
 
+  test("ROUTING_HUNG_MODEL_* decide what counts as a hang and how long the model is held", () => {
+    const { health } = runtimeWith({
+      ROUTING_FAILURE_THRESHOLD: "1",
+      ROUTING_HUNG_MODEL_AFTER_MS: "5000",
+      ROUTING_HUNG_MODEL_HOLD_MS: "10000",
+      ROUTING_HUNG_MODEL_MAX_HOLD_MS: "15000",
+    })
+    const after = (ms: number) => new Date(NOW.getTime() + ms)
+    const hang = (waitedMs: number, now: Date) =>
+      health.modelUnanswered("a", "m", { waitedMs }, now)
+
+    expect(hang(4_999, NOW)).toBeNull()
+    expect(hang(5_000, NOW)?.heldUntil).toEqual(after(10_000))
+    expect(hang(5_000, after(10_000))?.heldUntil).toEqual(after(25_000))
+  })
+
   test("ROUTING_AUTH_FAILURE_MAX_COOLDOWN_MS caps how far a refused key's re-test cadence grows", () => {
     const { health } = runtimeWith({
       ROUTING_AUTH_FAILURE_COOLDOWN_MS: "120000",

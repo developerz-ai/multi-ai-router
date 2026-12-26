@@ -1444,7 +1444,9 @@ JSON lines to stdout, one object per event. The container logs; shipping them is
 | `accountId`, `keyId`, `model`, `attempt`, `durationMs`, `status` | when in scope |
 | `actor`, `actorKind`, `says`, `clientIp` | on the transport line of an `/api/admin/**` or `/v1/connect/*` request only — see below |
 
-Every candidate the request chain drops without an upstream attempt logs one `info` line, `candidate dropped without an upstream attempt`, with `accountId`, `attempt`, `reason` (`half-open-probe-in-flight` | `recovery-admission-refused` | `preparation-failed`) and, for a preparation failure, `errorClass` (the error class name or failure kind — never a message). Through v2.22.0 these drops were silent or debug-only, so a request that answered `429` while an account sat in scope could not be explained from the log.
+Every candidate the request chain drops without an upstream attempt logs one `info` line, `candidate dropped without an upstream attempt`, with `accountId`, `attempt`, `reason` (`half-open-probe-in-flight` | `hung-model-held` | `recovery-admission-refused` | `preparation-failed`) and, for a preparation failure, `errorClass` (the error class name or failure kind — never a message). Through v2.22.0 these drops were silent or debug-only, so a request that answered `429` while an account sat in scope could not be explained from the log.
+
+A model held off an account because it stopped answering logs one `warn` line per hold, `event: "model_hung"`, with `accountId`, `provider`, `upstreamModel`, `strikes` and `heldUntil` ([05](05-routing-and-failover.md#a-model-that-takes-requests-and-never-answers)).
 
 | Level | Used for |
 |---|---|

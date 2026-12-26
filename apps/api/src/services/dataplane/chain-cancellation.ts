@@ -1,9 +1,9 @@
 import type { RecoveryOutcome } from "../recovery"
 import type { AttemptOutcome } from "./attempt"
-import type { AttemptClock } from "./chain-relay"
+import type { AttemptClock, AttemptRelay } from "./chain-relay"
+import { recordHungAttempt } from "./hung-attempt"
 import type { ServableCandidate } from "./plan"
 import { attemptRecord } from "./records"
-import type { DispatchRuntime } from "./runtime"
 
 /** Provider 4xx responses are client errors too, but their known verdict is not cancellation. */
 export function isCancelledOutcome(outcome: AttemptOutcome): boolean {
@@ -25,15 +25,22 @@ export function unprovenRecovery(signal: AbortSignal): RecoveryOutcome["state"] 
   return signal.aborted ? "abandoned" : "uncertain"
 }
 
-/** A caller cancellation before relay still retains any upstream status already received. */
+/**
+ * A caller cancellation before relay still retains any upstream status already received. One with
+ * none, after a long wait, is what a hung model looks like from here: the client's patience is
+ * shorter than any deadline of ours, so without this nothing ever counted it.
+ */
 export function cancelledBeforeRelay(
-  runtime: DispatchRuntime,
+  ctx: Pick<AttemptRelay, "runtime" | "log">,
   servable: ServableCandidate,
   attempt: number,
   outcome: Exclude<AttemptOutcome, { readonly kind: "admission-refused" }>,
   at: AttemptClock,
 ): Response {
+  const { runtime } = ctx
   try {
+    if (isCancelledOutcome(outcome))
+      recordHungAttempt(ctx, servable, { waitedMs: runtime.clock.elapsed() - at.started })
     if (outcome.kind === "success") void outcome.response.body?.cancel().catch(() => {})
     ;(runtime.recordTerminal ?? runtime.record)(
       attemptRecord({

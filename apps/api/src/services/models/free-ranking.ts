@@ -31,7 +31,8 @@ const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id
 
 /**
  * Judged on **what answered**, then on the index: a `free` request walks these rows in order, and a
- * host that says nothing holds it for up to `UPSTREAM_FIRST_BYTE_TIMEOUT_MS` before the next one.
+ * host that says nothing holds it until a deadline or the client ends it, three times before the
+ * router holds the model back (`routing/hung-model.ts`).
  *
  * Provenance, 2026-12-25. Listed and free: `openrouter.ai/api/v1/models` (price 0),
  * `api.kilo.ai/api/gateway/models` (`isFree`), `integrate.api.nvidia.com/v1/models`. Answers: one forced
@@ -45,7 +46,8 @@ const both = (id: string): FreeModelRow["ids"] => ({ openrouter: [id], kilo: [id
  * - `step-5-preview`: no byte in 100 s, so last. It answered in 11 to 14 s on 2026-11-23.
  *
  * Left out, although NVIDIA gives them away: `z-ai/glm-5.3-flash`, `minimaxai/minimax-m3.1-flash` and
- * `moonshotai/kimi-k3.1-pro` sent no byte in 100 s either, and nobody here has seen them answer.
+ * `moonshotai/kimi-k3.1-pro` sent no byte in 100 s either. Nobody here has seen the first two answer,
+ * and the third stopped on 2026-12-17.
  */
 export const FREE_MODEL_RANKING: readonly FreeModelRow[] = [
   {
