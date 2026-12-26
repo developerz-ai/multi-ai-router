@@ -16,7 +16,8 @@ import {
   stampLastUsed,
 } from "../services/dataplane"
 import { createActiveRequestRegistry } from "../services/dataplane/active-requests"
-import { overCeilingOf } from "../services/dataplane/price-ceiling"
+import { billingRuleFor } from "../services/dataplane/billing-rule"
+import type { CeilingKey } from "../services/dataplane/price-ceiling"
 import {
   type CatalogRefreshDeps,
   createSubscriptionModelRefresh,
@@ -241,9 +242,7 @@ export function createRequestServices(
     modelMetadata: modelCatalogStore,
     // Derived once from ENCRYPTION_KEY under its own HKDF label; never the encryption key itself.
     reasoningSealer: createReasoningSealer(env.encryptionKey),
-    ...(warm.openRouterPriceStore === undefined
-      ? {}
-      : { openRouterPrices: warm.openRouterPriceStore }),
+    billingRules: warm.billingRules,
     activeRequests,
     recovery: recoveryComponents.access,
     catalog,
@@ -286,8 +285,8 @@ export function createRequestServices(
     refreshSubscriptionModels,
     activeRequests,
     dispatcher,
-    // The dispatcher's own ceiling and price list, so a listing and a request agree.
-    overCeiling: overCeilingOf(dispatchOptions.priceCeiling, warm.openRouterPriceStore),
+    // The dispatcher's own rules, so a listing and a request agree.
+    billingRule: (key: CeilingKey) => billingRuleFor(warm.billingRules, key),
     egressCheckNudge,
     closeBackgroundAdmission: () => {
       backgroundAdmissionOpen = false

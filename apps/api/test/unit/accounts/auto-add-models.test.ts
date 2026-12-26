@@ -6,6 +6,9 @@ import {
   planSupportedModelsEdit,
 } from "../../../src/services/accounts"
 import { createAuditRecorder } from "../../../src/services/admin"
+import { billingRuleFor } from "../../../src/services/dataplane/billing-rule"
+import { createSubscriptionOnlyMatcher } from "../../../src/services/dataplane/subscription-only"
+import type { BillingRule } from "../../../src/services/routing"
 import { createMemoryStore } from "../../support/memory-store"
 import { silentLogger } from "../../support/silent-logger"
 import { testSupportedModelsWriter } from "../../support/supported-models-writer"
@@ -156,6 +159,7 @@ describe("createModelAutoAdder", () => {
     supportedModels: string[] | null,
     autoAddModels = true,
     provider: "zai" | "openrouter" = "zai",
+    billingRule?: BillingRule,
   ) {
     const store = createMemoryStore()
     const audit = createAuditRecorder(store.audit, silentLogger())
@@ -166,7 +170,7 @@ describe("createModelAutoAdder", () => {
       supportedModels,
       autoAddModels,
     })
-    return { store, row, add: createModelAutoAdder(writer) }
+    return { store, row, add: createModelAutoAdder(writer, billingRule) }
   }
 
   test("writes nothing and audits nothing for a passthrough Account", async () => {
@@ -174,6 +178,36 @@ describe("createModelAutoAdder", () => {
     expect(await add(row, ["glm-5.2"])).toEqual({ ok: true, value: [] })
     expect((await store.accounts.findById(row.id))?.supportedModels).toBeNull()
     expect(store.rows.audit).toEqual([])
+  })
+
+  test("adds nothing the Account may not be billed for, and one not priced yet once it is", async () => {
+    let price = null as { promptPerMtok: number; completionPerMtok: number } | null
+    const rule = billingRuleFor(
+      {
+        priceCeiling: { keyIds: "all", ceiling: { prompt: 1, completion: 5 } },
+        subscriptionOnly: createSubscriptionOnlyMatcher(["openai/*"]),
+        prices: {
+          priceOf: (id) =>
+            id === "tencent/hy4.1-flash" ? price : { promptPerMtok: 3, completionPerMtok: 15 },
+        },
+      },
+      null,
+      { unknownPrice: "refuse" },
+    )
+    const { store, row, add } = await seeded(["tencent/hy4-flash"], true, "openrouter", rule)
+    const listed = ["tencent/hy4.1-flash", "tencent/hy4.1-pro", "openai/gpt-6-luna"]
+    const listedAt = new Map([
+      ["tencent/hy4-flash", 1],
+      ...listed.map((id): [string, number] => [id, 2]),
+    ])
+    const tick = () => add(row, ["tencent/hy4-flash", ...listed], listedAt)
+
+    expect(await tick()).toEqual({ ok: true, value: [] })
+    price = { promptPerMtok: 0.1, completionPerMtok: 0.4 }
+    expect(await tick()).toEqual({ ok: true, value: ["tencent/hy4.1-flash"] })
+    expect((await store.accounts.findById(row.id))?.supportedModels).not.toContain(
+      "openai/gpt-6-luna",
+    )
   })
 
   test("writes nothing when the Account opted out", async () => {

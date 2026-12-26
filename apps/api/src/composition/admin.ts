@@ -19,6 +19,7 @@ import {
   refresherFromEnv,
 } from "../services/accounts"
 import { createAuditRecorder, keyMutationCommitted } from "../services/admin"
+import { billingRuleFor } from "../services/dataplane/billing-rule"
 import { createDeviceGrantService } from "../services/device-grant"
 import { createKeysService, type KeysServiceDeps } from "../services/keys"
 import { inferenceAccounts, withVendEdits, withVendRecheck } from "../services/leases"
@@ -155,6 +156,7 @@ export function createAdminPlane(deps: AdminPlaneDeps): AdminPlane {
     audit,
     cooldownSeconds: env.accountTestNowCooldownSeconds,
     timeoutMs: env.failover.upstreamTimeoutMs,
+    billingRule: billingRuleFor(deps.billingRules, null),
     now,
     // Re-resolved per call inside the probe itself (`resolveClaudeCli`), for the same reason
     // `claudeCliFromEnv` re-resolves rather than resolving once at boot.

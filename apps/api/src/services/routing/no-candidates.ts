@@ -9,6 +9,7 @@ import { DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS } from "@multi-ai-router/core
  * | Everything out of credits | `CreditsExhaustedError` | 402 |
  * | Mixed causes | the soonest recoverable one — 429 if any account has a reset | — |
  * | Every account in scope serves other models | `ModelNotFoundError` | 404 |
+ * | …or may not be billed for this one (`billing-rule.ts`) | `InvalidRequestError` | 400 |
  * | Anything else (disabled, needs re-auth, credential rejected) | `NoHealthyAccountError` | 503 |
  *
  * Never a generic `500`, and never a silent fallback outside the key's scope. The message names
@@ -17,6 +18,7 @@ import { DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS } from "@multi-ai-router/core
 
 import {
   CreditsExhaustedError,
+  InvalidRequestError,
   ModelNotFoundError,
   NoHealthyAccountError,
   QuotaExhaustedError,
@@ -145,10 +147,13 @@ export function noCandidatesError(input: NoCandidatesInput): RouterError {
   // paged as a server fault for what is a client change (plan 101, 10.21).
   if (total > 0 && input.rejected.every((entry) => entry.reason === "model-unsupported")) {
     const named = input.model === undefined ? "this model" : `model "${input.model}"`
-    return new ModelNotFoundError(
-      `no account${where(input.groups)} serves ${named} — ${unsupportedCause(input.rejected)} (${total} ${accountWord(total)} in scope: ${labels(input.rejected)})`,
-      { detail: pool("model-unsupported") },
-    )
+    const message = `no account${where(input.groups)} serves ${named} — ${unsupportedCause(input.rejected)} (${total} ${accountWord(total)} in scope: ${labels(input.rejected)})`
+    // Coding agents answer a `404` with their own "no such model" and drop the sentence, and here
+    // the model exists: the sentence is what says why this router will not pay for it.
+    const Refusal = input.rejected.some((entry) => entry.billingRefusal !== undefined)
+      ? InvalidRequestError
+      : ModelNotFoundError
+    return new Refusal(message, { detail: pool("model-unsupported") })
   }
 
   // Every recoverable and exhausted member returned above, so what is left — disabled, needs

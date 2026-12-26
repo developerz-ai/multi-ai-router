@@ -186,13 +186,13 @@ the models an account declares, and one that declares none serves them all, so a
 leaves out what the key's guardrails refuse. Through 2.100.0 the sweep skipped such an account, and
 its models were on no listing.
 
-**No listing names what the key's price ceiling refuses.** A key under an OpenRouter ceiling
-([03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles), `OPENROUTER_MAX_PRICE_*`) gets a
-`400` for a model OpenRouter lists above it, before anything is called. So for that key an OpenRouter
-account does not offer the model: not on `/v1/models`, `/v1/models/:id` (a `404` that names the
-ceiling), `/v1/catalog` or `/v1/free-models`. Another in-scope account that serves the same name
-still does, on its own terms. It is the pre-check's own answer (`dataplane/price-ceiling.ts`), read
-from the same warm price list: a model with no known price is listed, and `max_price` decides.
+**No listing names what an account may not be billed for.** Under the installation's billing rule
+([03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles),
+`SUBSCRIPTION_ONLY_MODELS` and `OPENROUTER_MAX_PRICE_*`) an account is passed over for some models before
+anything is called. So it does not offer them: not on `/v1/models`, `/v1/models/:id` (a `404` that names
+the rule), `/v1/catalog` or `/v1/free-models`. Another in-scope account that serves the same name still
+does, on its own terms. It is the request's own rule (`dataplane/billing-rule.ts`), read from the same
+warm price list: a model whose price is not known yet is listed, and `max_price` decides.
 
 **A flat-plan account lists what its provider's listing names** (`billing: subscription`, such as a
 ChatGPT subscription): its plan decides what it serves, and the sweep reads that every hour, so a

@@ -20,10 +20,11 @@ import {
   repositoryCandidateLoader,
 } from "../../src/services/dataplane"
 import {
+  type BillingRules,
+  billingRuleFor,
   type OpenRouterPriceList,
-  overCeilingOf,
-  type PriceCeilingOptions,
-} from "../../src/services/dataplane/price-ceiling"
+} from "../../src/services/dataplane/billing-rule"
+import type { PriceCeilingOptions } from "../../src/services/dataplane/price-ceiling"
 import type { TranslationMemoryOptions } from "../../src/services/dataplane/translation-memory"
 import type { StreamDeadlines } from "../../src/services/dataplane/upstream-deadline"
 import type { PoolSnapshot, SelectionOptions } from "../../src/services/routing"
@@ -123,8 +124,10 @@ export interface HarnessOptions {
   readonly publicUrl?: string | null
   /** The per-key `OPENROUTER_MAX_PRICE_*` ceiling, as composition maps it. */
   readonly priceCeiling?: PriceCeilingOptions
-  /** OpenRouter's warm price list, for the ceiling's pre-check. Omitted: no pre-check. */
+  /** OpenRouter's warm price list, for the billing rule. Omitted: no price is known. */
   readonly openRouterPrices?: OpenRouterPriceList
+  /** `SUBSCRIPTION_ONLY_MODELS`, as composition builds its matcher. */
+  readonly subscriptionOnly?: BillingRules["subscriptionOnly"]
   /** `TRANSLATION_REUSE_*`. Omitted, every turn is translated whole. */
   readonly translationReuse?: TranslationMemoryOptions
   /** Omitted, no reasoning is sealed. Production always has one. */
@@ -147,6 +150,11 @@ export const HARNESS_STREAM_DEADLINES: StreamDeadlines = {
 export function harness(options: HarnessOptions) {
   const accounts = options.accounts ?? [account("acct-1", { apiKey: "sk-one", cipher: CRYPTOR })]
   const upstream = mockUpstream(options.responses)
+  const billingRules: BillingRules = {
+    priceCeiling: options.priceCeiling,
+    subscriptionOnly: options.subscriptionOnly,
+    prices: options.openRouterPrices,
+  }
   const usage = usageSink()
   // Jitter off by default: a test that cannot pin the backoff cannot assert it.
   const health = createHealthStore({ jitter: () => 0, ...options.health })
@@ -189,7 +197,7 @@ export function harness(options: HarnessOptions) {
       now: testClock.now,
       serverIdleTimeoutSeconds: options.serverIdleTimeoutSeconds ?? 60,
       ...(options.keyUsage === undefined ? {} : { keyUsage: options.keyUsage }),
-      overCeiling: overCeilingOf(options.priceCeiling, options.openRouterPrices),
+      billingRule: (key) => billingRuleFor(billingRules, key),
       // As `main.ts` wires it: a request refused before dispatch still counts.
       onUndispatched: (sample) => metrics.observeRequest(sample),
       ...(options.models === undefined
@@ -207,9 +215,7 @@ export function harness(options: HarnessOptions) {
         usage: usageWithMetrics,
         fetch: upstream.fetch,
         ...(options.invokeSdk === undefined ? {} : { invokeSdk: options.invokeSdk }),
-        ...(options.openRouterPrices === undefined
-          ? {}
-          : { openRouterPrices: options.openRouterPrices }),
+        billingRules,
         ...(options.sessions === undefined ? {} : { sessions: options.sessions }),
         ...(options.sdkQuota === undefined ? {} : { quota: options.sdkQuota }),
         ...(options.prices === undefined ? {} : { prices: options.prices }),
@@ -229,7 +235,6 @@ export function harness(options: HarnessOptions) {
           failover: { maxAttempts: options.maxAttempts ?? 3, ...options.failover },
           upstreamStream: options.upstreamStream ?? HARNESS_STREAM_DEADLINES,
           ...(options.selection === undefined ? {} : { selection: options.selection }),
-          ...(options.priceCeiling === undefined ? {} : { priceCeiling: options.priceCeiling }),
           ...(options.translationReuse === undefined
             ? {}
             : { translation: { reuse: options.translationReuse } }),

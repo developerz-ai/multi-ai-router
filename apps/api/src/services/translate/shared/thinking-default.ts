@@ -1,3 +1,4 @@
+import { createModelGlobMatcher, type ModelMatcher } from "../../routing/model-globs"
 import { forcesOpenAiChatTool } from "./tool-choice"
 
 /**
@@ -20,25 +21,11 @@ import { forcesOpenAiChatTool } from "./tool-choice"
  */
 
 /** Matches an upstream (post-alias) model id against the configured think-by-default set. */
-export type ThinkingDefaultMatcher = (upstreamModelId: string) => boolean
+export type ThinkingDefaultMatcher = ModelMatcher
 
-/**
- * A pure matcher over a configured list of exact model ids and `prefix*` globs (the only glob form:
- * a trailing `*`, matched as a prefix). Whitespace-only entries are ignored, and an empty list
- * matches nothing — the default, so the dial is never emitted until an operator names a model.
- */
-export function createThinkingDefaultMatcher(patterns: readonly string[]): ThinkingDefaultMatcher {
-  const exact = new Set<string>()
-  const prefixes: string[] = []
-  for (const pattern of patterns) {
-    const trimmed = pattern.trim()
-    if (trimmed.length === 0) continue
-    if (trimmed.endsWith("*")) prefixes.push(trimmed.slice(0, -1))
-    else exact.add(trimmed)
-  }
-  if (exact.size === 0 && prefixes.length === 0) return () => false
-  return (id) => exact.has(id) || prefixes.some((prefix) => id.startsWith(prefix))
-}
+/** Empty matches nothing: the default, so the dial is never emitted until an operator names a model. */
+export const createThinkingDefaultMatcher: (patterns: readonly string[]) => ThinkingDefaultMatcher =
+  createModelGlobMatcher
 
 /**
  * Add `enable_thinking: false` to a **translated** openai-chat body when its `tool_choice` forces a

@@ -1,4 +1,4 @@
-import { type AccountSnapshot, resolveModel } from "../routing"
+import { type AccountSnapshot, type BillingRule, resolveModel } from "../routing"
 
 /** What the router remembers of one account's models, for its own probes. In memory, per replica. */
 export interface ProbeHistory {
@@ -41,13 +41,16 @@ const MODELS_BEFORE_STRIKE = 3
  *
  * The third model in a row to fail speaks for the account, so a dead one with a long list backs off
  * instead of being asked about every name on it first. A refused ping is no evidence either way.
+ *
+ * A model the account may not be billed for is not asked about: a probe is billed like a request.
  */
 export function probeModel(
   account: AccountSnapshot,
   models: Readonly<Record<string, string>>,
   history: ProbeHistory = NO_PROBES,
+  billingRule?: BillingRule,
 ): ProbeModel | undefined {
-  const names = namesToAsk(account, models, history)
+  const names = namesToAsk(account, models, history, billingRule)
   const failed = history.failed.filter(({ model }) => names.includes(model))
   const untried = names.filter((name) => !failed.some(({ model }) => model === name))
   const model = untried[0] ?? nextTurn(failed)?.model
@@ -76,12 +79,16 @@ function namesToAsk(
   account: AccountSnapshot,
   models: Readonly<Record<string, string>>,
   history: ProbeHistory,
+  billingRule: BillingRule | undefined,
 ): readonly string[] {
   const declared = account.supportedModels ?? []
   const fallback = declared.length > 0 ? undefined : models[account.provider]
   return [
     ...new Set([history.answered, ...declared, fallback].filter((name) => name !== undefined)),
-  ].filter((name) => resolveModel(account, name).supported)
+  ].filter((name) => {
+    const { supported, upstreamModel } = resolveModel(account, name)
+    return supported && billingRule?.(account, upstreamModel) == null
+  })
 }
 
 /**
@@ -100,9 +107,10 @@ export function everyModelRefused(
   account: AccountSnapshot,
   models: Readonly<Record<string, string>>,
   history: ProbeHistory,
+  billingRule?: BillingRule,
 ): boolean {
   const refused = new Set(history.failed.filter((probe) => probe.refused).map(({ model }) => model))
-  return namesToAsk(account, models, history).every((name) => refused.has(name))
+  return namesToAsk(account, models, history, billingRule).every((name) => refused.has(name))
 }
 
 /** A model that answers clears every failure before it: the account serves. */

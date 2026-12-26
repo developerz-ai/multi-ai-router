@@ -2,6 +2,7 @@ import { type AccountBilling, isStandingBlock, ModelNotFoundError } from "@multi
 import { FREE_MODEL_RANKING, type ListedModel, listableModels } from "../models"
 import {
   type AccountSnapshot,
+  type BillingRule,
   type FilterReason,
   resolveModel,
   resolveScope,
@@ -15,7 +16,6 @@ import { billingIn, cheapestOf, spendOrdered } from "./model-billing"
 import { type DialectPreference, dialectOffered, foldDialect } from "./model-dialect"
 import { smallest } from "./model-sizes"
 import { namedServers, type ReachableModel, type ReachableModelsCatalog } from "./models"
-import type { OverCeiling } from "./price-ceiling"
 import { buildSnapshot } from "./snapshot"
 import { accountLookup, type RoutableAccount, type RoutingCatalog } from "./types"
 
@@ -32,8 +32,8 @@ import { accountLookup, type RoutableAccount, type RoutingCatalog } from "./type
  * window) still makes the id reachable: the listing keeps such a model and a request for it is a
  * `429` with its reset, so a `404` here would be the third and wrong answer about one model.
  *
- * An account the key's price ceiling refuses is no server of the id ({@link OverCeiling}): the request
- * would be a `400` naming the ceiling, so an id with no other account is a miss that names it too.
+ * An account the billing rule keeps off the id (`billing-rule.ts`) is no server of it, by the same
+ * selection: an id with no other account is a miss that names the rule too.
  *
  * A miss throws {@link ModelNotFoundError} (`404`) carrying the same scope-aware reason
  * `services/routing/no-candidates.ts` would have put on a failed inference attempt, so an
@@ -46,35 +46,30 @@ export function reachableModel(
   id: string,
   now: Date,
   models: ReachableModelsCatalog = undefined,
-  overCeiling: OverCeiling | undefined = undefined,
+  billingRule: BillingRule | undefined = undefined,
 ): ReachableModel {
   const snapshot = buildSnapshot(catalog, health, now)
   const request = { sessionKey: "", model: id, keyScope: key.scope }
   const free = isFreeRequest(snapshot, request)
   const selection = free
-    ? selectFree(snapshot, request, undefined, FREE_MODEL_RANKING)
-    : selectAccounts(snapshot, request)
-  const affordable = (server: Server) =>
-    overCeiling?.(server.account.provider, server.upstreamModel) !== true
-  const ready = selection.ok ? selection.candidates.filter(affordable) : []
-  const servers =
-    ready.length > 0 ? ready : waitingOn(snapshot, selection.decision, id).filter(affordable)
+    ? selectFree(snapshot, request, { billingRule }, FREE_MODEL_RANKING)
+    : selectAccounts(snapshot, request, { billingRule })
+  const servers: readonly Server[] = selection.ok
+    ? selection.candidates
+    : waitingOn(snapshot, selection.decision, id)
 
   const head = servers[0]
   if (head === undefined) {
-    const reason = selection.ok
-      ? "OpenRouter lists it above this router key's price ceiling"
-      : selection.error.message
-    throw new ModelNotFoundError(`model "${id}" is not reachable: ${reason}`, {
-      cause: selection.ok ? undefined : selection.error,
-    })
+    const refusal = selection.ok ? undefined : selection.error
+    const reason = refusal === undefined ? "" : `: ${refusal.message}`
+    throw new ModelNotFoundError(`model "${id}" is not reachable${reason}`, { cause: refusal })
   }
   // What the id resolves to under the account that would serve it, if that account's catalog knows
   // — a subscription's `sonnet` — or under its own alias map. Null for a concrete id. For `free`, the
   // ranked id the selection put first: what a request for it would send now.
   const { listed, said } = knownOf(head, id, models)
   const reasoning = said?.reasoning
-  const listing = listingAccounts(catalog, snapshot, key, id, models, overCeiling)
+  const listing = listingAccounts(catalog, snapshot, key, id, models, billingRule)
   // Every account the request may land on, a cooling one included, as the listing folds them.
   const sizes = [
     ...servers.map((server) => knownOf(server, id, models).said),
@@ -177,7 +172,7 @@ function listingAccounts(
   key: VerifiedKey,
   id: string,
   models: ReachableModelsCatalog,
-  overCeiling: OverCeiling | undefined,
+  billingRule: BillingRule | undefined,
 ): { readonly account: RoutableAccount; readonly model: ListedModel }[] {
   const { groups } = resolveScope(snapshot, { sessionKey: "", model: "", keyScope: key.scope })
   const inScope = namedServers(groups)
@@ -186,7 +181,7 @@ function listingAccounts(
     if (!inScope.has(account.id)) return []
     if (isStandingBlock((live.get(account.id) ?? account.snapshot).status)) return []
     const { upstreamModel } = resolveModel(account.snapshot, id)
-    if (overCeiling?.(account.driver.provider, upstreamModel) === true) return []
+    if (billingRule?.(account.snapshot, upstreamModel) != null) return []
     const model = listableModels(account.snapshot, models?.modelsOf(account.id) ?? []).find(
       (row) => row.id === id,
     )

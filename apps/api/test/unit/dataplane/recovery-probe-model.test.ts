@@ -6,6 +6,7 @@ import {
   probeFailed,
   probeModel,
 } from "../../../src/services/dataplane/recovery-probe-model"
+import type { BillingRule } from "../../../src/services/routing"
 import { account } from "../routing/fixtures"
 
 const DEFAULTS = { zai: "glm-default" }
@@ -136,5 +137,11 @@ describe("the model a router-sent probe asks", () => {
 
   test("an answer clears the failures before it", () => {
     expect(probeAnswered(failed("one", "two"), "three")).toEqual({ answered: "three", failed: [] })
+  })
+
+  test("a model the account may not be billed for is not asked about", () => {
+    const rule: BillingRule = (_account, model) => (model === "dear" ? "over the price" : null)
+    expect(probeModel(declares("dear", "cheap"), DEFAULTS, NO_PROBES, rule)?.model).toBe("cheap")
+    expect(probeModel(declares("dear"), DEFAULTS, NO_PROBES, rule)).toBeUndefined()
   })
 })

@@ -8,7 +8,6 @@ import type {
   CeilingKey,
   Dispatcher,
   HealthStore,
-  OverCeiling,
   RequestObserver,
   RouterKeyVerifier,
   RoutingCatalog,
@@ -23,6 +22,7 @@ import {
   reachableModels,
 } from "../../services/dataplane"
 import { FREE_MODEL_RANKING, type ModelCatalogStore } from "../../services/models"
+import type { BillingRule } from "../../services/routing"
 import type { KeyDayReader } from "../../services/usage-read"
 import { renderCatalog, renderFreeModels, renderProviders } from "./catalog"
 import { type LeaseRoutesDeps, leaseRoutes } from "./leases"
@@ -84,10 +84,10 @@ export interface DataPlaneRoutesDeps {
   readonly models?: Pick<ModelCatalogStore, "describe" | "modelsOf">
   readonly prices?: CatalogListingDeps["prices"]
   /**
-   * What a key's OpenRouter price ceiling refuses, so no listing offers it.
-   * Optional: without it every key is listed as uncapped.
+   * What no account may be billed for on a key, so no listing offers it.
+   * Optional: without it every key is listed everything.
    */
-  readonly overCeiling?: (key: CeilingKey) => OverCeiling | undefined
+  readonly billingRule?: (key: CeilingKey) => BillingRule | undefined
   /**
    * What the presenting key used today, for `GET /v1/providers` alone: the one listing that reads
    * Postgres, bounded and never failing. Optional: without it the listing says `usage: null`.
@@ -168,7 +168,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
         c.get("routerKey"),
         now(),
         deps.models,
-        deps.overCeiling?.(c.get("routerKey")),
+        deps.billingRule?.(c.get("routerKey")),
       ),
       now(),
     ),
@@ -186,7 +186,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
       c.req.param("id"),
       at,
       deps.models,
-      deps.overCeiling?.(c.get("routerKey")),
+      deps.billingRule?.(c.get("routerKey")),
     )
     return renderModel(c, model, at)
   })
@@ -200,7 +200,7 @@ export function dataPlaneRoutes(deps: DataPlaneRoutesDeps): Hono<RouterKeyEnv> {
         health: deps.health,
         models,
         prices,
-        overCeiling: deps.overCeiling?.(key),
+        billingRule: deps.billingRule?.(key),
       },
       key,
       now(),

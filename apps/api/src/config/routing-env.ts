@@ -14,8 +14,11 @@ export function readRoutingEnv(raw: ParsedEnv): {
   /** Key vending rides with the data plane's other knobs (`config/vend.ts`). */
   readonly vend: VendConfig
   readonly openRouterPriceCeiling: OpenRouterPriceCeiling | null
-  /** `OPENROUTER_PRICE_REFRESH_HOURS`: the ceiling's price list cadence. */
+  /** `OPENROUTER_PRICE_REFRESH_HOURS`: the price list's cadence. */
   readonly openRouterPriceRefreshHours: number
+  /** `SUBSCRIPTION_ONLY_MODELS`; empty is no rule. */
+  readonly subscriptionOnlyModels: readonly string[]
+  readonly readsOpenRouterPrices: boolean
   readonly openRouterPriceSort: {
     readonly accountIds: readonly string[]
     readonly preferences: ProviderPreferences

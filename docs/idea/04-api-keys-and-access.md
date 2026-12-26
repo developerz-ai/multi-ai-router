@@ -415,7 +415,7 @@ is the router's ordinary `413`.
 - **It is under the OpenRouter price ceiling** wherever one is configured (`OPENROUTER_MAX_PRICE_*`,
   [03-providers.md](03-providers.md#openrouter--provider-preferences-key-caps-and-per-model-throttles)),
   though `OPENROUTER_MAX_PRICE_KEYS` cannot name a key that does not exist yet. `api_keys.via_connect`
-  marks such a key. A key minted on the Keys page is capped only when it is named.
+  marks such a key. A key minted on the Keys page is capped when it is named, or when the setting is `*`.
 - **The approver states the scope.** Leaving `scope` out of `POST /api/admin/keys` means `all`;
   leaving it out of an approval is a `400`, because nobody typed this key's request themselves.
 - **A name already taken is a `409` and the request goes on waiting**, so the person picks another.

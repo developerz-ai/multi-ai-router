@@ -49,7 +49,12 @@ import type { UpstreamError } from "./attempt"
  */
 
 export type ChainFailure = { readonly winner?: UsageRecord } & (
-  | { readonly kind: "router"; readonly error: RouterError }
+  | {
+      readonly kind: "router"
+      readonly error: RouterError
+      /** The upstream's own answer in the router's words (`chain-price-ceiling.ts`): ranked as one. */
+      readonly restated?: true
+    }
   | {
       readonly kind: "upstream"
       readonly upstream: UpstreamError
@@ -254,7 +259,8 @@ function synthesizedUpstream(status: number, message: string): UpstreamError {
 }
 
 function rankOf(failure: ChainFailure): number {
-  return failure.kind === "upstream" ? UPSTREAM_ANSWERED : RANK[failure.error.code]
+  if (failure.kind === "upstream" || failure.restated === true) return UPSTREAM_ANSWERED
+  return RANK[failure.error.code]
 }
 
 /**

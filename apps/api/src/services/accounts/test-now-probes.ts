@@ -12,12 +12,18 @@ import { UpstreamAdmissionRefused } from "../../providers/upstream-admission"
 import { type FetchLike, routableStandIn, runAttempt, upstreamUrl } from "../dataplane"
 import { attemptDeadline } from "../dataplane/attempt"
 import { bounded } from "../dataplane/attempt-log"
+import type { BillingRule } from "../routing"
 import { collectResponsesStream } from "../translate"
 import { createResponseObserver } from "../usage"
 import type { TestNowServiceDeps } from "./test-now"
 import { probeBody } from "./test-now-body"
 
 const NO_SDK_PROBE = "this router has no Agent-SDK test probe configured"
+
+export interface ProbeRules {
+  /** A test is billed like any request, so a model the account may not be billed for is not asked. */
+  readonly billingRule?: BillingRule | undefined
+}
 
 export interface ProbeOutcome {
   readonly admissionRefused?: true
@@ -120,6 +126,8 @@ export async function runHttpProbe(
   }
   const dialect = driver.resolveDialect(driverAccount)
   const upstreamModel = driver.mapModelAlias(driverAccount, requestedModel)
+  const refusal = deps.billingRule?.(account, upstreamModel) ?? null
+  if (refusal !== null) return { ok: false, message: refusal }
 
   let url: URL
   try {

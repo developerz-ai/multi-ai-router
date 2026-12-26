@@ -17,6 +17,7 @@ import type {
   RoutingPolicy,
   UtilizationSource,
 } from "@multi-ai-router/core"
+import type { BillingRule } from "./billing-rule"
 import type { CooldownReason } from "./breaker"
 import type { ModelRefusal, ModelRemoval } from "./model"
 import type { ModelFamily } from "./model-family"
@@ -249,6 +250,8 @@ export interface SelectionOptions {
    * Default: `no-candidates.ts`, `DEFAULT_UNKNOWN_RESET_RETRY_AFTER_SECONDS`.
    */
   readonly unknownResetRetryAfterSeconds?: number
+  /** Which models an account may not be billed for. Absent: any. */
+  readonly billingRule?: BillingRule | undefined
 }
 
 /** One in-scope account, carrying the membership values the policies rank on. */

@@ -4,6 +4,7 @@ import { IDLE_PROBE_MODELS, schedulerFromEnv } from "../scheduler"
 import { createModelAutoAdder, type SupportedModelsWriter } from "../services/accounts"
 import { createLastLoginLookup } from "../services/accounts/last-login"
 import { describeProvider } from "../services/accounts/providers"
+import { billingRuleFor } from "../services/dataplane/billing-rule"
 import { readBalance, readPlanQuota, refreshAccountCatalog } from "../services/models"
 import { fetchOpenRouterPrices } from "../services/openrouter-prices"
 import { DEFAULT_QUOTA_SPENT_THRESHOLD } from "../services/routing"
@@ -115,7 +116,10 @@ export function createRuntimeScheduler(
     // `model_catalog`, which routing never reads, and extends a non-empty `supported_models`
     // add-only, through the admin plane's own writer (one row lock, one audit kind).
     refreshCatalog: (account, at) => refreshAccountCatalog(catalogRefreshDeps, account, at),
-    autoAddModels: createModelAutoAdder(supportedModels),
+    autoAddModels: createModelAutoAdder(
+      supportedModels,
+      billingRuleFor(warm.billingRules, null, { unknownPrice: "refuse" }),
+    ),
     // A model newer than the image, on an account with no listing: "Test now" again, behind the same
     // start guard as the idle sweep, so a cooling, spent or signed-out account is never asked.
     modelDiscovery: {
@@ -151,6 +155,7 @@ export function createRuntimeScheduler(
           beforeBackgroundUpstreamStart: cooldownRecheckGuard(account),
         }),
       models: IDLE_PROBE_MODELS,
+      billingRule: billingRuleFor(warm.billingRules, null),
       quotaSpentThreshold: DEFAULT_QUOTA_SPENT_THRESHOLD,
       // The operator's "Re-check now", pressed on the bounded clock rule 7 gives `exhausted`. A
       // claim not taken (an operator's check holds it, or the cooldown runs) and an account deleted
@@ -182,8 +187,8 @@ export function createRuntimeScheduler(
       intervalMs: env.egressProxy.checkIntervalMinutes * 60_000,
     },
     poolReap: { pools: repositories.pools, reaper: admin.poolReaper },
-    // Only with a price ceiling: nothing else reads the list. A free, unauthenticated GET.
-    ...(env.openRouterPriceCeiling === null
+    // Only with a billing rule: nothing else reads the list. A free, unauthenticated GET.
+    ...(!env.readsOpenRouterPrices
       ? {}
       : {
           openRouterPriceRefresh: {

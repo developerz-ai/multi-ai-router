@@ -2,35 +2,66 @@ import type { OpenRouterModelPriceInput } from "@multi-ai-router/db"
 import { z } from "zod"
 
 /**
- * OpenRouter's public model list, as far as the price ceiling reads it. Provenance:
+ * OpenRouter's public model list, as far as the billing rule reads it. Provenance:
  * openrouter.ai/docs/api-reference/list-available-models (read 2026-12-11) — `data[].id` and
  * `data[].pricing.prompt` / `.completion`, **USD per token as decimal strings**; `"-1"` marks a
- * variable price (`openrouter/auto`). Blast radius: the pre-check only; an entry this cannot read is
- * dropped, and a dropped model is never pre-checked, so `max_price` on the wire still decides.
+ * variable price (`openrouter/auto`). `pricing.overrides[]` holds the prices that replace those two for
+ * a long prompt (`min_prompt_tokens`) or at some hours (`utc_start`), read 2026-12-26, when all 491
+ * entries stated both prices and nine of them `"-1"`. Blast radius: the known prices only. A price this
+ * cannot read leaves its model out, unknown like an unlisted one, and `max_price` on the wire decides:
+ * read as `"-1"` instead, one renamed field would refuse every model there is.
  */
+const Price = z.object({ prompt: z.unknown().optional(), completion: z.unknown().optional() })
 const Entry = z.object({
   id: z.string().min(1),
-  pricing: z
-    .object({ prompt: z.unknown().optional(), completion: z.unknown().optional() })
-    .optional(),
+  pricing: Price.extend({ overrides: z.array(Price).optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
 })
 const Listing = z.object({ data: z.array(z.unknown()) })
 
+export interface OpenRouterPriceRead {
+  /** Each price the dearest the model can charge; both `null` for a variable one. */
+  readonly rows: OpenRouterModelPriceInput[]
+  /** The models listed with a price nobody here can read. */
+  readonly unreadable: readonly string[]
+}
+
 /** The listing's prices per million tokens, or `null` when the body is not a listing at all. */
-export function parseOpenRouterPrices(body: unknown): OpenRouterModelPriceInput[] | null {
+export function parseOpenRouterPrices(body: unknown): OpenRouterPriceRead | null {
   const listing = Listing.safeParse(body)
   if (!listing.success) return null
   const rows = new Map<string, OpenRouterModelPriceInput>()
+  const unreadable: string[] = []
   for (const raw of listing.data.data) {
     const entry = Entry.safeParse(raw)
     if (!entry.success) continue
-    rows.set(entry.data.id, {
-      modelId: entry.data.id,
-      promptPerMtok: perMillion(entry.data.pricing?.prompt),
-      completionPerMtok: perMillion(entry.data.pricing?.completion),
-    })
+    const { id, pricing } = entry.data
+    if (isVariable(pricing?.prompt) || isVariable(pricing?.completion)) {
+      rows.set(id, { modelId: id, promptPerMtok: null, completionPerMtok: null })
+      continue
+    }
+    const promptPerMtok = dearest(pricing, "prompt")
+    const completionPerMtok = dearest(pricing, "completion")
+    if (promptPerMtok === null || completionPerMtok === null) unreadable.push(id)
+    else rows.set(id, { modelId: id, promptPerMtok, completionPerMtok })
   }
-  return [...rows.values()]
+  return { rows: [...rows.values()], unreadable }
+}
+
+/** OpenRouter's mark for a price that depends on the request: `"-1"`, and nothing else. */
+function isVariable(price: unknown): boolean {
+  return (typeof price === "string" || typeof price === "number") && Number(price) === -1
+}
+
+/** `null` when the model's own price is unreadable; an override that states none changes nothing. */
+function dearest(
+  pricing: z.infer<typeof Entry>["pricing"],
+  half: "prompt" | "completion",
+): number | null {
+  const base = perMillion(pricing?.[half])
+  if (base === null) return null
+  return Math.max(base, ...(pricing?.overrides ?? []).map((other) => perMillion(other[half]) ?? 0))
 }
 
 /**

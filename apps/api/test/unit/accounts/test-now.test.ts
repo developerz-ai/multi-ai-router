@@ -9,6 +9,7 @@ import {
 import type { SdkTestProbeResult } from "../../../src/providers/claude-sdk/test-probe"
 import { createTestNowService } from "../../../src/services/accounts"
 import type { AuditEventInput } from "../../../src/services/admin"
+import type { BillingRule } from "../../../src/services/routing"
 import { accountRow as durableAccountRow } from "../../support/account-row"
 
 /**
@@ -47,6 +48,7 @@ function harness(options: {
   readonly fetch?: (request: Request) => Promise<Response>
   readonly sdkProbe?: SdkTestProbe
   readonly cooldownSeconds?: number
+  readonly billingRule?: BillingRule
 }) {
   const row = options.row ?? accountRow()
   const audited: AuditEventInput[] = []
@@ -67,6 +69,7 @@ function harness(options: {
     now: () => clock,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.sdkProbe === undefined ? {} : { sdkProbe: options.sdkProbe }),
+    billingRule: options.billingRule,
     quota,
     health: {
       applyRateLimit: (accountId, signal) => void folded.push({ accountId, signal }),
@@ -94,6 +97,22 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 describe("createTestNowService — HTTP accounts", () => {
+  test("a model the account may not be billed for is not asked, and the rule is the answer", async () => {
+    let asked = 0
+    const { service } = harness({
+      fetch: async () => {
+        asked++
+        return jsonResponse(200, { id: "msg_1", content: [] })
+      },
+      billingRule: (_account, model) => (model === "dear" ? "over the price" : null),
+    })
+    const result = await service.test("acc-1", { model: "dear" })
+    if (!result.ok) throw new Error("expected an answer")
+    expect(result.value.outcome).not.toBe("ok")
+    expect(result.value.message).toContain("over the price")
+    expect(asked).toBe(0)
+  })
+
   test("reports a real success against the account's own driver", async () => {
     const seen: { url: string | null } = { url: null }
     const { service, audited } = harness({

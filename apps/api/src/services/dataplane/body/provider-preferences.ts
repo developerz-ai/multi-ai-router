@@ -1,7 +1,6 @@
-import { Buffer } from "node:buffer"
 import type { ProviderPreferences, ProviderPriceCeiling } from "@multi-ai-router/core"
 import { isRecord } from "../../translate/shared/is-record"
-import { memberValue, topLevelMembers, withMember } from "./members"
+import { mayHold, memberValue, topLevelMembers, withMember } from "./members"
 
 /**
  * An account's `provider` routing preferences, written into the body that account is sent
@@ -36,15 +35,13 @@ import { memberValue, topLevelMembers, withMember } from "./members"
  * half) stay the client's. The account's preferences fill in around it exactly as above.
  */
 
-const MARKER = new TextEncoder().encode('"provider"')
-
 export function withProviderPreferences(
   bytes: Uint8Array,
   preferences: ProviderPreferences | null,
   ceiling: ProviderPriceCeiling | null = null,
 ): Uint8Array {
   // The word is usually nowhere in the body, and its members then need not be stepped over.
-  const top = topLevelMembers(bytes, contains(bytes, MARKER) ? ["provider"] : [])
+  const top = topLevelMembers(bytes, mayHold(bytes, '"provider"') ? ["provider"] : [])
   if (top === null) return bytes
   const defaults = { ...preferences }
   if (!top.values.has("provider"))
@@ -75,8 +72,4 @@ function capped(
 
 function isPrice(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
-}
-
-function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
-  return Buffer.from(haystack.buffer, haystack.byteOffset, haystack.byteLength).includes(needle)
 }

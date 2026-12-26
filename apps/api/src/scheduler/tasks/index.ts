@@ -199,7 +199,7 @@ export function createScheduledTasks(deps: ScheduledTaskDeps): readonly Schedule
       intervalMs: poolRosterCheckIntervalMs(env),
     }),
     ...createEgressProxyCheckTasks(deps.egressProxyCheck),
-    // Only with a price ceiling configured; one free GET per tick, its cadence with its port.
+    // Only with a billing rule configured; one free GET per tick, its cadence with its port.
     ...createOpenRouterPriceRefreshTasks(deps.openRouterPriceRefresh),
     // Free plain GETs like the plan read, with their own cadence and batch.
     ...createBalanceReadTasks(deps.balanceRead, {

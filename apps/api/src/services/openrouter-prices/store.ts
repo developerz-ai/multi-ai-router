@@ -1,10 +1,10 @@
 import type { OpenRouterModelPriceRow } from "@multi-ai-router/db"
 import { createSnapshotRefresh } from "../snapshots/refresh"
 import { createJitteredRefreshTimer } from "../snapshots/timer"
-import type { ModelPrice } from "./over-ceiling"
+import { hasNoFixedPrice, type ModelPrice } from "./over-ceiling"
 
 /**
- * OpenRouter's listed prices, held warm for the price ceiling's pre-check. `priceOf` is synchronous
+ * OpenRouter's listed prices, held warm for the billing rule. `priceOf` is synchronous
  * and reads only memory: it runs while a request is being planned (non-negotiable 8).
  *
  * Refreshed like the warm model catalog: awaited at boot, then on a jittered timer, so a read the
@@ -14,6 +14,7 @@ import type { ModelPrice } from "./over-ceiling"
  * **Stale is unknown.** A price read longer ago than `maxAgeMs` is not answered: OpenRouter may have
  * cut it since, and refusing a model on a price it no longer charges would refuse a request it
  * serves. With no answer the request goes upstream under `max_price`, which OpenRouter enforces.
+ * That a model has no fixed price is no such figure, and does not go stale.
  */
 export interface OpenRouterPriceStore {
   /** The model's listed price, or `null` when unlisted, never read, or read too long ago. */
@@ -54,8 +55,10 @@ export function createOpenRouterPriceStore(deps: OpenRouterPriceStoreDeps): Open
   })
   return {
     priceOf: (modelId) => {
-      if (snapshot === null || now().getTime() - snapshot.fetchedAt > deps.maxAgeMs) return null
-      return snapshot.prices.get(modelId) ?? null
+      const price = snapshot?.prices.get(modelId)
+      if (snapshot === null || price === undefined) return null
+      const stale = now().getTime() - snapshot.fetchedAt > deps.maxAgeMs
+      return stale && !hasNoFixedPrice(price) ? null : price
     },
     refresh,
     start: timer.start,

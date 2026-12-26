@@ -81,16 +81,28 @@ export const fraction = z
  */
 export const accountIdList = z
   .string()
-  .transform((value) =>
-    value
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0),
-  )
+  .transform(entriesOf)
+  .refine(allUuids, "must be a comma-separated list of UUIDs (blank entries are ignored)")
+
+/** {@link accountIdList}, or `*` alone for every router key. */
+export const routerKeys = z
+  .string()
+  .transform((value) => (value.trim() === "*" ? "all" : entriesOf(value)))
   .refine(
-    (entries) => entries.every((entry) => z.uuid().safeParse(entry).success),
-    "must be a comma-separated list of UUIDs (blank entries are ignored)",
+    (keys) => keys === "all" || allUuids(keys),
+    "must be * for every router key, or a comma-separated list of UUIDs (blank entries are ignored)",
   )
+
+function entriesOf(value: string): readonly string[] {
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+}
+
+function allUuids(entries: readonly string[]): boolean {
+  return entries.every((entry) => z.uuid().safeParse(entry).success)
+}
 
 /** A price in USD per million tokens, as OpenRouter's `max_price` states one: a plain decimal. */
 export const usdPerMillionTokens = z
@@ -120,7 +132,7 @@ export const pathList = z
  * A comma-separated list of model ids, each an exact id or a trailing-`*` prefix glob. Blank
  * entries are dropped; the whole thing may be empty (it then matches nothing). Non-numeric, so it
  * sits outside the `ZERO_IS_LEGAL` numeric-kill-switch guard entirely. Parsed to the raw list here;
- * the matcher it feeds is built once in composition (`createThinkingDefaultMatcher`).
+ * the matcher it feeds is built once in composition (`routing/model-globs.ts`).
  */
 export const modelGlobList = z.string().transform((v) =>
   v
@@ -183,11 +195,11 @@ export const ZERO_IS_LEGAL: ReadonlyMap<string, string> = new Map([
   ["PORT", "let the kernel pick an ephemeral port; the boot log names the one it bound"],
   [
     "OPENROUTER_MAX_PRICE_PROMPT",
-    "the listed router keys reach only OpenRouter endpoints whose prompt tokens are free",
+    "the capped router keys reach only OpenRouter endpoints whose prompt tokens are free",
   ],
   [
     "OPENROUTER_MAX_PRICE_COMPLETION",
-    "the listed router keys reach only OpenRouter endpoints whose completion tokens are free",
+    "the capped router keys reach only OpenRouter endpoints whose completion tokens are free",
   ],
   [
     "VEND_REFILL_MIN_BALANCE",

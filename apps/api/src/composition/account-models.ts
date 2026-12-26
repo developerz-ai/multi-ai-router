@@ -7,6 +7,7 @@ import {
   type SupportedModelsWriter,
 } from "../services/accounts"
 import type { AuditRecorder } from "../services/admin"
+import { billingRuleFor } from "../services/dataplane/billing-rule"
 import type { AdminPlaneDeps } from "./admin-types"
 
 const DAY_MS = 86_400_000
@@ -24,7 +25,14 @@ export interface AccountModelPlane {
 export function createAccountModelPlane(
   deps: Pick<
     AdminPlaneDeps,
-    "env" | "logger" | "now" | "accounts" | "cipher" | "coherence" | "clientRelease"
+    | "env"
+    | "logger"
+    | "now"
+    | "accounts"
+    | "cipher"
+    | "coherence"
+    | "clientRelease"
+    | "billingRules"
   >,
   audit: AuditRecorder,
 ): AccountModelPlane {
@@ -42,6 +50,7 @@ export function createAccountModelPlane(
     models: writer,
     cipher: deps.cipher,
     audit,
+    billingRule: billingRuleFor(deps.billingRules, null, { unknownPrice: "refuse" }),
     timeoutMs: env.failover.upstreamTimeoutMs,
     maxResponseBytes: env.modelListingMaxBytes,
     clientRelease: deps.clientRelease,
