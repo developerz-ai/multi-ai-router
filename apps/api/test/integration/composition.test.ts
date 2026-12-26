@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { VERSION } from "@multi-ai-router/core"
+import { UsageOutcome, VERSION } from "@multi-ai-router/core"
 import { createDatabase, type DatabaseHandle } from "@multi-ai-router/db"
 import { createApp } from "../../src/app"
 import { createRuntime, type Runtime } from "../../src/composition"
@@ -428,12 +428,16 @@ describe("the composed runtime reaches the exposition", () => {
     'router_usage_write_failures_total{disposition="retried"} 0',
     'router_usage_write_failures_total{disposition="discarded"} 0',
   ]
+  const outcomeZeros = UsageOutcome.options.map(
+    (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 0`,
+  )
 
   test("the first scrape has failure baselines but no runtime-only series", async () => {
     const lines = (await scrape({})).split("\n")
 
     for (const line of [
       ...usageZeros,
+      ...outcomeZeros,
       'router_metric_series_dropped_total{metric="router_requests_total"} 0',
       'router_metric_series_dropped_total{metric="router_event_loop_delay_seconds"} 0',
       'claude_fast_fallback_total{reason="credential"} 0',
@@ -457,7 +461,7 @@ describe("the composed runtime reaches the exposition", () => {
   test("the first scrape has all usage loss baselines even at a ceiling of one", async () => {
     const lines = (await scrape({ METRICS_MAX_SERIES_PER_METRIC: "1" })).split("\n")
 
-    for (const line of usageZeros) expect(lines).toContain(line)
+    for (const line of [...usageZeros, ...outcomeZeros]) expect(lines).toContain(line)
     expect(lines).toContain(
       'router_metric_series_dropped_total{metric="router_usage_write_failures_total"} 0',
     )

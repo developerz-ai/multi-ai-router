@@ -1110,6 +1110,7 @@ There is no quota endpoint on the data plane.
 
 | Name | Type | Labels | Meaning |
 |---|---|---|---|
+| `router_request_outcomes_total` | counter | `outcome` | Terminal client requests, counted once alongside `router_requests_total`. Every shared `UsageOutcome` starts at zero at boot, independently of runtime labels and the observation series ceiling. Use for deployment-wide request alerts |
 | `router_build_info` | gauge | `version`, `revision` | Always `1`; the labels are the payload. First in the exposition. Join on it — `router_build_info * on() group_left(version) …` — to annotate a graph with the build that produced it, instead of putting a `version` label on every other series and multiplying their cardinality to say the same thing once. `revision` is the commit sha the image was built from, because a version is not an identity: a rebuilt `latest`, an rc cut twice and a locally built image all report the same one. `unknown` when nothing stamped the build (`ROUTER_REVISION`) — never a fabricated sha |
 | `router_requests_total` | counter | `ingress_dialect`, `model`, `key_id`, `outcome` | Client-facing requests. `model` is the requested name when this deployment serves it, `other` when it is not known to ([label discipline](#label-discipline)). Every request that reaches an inference route counts once, including one refused **before** dispatch — an unknown key (`key_id="none"`), a key store that could not answer — under its own `outcome`, so an alert on this counter sees them (`middleware/requestCounting.ts`), and a body over `MAX_REQUEST_BODY_BYTES` (`outcome="request_too_large"`): the listener has no ceiling of its own to refuse it first (`config/listen.ts`) |
 | `router_pool_serving_members` | gauge | `pool_id`, `kind`, `pool_name` | Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Every pool, no inventory needed. `kind` is `vend` for a vend-only pool, `inference` for an inference-capable pool (absent pool kind is `inference`). `pool_name` is the operator's name for it, for the alert to say. **Alert at `0` on `kind="inference"`**: the pool has no member left to serve, so every request to it fails over or is refused (13.14). A vend-only pool structurally has `0` inference serving members: its keys are leased, not inferred, so a zero there is not an inference outage. The gauge covers inference availability, not vend readiness, so pair the alert with the absent-success alert below |
@@ -1163,6 +1164,19 @@ increase(router_usage_records_dropped_total[15m]) > 0 or increase(router_usage_w
 see the first loss as an increase, Prometheus must scrape the baseline before the loss and
 the higher value afterward.
 
+**Failed-share alert.** Page when more than 5% of terminal client requests failed over
+15 minutes, including caller, capacity, upstream and router failures:
+
+```promql
+sum(increase(router_request_outcomes_total{outcome!="success"}[15m])) / sum(increase(router_request_outcomes_total[15m])) > 0.05
+```
+
+This outcome-only counter has a zero baseline for every outcome, so a new runtime model or
+key cannot hide the first failure. As with usage loss, Prometheus must scrape before and
+after the increment; failures before the first scrape are not recoverable from `increase()`.
+With no traffic the ratio is undefined and does not fire. Tune the threshold and window
+to the deployment's alert policy.
+
 **Overhead by size.** The serial profiles below show which stages grow with transcript size, but they cannot explain the production tail. `router_overhead_by_size_seconds` adds one bounded dimension, `body_size_bucket`, derived only from the request's byte length (`<32k`, `32k-128k`, `128k-350k`, `350k-1m`, `>=1m`, `unknown`; boundaries at the bench's 350 KB and 1 MB fixtures). It carries no transcript content, prompt text, session id or credential, holds no session state, and is observed from the usage recorder's background drain, so it adds no request work and no time-to-first-token. Compare its per-bucket p99 against the same path's `router_overhead_seconds` p99. A tail concentrated in the large buckets is consistent with size-driven work; a tail in `<32k` too calls for investigating shared overhead. Neither pattern identifies a stage by itself. The original series stays at two labels so `bin/bench` and the cardinality guards keep their exact contract.
 
 **Synthetic session stage profile.** A local serial run on Bun 1.4.4 used the deterministic growing tool-call transcript from `apps/api/bench/transcript.ts`, Anthropic ingress and OpenAI Responses egress. Each size ran 20 warmups and 100 measured iterations; the table gives the median milliseconds of each separately timed stage, not the median of their sum. The staged output was checked byte-for-byte against `createTranslatedRequestBody(...).bodyFor(...)` on every iteration, with default egress options.
@@ -1191,8 +1205,8 @@ Temporary in-process timers bracketed `readTrackedRequestBody` in `orchestrator.
 
 For this read-heavy session, most of the growth was in re-encoding the request, reading and scanning it, and decoding and parsing it again for translation. Conversion itself stayed small (0.112 ms at the largest turn), as did routing. The reply shape was held fixed, so these SSE timings do not characterize long or tool-heavy responses. This isolates the local size effect, not the production p99: the replay had no provider, network on the replay path, database, or concurrent load. Use the size histogram to see whether the production tail follows the same size pattern before targeting an optimization; validation and request behavior are unchanged.
 
-**Absent-success alert.** `router_requests_total` already carries `outcome`, so no extra counter is needed. To page when a deployment that normally serves stops serving, use
-`sum(increase(router_requests_total{outcome="success"}[15m])) == 0 and sum(increase(router_requests_total[15m])) > 0`
+**Absent-success alert.** Use the boot-seeded outcome counter rather than runtime-labelled request tuples. To page when a deployment that normally serves stops serving, use
+`sum(increase(router_request_outcomes_total{outcome="success"}[15m])) == 0 and sum(increase(router_request_outcomes_total[15m])) > 0`
 (requests arriving, none succeeding). For each pool, the same expression on `router_pool_model_requests_total{result=~"success.*"}` covers the configured pool/model pairs.
 
 <a id="label-discipline"></a>
@@ -1212,7 +1226,7 @@ labels the upstream model name only on a successful attempt, which bounds it by 
 deployment's accounts actually serve, under the same 64-character cut. Each metric caps
 series created by observations at `METRICS_MAX_SERIES_PER_METRIC` (default 4096). Explicit zero
 baselines for known counter labels are separately bounded by their label inventories and do
-not use that budget or count as refusals. Request, upstream and failover counter tuples still
+not use that budget or count as refusals. Runtime-labelled request, upstream and failover counter tuples still
 appear only when observed. The first refusal logs a `warn` naming the metric; every refusal
 counts on `router_metric_series_dropped_total{metric}`.
 
@@ -1224,7 +1238,7 @@ knowing which clock each one is on:
 | Series | Fed from | Reads as |
 |---|---|---|
 | Everything per **attempt** (`router_upstream_*`, `router_tokens_total`, `router_cost_basis_total`, `router_overhead_seconds`, `router_failovers_total`) | The usage recorder's **batch drain** — the same background pass that writes the rows | Lags a scrape by at most one flush interval. Never costs a request anything |
-| `router_requests_total`, `router_request_duration_seconds` | Once per client request, where the request ends | Duration is measured to the response being handed back. A **streamed** body drains after that, so a streamed sample is time-to-response, not time-to-last-token — never average the two `streamed` label values together |
+| `router_requests_total`, `router_request_outcomes_total`, `router_request_duration_seconds` | Once per client request, where the request ends | Duration is measured to the response being handed back. A **streamed** body drains after that, so a streamed sample is time-to-response, not time-to-last-token — never average the two `streamed` label values together |
 | `router_accounts`, `router_breaker_state`, `router_credential_rejected`, `router_account_needs_reauth`, `router_quota_*`, `router_usage_queue_depth`, `router_sdk_subprocess*`, `router_price_overrides_loaded_timestamp_seconds` | Sampled **per scrape** from the same warm state the request path reads | Cannot disagree with the router about which accounts are cooling down, or about how many subprocesses it is holding. A gauge mirrored on every acquire would put bookkeeping on the path the gate exists to bound |
 | `router_price_table_asof_timestamp_seconds` | Set once at construction | The date is compiled into the image; nothing at runtime can move it |
 | `router_task_*` | Each settled scheduler tick | `skipped_locked` (held task exclusion, or an interval another replica already covered) and `skipped_capacity` (local session capacity) record no duration/items and leave the failure streak alone |

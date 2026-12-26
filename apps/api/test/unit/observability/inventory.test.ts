@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { UsageOutcome } from "@multi-ai-router/core"
 import { METRIC_INVENTORY_ENV_FIELDS } from "../../../src/config/metric-inventory"
 import { countInventory } from "../../../src/observability/inventory"
 import { createMetrics } from "../../../src/observability/metrics"
@@ -159,6 +160,39 @@ describe("configured inventory", () => {
     expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
     metrics.setInventory(snapshot())
     expect(poolRequests(metrics.expose())).toEqual([`${failure} 1`])
+  })
+  test("a success before the first scrape cannot crowd out a pool failure", () => {
+    const metrics = createMetrics({
+      metricInventory: { primary: ["model"] },
+      maxSeriesPerMetric: 1,
+    })
+    metrics.observeRequest(request({ requestedPoolIds: ["primary"] }))
+    metrics.observeRequest(request({ requestedPoolIds: ["primary"], outcome: "upstream_error" }))
+    expect(poolRequests(metrics.expose())).toEqual([
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="success_elsewhere"} 1',
+      'router_pool_model_requests_total{pool_id="primary",model="model",result="failure"} 1',
+    ])
+  })
+  test("every outcome counts once independent of runtime labels and their ceiling", () => {
+    const metrics = createMetrics({ maxSeriesPerMetric: 1 })
+    const samples = () =>
+      metrics
+        .expose()
+        .split("\n")
+        .filter((line) => line.startsWith("router_request_outcomes_total{"))
+    expect(samples()).toEqual(
+      UsageOutcome.options.map(
+        (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 0`,
+      ),
+    )
+    for (const outcome of UsageOutcome.options) {
+      metrics.observeRequest(request({ outcome, model: outcome, keyId: outcome }))
+    }
+    const expected = UsageOutcome.options.map(
+      (outcome) => `router_request_outcomes_total{outcome="${outcome}"} 1`,
+    )
+    expect(samples()).toEqual(expected)
+    expect(samples()).toEqual(expected)
   })
   test("unknown models and unpooled scopes cannot create pair series", () => {
     const metrics = createMetrics({ metricInventory: inventory })
