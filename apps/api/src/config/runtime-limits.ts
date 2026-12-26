@@ -38,7 +38,6 @@ export const RUNTIME_LIMIT_ENV_FIELDS = {
   // Database housekeeping.
   DB_MIGRATION_LOCK_TIMEOUT_MS: atLeastOne.optional(),
   ACCOUNT_LAST_USED_STAMP_INTERVAL_SECONDS: wholeNumber.optional(),
-  USAGE_BACKFILL_FULL_SCAN_HOURS: atLeastOne.optional(),
   // Usage writer.
   USAGE_RETRY_BUFFER_MAX: atLeastOne.optional(),
   // Admin OIDC.
@@ -113,7 +112,6 @@ export function readRuntimeLimitsEnv(raw: RuntimeLimitEnv) {
     migrationLockTimeoutMs: raw.DB_MIGRATION_LOCK_TIMEOUT_MS ?? 10_000,
     // `accounts.last_used_at` is stamped at most once per interval per account.
     accountLastUsedStampIntervalSeconds: raw.ACCOUNT_LAST_USED_STAMP_INTERVAL_SECONDS ?? 60,
-    usageBackfillFullScanHours: raw.USAGE_BACKFILL_FULL_SCAN_HOURS ?? 24,
     // Records a transient database outage may hold for retry before the oldest are dropped.
     usageRetryBufferMax: raw.USAGE_RETRY_BUFFER_MAX ?? 10_000,
     oidcCache: {

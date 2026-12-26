@@ -1,13 +1,17 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/mixins" as *;
 
 .filters {
+  --row-label: 4.5rem;
+
   display: grid;
   gap: var(--space-2);
   min-width: 0;
 }
 
 // One row per facet. On a phone a row scrolls sideways inside itself — never the
-// page — so a long provider list does not push the cards below the fold.
+// page — so a long provider list does not push the cards below the fold. From the sidebar up it
+// wraps under its first chip: a mouse has no swipe, and the last providers were out of sight.
 // A fieldset, reset: its default `min-inline-size: min-content` would let a
 // long chip row widen the page instead of scrolling inside itself.
 .row {
@@ -21,6 +25,11 @@
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
+
+  @include bp.respond-to("sidebar") {
+    flex-wrap: wrap;
+    padding-inline-start: calc(var(--row-label) + var(--space-2));
+  }
 }
 
 // A legend is laid out outside the flex flow unless floated; floated, it sits
@@ -29,9 +38,13 @@
   @include eyebrow;
 
   float: left;
-  flex: 0 0 4.5rem;
+  flex: 0 0 var(--row-label);
   padding: 0;
   color: var(--text-muted);
+
+  @include bp.respond-to("sidebar") {
+    margin-inline-start: calc(-1 * (var(--row-label) + var(--space-2)));
+  }
 }
 
 .chip {

@@ -28,8 +28,8 @@ import { runSweeps } from "./sweep"
  * a tombstone written by this very tick's purge is far too young to be swept.
  *
  * Two of the eight grow slowly enough to have been overlooked rather than
- * excluded, and both are here for the same reason the other five are: `usage_daily`
- * banks one row per distinct `(day, key, account, pool, model)` and outlives the
+ * excluded, and both are here for the same reason the other five are: the usage day
+ * counters hold one row per distinct `(day, key, account, pool, model)` and outlive the
  * raw rows by design, which is not the same as outliving them forever; and
  * `scheduled_task_runs` takes a row per task per tick, about a thousand a day,
  * for as long as the process runs.
@@ -103,8 +103,7 @@ export function createJanitorTask(deps: JanitorDeps): ScheduledTask {
             deleteBatch: (limit) =>
               deps.usageRecords.deleteRetainedBatch({ retentionDays: retention.usageDays, limit }),
           },
-          // Raw retention removes only rows with admitted contribution receipts. History retention
-          // separately advances the durable horizon and removes the older analytical facts.
+          // The raw rows above were counted when they were written; these are the day counters.
           {
             category: "usageDaily",
             deleteBatch: (limit) =>

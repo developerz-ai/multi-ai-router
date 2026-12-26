@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import type { ByteSpan } from "./scanner-types"
 import { PLAIN, STRING_CLASS } from "./string-validation"
 
@@ -30,6 +31,8 @@ export function topLevelMembers(bytes: Uint8Array, wanted: readonly string[]): T
   if (bytes[open] !== 0x7b) return null
   let i = afterSpace(bytes, open + 1)
   if (bytes[i] === 0x7d) return { open, empty: true, values }
+  // Nothing to find: where a new member goes is known already, so the rest is not walked.
+  if (wanted.length === 0) return { open, empty: false, values }
   while (i < n) {
     if (bytes[i] !== QUOTE) return null
     const keyEnd = stringEnd(bytes, i)
@@ -73,12 +76,7 @@ export function withMember(
 
 /** Everything around the span is copied verbatim. */
 export function replaceSpan(bytes: Uint8Array, span: ByteSpan, text: string): Uint8Array {
-  const replacement = new TextEncoder().encode(text)
-  const out = new Uint8Array(bytes.length - (span.end - span.start) + replacement.length)
-  out.set(bytes.subarray(0, span.start), 0)
-  out.set(replacement, span.start)
-  out.set(bytes.subarray(span.end), span.start + replacement.length)
-  return out
+  return Buffer.concat([bytes.subarray(0, span.start), Buffer.from(text), bytes.subarray(span.end)])
 }
 
 function afterSpace(bytes: Uint8Array, from: number): number {

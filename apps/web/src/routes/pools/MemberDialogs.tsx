@@ -1,6 +1,5 @@
 import { createMemo, Show } from "solid-js"
 import { ConfirmDialog } from "../../components/ConfirmDialog"
-import { ErrorState } from "../../components/ErrorState"
 import { Modal } from "../../components/Modal"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, PoolMemberView, PoolView } from "../../lib/api/types"
@@ -13,6 +12,7 @@ import { useProviders } from "../../lib/queries/providers"
 import { AccountConnect } from "../accounts/AccountConnect"
 import { AccountEditDialog } from "../accounts/AccountEditDialog"
 import { AccountTestNow, type AccountTestNowProps } from "../accounts/AccountTestNow"
+import { SignInUnknown } from "../accounts/SignInUnknown"
 
 /** Which member dialog is open. Ids, not objects: a poll must not strand a stale copy. */
 export type MemberDialog =
@@ -59,8 +59,8 @@ export function MemberDialogs(props: MemberDialogsProps) {
   // Which dialog a Reconnect needs is the provider's to say, so it waits for the catalog: an
   // unresolved provider is not one without a login flow, and guessing would open key editing on
   // a Claude subscription. A loaded provider with no flow is reconnected by replacing its key.
-  const reconnectVia = (): "loading" | "failed" | "connect" | "edit" => {
-    if (loadedData(providers) === undefined) return providers.isError ? "failed" : "loading"
+  const reconnectVia = (): "unknown" | "connect" | "edit" => {
+    if (loadedData(providers) === undefined) return "unknown"
     return connectFlow() === null ? "edit" : "connect"
   }
   const reconnecting = (via: ReturnType<typeof reconnectVia>) =>
@@ -130,22 +130,10 @@ export function MemberDialogs(props: MemberDialogsProps) {
         onClose={close}
       />
 
-      <Show when={reconnecting("loading") || reconnecting("failed") ? account() : null}>
+      <Show when={reconnecting("unknown") ? account() : null}>
         {(target) => (
           <Modal onClose={close} open size="sm" title={`Reconnect ${target().label}`}>
-            <Show
-              fallback={
-                <ErrorState
-                  error={providers.error}
-                  onRetry={() => void providers.refetch()}
-                  retrying={providers.isFetching}
-                  title="The provider list could not be loaded"
-                />
-              }
-              when={reconnecting("loading")}
-            >
-              <p role="status">Loading this provider's sign-in…</p>
-            </Show>
+            <SignInUnknown />
           </Modal>
         )}
       </Show>

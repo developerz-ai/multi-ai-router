@@ -159,7 +159,6 @@ export const ENV_FIELDS = {
   // 0 refused: a pool emptied for a minute while its accounts are re-created would be gone.
   RETENTION_EMPTY_POOL_DAYS: atLeastOne.optional(),
   JANITOR_INTERVAL_MINUTES: atLeastOne.optional(),
-  USAGE_ROLLUP_INTERVAL_MINUTES: atLeastOne.optional(),
   OAUTH_STATE_PURGE_INTERVAL_MINUTES: atLeastOne.optional(),
   QUOTA_FLOOR_INTERVAL_MINUTES: atLeastOne.optional(),
   COOLDOWN_RECHECK_INTERVAL_MINUTES: atLeastOne.optional(),

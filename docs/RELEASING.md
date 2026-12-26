@@ -244,6 +244,9 @@ CI's service container and both Compose files pin the same PostgreSQL build, tag
 build before merging. A Compose database major bump requires a separate data
 migration, including the newer image's data-directory layout — the 18 → 19 move is
 `bin/pg-upgrade-18-to-19`, which dumps the `postgres-data-18` volume and restores it into `postgres-data-19`.
+A deployment that skipped the 18 releases still has its data in the `postgres-data` volume of PostgreSQL 16 (router
+2.42.0 and older): `bin/pg-upgrade-16-to-18`, named for the release it came with, restores that straight into
+`postgres-data-19`. Move both scripts to the new target with the pins.
 
 Validate updated build actions and the frontend with native amd64 and arm64 builds.
 Keep release publishing restricted to `v*` tags, with provenance and SBOM attestations;

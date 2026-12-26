@@ -95,14 +95,14 @@ export default function KeysRoute() {
   // Ids, read off the latest list: an open confirm must say what a poll changed (a first use).
   const [pendingRevokeId, setPendingRevokeId] = createSignal<string | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = createSignal<string | null>(null)
-  const pendingRevoke = heldRow(() => keys.data, pendingRevokeId)
-  const pendingDelete = heldRow(() => keys.data, pendingDeleteId)
+  const pendingRevoke = heldRow(() => loadedData(keys), pendingRevokeId)
+  const pendingDelete = heldRow(() => loadedData(keys), pendingDeleteId)
   const [ownerFilter, setOwnerFilter] = createSignal<string | null>(null)
   const [toolFilter, setToolFilter] = createSignal<string | null>(null)
   // Drop a selection no key carries any more. Here, not in FilteredKeys: that is unmounted
   // while the list is empty, and a selection kept through it would re-apply on its own.
   createEffect(() => {
-    const rows = keys.data
+    const rows = loadedData(keys)
     if (rows === undefined) return
     const owner = ownerFilter()
     const tool = toolFilter()

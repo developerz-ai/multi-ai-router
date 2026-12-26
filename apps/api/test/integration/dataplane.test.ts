@@ -2078,7 +2078,7 @@ describe("request validation", () => {
 
   /**
    * The model name is the one client-supplied string the router stores, on every attempt row and on
-   * a `usage_daily` row that never expires — so an unbounded one is a write any key holder can make
+   * a daily counter row that outlives it by years — so an unbounded one is a write any key holder can make
    * into two tables forever. It is refused at the edge and never truncated: a shortened model name
    * is a substituted model (non-negotiable 4).
    */

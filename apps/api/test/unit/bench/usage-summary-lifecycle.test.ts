@@ -206,18 +206,18 @@ describe("the wall budget defaults to the operator bound (#284 item 3)", () => {
   })
 })
 
-describe("the lifetime pending-check buffer budget (#275)", () => {
-  test("lifetimeBuffersBudget defaults to 50,000", () => {
-    expect(DEFAULTS.lifetimeBuffersBudget).toBe(50_000)
-    expect(parseArgs([]).lifetimeBuffersBudget).toBe(50_000)
+describe("an option the bench does not have", () => {
+  test("is refused by name, the removed --lifetime-buffers-budget included", () => {
+    for (const argv of [["--lifetime-buffers-budget", "777"], ["--reuse"], ["--db", "x", "y"]])
+      expect(() => parseArgs(argv)).toThrow("unknown option")
+    expect(USAGE).not.toContain("lifetime")
   })
 
-  test("--lifetime-buffers-budget overrides the default", () => {
-    expect(parseArgs(["--lifetime-buffers-budget", "777"]).lifetimeBuffersBudget).toBe(777)
-  })
-
-  test("USAGE names the flag and its default", () => {
-    expect(USAGE).toContain("--lifetime-buffers-budget")
-    expect(USAGE).toContain(String(DEFAULTS.lifetimeBuffersBudget))
+  test("every documented one is accepted, whatever its value looks like", () => {
+    const flags = [...USAGE.matchAll(/^ {2}(--[a-z-]+)( [A-Z]+)?/gm)].map(([, flag, value]) =>
+      value === undefined ? [flag] : [flag, "1"],
+    )
+    expect(flags).toHaveLength(8)
+    expect(parseArgs(flags.flat() as string[])).toMatchObject({ dbName: "1", keepDb: true })
   })
 })

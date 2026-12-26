@@ -1,8 +1,18 @@
 ---
-description: Move the version, verify the tag and cut a release through CI. Use for release, version bump, tag, changelog, verify-version, release gate.
+description: Cut a release — move the version, open the release PR, tag the merged commit, confirm the image. Use only for a Release due issue or when the owner asks for a release, and when bin/bump, bin/verify-version or the release gate refuses. Never for a feature PR.
 applies: [typescript, javascript, bun]
 ---
 
-> House skill — established by the developerz.ai maintainer agent for the maintainers of this repository from this repo's own evidence, then owned by its maintainers. Correct it in place; setup never overwrites a skill that exists.
+[`docs/RELEASING.md`](../../../docs/RELEASING.md) has the reasons. Releases are weekly: the Monday checkup (`.dz/schedules/release-due.md`)
+files the **Release due** issue.
 
-1. Read docs/idea/10-roadmap.md and docs/changelog/unreleased.md; releases are weekly and decided by the Monday release-due checkup (.dz/schedules/release-due.md). 2. In the release PR, run `bin/bump X.Y.Z` once: moves source, manifests, bun.lock and image label, renames docs/changelog/unreleased.md to X.Y.Z.md, and updates the CHANGELOG.md index line and footer link. 3. Prove it with `bin/check`, then `bin/verify-version` (tree agrees on one version) and `bin/release-gate <sha>` (commit on main with required checks passed). 4. Tag `vX.Y.Z` and push it: `release.yml` re-runs `bin/verify-version vX.Y.Z` and publishes images only on a v* tag; pushes to main publish nothing. 5. `bin/bump --print-pin` prints the published tag@sha256:... for deployment pins. Do not bump or tag in feature PRs.
+1. **Pick the digit** from `docs/changelog/unreleased.md`: anything added is a minor, the rest a patch.
+2. **On a release branch, run `bin/bump X.Y.Z` once.** It moves the version everywhere, turns `unreleased.md` into
+   `docs/changelog/X.Y.Z.md` and indexes it. Then `bin/verify-version` and `bin/check`.
+3. **Merge that pull request** through the normal checks.
+4. **Tag the merged commit on `main`:** `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. Do not wait for CI:
+   `release.yml` does, then checks the version and that it was never published. Only a `v*` tag publishes.
+5. **Confirm** the workflow finished and the image pulls.
+6. **Roll the deployments:** `bin/bump --print-pin` prints the `tag@sha256:…` to pin (`docs/RELEASING.md` section 6).
+
+A bad release is fixed by the next patch, never by moving a tag.

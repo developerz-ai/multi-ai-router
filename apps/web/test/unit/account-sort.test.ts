@@ -86,6 +86,14 @@ describe("sortAccounts · Soonest back", () => {
     ])
   })
 
+  test("a lost login leads, ahead of an account out of credit whose name sorts first", () => {
+    const fleet = [
+      account("a-topup", { status: "exhausted" }),
+      account("z-reauth", { status: "needs_reauth" }),
+    ]
+    expect(ids(sortAccounts(fleet, "soonest", NOW))).toEqual(["z-reauth", "a-topup"])
+  })
+
   test("a spent window holds the account until the latest hold clears", () => {
     const spent = account("spent", {}, [
       window({ spent: true, resetsAt: at(1) }),

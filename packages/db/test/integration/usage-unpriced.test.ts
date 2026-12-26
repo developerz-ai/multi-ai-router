@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { sql } from "drizzle-orm"
 import { usageAttemptDailyV2 } from "../../src/schema/usage-aggregate-v2"
-import { usageContributions } from "../../src/schema/usage-contributions"
 import { usageHistoryState } from "../../src/schema/usage-history-state"
 import { historyAttempt, historyUrl, usageHistoryFixture } from "./usage-history-fixture"
 
@@ -115,13 +114,10 @@ describe.skipIf(!historyUrl)("unpriced attempts through the rollup and reads", (
       costNotional: "0.000000",
     })
     expect(await dailyRow("priced-model")).toMatchObject({ unpricedAttempts: 0 })
-    // Replaying the same contributions is idempotent at admission, and the table is untouched.
+    // The same batch again adds nothing.
     expect(
       await write.insertBatch({ attempts: [unpriced, failed, priced], terminals: [] }),
     ).toEqual({ insertedAttempts: 0, insertedTerminals: 0 })
-    expect((await dailyRow("unpriced-model"))?.unpricedAttempts).toBe(1)
-    // And again at day repair.
-    await fixture.history().rollupDay(new Date("1984-01-02T12:00:00Z"))
     expect((await dailyRow("unpriced-model"))?.unpricedAttempts).toBe(1)
   })
 
@@ -140,35 +136,12 @@ describe.skipIf(!historyUrl)("unpriced attempts through the rollup and reads", (
   })
 
   test("a measured batch on a pre-measure NULL row counts from 0, not NULL", async () => {
-    await fixture
-      .db()
-      .insert(usageContributions)
-      .values({
-        id: crypto.randomUUID(),
-        kind: "attempt",
-        day: "1984-05-03",
-        source: "live",
-        payloadHash: "null-row-fixture",
-        payload: {
-          apiKeyId: null,
-          accountId: null,
-          poolId: null,
-          model: "null-row-model",
-          correlationId: crypto.randomUUID(),
-          eventAt: "1984-05-03T09:00:00.000Z",
-          attempts: 1,
-          requests: 0,
-          errors: 0,
-          tokensIn: 5,
-          tokensOut: 5,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-          costMetered: "0",
-          costNotional: "0",
-        },
-      })
-    await fixture.history().rollupDay(new Date("1984-05-03T12:00:00Z"))
-    expect((await dailyRow("null-row-model"))?.unpricedAttempts).toBeNull()
+    await fixture.db().insert(usageAttemptDailyV2).values({
+      day: "1984-05-03",
+      model: "null-row-model",
+      basis: "live",
+      attempts: 1,
+    })
     await fixture.usage().insertBatch({
       attempts: [unknown("null-row-model", "1984-05-03T12:00:00Z")],
       terminals: [],
@@ -176,39 +149,7 @@ describe.skipIf(!historyUrl)("unpriced attempts through the rollup and reads", (
     expect(await dailyRow("null-row-model")).toMatchObject({ attempts: 2, unpricedAttempts: 1 })
   })
 
-  test("repairing a day whose contributions predate the migration leaves the measure NULL", async () => {
-    await fixture
-      .db()
-      .insert(usageContributions)
-      .values({
-        id: crypto.randomUUID(),
-        kind: "attempt",
-        day: "1984-01-06",
-        source: "live",
-        payloadHash: "pre-measure-fixture",
-        payload: {
-          apiKeyId: null,
-          accountId: null,
-          poolId: null,
-          model: "legacy-model",
-          correlationId: crypto.randomUUID(),
-          eventAt: "1984-01-06T12:00:00.000Z",
-          attempts: 1,
-          requests: 0,
-          errors: 0,
-          tokensIn: 5,
-          tokensOut: 5,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-          costMetered: "0",
-          costNotional: "0",
-        },
-      })
-    expect(await fixture.history().rollupDay(new Date("1984-01-06T12:00:00Z"))).toBe(1)
-    expect((await dailyRow("legacy-model"))?.unpricedAttempts).toBeNull()
-  })
-
-  test("measured days count through the daily table, the receipts query, and breakdown rows", async () => {
+  test("measured days count through the daily table, the raw rows, and breakdown rows", async () => {
     await setSince("1984-02-10")
     await fixture.usage().insertBatch({
       attempts: [
@@ -236,18 +177,18 @@ describe.skipIf(!historyUrl)("unpriced attempts through the rollup and reads", (
       attempts: 0,
       since: "1984-02-10",
     })
-    // A within-day window's days are all partial edges, so the receipts query alone serves it.
-    const receiptsOnly = await fixture.history().totals(
+    // A within-day window's days are all partial edges, so the raw rows alone serve it.
+    const rawOnly = await fixture.history().totals(
       {
         from: new Date("1984-02-10T12:00:00Z"),
         to: new Date("1984-02-10T14:00:00Z"),
       },
       {},
     )
-    expect(receiptsOnly.unpriced.attempts).toBe(1)
+    expect(rawOnly.unpriced.attempts).toBe(1)
   })
 
-  test("the receipts query only counts days on or after unpriced_since", async () => {
+  test("the raw rows count only on days on or after unpriced_since", async () => {
     await setSince("1984-06-03")
     await fixture.usage().insertBatch({
       attempts: [
@@ -256,7 +197,7 @@ describe.skipIf(!historyUrl)("unpriced attempts through the rollup and reads", (
       ],
       terminals: [],
     })
-    // Both edges are partial days (no whole day inside the window), so receipts serve all of it.
+    // Both edges are partial days (no whole day inside the window), so raw rows serve all of it.
     const totals = await fixture.history().totals(
       {
         from: new Date("1984-06-02T12:00:00Z"),

@@ -1,0 +1,6 @@
+// The warnings above the fold: apart from each other, and from the fold's own top line.
+.root {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}

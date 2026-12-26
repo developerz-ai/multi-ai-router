@@ -784,7 +784,7 @@ Rules:
   wording only), where a `503` or `429` would send the client back to the
   same refusal (developerz.ai plan 101 slice 09, R1). With siblings in the pool the first refusal
   still fails over, and a second ends the walk by the count. The same signal in an
-  out-of-extra-usage wording is the account's and clears on a clock or a top-up: it is not
+  out-of-extra-usage wording (the settings link, or "ask your workspace admin") is the account's and clears on a clock or a top-up: it is not
   permanent, and a one-account chain keeps its `429`. Through 2.76.1 every `extra-usage-gated` was
   read as clearing with time and kept a held `429` on a one-account pool; prod 2026-11-23: one
   session's body was refused 873 times in seven hours there, each retry a fresh upstream turn
@@ -930,6 +930,11 @@ queue, including on later attempts (the next candidate, the fast transport's fal
 nothing left, an acquire takes a slot that is free at once or fails at once. Only the two request
 paths pass a budget; the Test now probe (and through it the idle probe, the credential keepalive and
 `cooldown_recheck`) and the idle query (model list, usage gauge) keep the unbounded queue.
+
+The time queued there is a wait, not router work, whatever comes of the attempt: a turn that got its
+slot and was then refused admission, or could not be prepared, leaves its wait out of
+`router_overhead_seconds` like one that ran. An HTTP attempt that never called its upstream waited on
+nothing, so all of its time is overhead.
 
 Which half the caller was still queued on decides the failure kind:
 

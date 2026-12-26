@@ -8,6 +8,7 @@ import type {
 import { isApiError } from "../../lib/api/errors"
 import { findProvider } from "../../lib/api/providers"
 import type { AccountView, ProviderConnectFlow } from "../../lib/api/types"
+import { loadedData } from "../../lib/loaded"
 import {
   useBeginConnect,
   useBeginDeviceConnect,
@@ -76,15 +77,14 @@ export function AccountConnect(props: AccountConnectProps) {
   const beginDevice = useBeginDeviceConnect()
   const providers = useProviders()
 
+  /** Until the list answers, which sign-in the provider takes is unknown: nothing may be guessed. */
+  const providersKnown = () => loadedData(providers) !== undefined
   /** Read off the provider's own declaration — the console never names a provider here. */
   const deviceSignIn = () => {
     const account = props.account
-    const list = Array.isArray(providers.data) ? providers.data : []
-    return (
-      props.connectFlow === "oauth" &&
-      account !== null &&
-      findProvider(list, account.provider)?.deviceSignIn === true
-    )
+    if (account === null) return false
+    const provider = findProvider(loadedData(providers) ?? [], account.provider)
+    return provider?.connectFlow === "oauth" && provider.deviceSignIn === true
   }
 
   // A start resolves after the operator may have left: the screen shows only the one it awaits.
@@ -148,22 +148,13 @@ export function AccountConnect(props: AccountConnectProps) {
     clear()
     setAutoPending(id !== null && props.autoBegin === true)
   })
-  // An OAuth flow's method is the provider's declaration, read from the providers list; a guided
-  // run must not start paste-back for a device-only provider just because that list is still in
-  // flight — the server would refuse it, and the operator would see an error for nothing.
+  // The method is the provider's declaration, read from the providers list. While that list is in
+  // flight, or failed, a guided run waits: paste-back started for a device-only provider is refused
+  // by the server. The dialog offers the retry, and a list that answers starts the login, once.
   createEffect(
-    () =>
-      autoPending()
-        ? {
-            flow: props.connectFlow,
-            data: providers.data,
-            isError: providers.isError,
-            device: deviceSignIn(),
-          }
-        : null,
+    () => (autoPending() && providersKnown() ? { device: deviceSignIn() } : null),
     (pending) => {
       if (pending === null) return
-      if (pending.flow === "oauth" && pending.data === undefined && !pending.isError) return
       setAutoPending(false)
       if (pending.device) beginDeviceLogin()
       else beginLogin()
@@ -225,7 +216,7 @@ export function AccountConnect(props: AccountConnectProps) {
       beginning={begin.isPending}
       completed={completed()}
       completing={complete.isPending}
-      connectFlow={props.connectFlow}
+      connectFlow={providersKnown() ? props.connectFlow : undefined}
       deviceOnly={deviceSignIn()}
       devicePanel={
         deviceSignIn() && props.account !== null && completed() === null ? (

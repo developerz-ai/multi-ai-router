@@ -52,6 +52,8 @@
 
 23. **A rule a machine enforces beats a rule written in prose.** NEVER silence a failing test, a type error or a lint guard to get green. The guard is the asset; pin known-bad behaviour with a test, never a TODO.
 
+24. **The database holds counters, credentials and configuration. Never a prompt, an answer or any request content** (owner, 2026-12-26). Per-request rows are ids, sizes, timings and outcomes, and expire with `RETENTION_USAGE_DAYS`; past that only daily counters remain. A new text or JSON column has to pass the reviewed allowlist test in `packages/db`.
+
 ---
 
 ## Stack
@@ -91,7 +93,8 @@ Ask the `ulsp` MCP server before a grep and read loop: `explore` for where somet
 | Inner loop: lint + typecheck + changed tests — not the gate | `bin/check --fast` |
 | Lint and typecheck only | `bin/lint` |
 | Format | `bin/fmt` |
-| Fresh clone → running stack | `bin/setup` |
+| What is wrong with this machine, each with its fix, and what is in `bin/` | `bin/doctor` |
+| Fresh clone → running stack; also the fix for a dev database that is down | `bin/setup` · `--reinstall` drops old package versions |
 | The gate (lint + typecheck + test + build), before committing | `bin/check` — refuses to run without a `DATABASE_URL`, so it can never pass on fewer tests than CI. Prints one line per stage and only a failing stage's output (`--verbose` for all of it); the suite runs on parallel workers, each on its own database |
 
 Bench, advisory gate, live smoke, release and version bumps, console screenshots, local admin, wire capture, Postgres upgrade: [`docs/agent-reference/commands.md`](docs/agent-reference/commands.md).

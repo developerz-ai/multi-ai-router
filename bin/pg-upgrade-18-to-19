@@ -78,6 +78,12 @@ if [ -z "$old_volume" ]; then
   if [ "$count" -eq 1 ]; then
     old_volume="$candidates"
   elif [ "$count" -eq 0 ]; then
+    # A deployment that skipped the 18 releases holds its data in the 16 volume: not a fresh one.
+    if [ "$COMPOSE_FILE" = docker-compose.yml ] && printf '%s\n' "$volumes" | grep -Fxq "${project}_postgres-data"; then
+      echo "found '${project}_postgres-data', a PostgreSQL 16 volume: run bin/pg-upgrade-16-to-18 instead." >&2
+      echo "Its name is from the 18 releases; it restores into postgres-data-19." >&2
+      exit 1
+    fi
     echo "no legacy '$volume_suffix' volume found: a fresh installation needs no migration." >&2
     echo "Start the stack with: docker compose -f $COMPOSE_FILE up -d" >&2
     exit 0

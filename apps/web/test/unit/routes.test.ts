@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import { CONSOLE_PATHS } from "../../../api/src/routes/console-paths"
 import {
   CONNECT_PATH,
   CONSOLE_ROUTES,
   LOGIN_PATH,
   loginPathFor,
+  ROUTE_TREE,
   safeNextPath,
 } from "../../src/lib/routes"
 
@@ -57,6 +59,23 @@ describe("CONSOLE_ROUTES", () => {
   test("a client's request is a page, and never a nav item", () => {
     expect(CONSOLE_ROUTES.map((route) => route.path)).not.toContain(CONNECT_PATH)
   })
+})
+
+// The router process answers these paths with the page and every other with a 404. A screen missing
+// there works when clicked to and is a 404 on reload, which no other test would notice.
+test("the server answers exactly the paths that have a screen", () => {
+  interface Leaf {
+    readonly path?: string | readonly string[]
+    readonly children?: Leaf | readonly Leaf[]
+  }
+  const screens = (routes: readonly Leaf[]): string[] =>
+    routes.flatMap((route) =>
+      route.children === undefined
+        ? [route.path].flat().map(String)
+        : screens([route.children].flat()),
+    )
+  const paths = screens(ROUTE_TREE as readonly Leaf[]).filter((path) => path !== "*")
+  expect(paths.toSorted()).toEqual([...CONSOLE_PATHS].toSorted())
 })
 
 // The redirect a lost session performs. Two failure modes are worth a test each:

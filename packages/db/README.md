@@ -58,11 +58,9 @@ test/integration/     needs a live Postgres, skips cleanly without one
 | `api_key_pools` / `api_key_accounts` | A key's scope targets |
 | `sessions` | Conversation identity, and on the SDK path the authoritative account binding |
 | `usage_records` | One row per upstream **attempt**, joined by `correlation_id` |
-| `usage_daily` | Sealed legacy baseline (pre-2.16 rollups). Read-only since `0030`: a trigger refuses writes; retention still sweeps it |
-| `usage_contributions` | One durable receipt per admitted attempt/terminal, `(kind, id)`: what makes usage admission idempotent and survives raw retention |
-| `usage_attempt_daily_v2` / `usage_request_daily_v2` | Event-time daily aggregates built from receipts — the usage history source |
+| `usage_attempt_daily_v2` / `usage_request_daily_v2` | Totals per UTC day × key × account × pool × model, added to by the statement that stores the raw row. Basis `legacy` is a day counted before 2.16 |
 | `usage_request_terminals` | One row per client request's terminal outcome |
-| `usage_history_state` | Singleton: retention horizon and the banked-through watermark |
+| `usage_history_state` | One row: the first day whose raw rows are all still stored, and the first day unpriced attempts were measured |
 | `usage_reports` | Weekly usage reports, one per UTC week |
 | `audit_events` | Append-only admin-plane mutations. Never credential material |
 | `scheduled_task_runs` | One row per periodic-task run — how anyone knows a sweep happened |
@@ -80,11 +78,12 @@ Modeling decisions worth knowing:
 |---|---|
 | Scope targets are join tables, not a JSONB array | Scope is enforced as an intersection on every request. A join keeps that a query, and a deleted pool cannot leave a dangling id behind |
 | `usage_records.api_key_id` / `account_id` are nullable and carry **no foreign key** (dropped in `0030`) | A purged key or deleted account must not erase or null its historical rows; the id stays on every usage row and `api_key_tombstones` keeps a purged key's name. An attempt that failed before selection has no account at all |
-| `usage_daily` carries **no** foreign keys | Raw rows expire on the retention window; the rollup does not. A lifetime total has to outlive the key that earned it |
+| The daily usage tables carry **no** foreign keys | Raw rows expire on the retention window; the totals do not. A lifetime total has to outlive the key that earned it |
 | `cost_metered` and `cost_notional` are separate columns | A subscription is a flat fee, so its per-request cost is an attribution, not a charge. The docs forbid summing the two |
 | `sessions.account_id` is `ON DELETE SET NULL` | A binding is *invalidated*, never migrated: another account cannot resume an SDK session id. The FK is the backstop; the service clears `sdk_session_id` and lineage with it |
 | `pools.overflow_account_id` is `ON DELETE SET NULL`, while `pool_members` **cascades** | Deleting the overflow account must drop the pool's fallback, never the pool and every key bound to it. A `pool_members` row is the opposite case — it has no meaning without both ends |
 | "the overflow is one of the pool's members" is enforced in `services/pools` and `services/routing/scope.ts`, not by a constraint | Candidates are `pool_members ∩ key_scope` and nothing widens that, so the rule is real — but a composite FK cannot express it: `replaceMembers` empties the membership mid transaction, and a dropped membership needs `set null` on one column of a two-column reference. Migration `0010` backfills the rows written before the rule |
+| `usage_contributions` and `usage_daily` exist in the database but not in `src/schema` | Migration `0073` emptied them. 2.103.0 still writes to them, so they stay for one release and the next one drops them |
 | Closed sets are `pgEnum`; open labels are `text` typed against core | An unknown `account_status` is a bug worth a migration to change. A new quota window kind or `RouterError` code is a core-only change |
 
 Enum values are built from `@multi-ai-router/core`'s Zod `.options`, so the Postgres type and the
@@ -158,7 +157,8 @@ outcome with a fixed HTTP status, and a missing `DATABASE_URL` has no client to 
 |---|---|
 | `test/unit/enums.test.ts` | Shared enums equal core's `.options` in order; `account_status` is exactly the five documented states including `exhausted`; the routing policies; open-vs-closed set split |
 | `test/unit/schema-shape.test.ts` | Every table exposes exactly its documented columns; uuid PKs with database-side defaults; every timestamp carries a time zone; `sessions` has both `account_id` and `sdk_session_id`; `usage_records` has `correlation_id`, cache tokens, and router overhead |
-| `test/unit/indexes.test.ts` | The indexes the access patterns need, by column — key display-prefix lookup, per-account usage, session lookup, rollup grain — and the absence of the ones nothing reads (no key/session-led usage index; the six dropped in `0044`) |
+| `test/unit/indexes.test.ts` | The indexes the access patterns need, by column — key display-prefix lookup, per-account usage, session lookup, the grain of the day totals — and the absence of the ones nothing reads (no key/session-led usage index; the six dropped in `0044`) |
+| `test/unit/stored-content.test.ts` | Every column that can hold text is listed under what it holds. A new one fails until it is reviewed: the router stores no request content |
 | `test/unit/migration-guards.test.ts` | Every schema-changing statement from `0044` on is replay-safe, and `0044` builds indexes before it takes ACCESS EXCLUSIVE locks |
 | `test/integration/migrations.test.ts` | Migrations apply, are idempotent when run twice, and produce every expected table. Skips cleanly when `DATABASE_URL` is unset or no SQL has been generated |
 

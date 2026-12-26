@@ -1,4 +1,4 @@
-import type { Dialect, ProviderId } from "@multi-ai-router/core"
+import type { Dialect, ProviderId, ProviderPreferences } from "@multi-ai-router/core"
 import { type Built, drive, startBackground } from "./drive"
 import { benchApp, type Fleet, scrape } from "./harness"
 import { stubUpstream } from "./upstream"
@@ -24,17 +24,22 @@ import { stubUpstream } from "./upstream"
  *    once it was called. From the request's start, so the work the router does before it calls the
  *    upstream counts — it delays the first token as surely as a slow relay does.
  *
- * Both non-SDK egress paths are covered, streamed and not. The Agent-SDK path is excluded by
+ * Every non-SDK egress path is covered, streamed and not. The Agent-SDK path is excluded by
  * design: it spawns a `claude` subprocess per request and is the budget's labeled exception.
  */
 
 export interface Scenario {
   readonly name: string
   /** The `path` label its `router_overhead_seconds` samples land under. */
-  readonly path: "passthrough" | "translate"
+  readonly path: "passthrough" | "translate" | "claude_fast"
   readonly stream: boolean
-  /** Anthropic ingress against an Anthropic account passes bytes through; anything else converts. */
+  /**
+   * Anthropic ingress against an Anthropic account passes bytes through; anything else converts.
+   * `anthropic-oauth` is a Claude subscription on the direct HTTP transport.
+   */
   readonly provider: ProviderId
+  /** The account's standing `provider` preferences: the edit most OpenRouter bodies get. */
+  readonly providerPreferences?: ProviderPreferences
   /**
    * A prod-shaped agent transcript of this many bytes instead of `--prompt-bytes` of `"x"`
    * (`transcript.ts`). The `"x"` body is the scanner's one fast path; this is what prod posts.
@@ -77,6 +82,9 @@ export interface Scenario {
 
 /** The size prod's p99 is measured at (plan 101, 10.2 / 12.4): a long Claude Code session. */
 const TRANSCRIPT_BYTES = 350_000
+
+/** Between the two sizes most of prod's chat-completions requests are (128-350 KB, 350 KB-1 MB). */
+const AGENT_BYTES = 500_000
 
 /** The deployment the prod overhead numbers come from: 31 accounts in 11 pools. */
 const PROD_FLEET: Fleet = { accounts: 31, pools: 11 }
@@ -182,6 +190,30 @@ export const SCENARIOS: readonly Scenario[] = [
     maxConcurrency: 1,
   },
   {
+    // What most of prod is: a coding agent on chat completions, and an account that speaks it.
+    name: "passthrough an agent's steps, 500 KB",
+    path: "passthrough",
+    stream: false,
+    provider: "openrouter",
+    providerPreferences: { sort: "price" },
+    transcriptBytes: AGENT_BYTES,
+    agent: true,
+    ...HEAVY,
+    maxConcurrency: 1,
+  },
+  {
+    // Measured to the upstream call, so it holds what `router_overhead_seconds` leaves out here:
+    // the transport opens its span before it prepares the body.
+    name: "an agent's steps to a Claude subscription, 500 KB (stream)",
+    path: "claude_fast",
+    stream: true,
+    provider: "anthropic-oauth",
+    transcriptBytes: AGENT_BYTES,
+    agent: true,
+    ...HEAVY,
+    maxConcurrency: 1,
+  },
+  {
     name: "passthrough under 32 long streams, 31 accounts",
     path: "passthrough",
     stream: false,
@@ -278,7 +310,7 @@ export async function runScenario(
 function build(scenario: Scenario, options: DriveOptions): Built {
   const upstream = stubUpstream({
     dialect:
-      scenario.dialect ?? (scenario.provider === "anthropic-api" ? "anthropic" : "openai-chat"),
+      scenario.dialect ?? (scenario.provider.startsWith("anthropic") ? "anthropic" : "openai-chat"),
     stream: scenario.stream,
     chunks: scenario.chunks ?? options.chunks,
     ...(scenario.answerBytes === undefined ? {} : { answerBytes: scenario.answerBytes }),
@@ -295,6 +327,9 @@ function build(scenario: Scenario, options: DriveOptions): Built {
       upstream,
       ...(scenario.dialect === undefined ? {} : { dialect: scenario.dialect }),
       ...(scenario.fleet === undefined ? {} : { fleet: scenario.fleet }),
+      ...(scenario.providerPreferences === undefined
+        ? {}
+        : { providerPreferences: scenario.providerPreferences }),
     }),
     open: upstream.open,
     backgroundActive: upstream.backgroundActive,

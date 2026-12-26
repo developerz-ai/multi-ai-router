@@ -78,6 +78,8 @@ async function shoot(browser: Browser, origin: string, job: Job): Promise<Captur
     ready: typeof screen.ready === "string" ? screen.ready : screen.ready[viewport.name],
     storage: screen.storage,
     signedIn: screen.signedIn,
+    largeFleet: screen.largeFleet,
+    failing: screen.failing,
     refused: screen.refused,
   }
   const islands: { file: string; image: Buffer }[] = []

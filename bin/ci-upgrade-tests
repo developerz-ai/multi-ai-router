@@ -4,10 +4,11 @@
 #   bin/ci-upgrade-tests     prints `run: <why>` or `skip`; on `skip` it also puts PG_UPGRADE_REAL=0
 #                            in $GITHUB_ENV, which is what the tests read (realUpgrades)
 #
-# pg-upgrade-real-{16,18}.test.ts start old and new servers in Docker over and over: 115 of the
-# suite's 420 worker-seconds, and its longest file by far. They run bin/pg-upgrade-* against the
-# compose files and load no code of the router, so application code, its tests and prose cannot
-# change their result.
+# pg-upgrade-real-{16,18}.test.ts start old and new servers in Docker over and over: 168 of the
+# suite's 657 worker-seconds, and its longest files by far. They run bin/pg-upgrade-* against the
+# compose files and load neither the router nor a package, so application code, its tests, prose,
+# the dependencies, the router's image and .env.example cannot change their result. A new bun can:
+# .bun-version and ci.yml are not on the list.
 #
 # Fails open. UNRELATED is the list of what is known to be out of reach; a path that is not on it,
 # a checkout that is not a pull request's merge commit, or a git error all mean `run`. A push to
@@ -15,7 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-UNRELATED='^((apps/(api|web)|packages/(core|db))/(src|test)/|packages/db/migrations/|apps/web/(screenshots|ui-geometry)/|apps/api/(advisory|bench|smoke)/|bench/|docs/|native/|\.claude/|\.dz/|[^/]+\.md$)'
+UNRELATED='^((apps/(api|web)|packages/(core|db))/(src|test)/|packages/db/migrations/|apps/web/(screenshots|ui-geometry)/|apps/api/(advisory|bench|smoke)/|bench/|docs/|native/|\.claude/|\.dz/|(.+/)?package\.json$|bun\.lock$|Dockerfile$|\.env\.example$|.+\.md$)'
 RELATED='pg-upgrade|upgrade-lock'
 
 run() {

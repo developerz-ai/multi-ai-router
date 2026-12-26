@@ -512,6 +512,13 @@
       "when": 1798215262721,
       "tag": "0072_model_tries",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798258338349,
+      "tag": "0073_usage_without_receipts",
+      "breakpoints": true
     }
   ]
 }

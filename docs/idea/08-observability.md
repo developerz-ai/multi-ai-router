@@ -61,12 +61,9 @@ caller, the request terminal carries the same class. A generic upstream `400` wi
 refusal keeps a null error class; malformed JSON rejected by the router has `InvalidRequestError`
 and no upstream status or winning attempt.
 
-Attempts and terminals share one bounded background queue and one atomic batch mutation. Durable
-identity receipts admit each contribution once, even after raw detail retention removes its row.
-Late events add to their original event day; acknowledgement loss never adds the same contribution
-again. Legacy baselines are preserved; bounded backfill adopts existing identities without inventing
-missing winners or settlement timestamps. Coverage distinguishes legacy history from exact terminal
-facts and retained raw detail from lifetime totals.
+Attempts and terminals share one bounded background queue and are written in one transaction, which
+also adds them to their day's counters. A row that arrives late counts on the day it happened, and a
+row that arrives twice counts once: [Usage is counted once](#usage-is-counted-once).
 
 **Written off the request path, always.** Records are handed to an in-memory queue and flushed to
 Postgres in batches by a background writer. A request never waits on an insert, never opens a
@@ -97,10 +94,9 @@ that outlasted two flushes deleted records while the queue sat nearly empty (pro
   buffer's ceiling the **oldest** held records are dropped, counted under
   `disposition="discarded"`, and logged at `error` ("usage retry buffer full during a database
   outage — oldest records dropped"), throttled.
-- **Not transient, or unclassified** — a row the writer rejects (`UsageIdentityConflict`,
-  `UsageHistoryExpired`), a statement past the bind ceiling. One retry on the next flush (it may
-  still have been a blip), then the batch is bisected down to single rows and only the rows that
-  still fail are discarded, so one poison row costs one record rather than its batch. A bisect that
+- **Not transient, or unclassified** — a row the writer rejects (`UsageHistoryExpired`), a statement
+  past the bind ceiling. One retry on the next flush (it may still have been a blip), then the batch is
+  bisected down to single rows and only the rows that still fail are discarded, so one poison row costs one record rather than its batch. A bisect that
   meets a transient refusal puts what it has not settled back in the buffer.
 
 Each refused write lands on `router_usage_write_failures_total` under `disposition="retried"`, and
@@ -350,12 +346,12 @@ table for Claude subs, the OpenAI one for ChatGPT/Codex. Metered and notional sp
 
 **Unknown is counted, never shown as $0.** An attempt whose basis is `unknown` adds nothing to
 either cost column, so the usage summary carries a separate measure for it instead:
-`unpriced.attempts` on totals and on every breakdown row, counted by the daily rollup
+`unpriced.attempts` on totals and on every breakdown row, counted in the day counters
 (`usage_attempt_daily_v2.unpriced_attempts`) as **1 per unknown-basis attempt that used tokens**
 (`tokensIn + tokensOut > 0`) — a token-less failure never reached pricing and must not read as
 unpriced traffic. This is deliberately narrower than the `router_cost_basis_total` counter, which
 counts every unknown attempt that reached an account, failures included, because it answers coverage ("how much of this
-deployment's traffic can the price table see") while the rollup answers spend ("how much traffic
+deployment's traffic can the price table see") while the day counters answer spend ("how much traffic
 reads as free because nobody priced it"). Measurement starts on `usage_history_state.unpriced_since`
 — the day after the measure's migration ran, the first fully measured day. Days before it were
 written without the measure and are never back-filled: `attempts` is `null`, not `0`, for a window
@@ -438,9 +434,8 @@ tombstones second, so a key deleted between the two reads is always in at least 
 its tombstone in the same transaction that removes the row) and cannot silently drop out of a
 filtered total.
 
-**Where it applies.** The predicate sits inside every source that feeds a number: the legacy
-`usage_daily` days, both v2 daily rollups and the receipt contributions, so totals, breakdowns and
-both series agree. The raw latency, outcome and breakdown panes take the same predicate, but only
+**Where it applies.** The predicate sits inside every source that feeds a number: both day-counter
+tables and both raw tables, so totals, breakdowns and both series agree. The raw latency, outcome and breakdown panes take the same predicate, but only
 inside the window's `created_at` range (the raw key and account indexes were dropped in migration
 `0015`); filtering the totals and the outcomes together keeps `incomplete` and the failure
 denominators right. Id lists are bound as one array parameter (`= any($n::uuid[])`), so there is no
@@ -449,8 +444,8 @@ every other measure.
 
 **What it does not do.**
 
-- `coverage` is **unfiltered**: it answers "is any pending or legacy history in this window" from
-  existence checks, and a superset can only over-report `incomplete`, the safe direction.
+- `coverage` is **unfiltered**: `legacy` answers "does this window hold days counted before 2.16", for
+  every key, and a superset can only over-report it, the safe direction.
 - `GET /api/admin/usage/recent` ignores the filters.
 - A `poolId` filter cannot select the pool-less rows that `byPool` shows with note "none": a NULL
   pool never matches an id list.
@@ -488,7 +483,8 @@ summary's snapshot transaction: 5 s inside the idle clock (`config/usage-snapsho
 than the pool's own. The summary is expected to complete well inside them, and
 `bin/bench-usage` is the tripwire that proves it still does.
 
-**Measured.** At the #250 fixture scale — a 30-day window over two v2 daily rollup tables of
+**Measured (historical: the receipts it names were removed after 2.103).** At the #250 fixture scale — a
+30-day window over two v2 daily rollup tables of
 ~180k rows each plus receipts (~400k windowed facts) and ~200k raw records — the pre-fix summary
 fanned out to 24 statements inside one repeatable-read snapshot and took 351.8 s wall on the
 cold seeded fixture (~176 s summed EXPLAIN execution; 149.7 s warm, on the bench harness) on a
@@ -549,17 +545,11 @@ crosses `--budget-ms` (default 60 s — the idle bound itself, so a summary the 
 survives `SERVER_IDLE_TIMEOUT_SECONDS`; a loaded host inflates the wall leg and not the buffers,
 so raise `--budget-ms` there and read the buffers leg as the load-insensitive gate) or the total
 shared-buffer traffic crosses
-`--buffers-budget` (default 1.2 M, ~0.95 M measured; a scan-volume regression — the day bound on
-the receipts arm, say — moves buffers before it moves timings, and buffers do not skew with host
-load). A third leg, the lifetime leg (#275), banks the seeded raw rows through the real
-`backfill` (which sets W) inside a transaction that is rolled back, runs `ANALYZE`, and EXPLAINs
-the lifetime `coverage()`; it judges only the shared buffers of the `pending` check (the `r` and
-`c` scans) against `--lifetime-buffers-budget` (default 50,000). Measured on the 200k fixture:
-5 buffers with the watermark floor, 401,095 with the floor removed from the `greatest()` bound.
-It is skipped under `--no-explain` and on an empty `usage_records`. The rolled-back `ANALYZE` leaves
-`pg_class.relpages` / `reltuples` changed (they are written in place; only `pg_statistic` rolls
-back), so run `vacuum analyze usage_records, usage_contributions` before an immediate `--reuse-db`
-rerun. The wall and total-buffer budgets catch different regressions, and neither is a
+`--buffers-budget` (default 1.2 M; a scan-volume regression — a lost day bound, say — moves buffers
+before it moves timings, and buffers do not skew with host load). Without the receipts table the
+summary reads 83,000 shared buffers, where 2.103.0 read 214,000 on its own fixture (2026-12-26; its
+50,000 receipts of the current day are 50,000 raw rows now). An option the bench does not know is
+refused. The wall and total-buffer budgets catch different regressions, and neither is a
 before/after discriminator:
 on the same harness against the same warm fixture minutes apart the pre-fix build measured
 149.7 s wall and the post-fix build 43.9 s (3.4×; the per-label history client times fell
@@ -591,7 +581,7 @@ surfaces as a failed admin read — a dropped connection. No statement timeout i
 idle timeout and the default window is unchanged: a smaller statement bound would only swap the
 error the operator sees for the same latency, and a smaller default window hides the same data
 rather than serving it. If a
-deployment outgrows the budgets, the lever is the rollup grain (finer or pre-joined daily
+deployment outgrows the budgets, the lever is the grain of the day counters (finer or pre-joined
 tables), not the console's window.
 
 ### CSV export
@@ -603,9 +593,9 @@ and forwards any filter params present, so the file is the window on screen.
 
 **Unknown keys.** The same unknown-key check as the summary applies: any query key outside `window`, `from`, `to` and the six filters (`?apiKeyId=`, `?owners=`) is a `400` naming it, not a silently unfiltered file.
 
-**Rows** are one per UTC day x key x account x pool x model, read from the same three sources and
-under the same predicate as the summary `totals` (`historySource`, no hourly flag; the current
-day's rows come from the receipt contributions). That shared source is why the per-column sums of
+**Rows** are one per UTC day x key x account x pool x model, read from the same sources and
+under the same predicate as the summary `totals` (`historySource`, no hourly flag; a day the window
+cuts comes from the raw rows). That shared source is why the per-column sums of
 the file equal the summary for the same filters, including a window ending today. A group with
 nothing in it has no row.
 
@@ -622,7 +612,7 @@ column: metered and notional stay apart.
 - `owner`, `owner_kind`, `tool`, `key_name` and `key_prefix` come from the key label map (live row,
   else tombstone), so a purged key keeps them.
 - An absent value is an **empty cell**: a pool-less key, an unlabelled key, a deleted account (its
-  `account` and `provider` are blank, because the rollups do not carry them). There is no
+  `account` and `provider` are blank, because the counters do not carry them). There is no
   `#unassigned` sentinel and no `unknown` kind.
 - Costs are fixed-point text with six decimals; counts are integers.
 - `unpriced_attempts` mirrors the summary: **empty** for a day before the measure started (never a
@@ -630,9 +620,8 @@ column: metered and notional stay apart.
 
 **What the file does not carry.** No id columns: two deleted accounts, or two keys with no
 tombstone, on the same day/pool/model read identically, where the summary keeps them apart under
-their id. No coverage or `incomplete` signal: an export over lifetime or a window spanning legacy
-or pending history is silently partial in the same way the summary's `coverage` would flag. Read
-the summary beside it when reconciling.
+their id. No `coverage`: an export does not say that a window holds days counted before 2.16, or a day
+counted whole because its raw rows are gone. Read the summary beside it when reconciling.
 
 **Safety.** Any router-key holder chooses the `model` string, so every **text** cell is guarded
 against spreadsheet formula injection in the writer. A leading `=`, `+`, `-`, `@` or tab (or their
@@ -756,10 +745,10 @@ second time — writes `failed` with the redacted reason whatever the row's prio
 exactly once per failed call, and writes one `audit_events` row (kind `usage_report.delivered`,
 subject the period start, `detail.outcome` carrying the result).
 
-The week is read at key x account x pool x model from the same three-source union as the usage
+The week is read at key x account x pool x model from the same source as the usage
 summary (`historySource`), so the report's totals equal the summary's for the same week. The overflow
-share reads attempts per account and pool from the same union (legacy daily rows carry that grain
-too), so it is derivable for any retained week.
+share reads attempts per account and pool from the same source (days counted before 2.16 carry that
+grain too), so it is derivable for any retained week.
 
 The read is bounded by `USAGE_REPORT_MAX_ROWS` (default 50000, at most 100000): a week with more
 key x account x pool x model rows fails loudly rather than producing a truncated report. The task
@@ -860,7 +849,7 @@ directly under the daily heatmaps.
 | Property | Rule |
 |---|---|
 | Source | Raw `usage_records`, grouped by `outcome` over the window. **Never daily aggregates**: historical totals preserve NULL dimensions, but do not supply a per-outcome distribution |
-| Denominator | `failures.attempts` is that scan's own count, **not** `totals.attempts`. Historical totals come from immutable baselines plus receipt-admitted contributions, and dividing a raw numerator by a stitched denominator is a share of nothing |
+| Denominator | `failures.attempts` is that scan's own count, **not** `totals.attempts`. Totals come from the day counters, which outlive the raw rows, and dividing a raw numerator by a stitched denominator is a share of nothing |
 | `partial` | True when the window reaches past the raw rows the counts came from. The counts are then a **floor**, and the console says so before the numbers rather than under them |
 | Grain | One entry per outcome that occurred, biggest first, ties broken by name so a page cannot reshuffle between refreshes. An outcome that did not occur is absent, not a zero |
 | Grouping | The API reports **outcomes**; the console groups them into remedy classes. `quota_exhausted` and `credits_exhausted` are never merged at either layer |
@@ -919,105 +908,17 @@ is the only one of the two that can catch a regression in the "never buffer a st
 
 ### Why it stays fast
 
-Full UTC days use materialized additive history; exact partial-day boundaries and hourly series
-use durable contributions. Raw retention therefore cannot erase historical counts. Summary reads,
-including retained raw latency/outcome diagnostics and bounded selected-group percentiles, share a
-repeatable-read database snapshot. Legacy daily baselines cannot supply exact hourly or partial-day
-facts: coverage identifies that gap rather than fabricating zero traffic. History, raw detail and
-current subject labels have separate meanings; the UI states their coverage.
-
-**Bounded scans.** Two scans used to grow with total history rather than with the window, so a
-summary over a long window on a large install (prod: ~334k `usage_records`, ~360k
-`usage_contributions`) ran for seconds inside the snapshot:
-
-- *Window resolution* needs only the database clock and — for `lifetime` — the earliest retained
-  instant. It reads those through `clock()`, not `coverage()`. The old `coverage()` call carried no
-  window, so its `pending` existence check (an anti-join of every retained `usage_records` row
-  against `usage_contributions`) and its `legacy` check scanned the whole table for two fields the
-  window never reads — about half the cost of a large summary. `coverage(window)` still runs once,
-  bounded to the requested window, for the `incomplete`/`legacy` flags.
-- *The contributions facts source* (`historySource`) reads durable receipts only for the window's
-  partial-day edges. Its `day` column is indexed; its event-time filter is not. The scan is bounded
-  to `[startDay, endDay]` — the first and last UTC day the window can touch — so `day_idx` no longer
-  walks back to the retention horizon (~255k index entries for a 30-day window) before the
-  event-time filter discards the rows. The bound drops no row: every admitted receipt's event-time
-  already lies in `[from, to)`, so its `day` already lies in the range. A window of whole UTC days has
-  no partial edge and reads no receipt at all: the daily tables, which every flush updates in its own
-  transaction, hold all of it. `GET /v1/providers` reads one key's day that way, through the
-  `(day, api_key_id, …)` index: under 1 ms on a seeded day of 60,000 receipts, where the same day
-  "until now" reads every one of them in about 100 ms.
-
-*The floored backfill* (plan 101, 08.2 / 10.5 / 12.9). A fresh `backfill` sweep starts at W, not
-at the table's first row: `(created_at, id) > W and created_at >= W.at`, so the `created_at` index
-bounds the anti-join to the rows written since the last certifying sweep. Before this, every hourly
-`usage_rollup` re-proved the whole banked prefix under the history lock — in prod 28 % of all DB
-time, mean 3.1 s, max 8.6 s, 0 rows ever found, with usage flushes queued behind the lock. A floored
-sweep that ends short of its limit and adopts no `legacy_overlap` still advances W (by induction:
-everything at or below the old W was already proven). The rare `fullScan: true` pass starts at the
-first row and is the only one that adopts an out-of-contract row below W.
-
-*The banked-through watermark* (#275). The per-window `pending` anti-join in `coverage(window)` is
-cheap for a named window but, for `lifetime`, used to visit every retained row, because its
-predicate references `usage_contributions` and cannot stop early. `usage_history_state` now carries
-`banked_through_at` / `banked_through_id` (migration 0038; a CHECK forbids exactly one being NULL, and
-`coverage` reads a half-set pair as NULL anyway). Call the pair W. The invariant: **every
-`usage_records` row at or before W in `(created_at, id)` order and at or above the retention horizon
-has a non-pending contribution.** `coverage` scans only the rows after W
-(`(created_at, id) > W`, with `created_at >=` W's time so the `created_at` index bounds the scan).
-Either column NULL means no proof yet, and the check scans everything, exactly as before.
-Retention is safe because the scan is floored at the horizon regardless of W: rows below the
-horizon are never examined, and deleting rows or contributions cannot falsify "these rows are
-banked".
-
-Why it is output-safe, and not a heuristic:
-
-- **Who advances it.** Only `backfill`, and only inside a sweep that began with no resume cursor,
-  ended short of its limit, and adopted no input as `legacy_overlap`. That sweep has just banked
-  every unbanked row in the table, in one transaction holding the history lock, so the invariant at
-  the newest retained `(created_at, id)` is proven, not inferred. A resumed sweep that ends short
-  proves nothing about rows before its cursor (older legacy rows can arrive late, which is why
-  exhaustion resets the cursor), so it does not advance; the next sweep starts from the top and
-  does. A `legacy_overlap` adoption is evidence that a lock-free pre-2.16 writer was active, so that
-  sweep does not certify. The update is guarded by a tuple comparison and never moves W backward.
-- **Backdated rows.** W is a position in `(created_at, id)` order, so a row inserted later with an
-  older `created_at` sits below it. That is safe because every writer that takes the history lock
-  (everything since 2.16) gives a new row its contribution in the same transaction as the insert:
-  `live` for a new id, `legacy_overlap` for an existing id that already has `ingested_at`. A
-  `legacy_pending` contribution, the only non-banked kind, arises only for an existing row with
-  `ingested_at` NULL, and no in-contract writer creates one after the sweep that set W (the column
-  is stamped at insert), so it cannot appear at or below W. Such a row is never pending, whether
-  it sorts above or below W.
-- **Out of contract: writes that bypass the lock.** (1) Hand SQL, or a restore that inserts raw
-  rows. (2) A **rolling upgrade from 2.15.x or older**: the old writer inserts without the history
-  lock, so its rows can land at or below W, including in the READ COMMITTED window between the
-  sweep's select and its advance. For a window that reaches back past the raw-retention horizon on
-  an install older than `RETENTION_USAGE_DAYS` (lifetime included), nothing reliably flags an
-  out-of-contract unbanked row at or below W, from any out-of-contract writer (hand SQL, a restore,
-  or a 2.15.x replica during a rolling upgrade), until a **full** sweep (`backfill({ fullScan:
-  true })`) adopts it. The hourly sweep is floored at W (below), so it never sees such a row; the
-  full pass runs on its own long cadence (`USAGE_BACKFILL_FULL_SCAN_HOURS`, 24 h by default, owned
-  by the rollup task, after that tick's floored sweep and with a resume place of its own) or after
-  the remedy below clears W. One that fails waits its cadence again, so it never holds up the
-  floored sweep; one cut short by the run deadline resumes on the next tick. The full pass first asks, without the
-  history lock, whether any raw row lacks a banked receipt. Admission commits a row and its receipt
-  in one transaction, so a snapshot sees both or neither and the answer is as true as under the
-  lock. Only a hit takes the lock and adopts in bounded batches. A clean pass certifies nothing and
-  does not move the banked-through watermark. (Through 2.76.1 the daily scan anti-joined every
-  retained row, 1.1M in prod and 10–14 s, while holding the lock every usage write takes.) Once adopted, `legacy` flags it (restored pre-2.16 rows, `ingested_at` NULL,
-  adopt as `legacy_unbanked` or `legacy_baseline`, not `legacy_overlap`). A window wholly inside
-  raw retention still sets `incomplete` via the admin summary's raw-vs-history count (`retainedAttempts > totals.attempts`, summary.ts:58-59).
-  Remedy: set both columns NULL (`update usage_history_state set banked_through_at = null,
-  banked_through_id = null`), which restores the full scan until the next certifying sweep.
-- **Same answers.** In-contract, `coverage` is identical with and without W. The integration suite
-  asserts it for a lifetime and named windows in a legacy-free fixture with an unbanked row strictly
-  after W, one at W's `created_at` with a later id, and a backdated admitted row below W, and pins
-  the out-of-contract under-report so it stays documented rather than accidental.
+Each whole UTC day of a window is read from the day counters, whatever the traffic was. Raw rows are
+read only for a day the window cuts and for an hourly series, through the `created_at` and
+`settled_at` indexes. `GET /v1/providers` reads one key's day from the counters, through the
+`(day, api_key_id, …)` index. `clock()` resolves the window from the database clock, the first counted
+day and the first day that still has its raw rows; it scans no table.
 
 These reads run inside one repeatable-read snapshot on a single pooled connection and send no byte
 until they complete, so the whole summary must finish within `Bun.serve`'s response idle timeout,
 `SERVER_IDLE_TIMEOUT_SECONDS` (default 60): a summary that stayed silent past it would have the HTTP
 connection dropped and the request aborted mid-snapshot, surfacing as a failed admin read rather than
-a slow one. The two bounds above keep a large-history summary far under that ceiling; the timeout is
+a slow one. Reading whole days from their counters keeps a large-history summary far under that ceiling; the timeout is
 config, not a constant, so an operator who raises retention enough to approach it can raise the
 timeout with it, together with `DB_STATEMENT_TIMEOUT_MS`, which bounds each statement inside.
 
@@ -1211,7 +1112,7 @@ There is no quota endpoint on the data plane.
 |---|---|---|---|
 | `router_build_info` | gauge | `version`, `revision` | Always `1`; the labels are the payload. First in the exposition. Join on it — `router_build_info * on() group_left(version) …` — to annotate a graph with the build that produced it, instead of putting a `version` label on every other series and multiplying their cardinality to say the same thing once. `revision` is the commit sha the image was built from, because a version is not an identity: a rebuilt `latest`, an rc cut twice and a locally built image all report the same one. `unknown` when nothing stamped the build (`ROUTER_REVISION`) — never a fabricated sha |
 | `router_requests_total` | counter | `ingress_dialect`, `model`, `key_id`, `outcome` | Client-facing requests. `model` is the requested name when this deployment serves it, `other` when it is not known to ([label discipline](#label-discipline)). Every request that reaches an inference route counts once, including one refused **before** dispatch — an unknown key (`key_id="none"`), a key store that could not answer — under its own `outcome`, so an alert on this counter sees them (`middleware/requestCounting.ts`), and a body over `MAX_REQUEST_BODY_BYTES` (`outcome="request_too_large"`): the listener has no ceiling of its own to refuse it first (`config/listen.ts`) |
-| `router_pool_serving_members` | gauge | `pool_id`, `kind` | Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Every pool, no inventory needed. `kind` is `vend` for a vend-only pool, `inference` for an inference-capable pool (absent pool kind is `inference`). **Alert at `0` on `kind="inference"`**: the pool has no member left to serve, so every request to it fails over or is refused (13.14). A vend-only pool structurally has `0` inference serving members: its keys are leased, not inferred, so a zero there is not an inference outage. The gauge covers inference availability, not vend readiness, so pair the alert with the absent-success alert below |
+| `router_pool_serving_members` | gauge | `pool_id`, `kind`, `pool_name` | Members of each pool whose account is currently `active` on this replica, health overlaid, computed at scrape time from the warm snapshot. Every pool, no inventory needed. `kind` is `vend` for a vend-only pool, `inference` for an inference-capable pool (absent pool kind is `inference`). `pool_name` is the operator's name for it, for the alert to say. **Alert at `0` on `kind="inference"`**: the pool has no member left to serve, so every request to it fails over or is refused (13.14). A vend-only pool structurally has `0` inference serving members: its keys are leased, not inferred, so a zero there is not an inference outage. The gauge covers inference availability, not vend readiness, so pair the alert with the absent-success alert below |
 | `router_pool_roster_drift` | gauge | `pool_id`, `kind` | Drift between the configured deployment roster and live pools — see [Pool roster drift](#pool-roster-drift). Absent when there is none, so alert on `> 0` |
 | `router_request_duration_seconds` | histogram | `ingress_dialect`, `model`, `streamed` | End-to-end client request latency, upstream time included |
 | **`router_overhead_seconds`** | histogram | `ingress_dialect`, `path` (`passthrough`\|`translate`\|`agent_sdk`\|`claude_fast`) | **Time spent in the router, excluding upstream.** First-class: shown on the dashboard next to upstream latency, because "the router is slow" and "the provider is slow" are different problems. A regression here is a bug, not a tuning opportunity ([06-protocol-translation.md](06-protocol-translation.md)). Kept at exactly two labels: `bin/bench` selects this series by its exact `path` label |
@@ -1344,7 +1245,8 @@ failing to decrypt all stay on the router's side of the subtraction. That bounda
 `path` label mean anything: a span opened at the *attempt's* start would subtract the conversion from
 the very number `path="translate"` exists to price, and report the router's most expensive path as
 its cheapest. An attempt that never reached a transport at all — an unreadable credential, a body
-with no faithful conversion — waited on nothing and charges nothing.
+with no faithful conversion — waited on nothing and charges nothing. The exception is a Claude
+attempt that queued for a slot first: that wait is charged, whatever came of the attempt.
 
 The invariant that follows is what the tests assert: a request whose upstream took 400 ms records a
 `routerOverheadMs` in single digits, not 400-and-change, and one whose conversion took 30 ms records
@@ -1374,7 +1276,9 @@ size). The scenario list therefore also drives prod-shaped bodies built by `benc
 a cached system prompt, tool schemas, and a transcript of `tool_use` edits answered by
 `tool_result` source text — at 350 KB (non-streamed, and streamed over 200 chunks), 1 MB, and
 translated at 350 KB to both translated wires, plus a ~62 KB non-streamed answer just under the
-64 KiB success peek.
+64 KiB success peek. Two more drive a coding agent's 500 KB conversation on chat completions, which
+is most of a busy router's traffic: passed through to an account with provider preferences, and
+streamed from a Claude subscription over direct HTTP.
 
 Three more scenarios exist because a one-account, idle router is not what serves traffic. One
 gives the app a deployment-sized roster — 31 accounts of one provider in 11 pools, with a key
@@ -1528,7 +1432,7 @@ of production told an operator nothing:
 |---|---|
 | `request failed` (`transport`) | The request's one transport line when it failed — the completion line's `method`, `path`, `status` and timing, plus `errorClass`, `errorCode`, and **`error`**: the thrown `RouterError`'s whole `cause` chain, innermost first, scrubbed and bounded by the logger's `Error` rendering. Every `RouterError` message is router-authored and is already the client-facing body, so the line learns nothing the caller was not told — it just becomes findable. A `translation_failed` line names the field that was refused. A `key_revoked` line carries `keyPrefix`, the eight characters after `mar_live_`, and `keyId`/`keyName` for an expired key. The line also carries what the request said about its body, by allowlist — `content-type`, `content-encoding`, `content-length`, `user-agent`, beside the session and client headers every completed line has — so an empty body, a compressed one, and the wrong content type are told apart without a packet capture. Values are bounded to 200 characters; no credential-bearing header is on the list. |
 | `upstream attempt failed` (`transport`) | `accountId`, `attempt`, `status`, `failureKind`, plus **`signal`** (which classifier rule decided — `http-status:429`, `claude-sdk:unclassified`), **`reason`** (the router-authored sentence), and **`upstreamMessage`** (the provider's or the SDK's own words, scrubbed first and then bounded to `LOG_REASON_MAX_CHARS`, as on `upstream stream failure`: the Agent-SDK path hands this line an unredacted message, and a credential cut before scrubbing could leave a fragment. Up to 64 KiB the whole message is scrubbed; past it, the scan ends at the last whitespace before 64 KiB, so no credential's secret part straddles the cut (a message with no whitespace in its first 64 KiB logs only `…`). A cut never splits `[REDACTED]`, and the quote fits the bound after the logger's own pass). The line also carries the **refusal evidence** that tells a real at-once limit from a wrapper problem (#509). Every field is absent where it does not apply, never `null`: **`inFlight`**, the requests in flight on this account when the refusal landed, counting the refused one (per replica): on the Claude fast transport the account gate's held count read inside `refuse()` while the refusal still holds its slot, and on an HTTP driver the health store's count, read before the attempt gives its own back. It is absent everywhere else on Claude (a thrown failure, a non-refusal error `Response`, the Agent SDK), where the slot can be released before the line is written and a lone refusal would read `0`. **`transport`** (Claude only), `fast` or `sdk`: the invoker that produced the outcome, never the code path the log sits on. Each invoker reports when it starts its upstream attempt, and the last report wins, so a fast fallback onto the SDK logs `sdk`. **`model`**, the model name sent upstream: the fast transport's resolved model without its `[1m]` tag, the SDK's `invocation.model`, an HTTP driver's model after the account's alias map. **`upstreamRequestId`** (`request-id`, else `x-request-id`), **`retryAfter`** (raw `retry-after`) and **`rateLimitHeaders`** (every header whose name contains `ratelimit`, plus Codex's `x-codex-primary-*` / `x-codex-secondary-*`; absent when none match): read off the upstream's own response on an HTTP driver, and captured inside `refuse()` on the fast transport, whose synthesized error keeps only `retry-after`. Absent on every other Claude path. A tokens-limiter header (`anthropic-ratelimit-tokens-*`, `x-ratelimit-*-tokens`) keeps its key and logs `[REDACTED]`, because the logger redacts any key naming `token`; the requests limiter and the unified windows keep their values. Header values pass `redactValue`. **`scrubRules`** (Claude only), the names in table order of the harness-fingerprint rules (`scrub.ts`) that changed the system prompt sent: `[]` when the scrub ran and nothing matched, absent when it never ran (no system text was sent, including a fast request whose only system entry is its own native billing header). Since #515 the fast transport scrubs a native request's other system text too, so a native billing header beside harness text logs its rules. Rule names, never prompt text. **The structured-output and server-tool refusals** (`claude-sdk:structured-output-unsupported`, `claude-sdk:server-tool-unsupported`, refused in `readSdkRequest` before any invoker reports) write this line with none of `transport`, `model`, `inFlight` or `scrubRules`. A lease refusal and a client abort before the attempt starts write no such line at all. |
-| `upstream stream failure` (`relay`) | `accountId`, `errorClass` (the attempt's closed `errorClass`: a driver hook's signal such as `codex:stream-error:invalid_prompt` or `minimax:base_resp-1008`, else `upstream_protocol_error`, `upstream_incomplete`, `upstream_error` or `upstream_timeout`), and `upstreamMessage` (the driver hook's reading of the upstream's words, redacted by `logging/redact.ts` and then cut to `LOG_REASON_MAX_CHARS`; absent when no hook read one, e.g. a mid-stream transport failure). One line per failed relay, written after the breaker update and the usage row. The verdict is the first one the relay captured, so a Codex refusal followed by a client cancel logs the refusal, not `client_cancelled`. |
+| `upstream stream failure` (`relay`) | `accountId`, `errorClass` (the attempt's closed `errorClass`: a driver hook's signal such as `codex:stream-error:invalid_prompt` or `minimax:base_resp-1008`, or the driver rule that named the error, such as `openrouter:request-refused`, else `upstream_protocol_error`, `upstream_incomplete`, `upstream_error` or `upstream_timeout`), and `upstreamMessage` (the upstream's words, as the driver hook or the error frame states them, redacted by `logging/redact.ts` and then cut to `LOG_REASON_MAX_CHARS`; absent when no frame stated any, e.g. a mid-stream transport failure). One line per failed relay, written after the breaker update and the usage row. The verdict is the first one the relay captured, so a Codex refusal followed by a client cancel logs the refusal, not `client_cancelled`. |
 | `translation dropped fields` (`translate`) | `ingress`, `egress`, `dropped` (the full count), and `fields` — up to twenty `<path> <reason>` entries, structural only (field paths, tool names, block types, media types; never a value from the body). One line per conversion, not per field. Rationale: [06 § Known lossy edges](06-protocol-translation.md#known-lossy-edges). |
 
 **An admin request's line names its caller** (multi-ai-router#456). The `request completed` /
@@ -1557,7 +1461,10 @@ asking for its first key (`/v1/connect/*` and its discovery document), whose lin
 and the address. The OAuth callback
 (`/admin/accounts/oauth/callback`) is not under `/api/admin/` and carries none of them either.
 
-**Never logged, at any level:** prompts, completions, request or response bodies, router key values,
+**Never logged, at any level:** request or response bodies, so no prompt and no answer, with one
+exception: a refused request's line quotes the provider's own error message, cut short, and a provider
+may repeat part of the request in it ([What is stored, and what is not](07-security.md#what-is-stored-and-what-is-not)).
+Also never: router key values,
 upstream credentials or tokens, OAuth `code` / `state` / `code_verifier`, cookies, `Authorization`,
 `x-api-key`, and `x-goog-api-key` headers. The redactor also catches a credential that arrives under
 an honest-looking field name — JWTs, `postgres://user:pass@host` connection strings, a key in a
@@ -1892,7 +1799,6 @@ interval reads `stale`, which is what a wedged task looks like from the outside.
 | Task | Cadence |
 |---|---|
 | Janitor / retention sweeps (`janitor_sweep`) | `JANITOR_INTERVAL_MINUTES` (hourly) |
-| Usage history adoption (`usage_rollup`) | `USAGE_ROLLUP_INTERVAL_MINUTES` (hourly); bounded receipt registration and restart-safe backfill |
 | Circuit-breaker half-open probes | scheduled per account when its reset passes — not a fixed interval |
 | Quota refresh for idle subscription accounts (`quota_floor_refresh`) | `QUOTA_FLOOR_INTERVAL_MINUTES`, a slow floor only; active accounts refresh from `rate_limit_event` traffic |
 | Expired OAuth `state` / PKCE verifier purge (`oauth_state_purge`) | `OAUTH_STATE_PURGE_INTERVAL_MINUTES` |
@@ -1914,13 +1820,17 @@ interval reads `stale`, which is what a wedged task looks like from the outside.
 | Egress proxy check (`egress_proxy_check`) | `EGRESS_PROXY_CHECK_INTERVAL_MINUTES`; built only when the proxy sweep is wired. `itemsProcessed` is accounts checked; `partial` when the batch overflowed, a vendor was unavailable for an `on-failure` account, or shutdown interrupted it |
 | Roster drift check (`pool_roster_check`) | `POOL_ROSTER_CHECK_INTERVAL_MINUTES` (15); **constructed only when `POOL_ROSTER_PATH` is set**, read-only, never reconciles — see [Pool roster drift](#pool-roster-drift) |
 
+`usage_rollup` is a removed task ([Usage is counted once](#usage-is-counted-once)). Its past runs stay in
+the table for `RETENTION_TASK_RUNS_DAYS`. The console and the `router_task_*` metrics cover only tasks
+this process runs, so they never report it as stale or failing.
+
 ### The catalog refresh is not a scheduled task
 
 Two background timers run in this process and they are **deliberately different things**. Confusing
 them is how someone "fixes" the catalog by putting an advisory lock on it and breaks every replica
 but one.
 
-| | Scheduled tasks (janitor, rollup, purge) | Catalog refresh |
+| | Scheduled tasks (janitor, sweeps, purge) | Catalog refresh |
 |---|---|---|
 | Coordination | One `pg_try_advisory_lock` per task — **exactly one replica** runs it | **None. Every replica runs its own** |
 | Why | The work mutates shared state; running it twice is waste at best | The work populates *this process's* memory. A replica that skips it serves stale routing forever |
@@ -1993,22 +1903,81 @@ or the pool.
 
 ## Retention
 
-Raw attempts and request terminals use `RETENTION_USAGE_DAYS`; historical aggregates and their
-identity receipts use `RETENTION_USAGE_DAILY_DAYS`. The latter must be at least the raw window.
-Receipt registration precedes raw deletion. Historical retention advances a durable admission
-horizon before bounded deletion: a replay older than that horizon is rejected, so purging receipt
-identities cannot resurrect expired totals. Database clocks control closure and retention; event
-timestamps continue to determine accounting days.
+Raw rows (attempts and request terminals) are kept for `RETENTION_USAGE_DAYS`, by whole UTC day, so the
+oldest day never has only some of its rows. The day counters are kept for
+`RETENTION_USAGE_DAILY_DAYS`, which must be at least as long. Both use the database's clock and delete
+in batches, oldest first.
 
-Legacy daily baselines are sealed against old process rollups during a rolling upgrade. Raw rows
-without registered receipts survive old janitor deletes until bounded adoption. Existing rows keep
-NULL ingestion markers; post-cutover writes acquire a database ingestion marker even from an old
-process. Overlap attempts can therefore contribute once, while their missing terminal request
-facts remain explicitly unknown. The scheduler's successful start timestamp is not a rollup
-closure authority. Stored [weekly usage reports](#weekly-usage-report) use
-`RETENTION_USAGE_REPORTS_DAYS`, swept on `period_start` and refused below 14 days. Other janitor
-windows, batching and cadence remain configured as documented in
+Stored [weekly usage reports](#weekly-usage-report) use `RETENTION_USAGE_REPORTS_DAYS`, swept on
+`period_start` and refused below 14 days. The other windows, the batch size and the cadence are in
 [09-deployment.md](09-deployment.md).
+
+### Usage is counted once
+
+A usage row is written and added to its day's counters by **one SQL statement**. The insert skips an id
+that is stored already, and only the rows it did insert reach the counters. So the raw row's own
+primary key is what makes a batch that is delivered twice count once. Nothing else records that a row
+was counted, and nothing catches up later.
+
+| Table | Holds | Kept for |
+|---|---|---|
+| `usage_records`, `usage_request_terminals` | One row per attempt, one per request | `RETENTION_USAGE_DAYS` (90) |
+| `usage_attempt_daily_v2`, `usage_request_daily_v2` | Counters per UTC day x key x account x pool x model | `RETENTION_USAGE_DAILY_DAYS` (730) |
+| `usage_history_state` | One row. `raw_before_day`: raw rows of earlier UTC days are deleted, or are being deleted. NULL until the first is | always |
+
+`raw_before_day` only moves forward, and both retentions keep to it. Raw retention moves it before it
+deletes. Counter retention never deletes a day from it on, whatever its window: hours would then show
+traffic that the day's total denies.
+
+**An event of a day before `raw_before_day` is refused** (`UsageHistoryExpired`). Its row may have been
+counted and then deleted, and nothing could tell. The writer drops that one row and counts it as lost;
+the rest of its batch is kept. It takes an event that is delivered more than `RETENTION_USAGE_DAYS`
+after it happened.
+
+**What a read gets**
+
+| Asked for | Read from |
+|---|---|
+| A whole UTC day | The counters |
+| Part of a day, or its hours | The raw rows |
+| Part of a day whose raw rows are gone | The counters of the whole day. `coverage.wholeDays` is `true` and the series is drawn in days: more than was asked for, never a silent zero |
+
+Deleting an account, a key or a pool changes no figure: raw rows and counters keep the ids, and have no
+foreign key.
+
+**Decided on 2026-12-26** (owner: "the router stores no prompts and no request data, only counters,
+credentials and configuration, and it does so the simple way"). Until 2.103 every usage row also wrote
+a receipt of about 650 bytes, kept as long as the counters. Receipts were over half of a production
+database, 40 to 75 MB more each day. What they did, and what does it now:
+
+| The receipts gave | Now |
+|---|---|
+| A redelivered row counts once | The primary key of the raw row |
+| That, for years after the raw row is gone | Dropped. An event older than raw retention is refused instead |
+| An error when an id comes back with other facts | Dropped. The first write of an id stands. The ids are random and made by the router, so this only ever meant a bug |
+| Hours and part-days for as long as the counters | Dropped. After `RETENTION_USAGE_DAYS` a day is one figure, and `coverage.wholeDays` says so |
+| Rows from before 2.16 found and counted by an hourly task (`usage_rollup`), up to a watermark | Migration 0073 counts what was left, once. The task, the watermark and their two variables are gone |
+| Which days had lost raw rows before the upgrade | Migration 0073 sets `raw_before_day` once. A counted day before the oldest raw row has none left, and the oldest row's own day has lost some when it counted more than it holds. Attempts are also checked by receipt, because 2.103.0 left an attempt without one where it was and deleted newer ones |
+| Days counted before 2.16, in a table of their own (`usage_daily`) | Moved into `usage_attempt_daily_v2` with basis `legacy`. `coverage.legacy` says when a window holds such a day: its requests are the old figure, and its unpriced attempts were never measured |
+
+To know when you upgrade or roll back:
+
+- **Rows written by a 2.15 or older replica** while a newer one runs are stored but never counted. The
+  summary then finds more raw attempts than counted ones and sets `incomplete`. Stop such replicas
+  before upgrading.
+- **The emptied tables stay for one release**, because 2.103.0 still writes to them and must keep
+  working if you roll back. It then counts new requests correctly, once, and shows whole past days
+  correctly. Part of a day, today included, shows only what it counted itself since the rollback, and is
+  marked incomplete. Upgrading again brings the rest back.
+- **Triggers from 0073 hold 2.103.0 to the rules above**, beside this release and after a rollback. Its
+  receipt is skipped for a row that is stored already and for an event of a day before `raw_before_day`,
+  and without a receipt it counts nothing. That also skips, without a log line, an event of such a day
+  that arrives for the first time. Accepted: it cannot be told apart from a replay, it is as old as raw
+  retention while the writer's queue lives in memory, and an error would fail the live rows of the same
+  batch. Whatever its own retention deletes, raw rows or counters,
+  moves `raw_before_day` past that day in the same transaction, never past today. A `DELETE` by hand
+  does the same, so it costs the hours of every day up to the last one it touched.
+- **The release after drops** `usage_contributions`, `usage_daily` and these triggers.
 
 ## Read next
 

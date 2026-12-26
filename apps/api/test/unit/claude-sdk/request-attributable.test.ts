@@ -84,3 +84,36 @@ test("an account out of Extra Usage is not a permanent refusal of the request", 
   expect(spent.classification.permanentForRequest).toBeUndefined()
   expect(spent.clientMessage).not.toContain("resending it unchanged")
 })
+
+/**
+ * Prod 2026-12-26: one body drew "You're out of extra usage. Ask your workspace admin to add more so
+ * you can keep going." on a Team seat whose plan window had just reopened, then "Third-party apps now
+ * draw from your extra usage" on the next account. Only the second was read as the request's: the
+ * seat was cooled, and the client was told its plan lacks the extended-context variant.
+ */
+test("out of Extra Usage worded for a workspace member is the same refusal, not the 1M variant's", () => {
+  const member =
+    "You're out of extra usage. Ask your workspace admin to add more so you can keep going."
+  for (const error of [
+    new Error(`API Error: 400 ${member}`),
+    {
+      message: JSON.stringify({
+        type: "error",
+        error: { type: "invalid_request_error", message: member },
+      }),
+      apiErrorStatus: 400,
+    },
+  ]) {
+    const { classification, clientMessage } = classifySdkFailure(error)
+    expect(classification).toMatchObject({
+      kind: "rate-limited",
+      status: 429,
+      retryable: true,
+      signal: "claude-sdk:extra-usage-gated",
+      requestAttributable: true,
+    })
+    // A top-up clears it, so a one-account chain keeps its `429`.
+    expect(classification.permanentForRequest).toBeUndefined()
+    expect(clientMessage).not.toContain("extended-context")
+  }
+})

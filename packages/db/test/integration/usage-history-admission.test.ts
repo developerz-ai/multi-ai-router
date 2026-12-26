@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { eq } from "drizzle-orm"
-import { usageContributions } from "../../src/schema/usage-contributions"
+import { drizzle } from "drizzle-orm/postgres-js"
+import { UsageHistoryExpired } from "../../src/repositories/usage-batch-mutation"
+import { createUsageRecordRepository } from "../../src/repositories/usage-repository"
+import * as schema from "../../src/schema/index"
 import { usageRecords } from "../../src/schema/usage-records"
 import { usageRequestTerminals } from "../../src/schema/usage-request-terminals"
 import {
@@ -40,11 +43,11 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
     const groups = await fixture.history().breakdown(fixture.window, "accountId", undefined, {})
     expect(groups.find((row) => row.id === a.accountId)).toMatchObject({ requests: 1, attempts: 1 })
     expect(groups.find((row) => row.id === c.accountId)).toMatchObject({ requests: 0, attempts: 1 })
-    await write.deleteOlderThan(new Date("1984-01-04"), 10)
     expect(await write.insertBatch({ attempts: [a, b, c], terminals: [terminal] })).toEqual({
       insertedAttempts: 0,
       insertedTerminals: 0,
     })
+    await write.deleteRetainedBatch({ retentionDays: fixture.keepingFrom("1984-01-04"), limit: 10 })
     expect(await fixture.history().totals(fixture.window, {})).toEqual(before)
     expect(await fixture.db().select().from(usageRecords)).toHaveLength(0)
     expect(await fixture.db().select().from(usageRequestTerminals)).toHaveLength(0)
@@ -54,41 +57,46 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
       requests: 1,
     })
   })
-  test("late event after raw purge remains in its application day, independent of DB ingestion", async () => {
+  test("a late event counts on its own day, not the day it was stored", async () => {
     const row = historyAttempt({ createdAt: new Date("1984-01-10T12:34:00Z") })
-    const prior = await fixture.history().totals(fixture.window, {})
     await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
-    const [persisted] = await fixture
-      .db()
-      .select()
-      .from(usageRecords)
-      .where(eq(usageRecords.id, row.id))
-    if (row.createdAt === undefined) throw Error("fixture event time absent")
-    expect(persisted?.createdAt.toISOString()).toBe(row.createdAt.toISOString())
-    expect(persisted?.ingestedAt?.getTime()).toBeGreaterThan(new Date("2020-01-01").getTime())
-    await fixture.usage().deleteOlderThan(new Date("1984-01-11"), 10)
-    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
-    const total = await fixture.history().totals(fixture.window, {})
-    expect(total.attempts).toBe(prior.attempts + 1)
+    const series = await fixture.history().series(fixture.window, "day", undefined, {})
+    expect(series.find((point) => point.at === "1984-01-10T00:00:00.000Z")?.attempts).toBe(1)
     const partial = await fixture
       .history()
       .totals({ from: new Date("1984-01-10T12:00:00Z"), to: new Date("1984-01-10T13:00:00Z") }, {})
     expect(partial.attempts).toBe(1)
   })
-  test("real overflow aborts raw, terminal, receipt and additive deltas atomically", async () => {
+  test("an event of a day past raw retention is refused: its row is gone, so it could count twice", async () => {
+    const row = historyAttempt({ createdAt: new Date("1984-01-11T23:59:59Z") })
+    const write = fixture.usage()
+    await write.insertBatch({ attempts: [row], terminals: [] })
+    await write.deleteRetainedBatch({
+      retentionDays: fixture.keepingFrom("1984-01-12"),
+      limit: 100,
+    })
     const before = await fixture.history().totals(fixture.window, {})
-    const valid = historyAttempt(),
-      bad = historyAttempt({ tokensIn: 2147483648 })
+    await expect(write.insertBatch({ attempts: [row], terminals: [] })).rejects.toBeInstanceOf(
+      UsageHistoryExpired,
+    )
+    await expect(
+      write.insertBatch({
+        attempts: [],
+        terminals: [historyTerminal(row, { settledAt: new Date("1984-01-11T23:59:59Z") })],
+      }),
+    ).rejects.toBeInstanceOf(UsageHistoryExpired)
+    expect(await fixture.history().totals(fixture.window, {})).toEqual(before)
+    // The first day that is kept is admitted from its first instant.
+    const kept = historyAttempt({ createdAt: new Date("1984-01-12T00:00:00Z") })
+    expect((await write.insertBatch({ attempts: [kept], terminals: [] })).insertedAttempts).toBe(1)
+  })
+  test("real overflow aborts raw, terminal and additive deltas atomically", async () => {
+    const before = await fixture.history().totals(fixture.window, {})
+    const valid = historyAttempt({ createdAt: new Date("1984-01-13") }),
+      bad = historyAttempt({ createdAt: new Date("1984-01-13"), tokensIn: 2147483648 })
     await expect(
       fixture.usage().insertBatch({ attempts: [valid, bad], terminals: [historyTerminal(valid)] }),
     ).rejects.toThrow()
-    expect(
-      await fixture
-        .db()
-        .select()
-        .from(usageContributions)
-        .where(eq(usageContributions.id, valid.id)),
-    ).toHaveLength(0)
     expect(
       await fixture.db().select().from(usageRecords).where(eq(usageRecords.id, valid.id)),
     ).toHaveLength(0)
@@ -103,12 +111,31 @@ describe.skipIf(!historyUrl)("idempotent event-time history admission", () => {
       await fixture.db().select().from(usageRecords).where(eq(usageRecords.id, valid.id)),
     ).toHaveLength(0)
   })
-  test("conflicting replay does not alter committed facts", async () => {
-    const row = historyAttempt()
-    await fixture.usage().insertBatch({ attempts: [row], terminals: [] })
-    await expect(
-      fixture.usage().insertBatch({ attempts: [{ ...row, tokensIn: 99 }], terminals: [] }),
-    ).rejects.toThrow("immutable usage identity")
+  test("the first write of an id stands: a replay that says something else changes nothing", async () => {
+    const row = historyAttempt({ createdAt: new Date("1984-01-14") })
+    const window = { from: new Date("1984-01-14"), to: new Date("1984-01-15") }
+    const write = fixture.usage()
+    // Twice in one batch, then again in another.
+    expect(
+      await write.insertBatch({ attempts: [row, { ...row, tokensIn: 99 }], terminals: [] }),
+    ).toEqual({ insertedAttempts: 1, insertedTerminals: 0 })
+    await write.insertBatch({ attempts: [{ ...row, tokensIn: 99 }], terminals: [] })
+    expect(await fixture.history().totals(window, {})).toMatchObject({ attempts: 1, tokensIn: 3 })
+  })
+  test("one flush is one lock and one statement for each kind of row", async () => {
+    const statements: string[] = []
+    const logged = drizzle(fixture.get().sql, {
+      schema,
+      logger: { logQuery: (query) => statements.push(query) },
+    })
+    const row = historyAttempt({ createdAt: new Date("1984-01-16") })
+    const terminal = historyTerminal(row, { settledAt: new Date("1984-01-16") })
+    await createUsageRecordRepository(logged).insertBatch({
+      attempts: [row],
+      terminals: [terminal],
+    })
+    expect(statements).toHaveLength(3)
+    expect(statements[0]).toContain("for update")
   })
   // 13 500 admitted terminals across three batches, each one a transaction with
   // its own rollup: the work outlasts bun's 5 s default on a busy box.

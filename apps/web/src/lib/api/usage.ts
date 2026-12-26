@@ -150,7 +150,7 @@ export interface UsageFailureSplit {
   /**
    * Attempts the server's per-outcome scan covered — the denominator for every
    * share drawn from `byOutcome`, and deliberately not `totals.attempts`, which
-   * is stitched from the rollup and would make the parts stop summing to the
+   * comes from the daily counters and would make the parts stop summing to the
    * whole.
    */
   readonly attempts: number
@@ -221,6 +221,11 @@ export interface UsageCoverage {
   readonly historicalPrecision: "day"
   readonly legacy: boolean
   readonly incomplete: boolean
+  /**
+   * The window starts or ends inside a UTC day whose request rows have expired, so the figures count
+   * that whole day. Absent: an older API.
+   */
+  readonly wholeDays?: boolean
   readonly bucketWidth: number
   readonly maxChartPoints: number
   readonly retainedDetail: {

@@ -9,7 +9,6 @@ import {
   STATUS_DISPLAY_ORDER,
   statusLabel,
   statusPresentation,
-  statusToken,
 } from "../../src/lib/account-status"
 
 describe("STATUS_DISPLAY_ORDER", () => {
@@ -38,14 +37,14 @@ describe("statusPresentation", () => {
   test("uses only semantic token names, never a colour value", () => {
     const allowed = new Set(["--ok", "--warn", "--danger", "--text-muted"])
     for (const status of AccountStatus.options) {
-      expect(allowed.has(statusToken(status))).toBe(true)
+      expect(allowed.has(statusPresentation(status).token)).toBe(true)
     }
   })
 
   // Non-negotiable 7: a clock fixes one, a human fixes the other. They must
   // never render identically.
   test("cooling_down and exhausted are visually distinct", () => {
-    expect(statusToken("cooling_down")).not.toBe(statusToken("exhausted"))
+    expect(statusPresentation("cooling_down").token).not.toBe(statusPresentation("exhausted").token)
     expect(statusLabel("cooling_down")).not.toBe(statusLabel("exhausted"))
   })
 
@@ -57,7 +56,7 @@ describe("statusPresentation", () => {
 
   // Both are --danger; the fill is what keeps them apart.
   test("needs_reauth is distinguishable from exhausted without colour", () => {
-    expect(statusToken("needs_reauth")).toBe(statusToken("exhausted"))
+    expect(statusPresentation("needs_reauth").token).toBe(statusPresentation("exhausted").token)
     expect(statusPresentation("needs_reauth").fill).not.toBe(statusPresentation("exhausted").fill)
   })
 })

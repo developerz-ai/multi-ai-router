@@ -92,8 +92,12 @@ export default function AccountsRoute() {
     setEditing(null)
   }
 
+  // Editing the key is for a provider known to have no login. While the list is unread that is not
+  // known, and the connect dialog says so and offers the retry.
   const reconnect = (account: AccountView) =>
-    connectFlowFor(account) === null ? openEdit(account) : setConnecting(account)
+    loadedData(providers) !== undefined && connectFlowFor(account) === null
+      ? openEdit(account)
+      : setConnecting(account)
   // An out lane's own button on the phone list: Top up is the re-check, Reconnect the connect flow.
   const laneAction = (lane: Lane) =>
     lane.kind === "exhausted" ? row.onRecheck(lane.account.id) : reconnect(lane.account)
@@ -175,22 +179,25 @@ export default function AccountsRoute() {
       </Show>
       <removal.Notice />
 
-      <AccountsFilters
-        accounts={accountList()}
-        folded={!wide()}
-        onProvider={setProvider}
-        onSort={setSort}
-        onStatus={setStatus}
-        onView={(next) => {
-          setView(next)
-          storeAccountView(next)
-        }}
-        provider={provider()}
-        shown={shown().length}
-        sort={sort()}
-        status={status()}
-        view={view()}
-      />
+      {/* Nothing to filter, and before the first answer no count to state: a 0 would be a guess. */}
+      <Show when={accountList().length > 0}>
+        <AccountsFilters
+          accounts={accountList()}
+          folded={!wide()}
+          onProvider={setProvider}
+          onSort={setSort}
+          onStatus={setStatus}
+          onView={(next) => {
+            setView(next)
+            storeAccountView(next)
+          }}
+          provider={provider()}
+          shown={shown().length}
+          sort={sort()}
+          status={status()}
+          view={view()}
+        />
+      </Show>
 
       <QueryBoundary
         errorTitle="Accounts could not be loaded"

@@ -104,12 +104,12 @@ describe.skipIf(!url)("stable usage event identity", () => {
     expect((await repo.insertBatch({ attempts: [original], terminals: [] })).insertedAttempts).toBe(
       1,
     )
-    await expect(
-      repo.insertBatch({
+    expect(
+      await repo.insertBatch({
         attempts: [{ ...original, tokensIn: 999, responseStatus: 200 }],
         terminals: [],
       }),
-    ).rejects.toThrow("immutable usage identity")
+    ).toEqual({ insertedAttempts: 0, insertedTerminals: 0 })
     const [persisted] = await handle.db
       .select()
       .from(usageRecords)

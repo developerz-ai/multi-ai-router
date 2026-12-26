@@ -78,13 +78,19 @@ const touching =
   }
 
 describe("bin/ci-upgrade-tests", () => {
-  test("skips for application code, its tests and prose", () => {
+  test("skips for application code, its tests, prose, dependencies and the router's image", () => {
     const run = verdict(
       touching(
         "apps/api/src/index.ts",
         "packages/db/test/unit/a.test.ts",
         "docs/a.md",
         "README.md",
+        "apps/api/CLAUDE.md",
+        ".env.example",
+        "Dockerfile",
+        "bun.lock",
+        "package.json",
+        "apps/api/package.json",
       ),
     )
     expect(run.out).toStartWith("skip")
@@ -99,9 +105,8 @@ describe("bin/ci-upgrade-tests", () => {
     "apps/api/test/integration/pg-upgrade-real-16.test.ts",
     "apps/api/test/support/upgrade-lock.ts",
     ".github/workflows/ci.yml",
-    "bun.lock",
-    "package.json",
-    "apps/api/package.json",
+    ".bun-version",
+    "bunfig.toml",
     "a-new-directory/file.ts",
   ])("runs when %s changed, whatever else did", (path) => {
     const run = verdict(touching("apps/api/src/index.ts", path))

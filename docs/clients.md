@@ -1,24 +1,21 @@
-# Client cookbook
+# Clients
 
-Config-file snippets for pointing a client at the router, plus the one command that proves it
-landed. The [README](../README.md#-pointing-your-client-at-it) carries the short version — the
-base URL and the key — and this is the long one, for the clients that read a config file rather
-than an environment variable.
+How to point each tool at the router, and how to handle its errors. The
+[README](../README.md#point-your-tools-at-it) has the short version.
 
-Router keys are accepted in both dialects: `Authorization: Bearer mar_live_…` and
-`x-api-key: mar_live_…`. Anything that can set a base URL and a key works; what follows is what
-the console's own client snippets cover today. There is **no automated integration test against
-each of these clients** — treat this as a documented list, not a verified one.
+The router takes its key in both forms: `Authorization: Bearer mar_live_…` and `x-api-key: mar_live_…`.
+Anything that lets you set a base URL and a key works. OpenAI-style clients need `/v1` at the end of the
+URL; Anthropic-style clients do not.
 
-**The console says all of this too, filled in.** Mint or reveal a key and the dialog carries a
-**Point your tool at it** panel — tabs for Claude Code, Cursor, Codex CLI, lol, Aider, the OpenAI
-SDKs and `curl`, each block already containing this deployment's base URL (`PUBLIC_URL`, else the
-console's own origin) and that key's real value. Everything below is the same content for someone
-who never opened the console.
+The recipes are written from each tool's documentation. No automated test runs the tools themselves, so
+check with [one request](#verify-it-landed-on-the-router-not-the-real-upstream).
 
-Every block uses `http://localhost:8080` and `mar_live_…` — swap in your own. They assume a router
-is already running and you hold a key: if not, the README's [quick start](../README.md#-quick-start)
-brings one up, and the console mints the key. A client can also [get its key by
+**The console fills these in for you.** Mint or reveal a key, and **Point your tool at it** shows the
+settings for Claude Code, Cursor, Codex CLI, lol, Aider, the OpenAI SDK and `curl`, with your router's
+address and that key in them.
+
+Every block uses `http://localhost:8080` and `mar_live_…`: put in your own. No router yet? Use the
+[quick start](../README.md#quick-start). A client can also [get its key by
 itself](#log-in-by-url-instead-of-pasting-a-key), from the router's address and your console login.
 
 A base URL and a key make the first request work. Before shipping a workload, also read
@@ -30,9 +27,9 @@ or make a failure look like a different kind.
 
 ## Verify it landed on the router, not the real upstream
 
-Do this before wiring in a real workload. `GET /v1/models` only answers once at least one account
-has declared a catalog ([see below](#tell-each-account-what-it-serves)), so a `200` with a list you
-recognize — or an empty `data: []` from an undeclared account — is the router. A DNS error, or a
+Do this before wiring in a real workload. `GET /v1/models` lists models only once an account
+has its list filled in ([see below](#tell-each-account-what-it-serves)). A `200` with a list you
+recognize, or with an empty `data: []`, is the router. A DNS error, or a
 TLS handshake against a provider's real hostname, means the base URL never took:
 
 ```bash
@@ -108,36 +105,60 @@ For Claude Code, prefer the [`claudes`](https://github.com/developerz-ai/claudes
 exporting the variables above. The router key lives in the config `claudes login` writes and never
 in your shell environment, where every process you start can read it; a session that cannot reach
 the router says so instead of falling back to another login without telling you; and
-`claudes doctor` proves the wiring end to end.
-
-`claudes` is not on npm yet, so install it from a checkout. It needs Node 22+, npm, git, and the
-Bun version its `.bun-version` names:
+`claudes doctor` checks the wiring end to end. It needs Node 22 or newer, and Claude Code (`claude`)
+on `PATH`.
 
 ```bash
-git clone https://github.com/developerz-ai/claudes.git
-cd claudes
-bin/setup
-bin/check
-npm i -g .
-```
-
-Then sign in once, pasting a router key at the prompt (it is not echoed, and it is never an
-argument), and check the result:
-
-```bash
-claudes login --url https://router.example.com
+npm i -g @developerz.ai/claudes
+claudes login --url https://router.example.com   # asks for a router key; it is not echoed
 claudes doctor
 ```
 
-After that, run `claudes` wherever you would run `claude`. Claude Code itself must be installed
-and on `PATH`.
-
-Never `npm i -g claudes`: the unscoped name is an unrelated package. Once the launcher is
-published, the registry install of the scoped package will replace the build-from-source block
-here.
+After that, run `claudes` wherever you would run `claude`. Never `npm i -g claudes`: the unscoped name is
+an unrelated package.
 
 The environment variables above still work, and remain the way to point any other
 Anthropic-variable client at the router.
+
+### Aider
+
+Aider picks the API from the prefix of the model name. Set the pair that matches:
+
+```bash
+# openai/… models, over the OpenAI API
+export OPENAI_API_BASE="http://localhost:8080/v1"
+export OPENAI_API_KEY="mar_live_…"
+aider --model openai/gpt-5
+
+# anthropic/… models, over the Anthropic API
+export ANTHROPIC_API_BASE="http://localhost:8080"
+export ANTHROPIC_API_KEY="mar_live_…"
+aider --model anthropic/claude-sonnet-5-5
+```
+
+The prefix is removed before the request leaves, so the router sees the plain model name.
+
+## OpenCode
+
+`opencode.jsonc`, as a [custom provider](https://opencode.ai/docs/providers/):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "router": {
+      "name": "Multi AI Router",
+      "env": ["MULTI_AI_ROUTER_KEY"],   // set this env var to your mar_live_… key
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://localhost:8080/v1" },
+      "models": { "gpt-5": { "name": "GPT-5" } }   // the names your key can use
+    }
+  }
+}
+```
+
+The model is then `router/gpt-5`. This form works in OpenCode 1 and 2 (run on 1.19.6 and 2.6.7). The page
+linked above shows the newer `providers` object, which OpenCode 1 does not read.
 
 ## Cursor
 
@@ -174,15 +195,15 @@ curl -s http://localhost:8080/v1/models -H "Authorization: Bearer $MULTI_AI_ROUT
 [lol](https://github.com/developerz-ai/lol) needs only the router's address:
 
 ```bash
-lol init https://router.example.com
+lol connect router.example.com
 ```
 
 It prints a link and a code. Open the link, sign in to the console, check that the code is the same,
 pick what lol may use, and approve: lol fetches its own key and saves it. The machine lol runs on
-needs no browser, so this works over ssh.
+needs no browser, so this works over ssh. On a lol older than 1.10, use `lol init https://router.example.com`.
 
-To paste a key instead (an older lol or router, or you hold a key and no console login), run
-`lol init`, choose *other (any URL)*, or write both settings to `~/.lol/config.toml` yourself:
+To paste a key instead (an older router, or you hold a key and no console login), run
+`lol init`, or write both settings to `~/.lol/config.toml` yourself:
 
 ```toml
 [router]
@@ -200,20 +221,14 @@ prompt cache.
 
 ## Cline / Roo Code
 
-VS Code `settings.json` (or the extension's own settings UI, same fields):
+In the extension's settings panel:
 
-```json
-{
-  "cline.apiProvider": "openai",
-  "cline.openAiBaseUrl": "http://localhost:8080/v1",
-  "cline.openAiApiKey": "mar_live_…",
-  "cline.openAiModelId": "gpt-5"
-}
-```
-
-```bash
-curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" | jq .
-```
+| Setting | Value |
+|---|---|
+| API Provider | OpenAI Compatible |
+| Base URL | `http://localhost:8080/v1` |
+| API Key | `mar_live_…` |
+| Model | a model your key can use, such as `gpt-5` |
 
 ## OpenAI SDK — Python
 
@@ -278,6 +293,8 @@ curl -s http://localhost:4000/v1/models | jq .   # LiteLLM's own port, proxying 
 curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" | jq .   # the router directly
 ```
 
+To chain LiteLLM through its own `litellm_proxy/` prefix, set `LITELLM_PROXY_API_BASE` instead of `api_base`.
+
 ---
 
 ## Tell each account what it serves
@@ -286,8 +303,9 @@ curl -s http://localhost:8080/v1/models -H "Authorization: Bearer mar_live_…" 
 nothing accepts any model name you send — that is the default and it is not broken — but the router
 will not enumerate a catalog it was never given, so the listing comes back empty. Press
 **Discover** on the account's row and the router reads the provider's own `/v1/models` and fills it
-in; the field is editable by hand too. Nothing refreshes it on a timer, so a provider retiring a
-model never silently moves your traffic.
+in; the field is editable by hand too. Once an account has a list, the router adds models the provider
+newly offers every hour, unless you turn that off for the account. It never removes one by itself, so a
+provider retiring a model never silently moves your traffic.
 
 ## Model names and dialects
 
@@ -296,9 +314,8 @@ defines an alias map — details in
 [`docs/idea/06-protocol-translation.md`](idea/06-protocol-translation.md).
 
 **Cross-dialect translation is live** — an Anthropic-dialect client can reach an OpenAI-dialect
-account and back, including streaming and tool calls. The one exception is a request shape that
-cannot be translated faithfully (a lossy edge documented in the same file): that fails with a `400`
-naming the reason rather than being converted approximately.
+account and back, including streaming and tool calls. What has no counterpart on the other side is
+dropped or refused with a `400` that names it (below).
 
 **A client that speaks several dialects need not guess from the model's name.** Every row of
 `GET /v1/models`, and `GET /v1/models/:id`, carries `preferred_dialect`: `anthropic` (`/v1/messages`) or
@@ -453,6 +470,7 @@ On every data-plane answer, success or failure, stream or not, before the first 
 | `x-router-provider` | The serving account's provider id |
 | `x-router-account` | The serving account, opaque (`acct_…`) |
 | `x-router-reconnect-needed` | Set only when an account in your key's scope lost its login (`needs_reauth`) and was skipped: its labels, each URI-encoded, `, `-joined. Your answer still came from another account; tell your router admin. A router-authored error says the same in its message and in `error.router.reconnect` |
+| `x-router-dropped-params` | The parameters you sent that the serving account's API refuses and the router removed, by name (`max_tokens`, `temperature` and `top_p` on a ChatGPT/Codex plan). Only on a translated answer |
 | `x-router-session-restart` | Set only when a Claude-subscription session had to start fresh on another account (`failover`, or the reason the binding was dropped). Turns the upstream remembered are gone, so resend the full history |
 
 ### Retries: let the router do it
@@ -554,11 +572,11 @@ with `x-router-provider`. The fields are absent, never `0`, when no rate is know
 
 ## Run the live check
 
-After wiring a client in, run the same six legs the router promises to answer end to end against
-the deployed URL — a plain text turn, a forced tool call, `tool_choice: any`, the tool-result round
-trip, a streamed forced tool, and reasoning plus a forced tool — plus two informational legs on
-`/v1/chat/completions` and `/v1/responses` that an account may legitimately refuse and that never
-gate the exit code. The script reads the API key from the named environment variable only; the key
+After wiring a client in, `bin/smoke` runs the six calls an agent needs against the deployed URL: a plain
+text turn, a forced tool call, `tool_choice: any`, the tool-result round trip, a streamed forced tool, and
+reasoning plus a forced tool. Three more are informational, because an account may refuse them, and never
+change the exit code: a recorded Claude Code turn, and one call each on `/v1/chat/completions` and
+`/v1/responses`. The script reads the API key from the named environment variable only; the key
 is never accepted as an argument and never printed:
 
 ```bash
@@ -570,10 +588,6 @@ The runner exits `0` when every required leg passes, `1` on any required-leg fai
 nothing failed but the key was unset, the DNS lookup failed, the request timed out, or every leg
 came back inconclusive for one of those reasons. `--json` emits the report as JSON. See
 `bin/smoke --help` for every flag.
-
-This is what the rolling live prove (`#178`) drove by hand, and what every new provider add
-should run before shipping — `apps/api/test/unit/smoke/grade.test.ts` is the grader's contract;
-`apps/api/test/integration/smoke.test.ts` drives the runner end to end against a mocked upstream.
 
 ---
 

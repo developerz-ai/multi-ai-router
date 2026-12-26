@@ -96,7 +96,7 @@ function windows(view: SettingsView): readonly Window[] {
       label: "Usage records",
       value: days(view.retention.usageDays),
       env: "RETENTION_USAGE_DAYS",
-      note: "Raw per-attempt rows. They roll up to daily aggregates first, so lifetime totals survive the purge.",
+      note: "Raw per-attempt rows. Each is added to its day's totals when it is written, and those are kept longer.",
     },
     {
       label: "Audit events",
@@ -132,7 +132,7 @@ function windows(view: SettingsView): readonly Window[] {
       label: "Log level",
       value: view.logLevel,
       env: "LOG_LEVEL",
-      note: "Structured JSON at every level. Prompts, bodies and credentials are never logged at any of them.",
+      note: "Structured JSON at every level. Bodies and credentials are never logged. When a provider refuses a request, the log quotes the start of its error message, which can repeat part of the prompt.",
     },
   ]
 }

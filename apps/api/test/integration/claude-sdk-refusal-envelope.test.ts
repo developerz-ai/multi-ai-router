@@ -10,11 +10,16 @@ import { bearer, harness, post, settle } from "./harness"
  * envelope-less `529` where an HTTP driver's overload answers `503 upstream_overloaded`.
  */
 
-function fleetAnswering(failure: { result: string } | "structured") {
+type Failure = { readonly result: string | readonly string[] } | "structured"
+
+/** A list answers one sentence per account asked, in order. */
+function fleetAnswering(failure: Failure) {
+  let asked = 0
   const real = createSdkInvoker({
     concurrency: createSdkConcurrency({ global: 4, perAccount: 1 }),
     resolveCli: () => ({ ok: true, source: "env_override", path: "/offline/claude", bytes: 1 }),
     runQuery: ({ prompt }) => {
+      const turn = asked++
       void (async () => {
         for await (const _ of prompt) {
         }
@@ -28,8 +33,9 @@ function fleetAnswering(failure: { result: string } | "structured") {
             parent_tool_use_id: null,
             message: { role: "assistant", content: [] },
           }
-          if (failure !== "structured")
-            yield { type: "result", subtype: "success", is_error: true, result: failure.result }
+          if (failure === "structured") return
+          const result = typeof failure.result === "string" ? failure.result : failure.result[turn]
+          yield { type: "result", subtype: "success", is_error: true, result }
         },
       }
     },
@@ -37,7 +43,7 @@ function fleetAnswering(failure: { result: string } | "structured") {
   return (invocation: SdkInvocation): Promise<Response> => real(invocation)
 }
 
-function router(failure: { result: string } | "structured", accounts = 1) {
+function router(failure: Failure, accounts = 1) {
   return harness({
     accounts: Array.from({ length: accounts }, (_, index) =>
       subscriptionAccount(`sub-${index}`, { snapshot: { priority: index } }),
@@ -129,5 +135,34 @@ describe("an Agent-SDK chain that ends as the request wall names its signal", ()
       retry_after_s: null,
     })
     expect(h.health.stateOf("sub-0").breaker.status).toBe("active")
+  })
+
+  // Prod 2026-12-26: read as two different conditions, one body cooled the first account and ended as
+  // a retryable `429 quota_exhausted` naming the extended-context variant it never asked for.
+  test("one body metered against Extra Usage by two accounts, each in its own words", async () => {
+    const h = router(
+      {
+        result: [
+          "API Error: 400 You're out of extra usage. Ask your workspace admin to add more so you can keep going.",
+          "API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add more at claude.ai/settings/usage and keep going.",
+        ],
+      },
+      2,
+    )
+    const { response, error } = await ask(h)
+    expect(response.status).toBe(400)
+    expect(response.headers.get("retry-after")).toBeNull()
+    expect(error.router).toMatchObject({
+      wall: "request",
+      scope: "request",
+      signal: "claude-sdk:extra-usage-gated",
+      retryable: false,
+    })
+    expect(h.usage.rows).toHaveLength(2)
+    for (const id of ["sub-0", "sub-1"])
+      expect(h.health.stateOf(id).breaker).toMatchObject({
+        status: "active",
+        consecutiveFailures: 0,
+      })
   })
 })

@@ -130,7 +130,6 @@ describe("the tasks read", () => {
     if (!result.ok) return
     expect(result.value.tasks.map((task) => task.task)).toEqual([
       "janitor_sweep",
-      "usage_rollup",
       "oauth_state_purge",
       "quota_floor_refresh",
       "config_dir_reap",
@@ -158,6 +157,15 @@ describe("the tasks read", () => {
     expect(neverRan?.health).toBe("never_run")
     expect(neverRan?.lastRun).toBeNull()
     expect(neverRan?.lastSuccessAt).toBeNull()
+  })
+
+  test("the runs a removed task left behind are not listed, so none reads as stale or failing", async () => {
+    const old = {
+      ...run({ startedAt: at(5_000), finishedAt: at(4_999), outcome: "failed" }),
+      task: "usage_rollup" as const,
+    }
+    const result = await harness({ runs: { usage_rollup: [old] } }).service.tasks()
+    expect(result.ok && result.value.tasks.some((task) => task.task === "usage_rollup")).toBe(false)
   })
 
   test("a persisted roster run is omitted without a cadence and rendered with one", async () => {

@@ -50,6 +50,9 @@ function settle(ms = 40): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/** A status read that fails: the router restarting under an open dialog. */
+const DOWN = "down"
+
 function stub(statuses: unknown[], deviceSignIn = true) {
   const calls: string[] = []
   let reads = 0
@@ -66,6 +69,9 @@ function stub(statuses: unknown[], deviceSignIn = true) {
     if (url.includes("/connect/device")) {
       const body = statuses[Math.min(reads, statuses.length - 1)]
       reads += 1
+      if (body === DOWN) {
+        return Response.json({ error: { message: "restarting" } }, { status: 502 })
+      }
       return Response.json(body)
     }
     return Response.json([])
@@ -127,6 +133,28 @@ describe("device-code sign-in in the connect dialog", () => {
       expect(text()).toContain("Connected.")
       expect(text()).toContain("device")
       expect(text()).not.toContain("QRST-5678")
+    } finally {
+      dispose()
+    }
+  })
+
+  test("a first status read that fails keeps the code on screen and the wait going", async () => {
+    stub([
+      DOWN,
+      {
+        status: "connected",
+        completed: { accountId: "acc-d", mode: "connect", connected: true, capture: "device" },
+      },
+    ])
+    const dispose = mount()
+    try {
+      await settle()
+      button("Get a code")?.click()
+      await settle()
+      expect(document.body.textContent).toContain("QRST-5678")
+      expect(document.body.textContent).toContain("Waiting for you to approve")
+      await settle(1_200)
+      expect(document.body.textContent).toContain("Connected.")
     } finally {
       dispose()
     }

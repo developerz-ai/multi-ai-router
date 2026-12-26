@@ -1,23 +1,20 @@
 import { type SQL, sql } from "drizzle-orm"
 import type { Database } from "../client"
-import { usageContributions } from "../schema/usage-contributions"
-import { usageDaily } from "../schema/usage-daily"
-import { usageHistoryState } from "../schema/usage-history-state"
+import { usageAttemptDailyV2, usageRequestDailyV2 } from "../schema/usage-aggregate-v2"
 import { usageRecords } from "../schema/usage-records"
 import { attributionRelation, bucketSql, isAttributionDimension } from "./usage-attribution"
 import { readUsageExportRows } from "./usage-export-repository"
 import { dimensionIdType, groupIdsMatch } from "./usage-filter"
 import { readGroupSeries } from "./usage-history-group-series"
-import { createUsageHistoryMaintenance } from "./usage-history-maintenance"
-import {
-  historyDimensions,
-  historyMeasures,
-  historySource,
-  historySums,
-  rankTokens,
-} from "./usage-history-source"
+import { createUsageHistoryRetention } from "./usage-history-maintenance"
+import { historyMeasures, rawBeforeDaySql, utcDay } from "./usage-history-shared"
+import { historyDimensions, historySource, historySums, rankTokens } from "./usage-history-source"
 import { readSummaryAggregates } from "./usage-history-summary"
-import type { UsageHistoryCoverage, UsageHistoryRepository } from "./usage-history-types"
+import type {
+  UsageHistoryClock,
+  UsageHistoryCoverage,
+  UsageHistoryRepository,
+} from "./usage-history-types"
 import {
   createUsageReadRepository,
   nestUnpriced,
@@ -66,60 +63,30 @@ function historyRepository(
 ): UsageHistoryRepository {
   const read = async <T>(query: ReturnType<typeof sql>) =>
     [...(await db.execute(query))] as unknown as T[]
-  // Shared by `clock` and `coverage` so the earliest retained instant is computed byte-identically
-  // either way: the window-resolution step reads only these two, never the heavier checks below.
-  const boundsCte = sql`bounds as (select coalesce((select retention_before_day from ${usageHistoryState} where id='v2'),'-infinity'::date) as horizon)`
-  // Always one row (left join), so a missing state row reads as "no watermark", not "no rows"; a
-  // half-set pair (the CHECK forbids one) reads as no watermark too.
-  const bankedCte = sql`banked as (select case when s.banked_through_id is null then null else s.banked_through_at end as at, case when s.banked_through_at is null then null else s.banked_through_id end as id from (select 1) one left join ${usageHistoryState} s on s.id='v2')`
-  const firstReceiptCte = sql`first_receipt_day as (select day from ${usageContributions},bounds where day >= horizon order by day limit 1)`
-  const earliestExpr = sql`least(
-          (select day::timestamp at time zone 'UTC' from ${usageDaily},bounds where day >= horizon order by day limit 1),
-          (select min((payload->>'eventAt')::timestamptz) from ${usageContributions} where day = (select day from first_receipt_day)),
-          (select created_at from ${usageRecords},bounds where created_at >= (horizon::timestamp at time zone 'UTC') order by created_at limit 1)
-        )`
-  const clock = async (): Promise<Pick<UsageHistoryCoverage, "dbNow" | "earliestAt">> => {
-    const [row] = await read<{ now: Date; earliest: Date | null }>(
-      sql`with ${boundsCte}, ${firstReceiptCte} select clock_timestamp() as now, ${earliestExpr} as earliest`,
-    )
+  // `earliest` is the first counted day; `detailFrom` is null until retention first deletes rows.
+  const retained = sql`clock_timestamp() as "dbNow",
+    least((select min(day) from ${usageAttemptDailyV2}), (select min(day) from ${usageRequestDailyV2}))::timestamp at time zone 'UTC' as "earliestAt",
+    nullif(${rawBeforeDaySql()}, '-infinity')::timestamp at time zone 'UTC' as "detailFrom"`
+  const dates = <T extends object>(row: T | undefined, ...names: (keyof T)[]): T => {
     if (row === undefined) throw new Error("usage clock unavailable")
-    return {
-      dbNow: new Date(row.now),
-      earliestAt: row.earliest === null ? null : new Date(row.earliest),
-    }
+    const read = names.map((name) => [
+      name,
+      row[name] === null ? null : new Date(row[name] as string),
+    ])
+    return { ...row, ...Object.fromEntries(read) }
   }
-  const coverage = async (window?: UsageWindow): Promise<UsageHistoryCoverage> => {
-    const from = window?.from ?? new Date(0),
-      to = window?.to ?? new Date("9999-01-01")
-    const [row] = await read<{
-      now: Date
-      earliest: Date | null
-      rawFrom: Date | null
-      rawTo: Date | null
-      legacy: boolean
-      pending: boolean
-    }>(sql`
-      with ${boundsCte},
-      ${firstReceiptCte},
-      ${bankedCte}
-      select clock_timestamp() as now,
-        ${earliestExpr} as earliest,
-        (select min(created_at) from ${usageRecords} where created_at >= ${from.toISOString()} and created_at < ${to.toISOString()}) as "rawFrom", (select max(created_at) from ${usageRecords} where created_at >= ${from.toISOString()} and created_at < ${to.toISOString()}) as "rawTo",
-        (exists(select 1 from ${usageDaily},bounds where day >= ${new Date(Math.floor(from.getTime() / 86400000) * 86400000).toISOString().slice(0, 10)}::date and day < ${new Date(Math.ceil(to.getTime() / 86400000) * 86400000).toISOString().slice(0, 10)}::date and day >= horizon)
-          or exists(select 1 from ${usageContributions},bounds where day >= greatest(${new Date(Math.floor(from.getTime() / 86400000) * 86400000).toISOString().slice(0, 10)}::date,horizon) and day < ${new Date(Math.ceil(to.getTime() / 86400000) * 86400000).toISOString().slice(0, 10)}::date and source <> 'live' and (payload->>'eventAt')::timestamptz >= ${from.toISOString()} and (payload->>'eventAt')::timestamptz < ${to.toISOString()})) as legacy,
-        exists(select 1 from ${usageRecords} r,bounds,banked where r.created_at >= greatest(${from.toISOString()}::timestamptz,(horizon::timestamp at time zone 'UTC'),coalesce(banked.at,'-infinity'::timestamptz)) and (banked.at is null or banked.id is null or (r.created_at,r.id) > (banked.at,banked.id)) and r.created_at < ${to.toISOString()} and not exists(select 1 from ${usageContributions} c where c.kind='attempt' and c.id=r.id and c.source<>'legacy_pending')) as pending`)
-    if (row === undefined) throw new Error("usage coverage unavailable")
-    return {
-      dbNow: new Date(row.now),
-      earliestAt: row.earliest === null ? null : new Date(row.earliest),
-      rawFrom: row.rawFrom === null ? null : new Date(row.rawFrom),
-      rawTo: row.rawTo === null ? null : new Date(row.rawTo),
-      legacy: row.legacy,
-      incomplete: row.legacy || row.pending,
-      timeBasis: "event-time",
-      requestsBasis: row.legacy || row.pending ? "mixed-legacy" : "terminal",
-      historicalPrecision: "day",
-    }
+  const clock = async () => {
+    const [row] = await read<UsageHistoryClock>(sql`select ${retained}`)
+    return dates(row, "dbNow", "earliestAt", "detailFrom")
+  }
+  const coverage = async ({ from, to }: UsageWindow) => {
+    const inWindow = sql`${usageRecords} where created_at >= ${from.toISOString()} and created_at < ${to.toISOString()}`
+    const [row] = await read<UsageHistoryCoverage>(sql`select ${retained},
+      (select min(created_at) from ${inWindow}) as "rawFrom",
+      (select max(created_at) from ${inWindow}) as "rawTo",
+      exists(select 1 from ${usageAttemptDailyV2} where basis = 'legacy'
+        and day >= ${utcDay(from)}::date and day <= ${utcDay(to.getTime() - 1)}::date) as legacy`)
+    return dates(row, "dbNow", "earliestAt", "detailFrom", "rawFrom", "rawTo")
   }
   /**
    * The facts, and the relation to group them from. Owner and tool add a `labelled` step that joins
@@ -271,7 +238,7 @@ function historyRepository(
             },
             { isolationLevel: "repeatable read", accessMode: "read only" },
           ),
-    ...createUsageHistoryMaintenance(db),
+    deleteRetainedHistory: createUsageHistoryRetention(db),
   }
   return repo
 }

@@ -14,8 +14,8 @@ import { resolveWindow } from "./window"
  *
  * **The window is the whole UTC day, never "until now".** A whole day is read from the daily
  * tables, which every usage flush updates in its own transaction and whose unique index leads with
- * `(day, api_key_id)`: the few rows of this key. A day cut at the present is a partial one, summed
- * from every key's receipts of the day.
+ * `(day, api_key_id)`: the few rows of this key. A day cut at the present is summed from
+ * every key's raw rows of the day.
  *
  * **It never fails or holds up the listing.** A store that is down or slow is a `null` and a log
  * line. The listing is not charged to the key's rate limit, so a poll must not be a query either:

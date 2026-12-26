@@ -7,6 +7,7 @@ import type { AccountView } from "../../lib/api/types"
 import { formatAbsolute } from "../../lib/format"
 import { formatDuration } from "../../lib/reset-countdown"
 import type { JSX } from "../../lib/solid-compat"
+import { listNames } from "../../lib/subscription-login"
 import styles from "./ProviderGroup.module.scss"
 import { ReconnectQueueButtons } from "./ReconnectQueueButtons"
 
@@ -87,8 +88,11 @@ export function ProviderGroup(props: ProviderGroupProps) {
             </Badge>
           </Show>
           <Show when={props.pools.length > 0}>
-            <span class={styles.pools} title="Pools any account in this group belongs to.">
-              in {props.pools.join(", ")}
+            <span
+              class={styles.pools}
+              title={`Pools any account in this group belongs to: ${props.pools.join(", ")}`}
+            >
+              in {listNames(props.pools)}
             </span>
           </Show>
           <Show when={nextExpiry()}>

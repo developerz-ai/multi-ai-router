@@ -40,9 +40,9 @@ admin UI, in usage breakdowns, and in logs; the credential itself never appears 
 
 | id | Auth kind | Native dialect | Base URL | Notes |
 |---|---|---|---|---|
-| `anthropic-oauth` | **Claude Agent SDK** — `claude` CLI login into a per-Account `CLAUDE_CONFIG_DIR` | Anthropic Messages, re-synthesized from SDK output | none — no HTTP base URL; the SDK subprocess owns the transport | Claude Max/Pro subscription. **No token injection, no direct call to `api.anthropic.com`.** Quota from SDK `rate_limit_event` events. See [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md). |
+| `anthropic-oauth` | `claude` CLI login into a per-Account `CLAUDE_CONFIG_DIR` | Anthropic Messages: Anthropic's own bytes in fast mode, re-synthesized from SDK output otherwise | fixed, not an Account setting: `https://api.anthropic.com` in fast mode; otherwise the SDK subprocess owns the transport | Claude Max/Pro subscription. **Fast mode (`CLAUDE_FAST_MODE`, on by default) calls Anthropic directly** with the Account's current access token, read from its config directory; the Agent SDK serves the rest, unless `CLAUDE_FAST_ONLY=true`. The CLI alone logs in and refreshes. Quota from the reply's `anthropic-ratelimit-unified-*` headers in fast mode, from SDK `rate_limit_event` events otherwise. See [claude-fast-mode.md](claude-fast-mode.md) and [11-anthropic-agent-sdk.md](11-anthropic-agent-sdk.md). |
 | `anthropic-api` | API key | Anthropic Messages | `https://api.anthropic.com` | Pay-as-you-go console key. Ordinary HTTP driver: `x-api-key` + `anthropic-version: 2023-06-01`. **Unaffected by the subscription/SDK path.** **One edge binds the dialect:** Anthropic's own structured-output field (`output_config.format`, and the deprecated `output_format` spelling) is relayed **untouched** on a same-dialect body, and **refused** `400` on a cross-dialect translation hop, because no carrier exists for a constraint that starts in the anthropic dialect — see [06-protocol-translation.md](06-protocol-translation.md), "Known lossy edges" |
-| `openai-oauth` | OAuth (authorization code + PKCE) | OpenAI Responses | `https://chatgpt.com/backend-api/codex` | ChatGPT/Codex subscription. Requires `chatgpt-account-id`. **Three edges bind it:** the egress drops `temperature`, `top_p` and `max_output_tokens` from every translated request (`CODEX_RESPONSES_EGRESS`, [06-protocol-translation.md](06-protocol-translation.md)); a tool-schema `pattern` containing a regex lookaround is stripped from translated requests (`stripLookaroundPatterns`; reported by tool name and schema path, never by value); and structured output: an openai-chat `response_format` is carried as `text.format` (the Codex backend honours `json_schema`), while `text.format` on any other cross-dialect hop is refused — see [06-protocol-translation.md](06-protocol-translation.md), "Known lossy edges" |
+| `openai-oauth` | OAuth (device code) | OpenAI Responses | `https://chatgpt.com/backend-api/codex` | ChatGPT/Codex subscription. Requires `chatgpt-account-id`. **Three edges bind it:** the egress drops `temperature`, `top_p` and `max_output_tokens` from every translated request (`CODEX_RESPONSES_EGRESS`, [06-protocol-translation.md](06-protocol-translation.md)); a tool-schema `pattern` containing a regex lookaround is stripped from translated requests (`stripLookaroundPatterns`; reported by tool name and schema path, never by value); and structured output: an openai-chat `response_format` is carried as `text.format` (the Codex backend honours `json_schema`), while `text.format` on any other cross-dialect hop is refused — see [06-protocol-translation.md](06-protocol-translation.md), "Known lossy edges" |
 | `openai-api` | API key | OpenAI Chat Completions / Responses | `https://api.openai.com/v1` | Standard platform key. **GPT-6 family**: tool calls on Chat Completions require `reasoning_effort: "none"`, which the router never adds — an OpenAI account that must serve tools against a GPT-6 model speaks Responses instead. **Two edges bind the Responses surface:** this surface forwards `temperature` / `top_p` verbatim, and the Responses API rejects them when reasoning is on, so a client must not send them with reasoning; and structured output: an openai-chat `response_format` reaching this surface is carried as `text.format`, while every other cross-dialect hop refuses it. See [06-protocol-translation.md](06-protocol-translation.md), "Known lossy edges" |
 | `openrouter` | API key | OpenAI Chat Completions | `https://openrouter.ai/api/v1` | Aggregator; model ids are namespaced (`vendor/model`), so an alias map is usually required, and the driver's model family refuses a bare name on an account that declares no `supportedModels`. |
 | `zai` | API key, `Authorization: Bearer` | Anthropic **or** OpenAI | `https://api.z.ai/api/anthropic` (Anthropic) · `https://api.z.ai/api/coding/paas/v4` (OpenAI) | Two compatible surfaces; the Account picks one, and the choice decides the endpoint *and* the header form. Own model ids (`glm-5.2`, `glm-4.7`). |
@@ -225,7 +225,7 @@ patched.
 | Reconnect | `POST /api/admin/accounts/:id/reconnect` re-runs the same CLI login against the same directory, preserving id, pool membership, and usage history |
 | Credential probe | `claude auth status --json` against the Account's directory, carried by **Re-check now**. Local, unbilled, and the only thing that makes a silently revoked login visible before every request has failed |
 | Runtime requirement | the `claude` CLI present in the image |
-| Quota signal | the SDK's `rate_limit_event` stream events (below) |
+| Quota signal | the reply's `anthropic-ratelimit-unified-*` headers in fast mode (`providers/claude-fast/quota.ts`), the SDK's `rate_limit_event` stream events otherwise; one vocabulary (below) |
 | Model catalog | the SDK's `initialize` handshake — `Query.supportedModels()` on a query that never sends a turn (below). Falls back to the shipped table. A model newer than both is listed once the account [answers for it](#a-model-newer-than-this-image) |
 | Usage endpoint | `GET https://api.anthropic.com/api/oauth/usage` — **optional and secondary**, never the primary source |
 
@@ -377,7 +377,7 @@ tokens; a compatible vendor's Bearer key is just a key.
 
 | Constant | Value |
 |---|---|
-| Flow | OAuth 2.0 authorization code + PKCE (S256) |
+| Flow | Device code ([below](#signing-in-with-a-code-device-code-flow)), the only way to connect. The issuer answers an approved sign-in with an authorization code and the PKCE verifier it minted, exchanged at the token endpoint |
 | Issuer | `https://auth.openai.com` |
 | Client id | `app_EMoamEEZ73f0CkXaXp7hrann` (pinned; matches the first-party client) |
 | Scope | `openid profile email offline_access` |
@@ -927,7 +927,12 @@ Some vendors word more than a dead balance, and their drivers read all of it:
   this organization's tier allowance, so no wait clears it on this key, but another Groq key on a
   larger tier, or another vendor, may take it
   ([05-routing-and-failover.md](05-routing-and-failover.md)). Through v2.83.1 it was
-  provider-scoped, and a paid Groq key in the same pool was never asked (prod 2026-11-30). A `400`
+  provider-scoped, and a paid Groq key in the same pool was never asked (prod 2026-11-30). The size
+  is not remembered: the next long prompt asks Groq first again and moves on. That attempt is cheap
+  (prod 2026-12-26: 61 to 205 ms, no strike, no hold, and neither a `413` nor a `429` moved Groq's
+  daily request count), while a remembered size would be a guess, because the router never counts a
+  body's tokens. Never write the allowance into the model catalog's `context_tokens`: routing does
+  not read it, and `GET /v1/models` would tell clients the model itself is that small. A `400`
   `invalid_request_error` "property '…' is unsupported" (`groq:unsupported-field`) is
   provider-scoped: Groq refuses a body property it does not name, such as OpenRouter's `reasoning`,
   that another vendor may accept. `reasoning_content` and `reasoning_details`, which another

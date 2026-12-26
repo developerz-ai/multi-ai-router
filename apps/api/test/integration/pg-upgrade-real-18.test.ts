@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { realUpgrades, upgradeLockShim } from "../support/upgrade-lock"
+import { realUpgrades, UNTIL_READY, upgradeLockShim } from "../support/upgrade-lock"
 
 /**
  * `bin/pg-upgrade-18-to-19` against real PostgreSQL servers: every refusal that protects a target
@@ -54,6 +54,10 @@ test.skipIf(!realUpgrades())(
         "-Atc",
         sql,
       ).trim()
+    const startTarget = () => {
+      compose("up", "-d", "postgres")
+      compose("exec", "-T", "postgres", "sh", "-c", UNTIL_READY)
+    }
     const migrate = (helper = script) =>
       spawnSync("bash", [helper, "--dev"], {
         env,
@@ -87,13 +91,13 @@ test.skipIf(!realUpgrades())(
           legacy,
           "bash",
           "-c",
-          "for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"ALTER ROLE router PASSWORD 'legacy-fixture-password'; CREATE ROLE upgrade_collision LOGIN; CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 1; done; exit 1",
+          "for i in $(seq 1 300); do pg_isready -h 127.0.0.1 -U router -d router >/dev/null && exec psql -U router -d router -v ON_ERROR_STOP=1 -c \"ALTER ROLE router PASSWORD 'legacy-fixture-password'; CREATE ROLE upgrade_collision LOGIN; CREATE TABLE upgrade_fixture (value text); INSERT INTO upgrade_fixture VALUES ('seeded');\"; sleep 0.2; done; exit 1",
         ],
         { env, encoding: "utf8", timeout: 90_000 },
       )
       expect(seed.status).toBe(0)
       dockerRun("rm", "-f", legacy)
-      compose("up", "-d", "--wait", "postgres")
+      startTarget()
       targetSql("ALTER DATABASE router SET application_name = 'preserve-me'")
       const configuredRefusal = migrate()
       expect(configuredRefusal.status).toBe(1)
@@ -152,7 +156,7 @@ test.skipIf(!realUpgrades())(
         "t",
       )
       compose("down", "-v")
-      compose("up", "-d", "--wait", "postgres")
+      startTarget()
       targetSql("CREATE ROLE upgrade_collision NOLOGIN")
       const roleRefusal = migrate()
       expect(roleRefusal.status).not.toBe(0)

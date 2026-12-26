@@ -43,8 +43,6 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
     rawFrom: new Date("2026-10-01T00:00:00Z"),
     rawTo: now,
     legacy: true,
-    requestsBasis: "mixed-legacy",
-    incomplete: true,
   })
   history.totals = async () => ({ ...EMPTY_TOTALS, attempts: 20, requests: 10 })
   history.breakdown = async () =>
@@ -101,7 +99,11 @@ test("lifetime retains modern history, exact historical counts and explicit raw-
     totalAttempts: 20,
     partial: true,
   })
-  expect(summary.coverage.legacy).toBe(true)
+  expect(summary.coverage).toMatchObject({
+    legacy: true,
+    incomplete: true,
+    requestsBasis: "mixed-legacy",
+  })
   expect(summary.coverage.breakdown.truncated).toEqual([
     "apiKeyId",
     "accountId",
@@ -173,7 +175,7 @@ test("the maximum group setting queries a sentinel and only charts selected grou
   ])
 })
 
-test("pending legacy detail keeps its numerator while disclosing the unfinished historical denominator", async () => {
+test("raw attempts the day counters do not know keep their numerator and mark the totals incomplete", async () => {
   const raw: UsageFacts = {
     tokensSince: async () => {
       throw new Error("summary must not read quota token spans")
@@ -185,7 +187,7 @@ test("pending legacy detail keeps its numerator while disclosing the unfinished 
     outcomes: async () => [{ outcome: "upstream_error", attempts: 1, isoDow: null, hourUtc: null }],
     latency: async () => ({ p50Ms: 5, p95Ms: 5, routerOverheadP95Ms: 1, ttfbP95Ms: null }),
   }
-  const history = historyFixture(raw, now, { incomplete: true, requestsBasis: "mixed-legacy" })
+  const history = historyFixture(raw, now)
   const summary = await readSummary(
     {
       history,

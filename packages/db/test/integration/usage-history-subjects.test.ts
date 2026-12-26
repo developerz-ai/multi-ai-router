@@ -9,7 +9,6 @@ import {
 import { accounts } from "../../src/schema/accounts"
 import { apiKeys } from "../../src/schema/api-keys"
 import { pools } from "../../src/schema/pools"
-import { usageContributions } from "../../src/schema/usage-contributions"
 import { usageRecords } from "../../src/schema/usage-records"
 import {
   historyAttempt,
@@ -20,7 +19,7 @@ import {
 
 const fixture = usageHistoryFixture()
 describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () => {
-  test("subject deletion, detail purge and closed-day repair retain historical IDs and one terminal", async () => {
+  test("a deleted key, account and pool keep their usage, by hour and by day, before and after the raw rows go", async () => {
     const account = await createAccountRepository(fixture.db()).create({
       label: "history",
       provider: "zai",
@@ -40,10 +39,19 @@ describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () 
     await fixture.db().delete(pools).where(eq(pools.id, pool.id))
     const [stored] = await fixture.db().select().from(usageRecords)
     expect(stored).toMatchObject({ accountId: account.id, apiKeyId: key.id, poolId: pool.id })
+    // Part of a day, read from the rows: their ids are plain columns, so no deletion clears them.
+    const noon = { from: new Date("1984-01-02T11:00:00Z"), to: new Date("1984-01-02T13:00:00Z") }
+    for (const [dimension, id] of [
+      ["accountId", account.id],
+      ["apiKeyId", key.id],
+      ["poolId", pool.id],
+    ] as const)
+      expect(await fixture.history().breakdown(noon, dimension, undefined, {})).toMatchObject([
+        { id, attempts: 1 },
+      ])
     const before = await fixture.history().totals(fixture.window, {})
-    expect(await fixture.usage().deleteOlderThan(new Date("1984-02-01"), 10)).toBe(2)
-    await fixture.history().rollupDay(row.createdAt as Date)
-    await fixture.history().rollupDay(terminal.settledAt)
+    const retentionDays = fixture.keepingFrom("1984-02-01")
+    expect(await fixture.usage().deleteRetainedBatch({ retentionDays, limit: 10 })).toBe(2)
     expect(await fixture.history().totals(fixture.window, {})).toEqual(before)
     expect(
       (await fixture.history().breakdown(fixture.window, "accountId", undefined, {}))[0]?.id,
@@ -51,10 +59,6 @@ describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () 
     expect(
       (await fixture.history().breakdown(fixture.window, "poolId", undefined, {}))[0]?.id,
     ).toBe(pool.id)
-    expect(await fixture.usage().insertBatch({ attempts: [row], terminals: [terminal] })).toEqual({
-      insertedAttempts: 0,
-      insertedTerminals: 0,
-    })
   })
   test("scoped/global same-model prices coexist; duplicate NULL scope and provider mismatch roll back", async () => {
     const account = await createAccountRepository(fixture.db()).create({
@@ -89,24 +93,27 @@ describe.skipIf(!historyUrl)("immutable history subjects and scoped prices", () 
     await fixture.db().delete(accounts).where(eq(accounts.id, account.id))
     expect(await repo.list()).toHaveLength(1)
   })
-  test("bounded horizon purge rejects historical replay, while raw below horizon can be removed", async () => {
-    let count = 0
-    do {
-      count = await fixture.history().deleteOlderThan(new Date("1984-02-01"), 1)
-      expect(count).toBeLessThanOrEqual(1)
-    } while (count)
-    expect(await fixture.history().totals(fixture.window, {})).toMatchObject({
-      attempts: 0,
-      requests: 0,
-    })
-    expect(await fixture.db().select().from(usageContributions)).toHaveLength(0)
-    await expect(
-      fixture.usage().insertBatch({ attempts: [historyAttempt()], terminals: [] }),
-    ).rejects.toThrow("retained history horizon")
-    const row = historyAttempt()
-    await fixture.db().insert(usageRecords).values(row)
-    expect(
-      await fixture.db().delete(usageRecords).where(eq(usageRecords.id, row.id)).returning(),
-    ).toHaveLength(1)
+  test("history retention drains the day counters in bounded batches and leaves raw rows alone", async () => {
+    const createdAt = new Date("1984-02-02T12:00:00Z")
+    const attempts = [historyAttempt({ createdAt }), historyAttempt({ createdAt })]
+    await fixture.usage().insertBatch({ attempts, terminals: [] })
+    // Raw retention is past that day and one batch short of done.
+    const past = { retentionDays: fixture.keepingFrom("1984-02-03"), limit: 1 }
+    expect(await fixture.usage().deleteRetainedBatch(past)).toBe(1)
+    const purge = async (first: string) => {
+      const retentionDays = fixture.keepingFrom(first)
+      let total = 0
+      for (;;) {
+        const count = await fixture.history().deleteRetainedHistory({ retentionDays, limit: 1 })
+        expect(count).toBeLessThanOrEqual(1)
+        if (count === 0) return total
+        total += count
+      }
+    }
+    expect(await purge("1984-02-02")).toBe(2)
+    expect((await fixture.history().clock()).earliestAt).toEqual(new Date("1984-02-02"))
+    expect(await purge("1984-02-03")).toBe(1)
+    expect((await fixture.history().clock()).earliestAt).toBeNull()
+    expect(await fixture.db().select().from(usageRecords)).toHaveLength(1)
   })
 })

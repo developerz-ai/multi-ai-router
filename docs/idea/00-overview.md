@@ -1,15 +1,14 @@
 # multi-ai-router — Overview
 
-Status: the product boundary and the non-goals are settled and hold. What is *built* is in the
-[README's status table](../../README.md#-status) — in short, everything below is shipped: the admin
-API, same-dialect passthrough, cross-dialect translation, the Agent-SDK path, and the console's
-screens.
+Status: the product boundary and the non-goals are settled. Everything described here is shipped;
+[What is built](#what-is-built) lists it. To run the router, start with the
+[README](../../README.md#quick-start).
 
 ## The problem
 
 | Symptom | Cost today |
 |---|---|
-| Every developer buys their own Claude Max / ChatGPT / Copilot seat | N subscriptions for a team that rarely saturates one |
+| Every developer buys their own Claude Max or ChatGPT seat | N subscriptions for a team that rarely saturates one |
 | The subscriptions you already own sit idle in one window and rate-limited in the next | No way to make five Claude Max subs behave like one account that never runs out |
 | AI agents need credentials to call models | Real upstream keys get copied into fleets of agents, and cannot be revoked individually |
 | Nobody knows who spent what | No shared view of tokens, cost, error rate, or which account is rate-limited right now |
@@ -19,8 +18,8 @@ screens.
 
 A self-hosted **API router** that lets a team of developers and AI agents share a pool of AI
 subscriptions and API keys behind a single endpoint. You log in as the single admin, attach
-upstream accounts (Claude Max/Pro OAuth, ChatGPT/Codex OAuth, Anthropic API, OpenAI API,
-OpenRouter, z.ai, Kimi, MiniMax, Gemini, any OpenAI- or Anthropic-compatible endpoint), then mint
+upstream accounts (Claude Max/Pro, ChatGPT/Codex, Anthropic API, OpenAI API, OpenRouter, z.ai and
+the rest of the [registry](03-providers.md#registry), or any OpenAI- or Anthropic-compatible endpoint), then mint
 API keys and bind each key to the accounts it may use. Clients — Claude Code, OpenCode, Codex CLI,
 Cline, Aider, anything that speaks the OpenAI or Anthropic wire protocol — point at the router with
 one of its keys. The router selects an account, presents the real upstream credential, refreshes
@@ -74,11 +73,11 @@ What the split buys:
 | Property | Because |
 |---|---|
 | Predictable output | The model you asked for is the model you got. No silent downgrade, no cost-driven substitution. |
-| Drop-in adoption | A client changes one base URL and one key. No SDK, no prompt changes. |
-| Revocation without redeployment | Keys are router-issued. Revoke one agent's key; no upstream credential moves or rotates. |
+| Drop-in adoption | A client changes one base URL and one key. No library to add, no prompt changes. |
+| Revocation without redeployment | Keys are router-issued. Revoke one agent's key; no upstream credential rotates. |
 | Honest accounting | Every request is attributable to (key, account, session, model) because the router chose the account. |
 | A pure selection core | Choosing an account is a decision over health and policy, not over prompt content — so it is a pure function, and testable with no mocks. See [05-routing-and-failover.md](05-routing-and-failover.md). |
-| Near-zero overhead | Nothing in the hot path inspects the prompt, so the router is a header swap and a byte relay: a budget of under 5 ms added p99 and no added time-to-first-token. See [01-architecture.md](01-architecture.md). |
+| Near-zero overhead | A same-dialect request is scanned for its model and conversation, never rebuilt: the router swaps headers and relays the bytes. The budget is under 5 ms added at p99 and no added time-to-first-token. See [01-architecture.md](01-architecture.md). |
 
 ## Non-goals
 
@@ -104,6 +103,47 @@ These define the product as much as the features do.
 | **Session** | A conversation identity used for sticky routing and usage attribution; ephemeral, retained on a TTL. |
 
 Full field tables, relations, and lifecycles: [02-domain-model.md](02-domain-model.md).
+
+## What is built
+
+Everything on this page is shipped. Code and tests decide what is true; this table is the summary.
+
+| Area | State |
+|---|---|
+| Boot | Environment validated by Zod, migrations before the listener opens, `/healthz` and `/readyz` |
+| Console sign-in | OIDC with PKCE, or a local admin password (argon2id in Postgres, off by default). One admin principal, bounded sessions, CSRF tokens. [Admin sign-in](13-admin-oidc.md) |
+| Admin API | Accounts, pools, keys, providers, usage, settings, tasks, audit. Every `/api/admin/**` route also takes `ADMIN_API_TOKEN` as a bearer when it is set, and that token is a **second full-admin credential**. [Routes](04-api-keys-and-access.md#admin-api-route-groups) |
+| Router keys | Named, encrypted, readable again by the admin, revocable, each with a scope, a rate limit and an expiry. A client can also [ask for one by URL](04-api-keys-and-access.md#connecting-a-client-by-url) and an admin approves it |
+| Data plane | `/v1/messages`, `/v1/messages/count_tokens`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/catalog`, `/v1/providers`, `/v1/free-models` |
+| Translation | Every crossing between Anthropic Messages, OpenAI Chat Completions and OpenAI Responses, streaming and tool calls included. A field with no counterpart is dropped or refused with a `400`, as the [lossy edges](06-protocol-translation.md#known-lossy-edges) table says |
+| `count_tokens` | Passed on to an account that can count. Where none can, a local estimate marked `estimated: true` |
+| Embeddings | Passed on to an OpenAI-dialect account, or a `503` that says why none can embed |
+| Providers | A driver for every inference provider in the [registry](03-providers.md#registry) |
+| Claude subscriptions | Login through the `claude` CLI, one `CLAUDE_CONFIG_DIR` per account, direct HTTPS by default and the Agent SDK as fallback. [Fast mode](claude-fast-mode.md) |
+| ChatGPT/Codex subscriptions | Connected with a device code, refreshed ahead of expiry |
+| Routing | Scope intersection, [seven policies](05-routing-and-failover.md#the-seven-load-balancing-policies), one optional overflow account per pool, bounded failover, circuit breaker |
+| Usage and cost | One record per upstream attempt, written off the request path; daily totals; costs estimated from a price table you can override. [Observability](08-observability.md) |
+| Console | Overview, accounts, pools, keys, usage and settings, all on live data |
+| Background work | In-process timers, one Postgres advisory lock per task |
+| `/metrics` | Prometheus text, behind `METRICS_TOKEN` when it is set |
+| Key vending | Pooled non-LLM API keys leased to apps. [Key vending](14-key-vending.md) |
+| Gemini's native API | **Not built**, on purpose. The `gemini` provider uses Google's OpenAI-compatible endpoint; the native protocol would be a fourth dialect |
+
+What is deferred, and why: [10-roadmap.md](10-roadmap.md#deferred).
+
+## The console in pictures
+
+Demo data: ten accounts across five providers, two pools, six keys, 30 days of traffic. Every name, key and
+figure is fake; `bin/screenshots` makes the images again.
+
+| | |
+|---|---|
+| **Overview.** When capacity comes back, and what only a person can fix.<br><br><img alt="Overview: capacity left, three attention rows, timeline of Claude subscription windows" src="../assets/screenshots/overview.png"> | **Accounts.** Grouped by provider, sorted by when each one comes back.<br><br><img alt="Accounts: subscription cards sorted by capacity return" src="../assets/screenshots/accounts.png"> |
+| **Accounts as a list.** One row per account.<br><br><img alt="Accounts list: one row per account with quota bars, usage and actions" src="../assets/screenshots/accounts-list.png"> | **One account.** Cooling down on a spent 5-hour window, with a countdown and the absolute time.<br><br><img alt="Account card: cooling down, 47 minute countdown, spent 5h window" src="../assets/screenshots/account-card.png"> |
+| **Usage.** Metered and notional spend kept apart, then a heatmap per day.<br><br><img alt="Usage: requests, spend, error rate and latency above 30-day calendar heatmaps" src="../assets/screenshots/usage.png"> | **When limits hit.** Provider quota limits by UTC weekday and hour.<br><br><img alt="Rate-limit heatmap by weekday and UTC hour" src="../assets/screenshots/usage-rate-limits.png"> |
+| **Pools.** Each member's state and headroom.<br><br><img alt="Pools: a quota-aware subscription pool and a priority-failover chain" src="../assets/screenshots/pools.png"> | **Keys.** Scope, limits, usage and cost per key.<br><br><img alt="Keys: router key cards with owner, tool, scope, usage and cost" src="../assets/screenshots/keys.png"> |
+| **Light theme.** Overview.<br><br><img alt="Overview in the light theme" src="../assets/screenshots/overview-light.png"> | **Light theme.** Accounts.<br><br><img alt="Accounts in the light theme" src="../assets/screenshots/accounts-light.png"> |
+| **Light theme.** Usage.<br><br><img alt="Usage heatmaps in the light theme" src="../assets/screenshots/usage-light.png"> | **On a phone.** The same cards in one column.<br><br><img alt="Accounts at 390px: reconnect banner, filters and the first cards" src="../assets/screenshots/accounts-mobile.png" width="260"> |
 
 ## Read next
 

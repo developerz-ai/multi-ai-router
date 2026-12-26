@@ -31,12 +31,15 @@ let listOverride: unknown[] | null = null
 let revealGate: ((url: string) => Promise<void>) | null = null
 /** When set, another tab removed the first key: a delete or revoke is a 404 and the row is gone. */
 let removedElsewhere = false
+/** When set, every read of the screen fails: the router is down behind a session that is not. */
+let failing = false
 
 afterEach(() => {
   globalThis.fetch = originalFetch
   listOverride = null
   revealGate = null
   removedElsewhere = false
+  failing = false
 })
 
 interface Mounted {
@@ -65,6 +68,7 @@ function stubFetch(calls: string[]): void {
     const url = typeof input === "string" ? input : input.toString()
     const method = init?.method ?? "GET"
     calls.push(`${method} ${url}`)
+    if (failing) return Response.json({ error: { message: GONE } }, { status: 502 })
     if (removedElsewhere && (method === "DELETE" || url.endsWith("/revoke"))) {
       listOverride = [attributedRow()]
       return Response.json({ error: { message: GONE } }, { status: 404 })
@@ -162,6 +166,31 @@ function fieldLabelled(text: string): HTMLInputElement {
 }
 
 describe("KeysRoute", () => {
+  // Reading a query's `data` after a failed first load throws. The header, the mint button and the
+  // retry went with it, for a card that said the console had been updated.
+  test("a list that fails to load is an error card with a retry, and the screen stays", async () => {
+    failing = true
+    stubFetch([])
+    const { dispose, container } = mount()
+    try {
+      await settle()
+      expect(container.textContent).toContain("Keys could not be loaded")
+      expect(container.textContent).toContain("Mint key")
+
+      failing = false
+      const retry = [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Try again",
+      )
+      retry?.click()
+      await settle()
+      expect(container.textContent).not.toContain("Keys could not be loaded")
+      expect(container.querySelectorAll("article").length).toBeGreaterThan(0)
+    } finally {
+      dispose()
+      container.remove()
+    }
+  })
+
   test("does not mint with no accounts while pools are still loading", async () => {
     const calls: string[] = []
     stubFetch(calls)

@@ -78,7 +78,10 @@ export const resetSource = pgEnumFrom("reset_source", ResetSource.options)
 export const costBasis = pgEnum("cost_basis", ["metered", "notional", "unknown"])
 export type CostBasis = (typeof costBasis.enumValues)[number]
 
-/** Not in core: the scheduler's task list is a db/scheduler concern. */
+/**
+ * Not in core: the scheduler's task list is a db/scheduler concern. `usage_rollup` is no longer a
+ * task: its name stays for the run rows that carry it, and for a release that still runs it.
+ */
 export const scheduledTask = pgEnum("scheduled_task", [
   "janitor_sweep",
   "usage_rollup",

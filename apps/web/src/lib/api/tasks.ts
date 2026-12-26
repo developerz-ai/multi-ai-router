@@ -38,7 +38,6 @@ export interface TaskHealthRow {
 /** The `scheduled_task` Postgres enum, spelled for a human. Adding a task adds a key here. */
 const TASK_LABELS: Readonly<Record<string, string>> = {
   janitor_sweep: "Janitor",
-  usage_rollup: "Usage rollup",
   oauth_state_purge: "OAuth state purge",
   quota_floor_refresh: "Quota floor refresh",
   plan_quota_read: "Plan quota read",
@@ -68,7 +67,6 @@ export function taskLabel(task: string): string {
 
 const TASK_ITEMS: Readonly<Record<string, string>> = {
   janitor_sweep: "rows deleted",
-  usage_rollup: "records rolled up",
   oauth_state_purge: "rows deleted",
   quota_floor_refresh: "accounts refreshed",
   config_dir_reap: "directories removed",

@@ -23,7 +23,7 @@ const SHORT_NAME: Readonly<Partial<Record<ProviderId, string>>> = {
   "opencode-oauth": "OpenCode",
 }
 
-export function familyName(provider: string): string {
+function familyName(provider: string): string {
   return Object.hasOwn(SHORT_NAME, provider)
     ? (SHORT_NAME[provider as ProviderId] ?? provider)
     : providerDisplayName(provider)

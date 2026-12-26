@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
+import { findProvider } from "../../src/lib/api/providers"
 import type { AccountView } from "../../src/lib/api/types"
+import { loadedData } from "../../src/lib/loaded"
+import { useProviders } from "../../src/lib/queries/providers"
 import { AccountConnect } from "../../src/routes/accounts/AccountConnect"
 import { ReconnectSequence } from "../../src/routes/accounts/ReconnectSequence"
 
@@ -224,6 +227,112 @@ describe("AccountConnect with autoBegin", () => {
       dispose()
       container.remove()
     }
+  })
+})
+
+/**
+ * The run's parent reads the provider's flow from the same list, so while that read fails the flow
+ * is null too, and nothing on the page knows which sign-in the provider takes.
+ */
+describe("a guided run whose providers list fails first", () => {
+  const CHATGPT = {
+    ...PROVIDER_LIST.providers[0],
+    id: "openai-oauth",
+    connectFlow: "oauth",
+    deviceSignIn: true,
+  }
+
+  function GuidedRun(props: { readonly account: AccountView }) {
+    const providers = useProviders()
+    const flow = () =>
+      findProvider(loadedData(providers) ?? [], props.account.provider)?.connectFlow ?? null
+    return (
+      <AccountConnect
+        account={props.account}
+        autoBegin
+        connectFlow={flow()}
+        nowMs={Date.now()}
+        onClose={() => {}}
+        progress={{ index: 1, total: 1 }}
+      />
+    )
+  }
+
+  async function run(row: AccountView, check: (posts: () => string[]) => Promise<void>) {
+    const calls: string[] = []
+    let down = true
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push(`${init?.method ?? "GET"} ${url}`)
+      if (url.endsWith("/providers")) {
+        return down
+          ? Response.json({ error: { message: "the router is down" } }, { status: 502 })
+          : Response.json({ providers: [...PROVIDER_LIST.providers, CHATGPT] })
+      }
+      return Response.json({
+        accountId: "acc-1",
+        mode: "reconnect",
+        status: "waiting",
+        authorizeUrl: "https://example.test/authorize",
+        verificationUrl: "https://example.test/device",
+        userCode: "QRST-5678",
+        intervalSeconds: 60,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        capture: "paste",
+      })
+    }) as typeof fetch
+    const [live, setLive] = createSignal(row)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <GuidedRun account={live()} />
+        </QueryClientProvider>
+      ),
+      container,
+    )
+    const posts = () => calls.filter((call) => call.startsWith("POST"))
+    try {
+      await settle()
+      expect(posts()).toEqual([])
+      expect(document.body.textContent).toContain("The provider list could not be loaded")
+      expect(document.body.textContent).not.toContain("takes a key")
+
+      down = false
+      const retry = [...document.body.querySelectorAll("button")].find(
+        (button) => button.textContent === "Try again",
+      )
+      retry?.click()
+      await settle()
+      expect(posts()).toHaveLength(1)
+      await check(posts)
+
+      // The account list and the providers list both refetch: neither is a second start.
+      setLive({ ...row, updatedAt: "2026-08-03T00:00:00.000Z" })
+      await client.refetchQueries()
+      await settle()
+      expect(posts()).toHaveLength(1)
+    } finally {
+      dispose()
+      client.clear()
+      container.remove()
+    }
+  }
+
+  test("a device-code-only account waits, then starts by code and never by paste", async () => {
+    await run(account({ provider: "openai-oauth" }), async (posts) => {
+      expect(posts()[0]).toContain("/accounts/acc-1/connect/device?")
+      expect(document.body.textContent).toContain("QRST-5678")
+    })
+  })
+
+  test("a Claude account starts once when the read recovers", async () => {
+    await run(account(), async (posts) => {
+      expect(posts()[0]).toMatch(/\/accounts\/acc-1\/(re)?connect$/)
+      expect(document.body.textContent).toContain("https://example.test/authorize")
+    })
   })
 })
 

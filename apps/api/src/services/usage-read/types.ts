@@ -140,6 +140,11 @@ export interface UsageCoverage {
   readonly historicalPrecision: "day"
   readonly legacy: boolean
   readonly incomplete: boolean
+  /**
+   * The window cuts through a day older than raw retention, so the figures count that whole UTC day
+   * and not only the part asked for.
+   */
+  readonly wholeDays: boolean
   readonly bucketWidth: number
   readonly maxChartPoints: number
   readonly retainedDetail: {

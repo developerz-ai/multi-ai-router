@@ -79,16 +79,11 @@ describe("clientRecipes", () => {
   test("Claude Code leads with the claudes launcher, which never carries the key", () => {
     const [launcher, env] = recipe("claude-code").snippets
     expect(launcher?.label).toContain("claudes (recommended)")
-    expect(launcher?.text).toContain("git clone https://github.com/developerz-ai/claudes.git")
-    expect(launcher?.text).toContain(`claudes login --url "${BASE}"`)
+    // The scoped name: plain `claudes` on npm is an unrelated package.
+    expect(launcher?.text).toBe(
+      `npm i -g @developerz.ai/claudes && \\\nclaudes login --url "${BASE}" && \\\nclaudes doctor`,
+    )
     expect(launcher?.text).not.toContain(KEY)
-    // One && chain: a clone refused because `claudes` exists must not run whatever is in there.
-    expect(
-      launcher?.text
-        .split("\n")
-        .slice(0, -1)
-        .every((line) => line.endsWith("&& \\")),
-    ).toBe(true)
     expect(env?.text).toContain(KEY)
   })
 
@@ -126,7 +121,7 @@ describe("clientRecipes", () => {
 
   test("lol leads with one command, which signs in and never carries the key", () => {
     const [command, config] = recipe("lol").snippets
-    expect(command?.text).toBe(`lol init ${BASE}`)
+    expect(command?.text).toBe(`lol connect ${BASE}`)
     expect(config?.label).toBe("~/.lol/config.toml")
     // The bare origin: lol adds /v1 itself.
     expect(config?.text).toBe(`[router]\nurl = "${BASE}"\nkey = "${KEY}"`)

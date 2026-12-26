@@ -14,7 +14,7 @@ import { type DriveOptions, runScenario, SCENARIOS, type ScenarioResult } from "
  * because a timing measurement on a shared CI runner is a flaky test, and a flaky gate is a gate
  * people learn to ignore.
  *
- * Scope: both non-SDK egress paths, streamed and not. The Agent-SDK path spawns a subprocess per
+ * Scope: every non-SDK egress path, streamed and not. The Agent-SDK path spawns a subprocess per
  * request and is the budget's labeled exception — benching it here would report the subprocess.
  */
 

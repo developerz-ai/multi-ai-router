@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **M1 through M9 are all done.** The capability table in the [README](../../README.md#-status)
+Status: **M1 through M9 are all done.** The capability table in the [overview](00-overview.md#what-is-built)
 is the authoritative statement of what runs today; this page is the order the work happened in, what
 has been [decided](#decided), and what remains genuinely open (see
 [Open questions](#open-questions) below — those are design uncertainties, not missing code).

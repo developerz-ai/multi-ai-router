@@ -4,8 +4,9 @@ import type { IconName } from "../components/Icon"
 import type { Component } from "../lib/solid-compat"
 
 // The lazy route table. Every screen is a separate chunk, so the login page
-// ships the shell and nothing else — an operator console that hands the whole
-// console to an unauthenticated visitor is doing it wrong.
+// ships its own screen and the shared components, and no other screen: an
+// operator console that hands the whole console to an unauthenticated visitor
+// is doing it wrong.
 //
 // This module stays cheap on purpose: paths, labels, icon names and import
 // thunks. The thunks are not called until a route matches, and the `IconName`
@@ -73,15 +74,15 @@ function hasUnsafeCharacter(value: string): boolean {
 }
 
 /** Rendered outside the authed shell. */
-export const LoginScreen = lazy(() => import("../routes/LoginRoute"))
+const LoginScreen = lazy(() => import("../routes/LoginRoute"))
 
 /** One question from outside the console, so it has its own small frame and is not in the nav. */
-export const ConnectScreen = lazy(() => import("../routes/ConnectRoute"))
+const ConnectScreen = lazy(() => import("../routes/ConnectRoute"))
 
 /** The authed shell itself: sidebar, drawer, skip link, theme toggle. */
-export const AppShell = lazy(() => import("../layout/AppLayout"))
+const AppShell = lazy(() => import("../layout/AppLayout"))
 
-export const NotFoundScreen = lazy(() => import("../routes/NotFoundRoute"))
+const NotFoundScreen = lazy(() => import("../routes/NotFoundRoute"))
 
 /**
  * The documented console surfaces, in the order an operator works through
@@ -137,8 +138,11 @@ export const CONSOLE_ROUTES: readonly ConsoleRoute[] = [
  * The console children are spread from `CONSOLE_ROUTES` rather than listed
  * twice: one table means a screen cannot appear in the nav and go unrouted. The
  * `*` leaf is the last child, so it only matches what no console screen claims.
+ *
+ * The router process answers these paths with the page and any other with a `404`, from its own list
+ * (`apps/api/src/routes/console-paths.ts`). A new screen goes in both; a test holds them equal.
  */
-const routes = defineRoutes([
+export const ROUTE_TREE = defineRoutes([
   { path: LOGIN_PATH, component: LoginScreen },
   { path: CONNECT_PATH, component: ConnectScreen },
   {
@@ -152,4 +156,4 @@ const routes = defineRoutes([
  * The app's single router instance: it is the provider component, and mounting
  * it needs no children — the outlet is rendered inside its route tree.
  */
-export const Router = createRouter({ routes })
+export const Router = createRouter({ routes: ROUTE_TREE })

@@ -8,6 +8,8 @@
 .scroller {
   @include card;
 
+  // So a line of prose can be as wide as what is seen of the table (`.pinned`).
+  container-type: inline-size;
   overflow-x: auto;
   // A horizontal swipe that runs out of table must not become a browser
   // back-gesture.
@@ -30,11 +32,20 @@
 }
 
 .caption {
-  padding: var(--space-3) var(--space-4);
   color: var(--text-muted);
   font-size: var(--text-xs);
   text-align: start;
   border-bottom: 1px solid var(--border);
+}
+
+// Prose across the whole table: it stays in view and wraps there, instead of running on under the
+// edge of a table wider than the screen.
+.pinned {
+  display: block;
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100cqi;
+  padding: var(--space-3) var(--space-4);
 }
 
 .headCell {
@@ -53,7 +64,9 @@
 
 .cell {
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  // Above the row, not below it: the next row's pinned cell is opaque and, at a fractional height,
+  // paints over the last pixel of this one.
+  border-top: 1px solid var(--border);
   vertical-align: middle;
 }
 
@@ -61,8 +74,8 @@
   transition: background var(--duration-fast) var(--ease-out);
 }
 
-.row:last-child .cell {
-  border-bottom: 0;
+.row:first-child .cell {
+  border-top: 0;
 }
 
 .row:hover .cell {
@@ -107,7 +120,7 @@
 }
 
 .empty {
-  padding: var(--space-7) var(--space-4);
+  padding: var(--space-6) 0;
   color: var(--text-muted);
   text-align: center;
 }

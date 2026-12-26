@@ -108,7 +108,7 @@ async function mountAt(
   run: (mount: Mount) => void | Promise<void>,
   options: {
     readonly providersFail?: boolean
-    /** Runs after mount, before any read resolves — an operator pressing a filter early. */
+    /** Runs after mount, before any read resolves. */
     readonly beforeLoad?: (container: HTMLElement) => void
   } = {},
 ) {
@@ -266,22 +266,39 @@ test("an unknown id says the account no longer exists and presses nothing", asyn
   })
 })
 
-test("a recheck link clears a filter hiding its card, then reveals and focuses it", async () => {
+test("a link that had to wait clears a filter chosen meanwhile, then reveals its card", async () => {
   await mountAt(
-    "?recheck=cool",
-    async ({ container, urls }) => {
-      await frame()
-      const card = container.querySelector('article[data-card-id="cool"]')
-      expect(card).not.toBeNull()
-      expect(card?.contains(document.activeElement)).toBe(true)
-      expect(
-        container
-          .querySelector('[aria-label="Filter by status"] button[data-value=""]')
-          ?.getAttribute("aria-pressed"),
-      ).toBe("true")
-      expect(urls.some((url) => url.startsWith("POST"))).toBe(false)
+    "?reconnect=sub",
+    async ({ container, healProviders }) => {
+      statusChip(container, "disabled").click()
+      await settle()
+      expect(container.querySelector('article[data-card-id="sub"]')).toBeNull()
+
+      healProviders()
+      const retry = [...container.querySelectorAll("button")].find((b) => b.textContent === "Retry")
+      retry?.click()
+      await settle()
+      expect(container.querySelector('article[data-card-id="sub"]')).not.toBeNull()
+      expect(statusChip(container, "").getAttribute("aria-pressed")).toBe("true")
+      expect(dialogTitles()).toContain("Re-authorize account")
     },
-    { beforeLoad: (container) => statusChip(container, "disabled").click() },
+    { providersFail: true },
+  )
+})
+
+test("before the list answers there is nothing to filter and no count to state", async () => {
+  await mountAt(
+    "",
+    ({ container }) => {
+      expect(container.textContent).toContain("3 accounts")
+      expect(statusChip(container, "")).not.toBeNull()
+    },
+    {
+      beforeLoad: (container) => {
+        expect(container.textContent).not.toContain("0 accounts")
+        expect(container.querySelector('[aria-label="Filter by status"]')).toBeNull()
+      },
+    },
   )
 })
 

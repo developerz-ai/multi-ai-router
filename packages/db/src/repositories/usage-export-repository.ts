@@ -35,7 +35,7 @@ export interface UsageExportRow {
 }
 
 /**
- * Reads at most `limit` export rows over the same three-source union the summary totals read
+ * Reads at most `limit` export rows over the same facts the summary totals read
  * (`historySource`, without the hourly flag), under the same filter predicate. That shared source
  * is what makes the per-column sums of the file equal the summary for the same filters.
  *

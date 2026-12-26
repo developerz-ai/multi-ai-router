@@ -50,9 +50,10 @@
 
 // The native arrow is kept: a hand-drawn one has to be re-tinted per scheme and
 // gains nothing. Only the padding is reserved so a long option does not collide
-// with it.
+// with it, and one that does not fit ends in an ellipsis, not mid-letter.
 .select {
   padding-inline-end: var(--space-5);
+  text-overflow: ellipsis;
 }
 
 .hint {

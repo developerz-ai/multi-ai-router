@@ -24,7 +24,7 @@ your providers' terms for shared and programmatic access.
 | **A stranger with no credential** | Get an operator to approve a key for them; fill the router with requests that wait for one | The approval page shows the code to compare, who asks and from where, and what approving grants; every approval is a named, revocable, audited key; requests are bounded in total and per address. See [Connecting a client by URL](#connecting-a-client-by-url) |
 | **Read access to the Postgres database** (dump, replica, stolen volume) | Lift upstream tokens and router keys | Every credential column and every key value is AES-256-GCM ciphertext. The key is `ENCRYPTION_KEY` from the environment, never in the database, never in a dump |
 | **Read access to the `CLAUDE_CONFIG_DIR` volume** | Lift live Claude subscription credentials | This is the one credential store the database does *not* hold. It is secret material: restricted file mode, non-root owner, backed up and permissioned like the DB dump. See below |
-| **Read access to logs** | Harvest secrets from request/error output | Redaction is on by default and is a tested unit. Bodies are not logged. No credential appears in any error returned to a client |
+| **Read access to logs** | Harvest secrets from request/error output | Redaction is on by default and is a tested unit. Bodies are not logged; an upstream's error message is, [cut short](#what-is-stored-and-what-is-not). No credential appears in any error returned to a client |
 | **Network attacker** | Intercept keys or tokens in flight; forge admin requests | HTTPS assumed in front; `Secure` + `httpOnly` + `SameSite=Strict` cookies; CSRF token on every mutating admin request; upstream calls are TLS to pinned hosts |
 | **Operator** (you) | Mistakes: leaking `ENCRYPTION_KEY`, exposing the admin plane, losing the volume | Boot-time validation with loud failure; hardening checklist below; audit events for every admin-plane mutation |
 
@@ -96,6 +96,32 @@ advertised context contains neither the Account id nor the config-dir path
 
 Dispatch, idle queries, and account test probes share these options and assert them in regression
 tests.
+
+## What is stored, and what is not
+
+**The router stores counters, credentials and configuration. It never stores prompts or answers** (owner
+ruling, 2026-12-26). No table has a column for either.
+
+| Where | What it holds |
+|---|---|
+| Usage rows, one per upstream attempt | Ids of the key, account and pool; provider and model name; API surface; token counts; estimated cost; timings; status, outcome and error class. Also two values the client chose: its session header and its `x-request-id`, as sent |
+| Session rows | Which account holds a conversation. For Claude subscriptions also SHA-256 hashes of its messages, to tell a continued conversation from an edited one. A client that sends no session header is known by a hash of the conversation's opening. Never text. Removed after `RETENTION_SESSIONS_HOURS` without use |
+| Configuration | Accounts, pools, keys, price overrides. Credentials and key values are encrypted ([below](#secrets-at-rest)) |
+| Audit events | Who changed what in the admin plane, from which address and browser |
+| Key leases | Which key leased which vended key and when, and up to 500 characters the app sent about it, with credentials scrubbed |
+
+What expires when: [09-deployment.md](09-deployment.md#cleanups--retention).
+
+**Conversation text can still end up in these places:**
+
+| Place | When | Limit |
+|---|---|---|
+| Claude transcripts on the `claude-config` volume, in cleartext | A Claude subscription request goes through the Agent SDK. The `claude` CLI writes the conversation to `projects/` under that account's `CLAUDE_CONFIG_DIR`, to resume it on the next turn. When another account takes over, the transcript is copied there | Deleted once `RETENTION_SDK_TRANSCRIPT_HOURS` (24) pass without a turn; the sweep runs every `SDK_TRANSCRIPT_SWEEP_INTERVAL_MINUTES` (60). Direct HTTP ([fast mode](claude-fast-mode.md)) writes none, and with `CLAUDE_FAST_ONLY=true` no client request uses the SDK. Fast mode needs the amd64 image: on arm64 every subscription request uses the SDK |
+| The log | An upstream refuses a request. Bodies are never logged, but the line quotes the upstream's own error message, and an upstream may repeat part of the request in it | Credentials are scrubbed first, then the quote is cut to `LOG_REASON_MAX_CHARS` (200). An error object in a line is cut at 500 characters |
+| Your error tracker | Only with `SENTRY_DSN` set, for `5xx` errors | Scrubbed like the log. No headers, bodies or variables are collected |
+| Memory | The last translated turn of a conversation, so the next one is not translated again | `TRANSLATION_REUSE_IDLE_SECONDS` (600) without a turn, `TRANSLATION_REUSE_MAX_BYTES` in all; `0` keeps none |
+
+What the provider keeps is between you and the provider. [Free hosts](../free.md) often train on prompts.
 
 ## Secrets at rest
 
@@ -286,25 +312,25 @@ concurrency remains a per-process CPU guard, reserved before awaiting shared adm
 
 | Element | Rule |
 |---|---|
-| Identity | One principal. OIDC pins it to a configured email; the local password runs as `local-admin`. No user table |
-| Authentication | Generic OIDC discovery + authorization code + PKCE S256 — the signed ID token must match issuer, audience, nonce, timestamps, verified email, configured admin email, and optional subject pin — **or** the optional local admin password: an argon2id hash in Postgres set by `bin/admin set-password`, off by default. Boot requires at least one. See [13-admin-oidc.md](13-admin-oidc.md) |
+| Identity | One principal. OIDC admits the configured emails, or whoever carries the required claims, all as that one admin; the local password runs as `local-admin`. No user table |
+| Authentication | Generic OIDC discovery + authorization code + PKCE S256 — the signed ID token must match issuer, audience, nonce, timestamps and a verified email, plus the configured gates: the list of admin emails, the required claims, or both, and an optional subject pin — **or** the optional local admin password: an argon2id hash in Postgres set by `bin/admin set-password`, off by default. Boot requires at least one. See [13-admin-oidc.md](13-admin-oidc.md) |
 | Break glass | `ADMIN_API_TOKEN` authenticates the same admin API without a browser and is audited separately as `admin-api-token` |
 | Session | Either login issues an httpOnly, `SameSite=Strict`, `Secure`, `__Host-` cookie with a bounded lifetime — the *same* session record; the password door is a second way to obtain it, not a second model. Logout invalidates server-side. `SESSION_COOKIE_INSECURE` drops `Secure`+`__Host-` for a plain-HTTP install and nothing else |
 | CSRF | A token is required on every mutating admin request. `SameSite=Strict` is the belt; the token is the braces |
 | Throttling | Local-password attempts are throttled per client IP on the login-throttle seam and lock after `ADMIN_LOGIN_MAX_ATTEMPTS`. Every rejection — wrong password, unconfigured door, locked address — returns one sentence, byte-identical to the OIDC callback's, so a prober cannot tell them apart |
 | MFA | For OIDC, enrollment and MFA policy belong to the IdP. The local password has no second factor — which is exactly why it is loopback-only by default |
-| Console assets | The built SPA is served from `WEB_ROOT` at the root, mounted **last** and never for a path under `/api`, `/v1`, `/healthz`, `/readyz` or `/metrics`. The history-API fallback reads one fixed filename, so the request path never reaches it. A path that escapes the root, or that the filesystem cannot name at all (a NUL byte, past `PATH_MAX`), gets the shell or a `404` — never a file outside the root, and never a `500` an unauthenticated caller can mint on demand. A path with a dot-segment (`/.git/config`, `/.env`) and a missing `/assets/*` file are `404`s, not the shell: a `200` told every scanner the file existed, and a stale tab importing a vanished bundle needs a `404` to know to reload |
+| Console assets | The built SPA is served from `WEB_ROOT` at the root, mounted **last** and never for a path under `/api`, `/v1`, `/healthz`, `/readyz` or `/metrics`. Only a console screen's path (`routes/console-paths.ts`) gets the page, always from one fixed filename, and only `/assets/*` is read from disk by the request's path. Everything else is a `404`: a `200` for `/env` or `/credentials.json` told every scanner the file existed, and a stale tab importing a vanished bundle needs a `404` to know to reload. A path that escapes the root, or that the filesystem cannot name at all (a NUL byte, past `PATH_MAX`), is a `404` too — never a file outside the root, and never a `500` an unauthenticated caller can mint on demand |
 | Page headers | Every page a browser renders from the router carries `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` (`routes/page-headers.ts`). The console may load its own origin's files and nothing else (`default-src 'self'; img-src 'self' data:`, the `data:` being its icon): no inline script and no inline style, so neither may be added to `apps/web/index.html`. The two callback pages admit only their own style and their own redirect script, by hash. Both forbid framing, `<base>` and plugins. The data plane and the admin API render nothing and carry none of these |
 
 ### Admin OIDC
 
-The browser starts at `GET /api/admin/auth/oidc/start`. The router fetches the issuer's discovery document, requires advertised PKCE S256 support, creates one-shot state with a nonce and encrypted verifier, and redirects to the authorization endpoint. The callback consumes state before validating the principal, exchanges the code with the same redirect URI and verifier, verifies the RS256 ID token against the issuer's JWKS, then applies the email and optional subject pins.
+The browser starts at `GET /api/admin/auth/oidc/start`. The router fetches the issuer's discovery document, requires advertised PKCE S256 support, creates one-shot state with a nonce and encrypted verifier, and redirects to the authorization endpoint. The callback consumes state before validating the principal, exchanges the code with the same redirect URI and verifier, verifies the RS256 ID token against the issuer's JWKS, then applies the email list, the required claims and the optional subject pin, whichever are set.
 
 The callback route is public by necessity: a cross-site top-level redirect cannot carry the `SameSite=Strict` admin cookie. Its authority is the high-entropy, short-lived, single-use state plus PKCE and nonce — not an existing session. Every rejection is collapsed to one operator-facing sentence. The server may log a bounded diagnostic kind, but never a token, code, state, verifier, client secret, or claim payload.
 
 The IdP must put `email` and `email_verified` in the signed ID token. A provider that serves those claims only from userinfo must enable its “userinfo in ID token” setting; accepting a second, unsigned-or-differently-bound principal response would widen the security boundary for no benefit.
 
-The admin plane may be internet-facing when HTTPS and this OIDC contract protect it. That posture does not turn the router into multi-tenant SaaS: one configured email, optionally one immutable `sub`, receives the only browser session.
+The admin plane may be internet-facing when HTTPS and this OIDC contract protect it. That posture does not turn the router into multi-tenant SaaS: everyone the configured emails or claims admit is the same one admin, with no roles.
 
 ### The local admin password, and what enabling it costs
 
@@ -333,8 +359,8 @@ key into the admin plane. Conversely, an admin session is not accepted on `/v1/*
 | Keeps the diagnostic | A connection string keeps its host and a URL keeps its path — only the credential inside is replaced. Everything else is replaced whole. One price: a URL with a port and an `@` later in its path (`https://host:8080/a@b`, `https://registry.npmjs.org:443/@scope/pkg`) loses its host and port, because a password may hold an unencoded `/`. The boot-path scrubber (`scrubCredentials` in `packages/core`) pays one more: it now redacts query parameter names it ignored before, so a `?job_key=build-42` on a migration line is logged as `?job_key=[REDACTED]` — over-redaction, and the house's accepted trade. Both redactors take the same parameter names, so what one scrubs the other cannot expose |
 | Failed statements | A database error quotes the values its statement was bound to, which may be an OAuth `state` or a credential envelope. The error handler drops them from the error and every cause before anything is logged or captured (`logging/query-error.ts`); the statement and the stack stay. Text that was already flattened loses everything after `params: `, because a value may hold a newline or a line shaped like a stack frame |
 | Tested unit | Pure function, its own test file, with one assertion per secret shape and a nested case three levels deep. A new provider credential shape means a new fixture. `apps/api/test/unit/redact-differential.test.ts` freezes the pre-fix pattern sets of both redactors and compares old against new over a seeded corpus, so a rule change that quietly drops coverage fails the build |
-| Bodies | Request and response bodies are never logged, at any level. Prompts are user data |
-| Client-facing errors | No credential, no token fragment, no decrypted material, and no upstream account identity ever appears in an error returned to a client — see [06-protocol-translation.md](06-protocol-translation.md) |
+| Bodies | Request and response bodies are never logged, at any level. Prompts are user data. The one way text gets in is an upstream's own error message, cut short: [What is stored, and what is not](#what-is-stored-and-what-is-not) |
+| Client-facing errors | No credential, no token fragment and no decrypted material ever appears in an error returned to a client. Accounts are named by an opaque id (`acct_…`); an account that needs a new login is also named by its label, so a person knows which one to reconnect. Do not put anything private in a label — see [06-protocol-translation.md](06-protocol-translation.md) |
 
 ## OAuth flow safety
 
@@ -516,10 +542,10 @@ Threat notes:
 | The database alone (dump, replica, volume) | Metadata, usage history, and audit trail are exposed. Credentials and key values are ciphertext — not usable |
 | `ENCRYPTION_KEY` alone | Nothing, without the database |
 | **Database + `ENCRYPTION_KEY`** | Total compromise: every upstream credential and every router key. Rotate upstream credentials, re-auth every OAuth account, mint new keys, and rotate `ENCRYPTION_KEY` |
-| The `CLAUDE_CONFIG_DIR` volume | Every Claude subscription it holds, immediately and without `ENCRYPTION_KEY` — the credentials are live in the SDK's own format. Recovery is re-running the SDK login for each affected Account, which invalidates the old directory |
+| The `CLAUDE_CONFIG_DIR` volume | Every Claude subscription it holds, immediately and without `ENCRYPTION_KEY` — the credentials are live in the SDK's own format — and the recent [Agent-SDK transcripts](#what-is-stored-and-what-is-not). Recovery is re-running the SDK login for each affected Account, which invalidates the old directory |
 | A compromised IdP admin or the configured OIDC principal | Full control of the admin plane: keys can be read and minted, accounts read (but not their credentials — no endpoint returns them). Revoke the IdP session/credential and rotate the OIDC client secret if the client was affected |
 | The local admin password | The same full control of the admin plane as a compromised OIDC principal. Rotate with `bin/admin set-password` (or close the door with `bin/admin delete-password`); both delete every password-login session in the same run. A restart does **not** end sessions — they are Postgres rows. Running replicas drop a deleted session within `ADMIN_SESSION_REVALIDATE_SECONDS` |
-| Logs | Metadata only: request ids, model names, token counts, account labels. No prompts, no credentials |
+| Logs | Request ids, session ids, model names, token counts, key names, account ids and labels, client addresses on admin lines. No credentials and no bodies; at most the first characters of an upstream's error message |
 | An admin session cookie | Admin-plane access until the session expires or is invalidated: logout, `bin/admin revoke-sessions [--user <email>]`, a password change for `local-admin`, or removing the email from `ADMIN_OIDC_ADMIN_EMAIL` (re-checked on every request) |
 
 ## Hardening checklist

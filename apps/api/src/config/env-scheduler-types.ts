@@ -8,8 +8,6 @@
 export interface SchedulerConfig {
   readonly lockPoolMaxConnections: number
   readonly localCapacityRetryMs: number
-  /** Usage record rollup interval, in minutes. */
-  readonly usageRollupIntervalMinutes: number
   /**
    * How often the weekly usage report task checks whether a report is due, in minutes. The week and
    * the instant it becomes due are `usageReport`; this only bounds how late a due report can start.

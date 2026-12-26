@@ -17,6 +17,8 @@ import { KINDS, traffic } from "../support/release-rig/traffic"
 setDefaultTimeout(110_000)
 const fixture = ownDatabaseFixture("release_login", 4)
 const SECOND = 1_000
+/** Three to four seconds a stream: longer than the grace. Only the login must outlast a process here. */
+const PAST_THE_GRACE = (): number => 30 + Math.floor(Math.random() * 10)
 
 let stage: ReleaseStage
 const processes: RouterProcess[] = []
@@ -72,6 +74,7 @@ describe.skipIf(!ownDatabaseUrl)("a Claude login renewed during a release", () =
       claude,
       "quiet",
       1,
+      () => 10,
     )
     await Bun.sleep(SECOND)
     await load.finish()
@@ -107,7 +110,7 @@ describe.skipIf(!ownDatabaseUrl)("a Claude login renewed during a release", () =
       const oldPort = await old.port
       balancer.set([oldPort])
       const key = await stage.createKey(`http://127.0.0.1:${oldPort}`, "rig-sdk")
-      const load = traffic(balancer.port, key, claude, "sdk", 3)
+      const load = traffic(balancer.port, key, claude, "sdk", 3, PAST_THE_GRACE)
       await stage.provider.claude.asked()
 
       const next = router(settings)

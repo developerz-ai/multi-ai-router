@@ -1,3 +1,4 @@
+import { modelThrottle } from "./chain-recovery"
 import type { AttemptRelay, SuccessClock } from "./chain-relay-types"
 import { breakerOptionsFor } from "./health"
 import type { ServableCandidate } from "./plan"
@@ -32,8 +33,20 @@ export function createRelayHealth(
     },
     settle(verdict: RelayVerdict): void {
       const limited = rateLimited()
-      if (!committed) at.recovery?.finish(limited ? "failed" : verdict.recovery)
-      if (verdict.failure !== null && verdict.recovery !== "succeeded") {
+      // A throttle on this model alone holds the model and says nothing about the account, as before
+      // the first byte (`chain-recovery.ts`).
+      const throttled = verdict.failure !== null && modelThrottle(servable, verdict.failure)
+      if (!committed)
+        at.recovery?.finish(limited ? "failed" : throttled ? "uncertain" : verdict.recovery)
+      if (verdict.failure !== null && throttled) {
+        health.throttleModel(
+          accountId,
+          servable.upstreamModel,
+          verdict.failure,
+          clock.now(),
+          breakerOptionsFor(servable.driver.authKind),
+        )
+      } else if (verdict.failure !== null && verdict.recovery !== "succeeded") {
         const observation =
           committed && at.observation !== undefined
             ? (health.followAttempt?.(accountId, at.observation) ?? at.observation)

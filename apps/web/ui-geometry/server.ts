@@ -37,9 +37,10 @@ export interface StaticServer {
 }
 
 /**
- * Serve `distDir` with the SPA's history-API fallback: any path that is not a
- * file answers `index.html`, exactly as the router's own SPA handler does, so
- * `/accounts` and `/keys` deep links work.
+ * Serve `distDir` with a history-API fallback: any path that is not a file
+ * answers `index.html`, so `/accounts` and `/keys` deep links work. The router
+ * itself answers `404` for a path with no screen (`apps/api/src/routes/spa.ts`);
+ * here it reaches the console's own not-found page, which a link inside it can.
  */
 export function startStaticServer(distDir: string): Promise<StaticServer> {
   return new Promise((resolve, reject) => {
@@ -63,7 +64,6 @@ export function startStaticServer(distDir: string): Promise<StaticServer> {
         // Resolve inside dist only: a crafted path must not read outside it.
         const path = `${distDir}/${url.pathname}`.replace(/\/+$/, "")
         const file = Bun.file(path)
-        // The fallback is the whole point of the SPA fallback: deep links first.
         return file.exists().then((exists) => {
           if (exists && url.pathname !== "/") return fileResponse(path)
           return fileResponse(`${distDir}/index.html`)

@@ -102,7 +102,7 @@ describe("vend accounts never reach inference routing", () => {
       now: AT,
     })
     expect(registry.expose()).toContain(
-      `router_pool_serving_members{pool_id="${POOL}",kind="inference"} 0`,
+      `router_pool_serving_members{pool_id="${POOL}",kind="inference",pool_name="mixed"} 0`,
     )
   })
 
@@ -138,10 +138,10 @@ describe("vend accounts never reach inference routing", () => {
     // The gauge consumes the vend-filtered warm catalog: the vend account and its membership
     // are absent, so the vend-labelled pool has no inference serving members.
     expect(registry.expose()).toContain(
-      `router_pool_serving_members{pool_id="${POOL}",kind="vend"} 0`,
+      `router_pool_serving_members{pool_id="${POOL}",kind="vend",pool_name="mixed"} 0`,
     )
     expect(registry.expose()).not.toContain(
-      `router_pool_serving_members{pool_id="${POOL}",kind="inference"}`,
+      `router_pool_serving_members{pool_id="${POOL}",kind="inference"`,
     )
   })
 })

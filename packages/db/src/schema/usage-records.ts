@@ -160,10 +160,6 @@ export const usageRecords = pgTable(
      */
     outcome: text("outcome").$type<UsageOutcome>().notNull(),
 
-    /** DB receipt bookkeeping; NULL identifies pre-cutover facts, never the event day. */
-    ingestedAt: timestamp("ingested_at", { withTimezone: true, mode: "date" }).default(
-      sql`clock_timestamp()`,
-    ),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

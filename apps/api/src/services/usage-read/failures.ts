@@ -56,8 +56,8 @@ export const EMPTY_FAILURES: UsageFailures = {
  * Folds one raw per-outcome scan into the shape the console reads.
  *
  * Pure — counts and a comparison. `stitchedAttempts` is the summary's own total, passed in rather
- * than read again. `historyIncomplete` includes missing or unregistered historical contributions,
- * whose absence cannot be proved from equal retained and historical counts alone.
+ * than read again. `historyIncomplete` marks days counted before 2.16, whose gaps equal retained and
+ * historical counts cannot show.
  *
  * Ordering is decided here rather than in SQL: it is at most one row per member of `UsageOutcome`,
  * and "biggest first, ties by name" is a rule worth asserting without a database. The name

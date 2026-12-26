@@ -120,6 +120,11 @@ describe("call arguments: object <-> JSON string", () => {
     expect(inputFromArguments('{"city":"sf"}', "field")).toEqual({ city: "sf" })
   })
 
+  test("every argument the model wrote is carried, whatever it is called", () => {
+    const written = '{"__proto__":{"a":1},"id":1234567890123456789}'
+    expect(JSON.stringify(inputFromArguments(written, "field"))).toBe(written)
+  })
+
   test("an absent or blank arguments string is a no-argument call: {}", () => {
     expect(inputFromArguments(undefined, "field")).toEqual({})
     expect(inputFromArguments("", "field")).toEqual({})

@@ -84,7 +84,7 @@ describe.skipIf(!historyUrl)("summaryAggregates", () => {
     const windows: UsageWindow[] = [
       // Whole days only.
       { from: new Date("1984-01-02T00:00:00Z"), to: new Date("1984-01-07T00:00:00Z") },
-      // Partial edges on both sides: receipts carry the edges, aggregates the middle.
+      // Partial edges on both sides: raw rows carry the edges, counters the middle.
       { from: new Date("1984-01-02T10:00:00Z"), to: new Date("1984-01-05T07:30:00Z") },
       // Wholly before the unpriced measure starts.
       { from: new Date("1984-01-02T00:00:00Z"), to: new Date("1984-01-03T00:00:00Z") },

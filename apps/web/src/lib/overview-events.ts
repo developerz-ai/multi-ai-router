@@ -17,7 +17,7 @@ import { liveWindows } from "./window-liveness"
 // Overview's two summary cards under the timeline, pure half: what comes back in the next twelve
 // hours, and the seven-day window closest to its limit. Pure: list and `nowMs` in.
 
-export const NEXT_HOURS_MS = 12 * 3_600_000
+const NEXT_HOURS_MS = 12 * 3_600_000
 
 export interface NextEvent extends UpcomingReset {
   readonly accountId: string

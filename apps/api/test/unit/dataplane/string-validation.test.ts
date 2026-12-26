@@ -2,13 +2,13 @@ import { expect, test } from "bun:test"
 import { createRoutingScanner } from "../../../src/services/dataplane/body/scanner"
 import { createStringValidation } from "../../../src/services/dataplane/body/string-validation"
 
-test("a long run stops at the next quote or escape and refuses only its own control bytes", () => {
+test("a long run stops at the closing quote and refuses only its own control bytes", () => {
   const chunk = new TextEncoder().encode(`${"x".repeat(2048)}\u0000${"z".repeat(4096)}"\u0001`)
   const whole = createStringValidation()
-  expect(whole.skipLongRun(chunk, 0)).toBe(chunk.length - 2)
+  expect(whole.skipString(chunk, 0)).toBe(chunk.length - 2)
   expect(whole.invalid).toBe(true)
   const after = createStringValidation()
-  expect(after.skipLongRun(chunk, 2049)).toBe(chunk.length - 2)
+  expect(after.skipString(chunk, 2049)).toBe(chunk.length - 2)
   expect(after.invalid).toBe(false)
 })
 

@@ -18,13 +18,17 @@ import { CaptureNotes } from "./ConnectCaptureNotes"
 import styles from "./ConnectDialog.module.scss"
 import { ConnectFooter } from "./ConnectFooter"
 import { ConnectResult } from "./ConnectResult"
+import { SignInUnknown } from "./SignInUnknown"
 
 export interface ConnectDialogProps {
   readonly open: boolean
   /** Null while no account is selected — the dialog renders nothing. */
   readonly account: AccountView | null
-  /** `claude-cli` drives the CLI; `oauth` is a code flow the router runs. Null → not connectable. */
-  readonly connectFlow: ProviderConnectFlow | null
+  /**
+   * `claude-cli` drives the CLI; `oauth` is a code flow the router runs. Null → not connectable.
+   * Undefined → not known yet, because the providers list has not answered.
+   */
+  readonly connectFlow: ProviderConnectFlow | null | undefined
   /**
    * The provider declares a device-code sign-in, so that is its only method: no paste-back, no
    * "Start login" — `devicePanel` is the whole flow.
@@ -137,6 +141,8 @@ export function ConnectDialog(props: ConnectDialogProps) {
     if (step !== undefined) return `Reconnect ${step.index} of ${step.total}`
     return reconnect() ? "Re-authorize account" : "Connect account"
   }
+  const connectable = () =>
+    props.connectFlow !== undefined && props.connectFlow !== null && props.deviceOnly !== true
   const lastStep = () =>
     props.progress !== undefined && props.progress.index >= props.progress.total
 
@@ -153,7 +159,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
             <ConnectFooter
               completed={props.completed !== null}
               completing={props.completing}
-              connectable={props.connectFlow !== null && props.deviceOnly !== true}
+              connectable={connectable()}
               beginning={props.beginning}
               formId={formId}
               lastStep={lastStep()}
@@ -179,6 +185,10 @@ export function ConnectDialog(props: ConnectDialogProps) {
             </p>
           </Show>
 
+          <Show when={props.connectFlow === undefined}>
+            <SignInUnknown />
+          </Show>
+
           <Show when={props.connectFlow === null}>
             <Banner title="This provider takes a key, not a login" tone="info">
               <p>
@@ -188,14 +198,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
             </Banner>
           </Show>
 
-          <Show
-            when={
-              props.connectFlow !== null &&
-              props.deviceOnly !== true &&
-              pending() === null &&
-              props.completed === null
-            }
-          >
+          <Show when={connectable() && pending() === null && props.completed === null}>
             <section class={styles.note}>
               <Show
                 fallback={
@@ -274,7 +277,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
                     </form>
                   </section>
 
-                  <CaptureNotes connectFlow={props.connectFlow} started={started()} />
+                  <CaptureNotes connectFlow={props.connectFlow ?? null} started={started()} />
                 </Show>
               </>
             )}

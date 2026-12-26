@@ -1,5 +1,9 @@
 import type { Dialect } from "@multi-ai-router/core"
-import type { FailureClassification, UpstreamFailureKind } from "../../providers"
+import {
+  type FailureClassification,
+  readErrorFacts,
+  type UpstreamFailureKind,
+} from "../../providers"
 import { openAiChatFailure } from "../translate/shared/response-error"
 import { protocolFailure, readResponseTerminal } from "../usage/response-terminal"
 import { responseObject } from "../usage/response-usage"
@@ -53,15 +57,28 @@ export function classifyPayload(
   const own = input.driver.responseObservation?.inspectPayload?.(payload, event) ?? null
   if (own !== null) return own
   const terminal = readResponseTerminal(input.dialect, payload, event)
-  if (terminal.failure === null) return null
-  return (
-    input.driver.classifyFailure({
-      status: 200,
-      headers,
-      body: errorBody(input.dialect, payload),
-    }) ?? protocolFailure("protocol:explicit-error")
-  )
+  return terminal.failure === null ? null : classifyStatedError(input, headers, payload)
 }
+
+/**
+ * An error a `2xx` states in a frame, by the driver's own rules. The peek reads it here before the
+ * answer is committed and the relay after (`chain-relay.ts`), so one frame means one thing on either
+ * side of the first keepalive.
+ */
+export function classifyStatedError(
+  input: Pick<SuccessPeekInput, "dialect" | "driver">,
+  headers: Headers,
+  payload: unknown,
+): FailureClassification {
+  const body = errorBody(input.dialect, payload)
+  const worded = input.driver.classifyFailure({ status: 200, headers, body })
+  if (worded !== null) return worded
+  const { message } = readErrorFacts(body)
+  return { ...protocolFailure(UNNAMED_ERROR), ...(message === undefined ? {} : { message }) }
+}
+
+/** An explicit error no driver rule names. */
+export const UNNAMED_ERROR = "protocol:explicit-error"
 
 /** The error a payload states, at the top, where the rules and a client's SDK look: OpenRouter states one on the choice. */
 export function errorBody(dialect: Dialect, payload: unknown): unknown {

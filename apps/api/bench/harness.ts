@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import type { Dialect, ProviderId } from "@multi-ai-router/core"
+import type { Dialect, ProviderId, ProviderPreferences } from "@multi-ai-router/core"
 import { Hono } from "hono"
 import { createLogger } from "../src/logging/logger"
 import { errorHandler, notFoundHandler } from "../src/middleware/errorHandler"
@@ -7,6 +7,8 @@ import { requestLogger } from "../src/middleware/logger"
 import { requestId } from "../src/middleware/requestId"
 import { createMetrics, type RouterMetrics } from "../src/observability"
 import type { SessionStore } from "../src/providers"
+import { createFastInvoker } from "../src/providers/claude-fast/invoker"
+import { createSdkConcurrency } from "../src/providers/claude-sdk/concurrency"
 import { metricsRoutes } from "../src/routes/metrics"
 import { dataPlaneRoutes } from "../src/routes/v1"
 import type { RequestSample, RoutableAccount } from "../src/services/dataplane"
@@ -28,6 +30,7 @@ import {
   cipher,
   keyRepository,
   newRouterKey,
+  subscriptionAccount,
 } from "../test/unit/dataplane/fixtures"
 import { benchmarkRecovery } from "./recovery"
 import { type StubUpstream, TRIP_HEADER } from "./upstream"
@@ -48,10 +51,10 @@ import { type StubUpstream, TRIP_HEADER } from "./upstream"
  * start to disagree (`docs/reusable-code.md`).
  *
  * One provider per app, on purpose. A pool mixing two would make the egress path a routing
- * decision, and the bench needs `path="passthrough"` and `path="translate"` to be facts about which
- * app answered, not about which candidate a policy happened to pick. The default app holds a single
- * account; `fleet` gives it a deployment-sized roster of that same provider instead, because the
- * cost of choosing among thirty-one candidates in eleven pools is paid on every prod request and a
+ * decision, and the bench needs each scenario's `path` label to be a fact about which app answered,
+ * not about which candidate a policy happened to pick. The default app holds a single account;
+ * `fleet` gives it a deployment-sized roster of that same provider instead, because the cost of
+ * choosing among thirty-one candidates in eleven pools is paid on every prod request and a
  * one-account catalog cannot show it.
  */
 
@@ -66,6 +69,7 @@ export interface BenchAppOptions {
   readonly provider: ProviderId
   /** The wire the account speaks, when it is not its provider's default. */
   readonly dialect?: Dialect
+  readonly providerPreferences?: ProviderPreferences
   /** Absent: one account, no pools, a key scoped to everything. */
   readonly fleet?: Fleet
   readonly upstream: StubUpstream
@@ -149,6 +153,10 @@ export function benchApp(options: BenchAppOptions): BenchApp {
   // against an environment the middleware does not require.
   const app = new Hono<AppEnv>()
   const trips = new AsyncLocalStorage<string>()
+  const call = (request: Request) => {
+    request.headers.set(TRIP_HEADER, trips.getStore() ?? "")
+    return options.upstream.fetch(request)
+  }
   // Benchmark correlation is out of band: production deliberately strips arbitrary headers.
   app.use("*", (context, next) => trips.run(context.req.header(TRIP_HEADER) ?? "", next))
   app.use("*", requestId())
@@ -171,10 +179,10 @@ export function benchApp(options: BenchAppOptions): BenchApp {
         health,
         cipher: cryptor,
         usage: recorder,
-        fetch: (request) => {
-          request.headers.set(TRIP_HEADER, trips.getStore() ?? "")
-          return options.upstream.fetch(request)
-        },
+        fetch: call,
+        ...(options.provider === "anthropic-oauth"
+          ? { invokeSdk: fastInvoker(call), sdkIsHttp: true }
+          : {}),
         onRequest: (sample) => {
           metrics.observeRequest(sample)
           options.onTerminal?.(sample)
@@ -200,6 +208,25 @@ export function benchApp(options: BenchAppOptions): BenchApp {
   return { app, key, metrics, recorder, settle: () => recorder.flush() }
 }
 
+/** The direct HTTP transport as it runs warm: a slot is free and the login is already read. */
+function fastInvoker(call: StubUpstream["fetch"]) {
+  return createFastInvoker({
+    concurrency: createSdkConcurrency({ global: 64, perAccount: 64 }),
+    credential: () => Promise.resolve(BENCH_LOGIN),
+    resolveModel: (_accountId, model) => model,
+    errorMaxBytes: 65_536,
+    fetch: call,
+  })
+}
+
+/** A placeholder, never a credential: the stub reads none of it. */
+const BENCH_LOGIN = {
+  accessToken: "bench-placeholder",
+  expiresAt: Number.MAX_SAFE_INTEGER,
+  deviceId: "a".repeat(64),
+  accountUuid: "11111111-1111-4111-8111-111111111111",
+}
+
 interface Roster {
   readonly accounts: readonly RoutableAccount[]
   readonly pools: readonly PoolSnapshot[]
@@ -207,12 +234,17 @@ interface Roster {
 
 function buildRoster(options: BenchAppOptions, cryptor: ReturnType<typeof cipher>): Roster {
   const build = (id: string) =>
-    account(id, {
-      provider: options.provider,
-      apiKey: "sk-bench",
-      cipher: cryptor,
-      ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
-    })
+    options.provider === "anthropic-oauth"
+      ? subscriptionAccount(id)
+      : account(id, {
+          provider: options.provider,
+          apiKey: "sk-bench",
+          cipher: cryptor,
+          ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
+          ...(options.providerPreferences === undefined
+            ? {}
+            : { providerPreferences: options.providerPreferences }),
+        })
   const fleet = options.fleet
   if (fleet === undefined) return { accounts: [build("bench-account")], pools: [] }
 

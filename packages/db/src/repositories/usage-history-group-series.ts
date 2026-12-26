@@ -28,9 +28,8 @@ const MEASURES = ["requests", "attempts", "errors", "tokens_in", "tokens_out"]
 /**
  * The sparkline series of all six breakdowns, from one statement.
  *
- * The summary asked this as six `seriesByDimension` statements, each rebuilding the four-source
- * `facts` union and re-parsing the edge days' receipts (prod: about 300 ms apiece, serial on the
- * snapshot's one connection). Here the facts are read once, folded to the (bucket, key, account,
+ * The summary asked this as six `seriesByDimension` statements, each rebuilding the `facts`
+ * union, serial on the snapshot's one connection. Here the facts are read once, folded to the (bucket, key, account,
  * pool, model) grain — sums of sums are exact, the argument the owner/tool fold already rests on —
  * labelled once with both buckets and materialized; one arm per dimension then sums only the ids
  * that dimension's breakdown selected, as `seriesByDimension` does.

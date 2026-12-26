@@ -59,7 +59,7 @@ export function TimelineLane(props: TimelineLaneProps) {
   const future = () => span(props.nowMs, Number.MAX_SAFE_INTEGER)
 
   return (
-    <li class={cx(styles.lane, thin() && styles.thinLane)} data-geometry="account-lane">
+    <li class={styles.lane} data-geometry="account-lane">
       <span class={styles.srOnly}>
         {laneSummary(props.lane, props.nowMs, (ms) => dayTime(ms, props.nowMs))}
       </span>
@@ -223,8 +223,10 @@ function TickLabel(props: { readonly bar: LaneBar; readonly position: number }) 
       class={cx(styles.tickLabel, label().after && styles.tickLabelAfter)}
       style={label().style}
     >
-      {props.bar.label} · {dayName(props.bar.endMs)}
-      {props.bar.estimated ? " est." : ""}
+      <span class={props.bar.spent ? styles.onSpent : undefined}>
+        {props.bar.label} · {dayName(props.bar.endMs)}
+        {props.bar.estimated ? " est." : ""}
+      </span>
     </span>
   )
 }

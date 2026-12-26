@@ -47,7 +47,8 @@ const EXPECTED_TABLES = [
   "api_key_accounts",
   "sessions",
   "usage_records",
-  "usage_daily",
+  "usage_attempt_daily_v2",
+  "usage_request_daily_v2",
   "audit_events",
   "scheduled_task_runs",
   "oauth_states",
@@ -383,7 +384,6 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
     const usage = createUsageRecordRepository(db)
     await usage.insertBatch({ attempts: [row], terminals: [terminal] })
     const history = createUsageHistoryRepository(db)
-    expect(await history.rollupDay(createdAt)).toBeGreaterThan(0)
     const window = { from: new Date("2026-07-24"), to: new Date("2026-07-25") }
     const breakdown = await history.breakdown(window, "accountId", undefined, {})
     expect(breakdown.find((item) => item.id === account.id)).toMatchObject({
@@ -398,7 +398,6 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
       insertedAttempts: 0,
       insertedTerminals: 0,
     })
-    await history.rollupDay(createdAt)
     expect(await history.totals(window, {})).toEqual(before)
   })
 
@@ -489,7 +488,6 @@ describe.skipIf(!runnable)("migrations against a live database", () => {
       ]),
     )
     const history = createUsageHistoryRepository(db)
-    await history.rollupDay(createdAt)
     const breakdown = await history.breakdown(
       { from: new Date("2026-07-26"), to: new Date("2026-07-27") },
       "accountId",

@@ -62,7 +62,11 @@ describe.skipIf(!ownDatabaseUrl)("a release under constant traffic", () => {
       load.slowUploads(READY_GRACE_MS + 1_000)
       const terminatedAt = Date.now()
       old.terminate()
-      setTimeout(() => balancer.set([nextPort]), ENDPOINT_LAG_MS)
+      setTimeout(() => {
+        balancer.set([nextPort])
+        // Enough streams are open across the release; the ones the new process gets need not be as long.
+        load.shortenStreams(10)
+      }, ENDPOINT_LAG_MS)
       expect(await old.exited).toBe(0)
       await Bun.sleep(2_000)
       await load.finish()

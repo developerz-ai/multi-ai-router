@@ -1,11 +1,12 @@
 import { Show } from "solid-js"
 import { type UsageSummary, usageDimensionLabel } from "../../lib/api/usage"
 import { formatCount, formatDate } from "../../lib/format"
+import styles from "./UsageCoverage.module.scss"
 import { UsageFold } from "./UsageFold"
 
 /**
  * The chart and retained-detail panels answer different ranges after raw retention. The warnings
- * (legacy or incomplete history) stay in sight; how the figures are counted folds away (#595).
+ * (legacy or incomplete history, a day counted whole) stay in sight; how the figures are counted folds away (#595).
  */
 export function UsageCoverage(props: {
   readonly summary: Pick<UsageSummary, "coverage" | "bucket">
@@ -14,7 +15,7 @@ export function UsageCoverage(props: {
 }) {
   const coverage = () => props.summary.coverage
   return (
-    <section aria-label="Usage evidence coverage">
+    <section aria-label="Usage evidence coverage" class={styles.root}>
       {/* Warnings stay in sight: they change what a figure means. */}
       <Show when={coverage().legacy}>
         <p>
@@ -25,6 +26,12 @@ export function UsageCoverage(props: {
       <Show when={coverage().incomplete}>
         <p>
           Some history lacks evidence for this exact range. Missing evidence is not zero traffic.
+        </p>
+      </Show>
+      <Show when={coverage().wholeDays}>
+        <p>
+          This window starts or ends inside a day whose request details have expired, so the figures
+          count that whole UTC day.
         </p>
       </Show>
       <UsageFold kept={props.kept} summary="How these figures are counted">

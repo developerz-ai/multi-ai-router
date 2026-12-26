@@ -45,6 +45,24 @@ test("history and retained-detail caveats identify their own denominator and pre
   }
 })
 
+test("a window that cuts a day with no request rows left says it counts the whole day", () => {
+  // `undefined` is an API from before the field.
+  for (const wholeDays of [true, false, undefined]) {
+    const coverage = { ...usageCoverage(2), wholeDays }
+    const node = document.createElement("div")
+    const dispose = render(() => <UsageCoverage summary={{ coverage, bucket: "day" }} />, node)
+    try {
+      const seen = [...node.querySelectorAll("p")].filter((p) => p.closest("details") === null)
+      expect(seen.some((p) => p.textContent?.includes("count that whole UTC day"))).toBe(
+        wholeDays === true,
+      )
+      expect(node.textContent).toContain("How these figures are counted")
+    } finally {
+      dispose()
+    }
+  }
+})
+
 test("an incomplete zero chart does not claim that no traffic occurred", () => {
   for (const incomplete of [true, false]) {
     const node = document.createElement("div")

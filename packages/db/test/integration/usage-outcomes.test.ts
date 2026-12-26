@@ -21,8 +21,7 @@ import { usageHistoryFixture } from "./usage-history-fixture"
  * - **The window is half-open and bounds the scan.** A row one millisecond past `to` is outside
  *   the window, so a count read beside a total from the same window cannot include it.
  *
- * Every suite owns a disposable database, including its compact receipts and
- * aggregates, and drops it after the assertions. It never talks to a provider.
+ * Every suite owns a disposable database and drops it after the assertions. It never talks to a provider.
  */
 const url = process.env.DATABASE_URL ?? ""
 const fixture = usageHistoryFixture()
@@ -131,8 +130,8 @@ describe.skipIf(!runnable)("the failure split against a live database", () => {
     const rows = await createUsageReadRepository(db).outcomes({ from: FROM, to: TO }, {})
     const found = rows.find((count) => count.outcome === "scope_violation")
 
-    // Grouped by key *and* account in `usage_daily`, this row has neither — and it is the
-    // failure an operator most often arrives here to find.
+    // This row has neither a key nor an account — and it is the failure an operator most often
+    // arrives here to find.
     expect(found?.attempts).toBeGreaterThanOrEqual(1)
   })
 

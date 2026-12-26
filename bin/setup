@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# Fresh clone -> running stack. Idempotent: safe to re-run any time.
+# Fresh clone -> running stack. Idempotent: safe to re-run any time, and the fix for a dev database
+# that is down (it is after every reboot) or a tree that moved under node_modules.
+#
+#   bin/setup               install, .env, dev database, migrations
+#   bin/setup --reinstall   the same from an empty node_modules. bun adds versions and never removes
+#                           one, and each Agent SDK release leaves 300 MB behind. Nothing else may be
+#                           running from this checkout
 #
 # The house DX contract is three commands (gold-standards dx-scripts.md):
 #   bin/setup   once, after clone
@@ -12,10 +18,20 @@ ok()   { printf '\033[0;32m✔\033[0m  %s\n' "$*"; }
 step() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 die()  { printf '\033[0;31m✘\033[0m  %s\n' "$*" >&2; exit 1; }
 
+reinstall=""
+case "$*" in
+  '') ;;
+  --reinstall) reinstall=1 ;;
+  *) echo "usage: bin/setup [--reinstall]" >&2; exit 64 ;;
+esac
+
+# shellcheck source=bin/lib/dev-db-env
+. bin/lib/dev-db-env
+
 step "Checking prerequisites"
 bin/lib/require-bun
-command -v docker >/dev/null || die "docker not found — the dev database runs in a container"
-docker info >/dev/null 2>&1  || die "docker is installed but not running"
+docker_problem="$(dev_db_docker_problem)"
+[ -z "$docker_problem" ] || die "$docker_problem"
 ok "bun $(bun --version), docker present and running"
 
 setup_platform="$(uname -s)"
@@ -24,6 +40,9 @@ if [ "$setup_platform" = Linux ]; then
 fi
 
 step "Installing dependencies"
+if [ -n "$reinstall" ]; then
+  rm -rf node_modules apps/*/node_modules packages/*/node_modules
+fi
 # --frozen-lockfile: a fresh clone installs exactly the committed resolution and leaves bun.lock
 # as committed, instead of rewriting it on arrival (#403).
 bun install --frozen-lockfile
@@ -37,8 +56,6 @@ else
   printf '%s\n' "CLI shared-root ownership requires Linux; use the router container for Claude subscription accounts on this host."
 fi
 
-# shellcheck source=bin/lib/dev-db-env
-. bin/lib/dev-db-env
 DEV_DB_PORT="$(dev_db_port)"
 export DEV_DB_PORT
 DEV_DATABASE_URL="$(dev_db_url "$DEV_DB_PORT")"
@@ -194,6 +211,9 @@ cat <<'NEXT'
      bin/dev            API on :8080, console on :5173
      bin/check          the CI gate, locally
      bin/db psql        a shell on the dev database
+     bin/doctor         what is wrong with this machine, when something is
+
+   Optional, a quick check before each push:  git config core.hooksPath .githooks
 
    Sign-in, two ways — one is required:
      OIDC:  point the ADMIN_OIDC_* settings in .env at your IdP; register the

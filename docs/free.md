@@ -9,7 +9,7 @@ The order below is the ranking used by `GET /v1/free-models` and by `"model": "f
 
 ## Add one in a minute
 
-Console → **Accounts** → **Add account**. Providers with a free tier say so in the list.
+Console → **Accounts** → **Add account**. Every provider below except Groq is marked as free there.
 
 | Needs | Provider in the console | Where the key comes from | Allowance | Catch |
 |---|---|---|---|---|

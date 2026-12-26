@@ -101,7 +101,7 @@ test("explicit HTTP200 error remains provider failure after later caller cancell
   expect(f.rows).toHaveLength(1)
   expect(f.rows[0]).toMatchObject({
     outcome: "upstream_error",
-    errorClass: "upstream_protocol_error",
+    errorClass: "anthropic:api_error",
     tokensIn: 7,
     httpStatus: 200,
     responseStatus: 200,

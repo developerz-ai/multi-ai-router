@@ -377,7 +377,7 @@ numbers look wrong. Rows are enqueued in memory and batch-written off the reques
 | `costEstimate` | number | From the static, user-overridable price table |
 | `latencyMs` | number | |
 | `outcome` | enum | Success, or the `RouterError` subclass that ended it |
-| `createdAt` | timestamp | 90 days raw, then rolled up to daily aggregates |
+| `createdAt` | timestamp | Kept for `RETENTION_USAGE_DAYS` (90). The totals per day are counted when the row is written and kept longer: [Usage is counted once](08-observability.md#usage-is-counted-once) |
 
 ## KeyLease
 
@@ -499,7 +499,7 @@ a stale `startedAt` instead of failing silently. Contract and rationale:
 | Field | Type | Notes |
 |---|---|---|
 | `id` | id | |
-| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (janitor sweep, usage rollup, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read, pool reap, pool roster check, egress proxy check, balance read, lease sweep, vend refill, OpenRouter price refresh) |
+| `task` | enum | Which periodic task — one value of the `scheduled_task` enum (janitor sweep, OAuth-state purge, quota floor refresh, config-dir reap, admin-session purge, idle-account probe, model-catalog refresh, SDK transcript sweep, credential keepalive, login-lifetime watch, weekly usage report, cooldown recheck, plan quota read, pool reap, pool roster check, egress proxy check, balance read, lease sweep, vend refill, OpenRouter price refresh; `usage_rollup` is a removed task whose past runs still carry the name) |
 | `startedAt` | timestamp | Set when the advisory lock is acquired. A replica that fails the lock writes nothing |
 | `finishedAt` | timestamp, optional | Null while running — and still null long after, on a run that was killed halfway |
 | `outcome` | enum | `success` \| `failed` \| `partial` (batch limit reached, more work remains for the next run) |
@@ -553,7 +553,7 @@ means a restarted conversation, not a relocated one. See the table under
 | **active** | Verifies on the data plane. The value is viewable and copyable from the admin UI at any time, as often as needed — viewing is audited and does not rotate the key |
 | **revoked** | Fails verification at once on the replica that handled the revoke, and on the others within `KEY_CACHE_TTL_SECONDS` (up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` longer while Postgres does not answer). Historical `UsageRecord` rows stay joinable |
 | **purged** | 30 days after revocation the row is deleted by the janitor. The same statement writes an `api_key_tombstones` row (id, name, display prefix, owner, owner kind, tool, purge time; never the value), and an operator delete writes the same row in its transaction. Usage rows keep the key id, so reports still name the key |
-| **tombstone swept** | `RETENTION_USAGE_DAILY_DAYS` (730) plus one day after the purge, the horizon of the rollups it labels. Only the usage label loader reads a tombstone: verification, reveal and the admin key list never do. Keys purged before tombstones existed stay "deleted" |
+| **tombstone swept** | `RETENTION_USAGE_DAILY_DAYS` (730) plus one day after the purge, as long as the day totals it labels. Only the usage label loader reads a tombstone: verification, reveal and the admin key list never do. Keys purged before tombstones existed stay "deleted" |
 
 ## Session lifecycle
 
@@ -593,7 +593,7 @@ What the key is *used for* differs by path, and the difference is the whole poin
 | Pool and membership | The session/fingerprint **caches** — a fingerprint entry dies with its session. A cache in front of the row below, not the truth |
 | **Session → Account binding + `sdkSessionId` + lineage state** (SDK path) — authoritative, because it cannot be recomputed and a lost binding costs a live conversation | Rendezvous placement for unbound sessions and for the plain HTTP path — pure arithmetic, nothing to store |
 | ApiKey (incl. encrypted value) | Rate-limit and circuit-breaker counters — expire with their reset window |
-| UsageRecord and daily rollups | Selection snapshots (constructed per request, injected into the pure selector) |
+| UsageRecord and the totals per day | Selection snapshots (constructed per request, injected into the pure selector) |
 | AuditEvent | The pending write queue of `UsageRecord` rows, drained in batches by the background writer |
 | Pending OAuth state + PKCE verifier (one-shot, 10 min TTL) | Per-account refresh timers and their single-flight guards — rebuilt at boot from `tokenExpiresAt` |
 | ScheduledTaskRun — deliberately persisted, because an in-memory last-run record dies with the process that wedged | The advisory lock itself: a Postgres session-scoped lock, released on disconnect, never a row |

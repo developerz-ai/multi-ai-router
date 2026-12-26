@@ -51,9 +51,14 @@ apps/web/
 | `reset.scss` | Element reset and the document shell. The only place bare element selectors are allowed |
 | `global.scss` | The entry barrel `main.tsx` imports: tokens, then reset |
 
-Every screen is `lazy(() => import(...))`, so the login page ships the shell and nothing else.
+Every screen is `lazy(() => import(...))`: one file per screen, and one file for what two or more of
+them share. The login page loads its own screen and the shared file, never another screen. The build
+writes a `.br` and a `.gz` beside each script and stylesheet, and the router sends those.
+
 `routes.ts` is the single source of truth for both the router and the sidebar — a nav entry and a
 route cannot drift apart.
+A new screen's path also goes in `apps/api/src/routes/console-paths.ts`: the router answers those
+paths with the page and every other with a `404`, and `routes.test.ts` fails when the two differ.
 
 ## Routes
 
@@ -319,7 +324,7 @@ output is Solid DOM output, and asserts that the declared ranges of `@solidjs/vi
 
 - [`docs/idea/08-observability.md`](../../docs/idea/08-observability.md) — what the usage, quota and
   reset surfaces must show, and the data shapes behind them.
-- [Admin GUI and usage in the root README](../../README.md#-usage--cost) — the operator-facing
+- [The console in pictures](../../docs/idea/00-overview.md#the-console-in-pictures) — the operator-facing
   description of the same surfaces.
 - `gold-standards-in-ai/docs/stack/frontend-solidjs.md` — the org SolidJS standard this follows,
   Tailwind excepted.

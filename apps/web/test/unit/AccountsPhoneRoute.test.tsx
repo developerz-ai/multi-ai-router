@@ -73,12 +73,17 @@ function phoneWidth(): void {
   })) as unknown as typeof window.matchMedia
 }
 
-async function mountPhone(run: (container: HTMLElement, urls: string[]) => Promise<void>) {
+async function mountPhone(
+  run: (container: HTMLElement, urls: string[]) => Promise<void>,
+  providersDown = false,
+) {
   phoneWidth()
   const urls: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     urls.push(`${init?.method ?? "GET"} ${url}`)
+    if (providersDown && url.includes("/providers"))
+      return Response.json({ error: { message: "the router is down" } }, { status: 502 })
     let body: unknown = []
     if (url.includes("/usage")) body = { byAccount: [], byKey: [], byModel: [], bucket: "day" }
     else if (url.includes("/recheck")) body = { rechecked: true }
@@ -155,6 +160,16 @@ test("phone: a dead login's Reconnect opens its sign-in flow", async () => {
     expect(dialog?.textContent).toContain("label-sub")
     expect(dialog?.textContent).not.toContain("label-other")
   })
+})
+
+test("phone: Reconnect never opens the key editor for a provider it could not read", async () => {
+  await mountPhone(async (container) => {
+    lanePress(container, "label-sub", "Reconnect").click()
+    await settle()
+    expect(dialogTitles()).toEqual(["Re-authorize account"])
+    const dialog = document.querySelector("dialog[open], [role=dialog]")
+    expect(dialog?.textContent).toContain("The provider list could not be loaded")
+  }, true)
 })
 
 test("phone: Reconnect all walks the gone logins through the guided sequence", async () => {

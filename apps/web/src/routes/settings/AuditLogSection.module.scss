@@ -5,6 +5,19 @@
   gap: var(--space-3);
 }
 
+// The two columns that wrap anywhere. Without a floor a narrow table gave them a character or two,
+// and one value a screen of height. From a laptop's width the table fits and shares the room itself.
+.who,
+.chips {
+  --who-floor: 8.5rem;
+  --chips-floor: 12rem;
+
+  @container (min-width: 45rem) {
+    --who-floor: 0;
+    --chips-floor: 0;
+  }
+}
+
 .heading {
   font-size: var(--text-lg);
 }
@@ -91,6 +104,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  min-width: var(--chips-floor);
   max-width: 26rem;
   margin: 0;
   padding: 0;
@@ -103,7 +117,7 @@
   align-items: baseline;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-2);
   background: var(--surface-sunken);
   font-size: var(--text-xs);
   line-height: 1.6;
@@ -124,6 +138,7 @@
 // tooltip holds the name whole.
 .who {
   display: -webkit-box;
+  min-width: var(--who-floor);
   max-width: 14rem;
   overflow: hidden;
   font-size: var(--text-sm);

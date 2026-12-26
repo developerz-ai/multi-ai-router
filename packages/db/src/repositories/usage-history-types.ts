@@ -1,6 +1,7 @@
 import type { UsageExportRow } from "./usage-export-repository"
 import type { UsageGroupIds } from "./usage-group-latency"
 import type { UsageGroupSeries } from "./usage-history-group-series"
+import type { UsageRetentionInput } from "./usage-history-maintenance"
 import type { UsageSummaryAggregates } from "./usage-history-summary"
 import type {
   UsageAttributedDimension,
@@ -16,25 +17,28 @@ import type {
 } from "./usage-read-repository"
 import type { UsageWeekRead } from "./usage-week-read"
 
-export interface UsageHistoryCoverage {
+export interface UsageHistoryClock {
   readonly dbNow: Date
+  /** Midnight of the first UTC day with a counter; null before the first request. */
   readonly earliestAt: Date | null
+  /**
+   * The first instant from which every raw row is still stored; null while none was ever deleted.
+   * A day before it is known only as a whole: no hourly series, and a window that cuts it counts
+   * all of it.
+   */
+  readonly detailFrom: Date | null
+}
+export interface UsageHistoryCoverage extends UsageHistoryClock {
+  /** The window holds days counted before 2.16, whose request counts are approximate. */
   readonly legacy: boolean
-  readonly incomplete: boolean
+  /** The first and last raw attempt inside the window. */
   readonly rawFrom: Date | null
   readonly rawTo: Date | null
-  readonly timeBasis: "event-time"
-  readonly requestsBasis: "terminal" | "mixed-legacy"
-  readonly historicalPrecision: "day"
 }
 export interface UsageHistoryRepository {
-  /**
-   * Just the database clock and the earliest retained instant, for the window-resolution step that
-   * needs nothing else. A whole `coverage()` call there would run its `pending`/`legacy` checks over
-   * every retained row for a result the window never reads — see docs/idea/08-observability.md.
-   */
-  clock(): Promise<Pick<UsageHistoryCoverage, "dbNow" | "earliestAt">>
-  coverage(window?: UsageWindow): Promise<UsageHistoryCoverage>
+  /** What resolving a window needs, before there is a window to ask {@link coverage} about. */
+  clock(): Promise<UsageHistoryClock>
+  coverage(window: UsageWindow): Promise<UsageHistoryCoverage>
   totals(window: UsageWindow, filter: UsageFilter): Promise<UsageTotals>
   breakdown(
     window: UsageWindow,
@@ -112,21 +116,6 @@ export interface UsageHistoryRepository {
   withSnapshot<T>(
     callback: (history: UsageHistoryRepository, raw: UsageReadRepository) => Promise<T>,
   ): Promise<T>
-  /**
-   * Bounded exact source-era registration; never guesses legacy terminal ownership. A fresh sweep
-   * starts at the banked-through watermark; `fullScan` starts at the table's first row instead, to
-   * adopt rows a lock-free pre-2.16 writer landed below it. Run that on a long cadence only.
-   */
-  backfill(input: {
-    readonly limit: number
-    readonly fullScan?: boolean
-  }): Promise<{ readonly processed: number; readonly remaining: boolean }>
-  /** DB-clock closed-day reconciliation of V2 receipts only; legacy baselines are immutable. */
-  rollupDay(day: Date): Promise<number>
-  /** Advances the durable history horizon and purges one bounded aggregate/receipt batch. */
-  deleteRetainedHistory(input: {
-    readonly retentionDays: number
-    readonly limit: number
-  }): Promise<number>
-  deleteOlderThan(cutoff: Date, limit: number): Promise<number>
+  /** Purges one bounded batch of day counters older than the window and returns how many went. */
+  deleteRetainedHistory(input: UsageRetentionInput): Promise<number>
 }

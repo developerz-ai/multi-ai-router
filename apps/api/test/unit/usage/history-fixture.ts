@@ -67,23 +67,18 @@ export function historyFixture(
     (dimension === "owner" || dimension === "tool") && attribution === undefined
       ? Promise.reject(new Error("owner/tool requires a key attribution"))
       : raw.seriesByDimension(window, bucket, dimension, filter, attribution)
+  const facts: UsageHistoryCoverage = {
+    dbNow: now,
+    earliestAt: now,
+    detailFrom: null,
+    legacy: false,
+    rawFrom: now,
+    rawTo: now,
+    ...overrides,
+  }
   const history: UsageHistoryRepository = {
-    clock: async () => {
-      const c = await history.coverage()
-      return { dbNow: c.dbNow, earliestAt: c.earliestAt }
-    },
-    coverage: async () => ({
-      dbNow: now,
-      earliestAt: now,
-      legacy: false,
-      incomplete: false,
-      rawFrom: now,
-      rawTo: now,
-      timeBasis: "event-time",
-      requestsBasis: "terminal",
-      historicalPrecision: "day",
-      ...overrides,
-    }),
+    clock: async () => facts,
+    coverage: async () => facts,
     totals: async (window, filter) => ({ ...(await raw.totals(window, filter)), unpriced }),
     breakdown,
     summaryAggregates: (window, limit, filter, attribution) =>
@@ -101,9 +96,6 @@ export function historyFixture(
       throw new Error("history fixture does not serve weekly reports")
     },
     withSnapshot: (callback) => callback(history, raw),
-    backfill: async () => ({ processed: 0, remaining: false }),
-    rollupDay: async () => 0,
-    deleteOlderThan: async () => 0,
     deleteRetainedHistory: async () => 0,
   }
   return history

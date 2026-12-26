@@ -45,11 +45,17 @@ const LEASES: readonly LeaseView[] = [
   },
 ]
 
-async function mount(run: (container: HTMLElement, urls: readonly string[]) => void) {
+async function mount(
+  run: (container: HTMLElement, urls: readonly string[]) => void,
+  options: { readonly statusFails?: boolean } = {},
+) {
   const urls: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString()
     urls.push(url)
+    if (options.statusFails === true && url.includes("/vend-status")) {
+      return Response.json({ error: { message: "the router is down" } }, { status: 502 })
+    }
     const body = url.includes("/vend-status") ? STATUS : LEASES
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
   }) as typeof fetch
@@ -83,6 +89,16 @@ describe("VendSection", () => {
       expect(urls.some((url) => url.includes("/pools/pool-1/leases?limit=20"))).toBe(true)
       expect(container.textContent).toContain("1 of 3 ready")
     })
+  })
+
+  test("a status that fails to load is its own error card: the leases stay", async () => {
+    await mount(
+      (container) => {
+        expect(container.textContent).toContain("Key vending status could not be loaded")
+        expect(container.textContent).toContain("video-app")
+      },
+      { statusFails: true },
+    )
   })
 
   test("a cooling key shows a countdown; an exhausted one says needs top-up and never counts", async () => {

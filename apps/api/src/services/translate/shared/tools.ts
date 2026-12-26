@@ -1,4 +1,3 @@
-import { z } from "zod"
 import type {
   AnthropicTool,
   AnthropicToolChoice,
@@ -7,6 +6,7 @@ import type {
 } from "./anthropic"
 import { type DropSink, IGNORE_DROPS } from "./drops"
 import { parseExactJson } from "./exact-json"
+import { isRecord } from "./is-record"
 import type { OpenAiChatTool, OpenAiChatToolChoice } from "./openai-chat"
 import type { OpenAiResponsesTool, OpenAiResponsesToolChoice } from "./openai-responses"
 import { rejectField } from "./reject"
@@ -55,8 +55,6 @@ type ChatToolChoiceLike =
   | "auto"
   | "required"
   | { readonly type?: string | undefined; readonly function: { readonly name: string } }
-
-const jsonObject = z.record(z.string(), z.unknown())
 
 const NOT_JSON = "is not valid JSON: an anthropic `tool_use.input` is an object, not a blob"
 const NOT_AN_OBJECT =
@@ -229,10 +227,8 @@ export function inputFromArguments(
     rejectField(field, NOT_JSON)
   }
 
-  if (Array.isArray(decoded)) rejectField(field, NOT_AN_OBJECT)
-  const parsed = jsonObject.safeParse(decoded)
-  if (!parsed.success) rejectField(field, NOT_AN_OBJECT)
-  return parsed.data
+  if (!isRecord(decoded)) rejectField(field, NOT_AN_OBJECT)
+  return decoded
 }
 
 /**
@@ -261,6 +257,5 @@ export function upstreamToolInput(raw: string | null | undefined): Record<string
   } catch {
     return null
   }
-  const parsed = jsonObject.safeParse(decoded)
-  return parsed.success && !Array.isArray(decoded) ? parsed.data : null
+  return isRecord(decoded) ? decoded : null
 }

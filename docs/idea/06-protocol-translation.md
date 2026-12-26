@@ -165,7 +165,7 @@ many there are, how full they are and what the key itself took from them. Additi
 
 `usage` is the only field of any listing that reads Postgres. It is the usage summary's own breakdown
 under a key filter, over the whole UTC day, so it is answered from the daily tables by their
-`(day, api_key_id, …)` index and not from the day's receipts
+`(day, api_key_id, …)` index and not from the day's raw rows
 ([08-observability.md](08-observability.md#why-it-stays-fast)). One key's polls share one read for
 `USAGE_SUMMARY_CACHE_SECONDS`. A store that is down, or slower than `PROVIDERS_USAGE_TIMEOUT_MS`, makes
 `usage` `null` and the rest of the listing is answered as usual. New usage shows after the usage

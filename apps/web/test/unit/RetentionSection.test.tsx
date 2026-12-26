@@ -42,6 +42,21 @@ test("older servers omit Claude transport without hiding retention", () => {
   expect(text).not.toContain("Claude subscription transport")
 })
 
+test("usage totals are counted as rows are written, not rolled up by a task", () => {
+  const text = settingsText()
+  expect(text).toContain("added to its day's totals when it is written")
+  expect(text).not.toMatch(/roll(s|ed)? ?up/i)
+})
+
+test("the log level says where text of a request can still reach the log", () => {
+  const text = settingsText()
+  expect(text).toContain("Bodies and credentials are never logged")
+  expect(text).toContain(
+    "quotes the start of its error message, which can repeat part of the prompt",
+  )
+  expect(text).not.toMatch(/prompts[^.]*never logged/i)
+})
+
 test("verified fast mode allows SDK fallback unless fast-only takes precedence", () => {
   expect(settingsText({ fastMode: true, fastOnly: false, profile: "verified" })).toContain(
     "Fast with SDK fallback",

@@ -29,7 +29,7 @@ import styles from "./UsageFailures.module.scss"
  *   fault token the live feed's dots take, and the class, the status and the
  *   count are all spelt out beside it.
  * - **A share is drawn against the scan's own denominator**, never against the
- *   stitched total in the tiles. The rollup has no per-outcome grain, so the two
+ *   stitched total in the tiles. The daily counters have no per-outcome grain, so the two
  *   numbers come from different reads, and dividing one by the other would
  *   produce a percentage of nothing.
  *

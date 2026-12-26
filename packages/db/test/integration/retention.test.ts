@@ -14,7 +14,7 @@ import { apiKeyTombstones } from "../../src/schema/api-key-tombstones"
 import { apiKeys } from "../../src/schema/api-keys"
 import { auditEvents } from "../../src/schema/audit-events"
 import { scheduledTaskRuns } from "../../src/schema/scheduled-task-runs"
-import { usageDaily } from "../../src/schema/usage-daily"
+import { usageAttemptDailyV2 } from "../../src/schema/usage-aggregate-v2"
 import { usageRecords } from "../../src/schema/usage-records"
 
 /**
@@ -36,6 +36,8 @@ const runnable = url !== ""
 /** Older than any row the router could have written. */
 const ANCIENT = new Date("1999-01-01T00:00:00.000Z")
 const CUTOFF = new Date("2000-01-01T00:00:00.000Z")
+/** The same cutoff as the usage sweeps take it: how many days back the first kept one is. */
+const retentionDays = Math.floor((Date.now() - CUTOFF.getTime()) / 86_400_000)
 
 let handle: DatabaseHandle | undefined
 let admin: DatabaseHandle | undefined
@@ -66,7 +68,9 @@ afterAll(async () => {
     if (accountIds.length > 0) await db.delete(accounts).where(inArray(accounts.id, accountIds))
     await db.delete(auditEvents).where(eq(auditEvents.kind, "test.retention"))
     await db.delete(usageRecords).where(eq(usageRecords.model, "test-retention-model"))
-    await db.delete(usageDaily).where(eq(usageDaily.model, "test-retention-daily"))
+    await db
+      .delete(usageAttemptDailyV2)
+      .where(eq(usageAttemptDailyV2.model, "test-retention-daily"))
   }
   await handle?.close()
   await admin?.sql.unsafe(`drop database if exists "${databaseName}" with (force)`)
@@ -101,11 +105,11 @@ describe.skipIf(!runnable)("bounded retention deletes against a live database", 
     })
 
     // A filled batch: five are old, three may go.
-    expect(await repository.deleteOlderThan(CUTOFF, 3)).toBe(3)
+    expect(await repository.deleteRetainedBatch({ retentionDays, limit: 3 })).toBe(3)
     // The remainder, in order — the sweep resumes where it stopped.
-    expect(await repository.deleteOlderThan(CUTOFF, 3)).toBe(2)
+    expect(await repository.deleteRetainedBatch({ retentionDays, limit: 3 })).toBe(2)
     // Caught up. The recent row is untouched.
-    expect(await repository.deleteOlderThan(CUTOFF, 3)).toBe(0)
+    expect(await repository.deleteRetainedBatch({ retentionDays, limit: 3 })).toBe(0)
 
     const left = await db
       .select({ id: usageRecords.id })
@@ -183,27 +187,28 @@ describe.skipIf(!runnable)("bounded retention deletes against a live database", 
       apiKeyId,
       accountId,
       model: "test-retention-daily",
+      basis: "live" as const,
     }))
-    await handle?.sql.unsafe("alter table usage_daily disable trigger usage_history_baseline_seal")
-    await db.insert(usageDaily).values(rows)
-    await handle?.sql.unsafe("alter table usage_daily enable trigger usage_history_baseline_seal")
+    await db.insert(usageAttemptDailyV2).values(rows)
+    // Raw retention goes first, as in the janitor: a day keeps its counters while its rows can be read.
+    await createUsageRecordRepository(db).deleteRetainedBatch({ retentionDays, limit: 1 })
 
     // Three days are older than the cutoff; the batch stops at two of them.
     let total = 0
     for (let i = 0; i < 20; i++) {
-      const count = await repository.deleteOlderThan(CUTOFF, 2)
+      const count = await repository.deleteRetainedHistory({ retentionDays, limit: 2 })
       expect(count).toBeLessThanOrEqual(2)
       total += count
       if (count === 0) break
     }
     expect(total).toBeGreaterThanOrEqual(3)
-    expect(await repository.deleteOlderThan(CUTOFF, 2)).toBe(0)
+    expect(await repository.deleteRetainedHistory({ retentionDays, limit: 2 })).toBe(0)
 
     // The cutoff's own day survives: "older than 2000-01-01" is not "up to and including it".
     const left = await db
-      .select({ day: usageDaily.day })
-      .from(usageDaily)
-      .where(eq(usageDaily.accountId, accountId))
+      .select({ day: usageAttemptDailyV2.day })
+      .from(usageAttemptDailyV2)
+      .where(eq(usageAttemptDailyV2.accountId, accountId))
     expect(left.map((row) => row.day)).toEqual(["2000-01-01"])
   })
 

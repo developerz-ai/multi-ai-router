@@ -14,7 +14,7 @@
 
 /** Statuses the console reacts to structurally rather than by rendering text. */
 export const UNAUTHORIZED = 401
-export const CONFLICT = 409
+const CONFLICT = 409
 
 export interface ParsedError {
   readonly message: string

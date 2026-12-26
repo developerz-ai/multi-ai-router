@@ -131,7 +131,7 @@ function rateLimitGrid(total: number): number[][] {
   return weights.map((day) => day.map((w) => Math.round((w / sum) * total)))
 }
 
-/** `GET /usage?window=…` for the demo fleet. */
+/** `GET /usage?window=…` for the demo fleet; `custom` is a range that cuts a day already purged. */
 export function demoUsage(window: string): WireSummary {
   const count = WINDOW_DAYS[window] ?? 30
   const series = days(count)
@@ -164,6 +164,7 @@ export function demoUsage(window: string): WireSummary {
       historicalPrecision: "day",
       legacy: false,
       incomplete: false,
+      wholeDays: window === "custom",
       bucketWidth: 1,
       maxChartPoints: 240,
       retainedDetail: {
