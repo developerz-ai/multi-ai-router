@@ -3,10 +3,14 @@ import { account } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness, post } from "./harness"
 
 /**
- * Prod, 2026-12-26 10:07Z, pool `legald-article-writer`, model `free`: Gemini failed, then Groq
- * answered `400` after 7 and 8 s because `openai/gpt-oss-120b` had written a bad tool call. Read as
- * the client's mistake, it ended the chain with NVIDIA next in the pool and healthy: 35 requests in the
- * week before ended that way, none served.
+ * A provider's `400` that is not about the request. Read as the client's mistake, each of these ended
+ * the chain with healthy accounts unasked:
+ *
+ * - Prod, 2026-12-26 10:07Z, pool `legald-article-writer`, model `free`: Gemini failed, then Groq
+ *   refused after 7 and 8 s what `openai/gpt-oss-120b` had just written, a bad tool call. 35 requests in
+ *   the week before ended on one, none served.
+ * - Prod, 2026-12-19 16:08Z to 12-21 15:11Z: NVIDIA's own deployment of `nemotron-3-ultra` was down and
+ *   refused 57 requests in a row, while the same key's `nemotron-3.5-lightning` answered 1079.
  *
  * Through the data plane, with the real drivers reading the real bodies. Upstream mocked, in call
  * order.
@@ -65,22 +69,24 @@ const stream =
       { headers: { "content-type": "text/event-stream" } },
     )
 
-type Provider = "gemini" | "groq" | "nvidia"
-const MODELS: Readonly<Record<Provider, string>> = {
+/** Each account's own `free`, as in prod: the two NVIDIA keys name different models. */
+const MODELS = {
   gemini: "gemini-3.8-flash",
   groq: GROQ_MODEL,
   nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-}
+  "nvidia-2": "nvidia/nemotron-3.5-lightning-30b-a3b",
+} as const
+type AccountId = keyof typeof MODELS
 
 /** The pool, walked in this order; `model: free` is each account's own alias. */
-function setup(providers: readonly Provider[], responses: Reply[]) {
+function setup(ids: readonly AccountId[], responses: Reply[]) {
   const h = harness({
-    accounts: providers.map((provider) =>
-      account(provider, {
-        provider,
-        baseUrl: `https://${provider}.test/v1`,
+    accounts: ids.map((id) =>
+      account(id, {
+        provider: id === "nvidia-2" ? "nvidia" : id,
+        baseUrl: `https://${id}.test/v1`,
         cipher: CRYPTOR,
-        modelAliases: { free: MODELS[provider] },
+        modelAliases: { free: MODELS[id] },
       }),
     ),
     pools: [
@@ -89,7 +95,7 @@ function setup(providers: readonly Provider[], responses: Reply[]) {
         name: "p",
         policy: "priority-failover",
         kind: "inference",
-        members: providers.map((accountId, priority) => ({ accountId, priority })),
+        members: ids.map((accountId, priority) => ({ accountId, priority })),
       },
     ],
     scope: "pools",
@@ -107,9 +113,9 @@ function setup(providers: readonly Provider[], responses: Reply[]) {
       const asked = h.upstream.calls.slice(from).map(({ url }) => new URL(url).host.split(".")[0])
       return { status: res.status, text, asked }
     },
-    /** What the refusal left on Groq's account: nothing, or the next request would pass it over. */
-    untouched: () => {
-      const { breaker, hungModels, refusedModels } = h.health.stateOf("groq")
+    /** What the refusal left on the account: nothing, or the next request would pass it over. */
+    untouched: (id: AccountId = "groq") => {
+      const { breaker, hungModels, refusedModels } = h.health.stateOf(id)
       expect(breaker).toMatchObject({ status: "active", consecutiveFailures: 0 })
       expect(hungModels?.size ?? 0).toBe(0)
       expect(refusedModels?.size ?? 0).toBe(0)
@@ -175,7 +181,52 @@ describe("a 400 about what the model wrote", () => {
   })
 })
 
-describe("a 400 about the request still ends the chain at once", () => {
+describe("a 400 about the provider's own deployment of the model", () => {
+  /** NVIDIA's body, whole. The function is NVIDIA's: other people's keys were refused by the same id. */
+  const degraded = {
+    status: 400,
+    title: "Bad Request",
+    detail:
+      "Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked",
+  }
+  const down = status(400, degraded)
+
+  test("the next account serves, another NVIDIA key with another model included", async () => {
+    const pool = setup(["nvidia", "nvidia-2", "groq"], [down, ok])
+    expect(await pool.ask()).toMatchObject({ status: 200, asked: ["nvidia", "nvidia-2"] })
+    pool.untouched("nvidia")
+
+    const both = setup(["nvidia", "nvidia-2", "groq"], [down, down, ok])
+    expect(await both.ask()).toMatchObject({ status: 200, asked: ["nvidia", "nvidia-2", "groq"] })
+  })
+
+  test("is no strike and no hold: the key's other models answer, and this one may be back", async () => {
+    const pool = setup(["nvidia", "groq"], Array.from({ length: 5 }, () => [down, ok]).flat())
+    for (let i = 0; i < 5; i += 1)
+      expect(await pool.ask()).toMatchObject({ status: 200, asked: ["nvidia", "groq"] })
+    pool.untouched("nvidia")
+  })
+
+  test("with no account left, the client gets NVIDIA's own answer", async () => {
+    const pool = setup(["nvidia"], [down])
+    const answer = await pool.ask()
+    expect(answer).toMatchObject({ status: 400, asked: ["nvidia"] })
+    expect(JSON.parse(answer.text)).toEqual(degraded)
+  })
+
+  test.each([
+    [
+      "another refusal of the same function",
+      "Function id 'x': Inference error: max_tokens is too big",
+    ],
+    ["a client's own words, quoted back", "Unknown role 'DEGRADED function cannot be invoked'"],
+  ])("%s ends the chain at once", async (_name, detail) => {
+    const pool = setup(["nvidia", "groq"], [status(400, { ...degraded, detail }), ok])
+    expect(await pool.ask()).toMatchObject({ status: 400, asked: ["nvidia"] })
+  })
+})
+
+describe("a Groq 400 about the request still ends the chain at once", () => {
   test.each([
     [
       "a response schema Groq refuses",

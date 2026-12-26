@@ -1008,6 +1008,14 @@ Some vendors word more than a dead balance, and their drivers read all of it:
   frame the answer is already on its way, and it ends as an error in the stream. A response schema
   Groq refuses ("invalid JSON schema for response_format") carries neither code and still ends the
   chain.
+- **NVIDIA** answers `400` "Function id '…': DEGRADED function cannot be invoked" while its own
+  deployment of a model is down (`nvidia:deployment-down`). It sends no code, so the words are read,
+  outside quotes. The refusal is account-scoped: the next account is asked, a second NVIDIA key too,
+  because it may serve another model under the same alias. It is **not held**. Prod 2026-12-19 to 21 it
+  lasted 47 hours and 57 requests at 71 ms each (median): an hour's hold after each refusal would have
+  saved two seconds in all, and kept a model that is back out for the rest of the hour. Those 57 named
+  the model, and no other account in their pool served that exact name, so for them the answer is still
+  NVIDIA's `400`; a pool behind `free` goes on.
 - **A `403` is not always a rejected key.** OpenRouter answers a dead key with `401` only; its `403`s
   say the key is valid and this request was not allowed. A provider's refusal or a content filter
   (`metadata.error_type` `refusal`, `content_policy_violation`) ends the chain

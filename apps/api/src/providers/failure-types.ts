@@ -156,8 +156,8 @@ export interface FailureClassification {
   /**
    * An `invalid-request` about **this account's own settings**: an OpenRouter provider filter or data
    * policy that leaves no endpoint, one request larger than the account's in-flight budget. Or about
-   * **what its model wrote** this time: Groq refusing the tool call it had just generated. The next
-   * account, of the same provider included, may serve the body as it stands. No strike, no hold on
+   * **the model behind it**: Groq refusing the tool call it had just generated, NVIDIA's deployment
+   * of it being down. The next account, of the same provider included, may serve the body as it stands. No strike, no hold on
    * the model. With no candidate left, the upstream's own `4xx` is the answer. Absent: a bad request
    * is bad at every account.
    */

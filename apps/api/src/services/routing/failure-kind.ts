@@ -101,9 +101,9 @@ export interface AttemptFailure {
   /**
    * A `client-error` about **this account's own settings** (`FailureClassification.accountScoped`:
    * an OpenRouter provider filter or data policy that leaves no endpoint, one request larger than
-   * the account's in-flight budget), or about what its model wrote (Groq). The next account may
-   * serve the body as it stands, one of the same provider included, so the chain walks on without
-   * skipping anything ({@link planNextAttempt}). No strike and no hold: `client-error` never earns
+   * the account's in-flight budget), about what its model wrote (Groq), or about the provider's
+   * deployment of it being down (NVIDIA). The next account may serve the body as it stands, one of
+   * the same provider included, so the chain walks on without skipping anything ({@link planNextAttempt}). No strike and no hold: `client-error` never earns
    * either.
    */
   readonly accountScoped?: boolean
