@@ -37,7 +37,7 @@ export interface HealthStoreOptions {
   readonly hungModelAfterMs?: number
   readonly hungModelHoldMs?: number
   readonly hungModelMaxHoldMs?: number
-  /** The longest an attempt may go without a byte: a probe that never reports keeps its turn this long. */
+  /** The longest an attempt may last: a probe that never reports keeps its turn this long. */
   readonly hungModelProbeMs?: number
   readonly failureThreshold?: number
   readonly baseBackoffMs?: number

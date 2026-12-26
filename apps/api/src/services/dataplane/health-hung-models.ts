@@ -19,17 +19,15 @@ export interface HungModelTurn {
   release(): void
 }
 
-/**
- * `HealthStoreOptions.hungModelProbeMs` when unset: `UPSTREAM_TIMEOUT_MS`'s default, the longest an
- * attempt goes without a byte.
- */
+/** `HealthStoreOptions.hungModelProbeMs` when unset: `UPSTREAM_TIMEOUT_MS`'s default. */
 const DEFAULT_PROBE_MS = 600_000
 
 /**
- * Models remembered per account, the least recently struck forgotten first. A held one never is. Over
- * any real list (OpenRouter's has 442): it bounds an account that takes every name a client makes up.
+ * Models struck but not held that are remembered per account, the least recently struck forgotten
+ * first. Over any real list (OpenRouter's has 442): it bounds an account that takes every name a
+ * client makes up. Held ones are not counted: each costs its client a long wait and lapses by itself.
  */
-const MAX_REMEMBERED = 500
+const MAX_IDLE = 500
 
 const NOTHING_HELD = (): void => undefined
 export const ADMITTED: HungModelTurn = { admitted: true, release: NOTHING_HELD }
@@ -73,9 +71,9 @@ export function hungModelMethods(
     const hungModels = new Map(read(accountId).hungModels)
     hungModels.delete(model)
     if (next !== null) hungModels.set(model, next)
-    if (now !== undefined && hungModels.size > MAX_REMEMBERED) {
-      const idle = [...hungModels].find(([, hung]) => hungHold(hung, now) === null)
-      if (idle !== undefined) hungModels.delete(idle[0])
+    if (now !== undefined && hungModels.size > MAX_IDLE) {
+      const idle = [...hungModels].filter(([, hung]) => hungHold(hung, now) === null)
+      for (const [name] of idle.slice(0, -MAX_IDLE)) hungModels.delete(name)
     }
     write(accountId, { hungModels })
   }

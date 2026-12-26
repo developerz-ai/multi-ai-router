@@ -99,14 +99,31 @@ describe("the probe", () => {
   })
 })
 
-test("names a client makes up are forgotten oldest first, and a held model never is", () => {
-  const health = held()
-  for (let i = 0; i < 600; i += 1) health.modelUnanswered("a", `made-up-${i}`, "deadline", T0, T0)
-  const kept = [...(health.stateOf("a").hungModels?.keys() ?? [])]
-  expect(kept).toHaveLength(500)
-  expect(kept).toContain(MODEL)
-  expect(kept).toContain("made-up-599")
-  expect(kept).not.toContain("made-up-0")
+describe("an account that takes every name a client makes up", () => {
+  const strike = (health: ReturnType<typeof held>, model: string) =>
+    health.modelUnanswered("a", model, "deadline", T0, T0)
+  const kept = (health: ReturnType<typeof held>) => [
+    ...(health.stateOf("a").hungModels?.keys() ?? []),
+  ]
+
+  test("forgets the names struck longest ago, and never a held model", () => {
+    const health = held()
+    for (let i = 0; i < 600; i += 1) strike(health, `made-up-${i}`)
+    expect(kept(health)).toHaveLength(501)
+    expect(kept(health)).toContain(MODEL)
+    expect(kept(health)).toContain("made-up-599")
+    expect(kept(health)).not.toContain("made-up-99")
+  })
+
+  test("still counts a new model's strikes, however many are held", () => {
+    const health = createHealthStore({ jitter: () => 0 })
+    for (let i = 0; i < 510; i += 1)
+      for (let strikes = 0; strikes < 3; strikes += 1) strike(health, `held-${i}`)
+    strike(health, MODEL)
+    strike(health, "another")
+    expect(strike(health, MODEL)?.strikes).toBe(2)
+    expect(strike(health, MODEL)?.heldUntil).toEqual(at(2))
+  })
 })
 
 describe("the chain's gate over both", () => {

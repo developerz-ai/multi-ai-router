@@ -270,8 +270,9 @@ to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output for
 
 Replayed over the 90 days of rows before it shipped, the rule avoids 541 of 1679 hung attempts (1940
 minutes), 258 of kimi's 362 among them, and holds back 305 requests that were answered: 267 of them one
-NVIDIA model's, out of its 108,416. No model on a subscription is ever held. With two strikes instead of
-three, 56 more are avoided and subscriptions' models (`glm-5.3-flash`, `k3`) start being held.
+NVIDIA model's, out of its 108,416. No model on a flat-rate plan is ever held. With two strikes instead of
+three, 56 more are avoided and models on the plans reached over HTTP (z.ai's `glm-5.3-flash`, Kimi's
+`k3`) start being held.
 
 **No shorter first-byte deadline for `free`.** The first byte of a non-streamed answer is the whole answer,
 and that is how nearly every `free` answer in the rows arrived. Gemini's took up to 334 s: a deadline of
