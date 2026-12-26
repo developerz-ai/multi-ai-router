@@ -4,6 +4,7 @@
 
 - **Migration 0074 removes the legacy usage accounting objects.** The successor to 2.104.0 drops `usage_contributions`, `usage_daily`, their compatibility triggers and functions, and obsolete columns. Retained raw usage, daily totals and `raw_before_day` are preserved.
 - **2.104.0 is the supported rollback floor. Do not start 2.103.0 on the new schema.** It still needs the removed objects; the 2.104.0 release notes' rollback guidance applies only before migration 0074.
+- **Before this upgrade, fully upgrade every replica to 2.104.0, or stop every 2.103.0 replica.** A rolling upgrade straight from 2.103.0 applies migrations 0073 and 0074 while old replicas may still be draining; their usage writes require the removed `usage_contributions` table.
 
 ## Changed
 

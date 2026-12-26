@@ -116,7 +116,9 @@ previous-release compatibility comment for destructive SQL; it does not prove ru
 Migration `0074`, the successor to released 2.104.0, removes the obsolete usage accounting tables,
 compatibility triggers and functions, and unused columns. Retained usage stays in raw rows and v2 daily
 counters, with `raw_before_day` unchanged. **2.104.0 is the supported rollback floor. Do not start
-2.103.0 against the successor schema.** Its writes require the retired objects. See the
+2.103.0 against the successor schema.** Its writes require the retired objects. Before this upgrade,
+fully upgrade every replica to 2.104.0, or stop every 2.103.0 replica, including those still draining:
+their usage writes require the removed `usage_contributions` table. See the
 [usage upgrade explanation](../../docs/idea/08-observability.md#usage-upgrades-and-rollback).
 
 drizzle applies **all pending files in one transaction**, so every lock a migration takes is held

@@ -382,7 +382,9 @@ numbers look wrong. Rows are enqueued in memory and batch-written off the reques
 Retained usage lives in raw rows and the v2 daily counters. Migration `0074`, the successor to released
 2.104.0, physically retires the obsolete accounting tables, compatibility triggers and functions, and
 unused columns without changing this logical UsageRecord shape or retained totals. The supported
-rollback floor is 2.104.0; 2.103.0 must not start against that schema. See
+rollback floor is 2.104.0; 2.103.0 must not start against that schema. Before this upgrade, fully
+upgrade every replica to 2.104.0, or stop every 2.103.0 replica, including those still draining:
+their usage writes require the removed `usage_contributions` table. See
 [Usage upgrades and rollback](08-observability.md#usage-upgrades-and-rollback).
 
 ## KeyLease

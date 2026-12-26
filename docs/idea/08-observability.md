@@ -2017,6 +2017,10 @@ obsolete columns. Retained history remains in `usage_records`, `usage_request_te
 daily counters. Neither those figures nor `usage_history_state.raw_before_day` is discarded or reset;
 the current repositories continue to enforce the horizon and advance it explicitly during retention.
 
+**Before this upgrade, fully upgrade every replica to 2.104.0, or stop every 2.103.0 replica.** A rolling
+upgrade straight from 2.103.0 applies both `0073` and `0074` while old replicas may still be draining;
+their usage writes require the removed `usage_contributions` table.
+
 **2.104.0 is the supported rollback floor after `0074`. Do not start 2.103.0 against the successor
 schema:** it requires the removed accounting objects. The 2.103.0 rollback behavior described above
 applies only before `0074`, not to the successor schema. Historical migration tests keep testing `0073`
