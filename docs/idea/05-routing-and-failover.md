@@ -260,7 +260,7 @@ the account (`routing/hung-model.ts`, kept in `AccountSnapshot.hungModels` by
 | How it ended | Counts |
 |---|---|
 | The router's own deadline, before any output: first byte, total, or headers and then silence | always |
-| The client hung up | after `ROUTING_HUNG_MODEL_AFTER_MS` (60 s) of silence; sooner is never counted |
+| The client hung up, before the headers or on a stream still empty behind them | after `ROUTING_HUNG_MODEL_AFTER_MS` (60 s) of silence; sooner is never counted |
 | The gateway's own `504` | after the same wait. A quick one is the account's failure, as before |
 
 `ROUTING_FAILURE_THRESHOLD` (3) strikes in a row hold the pair for `ROUTING_HUNG_MODEL_HOLD_MS`
@@ -269,7 +269,7 @@ the account (`routing/hung-model.ts`, kept in `AccountSnapshot.hungModels` by
 to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output forgets the pair.
 
 - **What was sent before a hold belongs to it.** Such an attempt may end minutes later, even while the
-  probe is out: it neither doubles the hold nor takes the probe's turn.
+  probe is out or after an answer: it neither starts nor doubles a hold, nor takes the probe's turn.
 - **Only an answer clears a strike.** A `429` does not: NVIDIA's limiter answers for a model that hangs.
   That is also why these strikes are kept beside the throttle hold and not in it.
 - **What it looks like.** One `model_hung` warn line per hold, and with no other account a `429` whose
@@ -277,6 +277,7 @@ to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output for
 - **The account's own state comes first.** One that is cooling or spent says so, with that reset. Before
   both comes the billing rule: an account that may not be billed for the model is no reason to wait.
 - **Nobody waits a hold out.** `ROUTING_MODEL_THROTTLE_WAIT_MS` is for a throttle, which ends in an answer.
+  A pair that is throttled as well reports whichever of the two ends last.
 - **Not judged this way, nor held by it:** a token count, an embedding, and a Claude subscription, whose
   silence is its own process or session. Those stay the account's failure. So does a timeout on an account that is itself on
   trial, which still owes its verdict.
@@ -284,7 +285,7 @@ to `ROUTING_HUNG_MODEL_MAX_HOLD_MS` (15 min) at most. The first model output for
 Replayed over the 90 days of rows before it shipped, the rule avoids 541 of 1679 hung attempts (1940
 minutes), 258 of kimi's 362 among them, and holds back 305 requests that were answered: 267 of them one
 NVIDIA model's, out of its 108,416. It held no model on a flat-rate plan. With two strikes instead of
-three, 56 more are avoided and models on the plans reached over HTTP (z.ai's `glm-5.3-flash`, Kimi's
+three, 52 more are avoided and models on the plans reached over HTTP (z.ai's `glm-5.3-flash`, Kimi's
 `k3`) start being held.
 
 **No shorter first-byte deadline for `free`.** The first byte of a non-streamed answer is the whole answer,

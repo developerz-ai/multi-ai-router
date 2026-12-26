@@ -200,6 +200,43 @@ describe("a model that takes requests and never answers, failure case first", ()
     }
   })
 
+  test("a client that leaves a stream which sent headers counts, if it waited and no byte came", async () => {
+    const encoder = new TextEncoder()
+    const streaming = (first?: string) => () =>
+      new Response(
+        new ReadableStream({
+          start: (body) => (first === undefined ? undefined : body.enqueue(encoder.encode(first))),
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      )
+    const router = setup(streaming())
+    const strikes = () => router.health.stateOf("nim").hungModels?.get(HUNG)?.strikes ?? 0
+    const leavesAfter = async (ms: number) => {
+      const client = new AbortController()
+      const before = router.upstream.calls.length
+      const pending = router.chat("free", client.signal, true)
+      await router.reached(before + 1)
+      // Past the headers: the router now holds the open, empty body (`success-wall.ts`).
+      await Bun.sleep(5)
+      router.clock.advance(ms)
+      client.abort(new DOMException("client gone", "AbortError"))
+      await (await pending).text()
+      await settle()
+    }
+    await leavesAfter(5 * SECOND)
+    expect(strikes()).toBe(0)
+    router.become(streaming('data: {"id":'))
+    await leavesAfter(2 * MINUTE)
+    expect(strikes()).toBe(0)
+
+    router.become(streaming())
+    for (let i = 0; i < 3; i += 1) await leavesAfter(2 * MINUTE)
+    const before = router.upstream.calls.length
+    await (await router.chat()).text()
+    expect(router.asked(before)).toEqual([BACKUP])
+    expect(router.health.stateOf("nim").breaker).toMatchObject({ consecutiveFailures: 0 })
+  })
+
   test("a 429 between two hangs neither counts nor forgives", async () => {
     const router = setup(hang)
     await router.hangsUpAfter(2 * MINUTE)

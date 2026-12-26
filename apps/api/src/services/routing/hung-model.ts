@@ -18,7 +18,7 @@ import { backoffMs } from "./backoff"
 export interface HungModel {
   /** Attempts in a row that ended with no response byte. Only an answer clears them. */
   readonly strikes: number
-  /** The last hold; absent under the threshold. Past `until`, one request may probe. */
+  /** The last hold, kept after an answer too. Past `until`, one request may probe. */
   readonly hold?: { readonly from: Date; readonly until: Date }
   /** The one request testing the pair after a hold, and when its claim lapses if it never reports. */
   readonly probe?: { readonly token: number; readonly until: Date }
@@ -66,13 +66,18 @@ export function strikeHung(
   if (prior?.hold !== undefined && attempt.startedAt <= prior.hold.from) return prior
   const strikes = (prior?.strikes ?? 0) + 1
   const holds = strikes - options.threshold + 1
-  if (holds < 1) return { strikes }
+  if (holds < 1) return prior?.hold === undefined ? { strikes } : { strikes, hold: prior.hold }
   const from = attempt.endedAt
   const holdMs = backoffMs(holds, {
     baseBackoffMs: options.holdMs,
     maxBackoffMs: options.maxHoldMs,
   })
   return { strikes, hold: { from, until: new Date(from.getTime() + holdMs) } }
+}
+
+/** After an answer. A hold is over, and what was sent before it formed still counts for nothing. */
+export function forgiveHung({ hold }: HungModel): HungModel | null {
+  return hold === undefined ? null : { strikes: 0, hold: { from: hold.from, until: hold.from } }
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   DEFAULT_HUNG_MODEL_AFTER_MS,
   DEFAULT_HUNG_MODEL_HOLD_MS,
   DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+  forgiveHung,
   type HungModel,
   type HungModelOptions,
   hungHold,
@@ -23,9 +24,9 @@ export interface HungModelTurn {
 const DEFAULT_PROBE_MS = 600_000
 
 /**
- * Models struck but not held that are remembered per account, the least recently struck forgotten
- * first. Over any real list (OpenRouter's has 442): it bounds an account that takes every name a
- * client makes up. Held ones are not counted: each costs its client a long wait and lapses by itself.
+ * Models remembered per account beside the held ones, the least recently struck forgotten first. Over
+ * any real list (OpenRouter's has 442): it bounds an account that takes every name a client makes up.
+ * Held ones are not counted: each costs its client a long wait and lapses by itself.
  */
 const MAX_IDLE = 500
 
@@ -85,15 +86,17 @@ export function hungModelMethods(
       if (next === prior) return { strikes: next.strikes }
       put(accountId, model, next, now)
       const { strikes, hold } = next
-      return hold === undefined ? { strikes } : { strikes, heldUntil: hold.until }
+      const started = hold !== undefined && hold !== prior?.hold
+      return started ? { strikes, heldUntil: hold.until } : { strikes }
     },
     modelAnswered(accountId, model) {
-      if (of(accountId, model) !== undefined) put(accountId, model, null)
+      const hung = of(accountId, model)
+      if (hung !== undefined && hung.strikes > 0) put(accountId, model, forgiveHung(hung))
     },
     admitHungModel(accountId, model, now) {
       const hung = of(accountId, model)
       if (hungHold(hung, now) !== null) return REFUSED
-      if (hung?.hold === undefined) return ADMITTED
+      if (hung?.hold === undefined || hung.strikes < options.threshold) return ADMITTED
       const { strikes, hold } = hung
       const token = ++tokens
       const claim = { token, until: new Date(now.getTime() + probeMs) }

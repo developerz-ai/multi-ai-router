@@ -1,3 +1,4 @@
+import type { UnansweredAttempt } from "../routing"
 import { modelThrottle } from "./chain-recovery"
 import type { AttemptRelay, SuccessClock } from "./chain-relay-types"
 import { breakerOptionsFor } from "./health"
@@ -30,6 +31,11 @@ export function createRelayHealth(
     answered = true
     health.modelAnswered(accountId, servable.upstreamModel)
   }
+  /** How a body with no byte in it ended: a client that left the open stream waited as long as one before. */
+  const silence = ({ failure, errorClass }: RelayVerdict): UnansweredAttempt | null => {
+    if (failure !== null) return unansweredBy(failure)
+    return errorClass === "client_cancelled" ? { waitedMs: clock.elapsed() - at.started } : null
+  }
   return {
     /** The first model output is on its way to the client. */
     firstOutput(): void {
@@ -46,10 +52,7 @@ export function createRelayHealth(
       if (verdict.failure === null && verdict.recovery === "succeeded") noteAnswer()
       // The model's silence, not the account's, unless the account is the one on trial.
       const modelOnly =
-        !heard &&
-        verdict.failure !== null &&
-        recordHungAttempt(ctx, servable, unansweredBy(verdict.failure), at.startedAt) &&
-        !probing
+        !heard && recordHungAttempt(ctx, servable, silence(verdict), at.startedAt) && !probing
       // A throttle on this model alone holds the model and says nothing about the account, as before
       // the first byte (`chain-recovery.ts`).
       const throttled = verdict.failure !== null && modelThrottle(servable, verdict.failure)

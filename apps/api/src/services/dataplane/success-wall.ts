@@ -100,6 +100,8 @@ export interface SuccessPeekInput {
    * request at shutdown. The upstream body is cancelled and the reason thrown.
    */
   readonly signal?: AbortSignal
+  /** The upstream sent a body byte: without one, headers and then nothing. */
+  readonly onBody?: () => void
   /**
    * A streaming client's bound on the peek (`UPSTREAM_STREAM_WALL_HOLD_MS`). Expiry commits once a
    * byte was read: the bytes so far are replayed and the read still in flight is carried, never
@@ -197,6 +199,7 @@ export async function peekSuccess(
       }
       held.push(next.value)
       read += next.value.byteLength
+      if (read > 0) input.onBody?.()
       verdict = observeInFrameOrder(
         next.value,
         framing,

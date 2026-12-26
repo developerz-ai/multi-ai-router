@@ -35,8 +35,30 @@ describe("the hold", () => {
     health.modelServed("a", MODEL, at(1))
     expect(entry(health)?.strikes).toBe(3)
     health.modelAnswered("a", MODEL)
-    expect(entry(health)).toBeUndefined()
+    expect(entry(health)?.strikes).toBe(0)
     expect(health.stateOf("a").refusedModels?.has(MODEL)).toBe(true)
+  })
+
+  test("an answer ends it for what was sent before it formed too, and new hangs count from one", () => {
+    const health = held()
+    health.modelAnswered("a", MODEL)
+    for (let i = 0; i < 3; i += 1) health.modelUnanswered("a", MODEL, "deadline", at(-1), at(1))
+    expect(health.admitHungModel("a", MODEL, at(1)).admitted).toBe(true)
+    expect(health.admitHungModel("a", MODEL, at(1)).admitted).toBe(true)
+
+    const hang = () => health.modelUnanswered("a", MODEL, "deadline", at(1), at(6))
+    expect([hang(), hang()]).toEqual([{ strikes: 1 }, { strikes: 2 }])
+    expect(health.admitHungModel("a", MODEL, at(6)).admitted).toBe(true)
+    expect(health.admitHungModel("a", MODEL, at(6)).admitted).toBe(true)
+    expect(hang()).toEqual({ strikes: 3, heldUntil: at(8) })
+  })
+
+  test("the answers after the first write nothing", () => {
+    const health = held()
+    health.modelAnswered("a", MODEL)
+    const before = health.stateOf("a")
+    health.modelAnswered("a", MODEL)
+    expect(health.stateOf("a")).toBe(before)
   })
 
   test("an answer with nothing held writes nothing: the snapshot memo keeps its view", () => {

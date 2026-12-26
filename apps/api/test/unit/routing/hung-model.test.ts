@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { awaitsModelHold } from "../../../src/services/dataplane/model-hold-wait"
 import {
   type HungModel,
   type HungModelOptions,
@@ -135,6 +136,42 @@ describe("selection over a snapshot with a held pair", () => {
     if (refused.ok) throw new Error("a cooling account was offered")
     expect(refused.decision.rejected[0]).toMatchObject({ resetsAt: at(60 * MINUTE) })
     expect(refused.decision.rejected[0]?.hung).toBeUndefined()
+  })
+
+  test("throttled on the same model too, the hold that ends last is the one reported", () => {
+    const both = (throttledFor: number, hung: HungModel) => {
+      const refusedModels = new Map([
+        ["vendor/hung", { reason: "rate-limited" as const, until: at(throttledFor) }],
+      ])
+      const refused = pick("free", [{ ...nim(hung), refusedModels }])
+      if (refused.ok) throw new Error("a held pair was offered")
+      return {
+        entry: refused.decision.rejected[0],
+        waited: awaitsModelHold(refused.decision, at(30_000)),
+      }
+    }
+    const hold = { from: NOW, until: at(2 * MINUTE) }
+
+    const short = both(10_000, { strikes: 3, hold })
+    expect(short.entry).toMatchObject({ hung: true, resetsAt: at(2 * MINUTE) })
+    expect(short.waited).toBe(false)
+
+    const long = both(5 * MINUTE, { strikes: 3, hold })
+    expect(long.entry).toMatchObject({ modelHold: true, resetsAt: at(5 * MINUTE) })
+    expect(long.entry?.hung).toBeUndefined()
+
+    // Nobody knows when a probe ends, so the throttle's own end promises nothing.
+    const probe = { token: 1, until: at(10 * MINUTE) }
+    const probing = both(10_000, { strikes: 3, hold: { from: NOW, until: NOW }, probe })
+    expect(probing.entry).toMatchObject({ hung: true })
+    expect(probing.entry?.resetsAt).toBeUndefined()
+    expect(probing.waited).toBe(false)
+
+    // A hold that is over, or strikes under the threshold, leave the throttle as it was.
+    expect(both(10_000, { strikes: 2 })).toMatchObject({
+      entry: { resetsAt: at(10_000) },
+      waited: true,
+    })
   })
 
   test("beside a rate-limited account, each condition is named", () => {

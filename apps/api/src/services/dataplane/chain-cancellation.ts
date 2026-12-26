@@ -26,8 +26,8 @@ export function unprovenRecovery(signal: AbortSignal): RecoveryOutcome["state"] 
 }
 
 /**
- * A caller cancellation before relay still retains any upstream status already received. One with
- * none, after a long wait, is what a hung model looks like from here: the client's patience is
+ * A caller cancellation before relay still retains any upstream status already received. One with no
+ * body byte, after a long wait, is what a hung model looks like from here: the client's patience is
  * shorter than any deadline of ours, so without this nothing ever counted it.
  */
 export function cancelledBeforeRelay(
@@ -39,7 +39,8 @@ export function cancelledBeforeRelay(
 ): Response {
   const { runtime } = ctx
   try {
-    if (isCancelledOutcome(outcome)) {
+    // Headers and then nothing is the same silence: a streaming client sees neither.
+    if (isCancelledOutcome(outcome) || (outcome.kind === "success" && outcome.silent === true)) {
       const waitedMs = runtime.clock.elapsed() - at.started
       recordHungAttempt(ctx, servable, { waitedMs }, at.startedAt)
     }

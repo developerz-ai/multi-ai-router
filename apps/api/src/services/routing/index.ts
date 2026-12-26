@@ -89,6 +89,7 @@ export {
   DEFAULT_HUNG_MODEL_AFTER_MS,
   DEFAULT_HUNG_MODEL_HOLD_MS,
   DEFAULT_HUNG_MODEL_MAX_HOLD_MS,
+  forgiveHung,
   type HungModel,
   type HungModelOptions,
   hungHold,

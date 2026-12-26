@@ -32,7 +32,8 @@ function attempt(
     "anthropic",
   ).servable[0]
   if (servable === undefined) throw new Error("missing servable account")
-  const runtime = { health, clock: clock(), operation: options.operation ?? "messages" }
+  const time = clock()
+  const runtime = { health, clock: time, operation: options.operation ?? "messages" }
   const ctx = { runtime, log: undefined } as unknown as ChainContext
   const fail = (failure: AttemptFailure) =>
     recordChainFailure(
@@ -60,6 +61,7 @@ function attempt(
   return {
     fail,
     relay,
+    wait: (ms: number) => time.advance(ms),
     /** Strikes on the pair, then on the account. */
     strikes: () => [
       health.stateOf("a").hungModels?.get("m")?.strikes ?? 0,
@@ -120,6 +122,41 @@ describe("a committed stream", () => {
     const stalled = attempt()
     stalled.relay().settle(timedOut, true)
     expect(stalled.strikes()).toEqual([0, 1])
+  })
+
+  test("left by its client with no byte sent is the model's only after a long wait", () => {
+    const gone: RelayVerdict = {
+      outcome: "client_error",
+      errorClass: "client_cancelled",
+      failure: null,
+      recovery: "abandoned",
+    }
+    const left = (waitedMs: number, heard: boolean) => {
+      const one = attempt()
+      const stream = one.relay()
+      one.wait(waitedMs)
+      stream.settle(gone, heard)
+      return one.strikes()
+    }
+    expect(left(60_000, false)).toEqual([1, 0])
+    expect(left(59_999, false)).toEqual([0, 0])
+    expect(left(60_000, true)).toEqual([0, 0])
+  })
+
+  test("ended by the router's own shutdown says nothing about the model", () => {
+    const one = attempt()
+    const stream = one.relay()
+    one.wait(120_000)
+    stream.settle(
+      {
+        outcome: "router_error",
+        errorClass: "router_shutdown",
+        failure: null,
+        recovery: "uncertain",
+      },
+      false,
+    )
+    expect(one.strikes()).toEqual([0, 0])
   })
 
   const clean: RelayVerdict = {
