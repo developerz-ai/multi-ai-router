@@ -1063,7 +1063,7 @@ describe("ROUTER_NAME", () => {
   })
 
   test("refuses what is no name for a heading: too long, or more than one line of text", () => {
-    for (const name of [ "x".repeat(61), "two\nlines", "bell\u0007"]) {
+    for (const name of ["x".repeat(61), "two\nlines", "bell\u0007"]) {
       expect(expectEnvError({ ...base, ROUTER_NAME: name }).variables).toEqual(["ROUTER_NAME"])
     }
   })
