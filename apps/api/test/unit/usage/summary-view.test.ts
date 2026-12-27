@@ -32,22 +32,52 @@ test("grouped series match each row by id, including null ids, absent ids and no
   ])
 })
 
-test("100 groups x 400 buckets label inside the loop budget", () => {
+test("100 groups x 400 buckets label with bounded point reads, not per-row rescans", () => {
   const wide = Array.from({ length: 400 }, (_, i) =>
     new Date(Date.UTC(2025, 0, 1 + i)).toISOString(),
   )
   const ids = Array.from({ length: 100 }, (_, i) => `id-${i}`)
-  const points = ids.flatMap((id) => wide.map((at) => ({ id, at, requests: 1 })))
-  const names = new Map(ids.map((id) => [id, id]))
+  let reads = 0
+  const points: UsageGroupSeriesPoint[] = ids.flatMap((id) =>
+    wide.map((at) => ({
+      get id() {
+        reads++
+        return id
+      },
+      get at() {
+        reads++
+        return at
+      },
+      get requests() {
+        reads++
+        return 1
+      },
+    })),
+  )
+  const names = new Map(ids.map((id) => [id, `Label ${id}`]))
   const rows = ids.map(row)
-  // The best of ten: a busy CI runner can stall any one run, and did (53 ms, 2026-12-26).
-  let best = Number.POSITIVE_INFINITY
-  for (let run = 0; run < 10; run++) {
-    const started = performance.now()
-    const labelled = label(rows, names, wide, groupSeries(wide, points))
-    best = Math.min(best, performance.now() - started)
-    expect(labelled.every((r) => r.series.every((n) => n === 1))).toBe(true)
-  }
-  // ~96 ms per dimension before grouping.
-  expect(best).toBeLessThan(20)
+  // Allow a few reads of each field per point, but not 100 scans of the whole dimension.
+  // Getter counts observe the exported API's work regardless of runner scheduling or array method.
+  const budget = points.length * 8
+  const labelled = label(rows, names, wide, groupSeries(wide, points))
+  expect(reads).toBeGreaterThan(0)
+  expect(reads).toBeLessThanOrEqual(budget)
+  expect(labelled.map((r) => [r.id, r.label, r.note, r.series])).toEqual(
+    ids.map((id) => [id, `Label ${id}`, null, new Array<number>(400).fill(1)]),
+  )
+
+  // Negative control: the old approach returns the same values but rescans every point per row.
+  reads = 0
+  const rescanned = new Map(
+    rows.map(({ id }) => {
+      const buckets = new Map(
+        points
+          .filter((point) => point.id === id)
+          .map((point) => [new Date(point.at).toISOString(), point.requests]),
+      )
+      return [id, wide.map((at) => buckets.get(at) ?? 0)]
+    }),
+  )
+  expect(label(rows, names, wide, rescanned)).toEqual(labelled)
+  expect(reads).toBeGreaterThan(budget)
 })

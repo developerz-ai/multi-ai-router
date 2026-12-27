@@ -516,6 +516,30 @@ operators or one double refresh issue one set of statements on one snapshot conn
 is never kept. Labelling the breakdowns groups each dimension's series points once, so 100 rows x
 400 buckets label in ~2.5 ms per dimension rather than ~96 ms on the loop that relays streams.
 
+Those are historical measurements, not a shared-runner timing guarantee. The regression in
+`summary-view.test.ts` evaluates grouped labelling once, counting reads of the fixture's point
+fields against a linear budget. It checks all 100 labelled rows and their 400 bucket values; a
+test-local per-row-rescanning negative control returns the same answer but exceeds the same budget.
+Elapsed time on a shared runner is not a deterministic complexity oracle.
+
+The two historical CI reds had distinct fingerprints:
+
+- Job `160575843623` (run `51936091154`, attempt 1) failed the usage-label 20 ms assertion at
+  53.078 ms; its passing attempt, job `160576920181`, reported 12,698 pass and zero fail.
+  PR #806, merged at 2026-12-26 10:53:06Z, changed only this test to take the best of ten times.
+  That reduced exposure to stalls without removing scheduling dependence; the counted guard
+  replaces it without retries or a relaxed timing threshold.
+- Job `159982712578` (run `51750705161`, attempt 1) failed the final metadata read in
+  `owner-retirement.test.ts`, originally line 162. Its passing attempt, job `159989525673`, reported
+  12,187 pass, zero fail and two unrelated PostgreSQL upgrade skips. PR #806 could not fix it.
+  Current main independently stops renewals before ending a metadata owner's control pipe and
+  retries interrupted native retirement, with lock-contention and slow-retirement regressions
+  added by PR #789. This usage-test change does not modify guardian retirement.
+
+No controlled local reproduction was run during the read-only survey. Current-main CI run
+`52000589590`, job `160779675876`, reported 12,705 pass and zero fail, evidence of a passing run,
+not proof of scheduling independence or a common cause for the two historical failures.
+
 Historical, before the grouped reads: every breakdown and series read the windowed facts once
 (~62k shared buffers, 14 facts scans per summary at fixture scale), and the key series' group sort
 spilled (~52k rows over the default `work_mem`). The levers named then were, in order,
