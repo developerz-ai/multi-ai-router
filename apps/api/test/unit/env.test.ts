@@ -1060,11 +1060,14 @@ describe("ROUTER_NAME", () => {
     expect(parseEnv({ ...base, ROUTER_NAME: "  " }).routerName).toBeNull()
     const named = parseEnv({ ...base, ROUTER_NAME: " Acme Multi AI Router " })
     expect(named.routerName).toBe("Acme Multi AI Router")
+    const rockets = "\u{1F680}".repeat(60) // 120 UTF-16 units, 60 characters
+    expect(parseEnv({ ...base, ROUTER_NAME: rockets }).routerName).toBe(rockets)
   })
 
   test("refuses what is no name for a heading: too long, or more than one line of text", () => {
     for (const name of [
       "x".repeat(61),
+      "\u{1F680}".repeat(61),
       "two\nlines",
       "East\u2028West",
       "East\u2029West",
