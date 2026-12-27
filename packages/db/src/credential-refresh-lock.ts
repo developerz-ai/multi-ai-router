@@ -5,8 +5,7 @@ import {
   type SessionAdvisoryLockPoolOptions,
 } from "./session-advisory-lock"
 export type CredentialRefreshLockResult<T> =
-  | { acquired: true; value: T }
-  | { acquired: false; reason: "busy" | "aborted" }
+  { acquired: true; value: T } | { acquired: false; reason: "busy" | "aborted" }
 /** One held cross-replica refresh mutex; `release` is idempotent. */
 export interface CredentialRefreshLease {
   /** False once released, by its owner or by the loss of its Postgres session. */

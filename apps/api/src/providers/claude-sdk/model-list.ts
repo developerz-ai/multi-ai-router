@@ -52,12 +52,7 @@ export type SdkModelListing =
 
 /** Why the answer was `null`. For the caller's log line only. */
 export type SdkModelListUnavailable =
-  | "no_cli"
-  | "at_ceiling"
-  | "timeout"
-  | "failed"
-  | "malformed"
-  | "empty"
+  "no_cli" | "at_ceiling" | "timeout" | "failed" | "malformed" | "empty"
 
 export interface SdkModelListInput {
   readonly accountId: string

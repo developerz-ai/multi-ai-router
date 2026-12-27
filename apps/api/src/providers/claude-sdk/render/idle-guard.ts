@@ -131,8 +131,7 @@ interface IdleWindow {
 const IDLE: unique symbol = Symbol("idle")
 
 type Outcome<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: unknown }
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
 
 function unwrap<T>(outcome: Outcome<T>): T {
   if (outcome.ok) return outcome.value

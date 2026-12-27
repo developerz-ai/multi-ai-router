@@ -73,8 +73,7 @@ export interface UnservableInput {
  * renders it as a successful response rather than raising anything.
  */
 export type UnservableOutcome =
-  | { readonly kind: "refusal"; readonly error: RouterError }
-  | { readonly kind: "estimate" }
+  { readonly kind: "refusal"; readonly error: RouterError } | { readonly kind: "estimate" }
 
 /** The three-way decision for a chain that could not be planned, in the order stated above. */
 export function unservableOutcome(input: UnservableInput): UnservableOutcome {

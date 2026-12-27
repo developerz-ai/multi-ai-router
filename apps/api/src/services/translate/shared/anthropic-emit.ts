@@ -51,10 +51,7 @@ export interface AnthropicRedactedThinkingBlock {
 }
 
 export type AnthropicBlock =
-  | AnthropicTextBlock
-  | AnthropicImageBlock
-  | AnthropicToolUseBlock
-  | AnthropicToolResultBlock
+  AnthropicTextBlock | AnthropicImageBlock | AnthropicToolUseBlock | AnthropicToolResultBlock
 
 export interface AnthropicMessage {
   readonly role: "user" | "assistant"

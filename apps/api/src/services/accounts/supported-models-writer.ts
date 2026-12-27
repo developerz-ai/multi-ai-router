@@ -28,11 +28,7 @@ import {
  * `catalog-sweep` is the hourly auto-add (`./auto-add-models.ts`): it adds, never removes.
  */
 export type SupportedModelsSource =
-  | "catalog-sweep"
-  | "discover"
-  | "operator-edit"
-  | "operator-replace"
-  | "account-update"
+  "catalog-sweep" | "discover" | "operator-edit" | "operator-replace" | "account-update"
 
 export interface SupportedModelsWrite {
   readonly row: AccountRow

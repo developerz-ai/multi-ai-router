@@ -45,12 +45,7 @@ export interface KeepalivePolicy {
 }
 
 export type KeepaliveVerdict =
-  | "due"
-  | "fresh"
-  | "not-active"
-  | "no-credential"
-  | "unknown-expiry"
-  | "backing-off"
+  "due" | "fresh" | "not-active" | "no-credential" | "unknown-expiry" | "backing-off"
 
 export function keepaliveVerdict(
   candidate: KeepaliveCandidate,

@@ -44,9 +44,7 @@ export interface ResponsesReasoningItem {
 }
 
 export type ResponsesOutputItem =
-  | ResponsesMessageItem
-  | ResponsesFunctionCallItem
-  | ResponsesReasoningItem
+  ResponsesMessageItem | ResponsesFunctionCallItem | ResponsesReasoningItem
 
 export type ResponsesStatus = "in_progress" | "completed" | "incomplete" | "failed"
 

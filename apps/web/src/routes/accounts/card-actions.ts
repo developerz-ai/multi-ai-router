@@ -8,14 +8,7 @@ import { connectLabel } from "./account-cells"
 // account, its provider and one login fact in, actions out — the card only wires them up.
 
 export type CardActionId =
-  | "connect"
-  | "recheck"
-  | "test"
-  | "discover"
-  | "edit"
-  | "enable"
-  | "disable"
-  | "delete"
+  "connect" | "recheck" | "test" | "discover" | "edit" | "enable" | "disable" | "delete"
 
 export interface CardAction {
   readonly id: CardActionId
