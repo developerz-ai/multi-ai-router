@@ -93,6 +93,8 @@ export interface AppDeps {
    * which is what a test boots and what `bin/dev` runs while Vite serves the console itself.
    */
   readonly webRoot?: string
+  /** `env.routerName`: the name in the console's heading and in its browser tab. */
+  readonly routerName?: string | null
   /**
    * `env.publicUrl`: where an error tells a client to reconnect an account (`errors/reconnect.ts`),
    * and the address a client logs in at (`routes/v1/connect.ts`).
@@ -158,7 +160,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // Last. Every API route above is already registered, so the SPA's history-API fallback can only
   // ever answer a path none of them claimed.
   if (deps.webRoot !== undefined) {
-    app.route("/", spaRoutes({ root: deps.webRoot }))
+    app.route("/", spaRoutes({ root: deps.webRoot, name: deps.routerName ?? null }))
   }
 
   return app
