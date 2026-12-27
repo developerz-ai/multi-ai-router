@@ -23,7 +23,6 @@ import { readProviderReadsEnv } from "./provider-reads"
 import { readRecoveryEnv } from "./recovery"
 import { readRelayLifetimesEnv } from "./relay-lifetimes"
 import { readRetentionEnv } from "./retention"
-import { DEFAULT_ROUTER_NAME } from "./router-name"
 import { readRoutingEnv } from "./routing-env"
 import { readRuntimeLimitsEnv } from "./runtime-limits"
 import { readUpstreamStreamEnv } from "./upstream-stream"
@@ -171,7 +170,7 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
     logQuietPaths: raw.LOG_QUIET_PATHS ?? DEFAULT_LOG_QUIET_PATHS,
     trustProxy: raw.TRUST_PROXY ?? false,
     publicUrl: raw.PUBLIC_URL ?? null,
-    routerName: raw.ROUTER_NAME ?? DEFAULT_ROUTER_NAME,
+    routerName: raw.ROUTER_NAME ?? null,
     revision: raw.ROUTER_REVISION ?? UNKNOWN_REVISION,
     webRoot: raw.WEB_ROOT ?? null,
     poolRosterPath: raw.POOL_ROSTER_PATH ?? null,

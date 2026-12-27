@@ -131,18 +131,28 @@ describe("the built console", () => {
       const plain = await harness().request("/login")
       expect(await plain.text()).toBe(page)
 
-      const app = harness({ routerName: 'A "B" <script>' })
+      const app = harness({ routerName: 'R&D &copy; "B" <script>' })
       const res = await app.request("/login")
       expect(res.headers.get("Content-Type")).toContain("text/html")
       expect(res.headers.get("Cache-Control")).toBe("no-cache")
+      // What a browser makes of these bytes: `apps/web/test/unit/router-name.test.ts`.
       expect(await res.text()).toBe(
-        '<title>A "B" &lt;script&gt;</title><meta name="application-name" content="A &quot;B&quot; <script>">',
+        '<title>R&amp;D &amp;copy; "B" &lt;script&gt;</title><meta name="application-name" content="R&amp;D &amp;copy; &quot;B&quot; <script>">',
       )
+
       const etag = res.headers.get("ETag") ?? ""
       expect(etag).not.toBe(plain.headers.get("ETag"))
-      const again = await app.request("/login", { headers: { "If-None-Match": etag } })
-      expect(again.status).toBe(304)
+      const seen = { headers: { "If-None-Match": etag } }
+      expect((await app.request("/login", seen)).status).toBe(304)
       expect((await app.request("/login", { method: "HEAD" })).status).toBe(200)
+
+      // Renamed: a browser that kept the old page gets the new one.
+      const renamed = await harness({ routerName: "Another" }).request("/login", seen)
+      expect(renamed.status).toBe(200)
+      expect(renamed.headers.get("ETag")).not.toBe(etag)
+      expect(await renamed.text()).toBe(
+        '<title>Another</title><meta name="application-name" content="Another">',
+      )
     } finally {
       writeFileSync(built, INDEX_HTML)
     }

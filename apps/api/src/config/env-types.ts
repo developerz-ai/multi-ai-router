@@ -123,8 +123,8 @@ export interface Env {
   readonly logQuietPaths: readonly string[]
   readonly trustProxy: boolean
   readonly publicUrl: string | null
-  /** `ROUTER_NAME`: what the console calls this router. */
-  readonly routerName: string
+  /** `ROUTER_NAME`: what the console calls this router. Null: what its page was built with. */
+  readonly routerName: string | null
   /**
    * Which commit this build is, for `router_build_info{revision}` and the boot log. Stamped into
    * the released image from the tagged commit's sha; `UNKNOWN_REVISION` for anything nobody
