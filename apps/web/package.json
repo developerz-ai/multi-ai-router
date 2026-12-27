@@ -16,7 +16,7 @@
     "solid-js": "2.0.5"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.5",
+    "@babel/core": "^8.1.7",
     "@babel/plugin-syntax-jsx": "^8.1.5",
     "@babel/preset-typescript": "^8.1.5",
     "@happy-dom/global-registrator": "^21.0.4",
