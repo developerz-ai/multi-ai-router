@@ -20,6 +20,7 @@ import {
   oidcUrl,
   pathList,
   serverIdleTimeoutSeconds,
+  shortName,
   usageBatchSize,
   wholeNumber,
 } from "./fields"
@@ -113,6 +114,7 @@ export const ENV_FIELDS = {
   SENTRY_DSN: z.string().optional(),
   SENTRY_ENVIRONMENT: z.string().optional(),
   PUBLIC_URL: absoluteUrl.optional(),
+  ROUTER_NAME: shortName.optional(),
   ROUTER_REVISION: nonEmpty.optional(),
   WEB_ROOT: nonEmpty.optional(),
   POOL_ROSTER_PATH: nonEmpty.refine(isAbsolute, "must be an absolute path").optional(),

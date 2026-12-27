@@ -82,7 +82,7 @@ let root: string
 let secretDir: string
 let secretPath: string
 
-function harness(options: { readonly webRoot?: string } = {}) {
+function harness(options: { readonly webRoot?: string; readonly routerName?: string } = {}) {
   const deps: AppDeps = {
     logger: createLogger({ level: "debug", write: () => {} }),
     probes: {
@@ -92,6 +92,7 @@ function harness(options: { readonly webRoot?: string } = {}) {
       shuttingDown: () => false,
     },
     webRoot: "webRoot" in options ? options.webRoot : root,
+    ...(options.routerName === undefined ? {} : { routerName: options.routerName }),
   }
   return createApp(deps)
 }
@@ -120,6 +121,31 @@ describe("the built console", () => {
     expect(res.status).toBe(200)
     expect(res.headers.get("Content-Type")).toContain("text/html")
     expect(await res.text()).toBe(INDEX_HTML)
+  })
+
+  test("carries the operator's name for the router, as text, and an ETag of its own", async () => {
+    const page = '<title>multi-ai-router</title><meta name="application-name" content="x">'
+    const built = join(root, "index.html")
+    writeFileSync(built, page)
+    try {
+      const plain = await harness().request("/login")
+      expect(await plain.text()).toBe(page)
+
+      const app = harness({ routerName: 'A "B" <script>' })
+      const res = await app.request("/login")
+      expect(res.headers.get("Content-Type")).toContain("text/html")
+      expect(res.headers.get("Cache-Control")).toBe("no-cache")
+      expect(await res.text()).toBe(
+        '<title>A "B" &lt;script&gt;</title><meta name="application-name" content="A &quot;B&quot; <script>">',
+      )
+      const etag = res.headers.get("ETag") ?? ""
+      expect(etag).not.toBe(plain.headers.get("ETag"))
+      const again = await app.request("/login", { headers: { "If-None-Match": etag } })
+      expect(again.status).toBe(304)
+      expect((await app.request("/login", { method: "HEAD" })).status).toBe(200)
+    } finally {
+      writeFileSync(built, INDEX_HTML)
+    }
   })
 
   test("serves a hashed asset from disk with its own type", async () => {

@@ -6,6 +6,7 @@ import { OperatorGate } from "../layout/OperatorGate"
 import { readConnectCode } from "../lib/connect-code"
 import { loadedData } from "../lib/loaded"
 import { useSession } from "../lib/queries/session"
+import { routerName } from "../lib/router-name"
 import { createSessionRedirect } from "../lib/session-redirect"
 import { onMount } from "../lib/solid-compat"
 import styles from "./ConnectRoute.module.scss"
@@ -41,7 +42,7 @@ function SignedIn() {
   return (
     <div class={styles.screen}>
       <header class={styles.top}>
-        <span class={styles.brand}>multi-ai-router</span>
+        <span class={styles.brand}>{routerName()}</span>
         <Show when={loadedData(session)}>
           {(current) => <span class={styles.who}>Signed in as {current().username}</span>}
         </Show>

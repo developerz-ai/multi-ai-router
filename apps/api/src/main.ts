@@ -160,6 +160,7 @@ async function main(): Promise<void> {
     sessionCookieInsecure: env.adminAuth.sessionCookieInsecure,
     adminApiToken: env.adminApiToken,
     webRoot: resolveWebRoot(env, logger),
+    routerName: env.routerName,
   })
 
   // The idle timeout is spelled out because Bun's default (10 s, swept every 4 s) is shorter than

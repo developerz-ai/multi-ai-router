@@ -170,6 +170,7 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
     logQuietPaths: raw.LOG_QUIET_PATHS ?? DEFAULT_LOG_QUIET_PATHS,
     trustProxy: raw.TRUST_PROXY ?? false,
     publicUrl: raw.PUBLIC_URL ?? null,
+    routerName: raw.ROUTER_NAME ?? "multi-ai-router",
     revision: raw.ROUTER_REVISION ?? UNKNOWN_REVISION,
     webRoot: raw.WEB_ROOT ?? null,
     poolRosterPath: raw.POOL_ROSTER_PATH ?? null,

@@ -58,6 +58,8 @@ const DOCUMENT_CACHE_CONTROL = "no-cache"
 export interface SpaRoutesDeps {
   /** Directory holding the Vite build — `index.html` plus `assets/`. */
   readonly root: string
+  /** What the console calls this router; without one the page is as it was built. */
+  readonly name?: string | undefined
 }
 
 export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
@@ -87,9 +89,29 @@ export function spaRoutes(deps: SpaRoutesDeps): Hono<AppEnv> {
   })
 
   routes.on(DOCUMENT_METHODS, ASSET_PATHS, unnameableIsMissing(asset))
-  routes.on(DOCUMENT_METHODS, SCREEN_PATHS, etag(), shell)
+  routes.on(DOCUMENT_METHODS, SCREEN_PATHS, etag(), named(deps.name), shell)
 
   return routes
+}
+
+/**
+ * Writes the router's own name into the page: the tab has it before a script runs, and the console
+ * reads it from there (`apps/web/src/lib/router-name.ts`), so the sign-in page has it too, without
+ * an endpoint that answers strangers. `HTMLRewriter` escapes it.
+ */
+function named(name: string | undefined): MiddlewareHandler {
+  return async (c, next) => {
+    await next()
+    if (name === undefined || c.res.body === null) return
+    // Its length is another one now.
+    c.res.headers.delete("Content-Length")
+    c.res = new HTMLRewriter()
+      .on("title", { element: (title) => void title.setInnerContent(name) })
+      .on('meta[name="application-name"]', {
+        element: (meta) => void meta.setAttribute("content", name),
+      })
+      .transform(c.res)
+  }
 }
 
 /**

@@ -153,6 +153,7 @@
 // The pulse before the name, in the accent: the only colour in the brand.
 .brandMark {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 1.5rem;
@@ -169,6 +170,14 @@
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
+}
+
+// A name of an operator's own is longer than ours: on two lines, before it is ever cut.
+.name {
+  min-width: 0;
+  line-height: var(--line-tight);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .brandNote {

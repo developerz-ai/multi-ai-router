@@ -14,6 +14,7 @@ import { attentionCount, countFor, countLabel } from "../lib/nav-counts"
 import { useAllAccounts } from "../lib/queries/accounts"
 import { useLogout, useSession } from "../lib/queries/session"
 import { useSettings } from "../lib/queries/settings"
+import { routerName } from "../lib/router-name"
 import { CONSOLE_ROUTES, type ConsoleRoute } from "../lib/routes"
 import { createScrollLock } from "../lib/scroll-lock"
 import { createSessionRedirect } from "../lib/session-redirect"
@@ -187,7 +188,7 @@ function Console(props: RouteSectionProps) {
           <span class={styles.brandMark}>
             <Icon name="brand" />
           </span>
-          multi-ai-router
+          <span class={styles.name}>{routerName()}</span>
         </span>
       </header>
 
@@ -209,7 +210,7 @@ function Console(props: RouteSectionProps) {
             <span class={styles.brandMark}>
               <Icon name="brand" />
             </span>
-            multi-ai-router
+            <span class={styles.name}>{routerName()}</span>
           </span>
           <span class={styles.brandNote}>Admin console</span>
           {/* The top bar's own toggle sits under the scrim while the drawer is open. */}

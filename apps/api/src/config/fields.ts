@@ -22,6 +22,14 @@ import { z } from "zod"
 
 export const nonEmpty = z.string().min(1)
 
+/** A name people read in a heading: one line, and short enough to be one. */
+export const shortName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^\P{C}*$/u, "must be one line of plain text")
+
 export const wholeNumber = z
   .string()
   .regex(/^\d+$/, "must be a whole number")
