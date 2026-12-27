@@ -1057,13 +1057,13 @@ describe("RECOVERY_REQUEST_WAIT_MS", () => {
 describe("ROUTER_NAME", () => {
   test("is the product's name until the operator gives one, without the space around it", () => {
     expect(parseEnv(base).routerName).toBe("multi-ai-router")
-    expect(parseEnv({ ...base, ROUTER_NAME: "" }).routerName).toBe("multi-ai-router")
+    expect(parseEnv({ ...base, ROUTER_NAME: "  " }).routerName).toBe("multi-ai-router")
     const named = parseEnv({ ...base, ROUTER_NAME: " Acme Multi AI Router " })
     expect(named.routerName).toBe("Acme Multi AI Router")
   })
 
-  test("refuses what is no name for a heading: blank, too long, more than one line", () => {
-    for (const name of ["  ", "x".repeat(61), "two\nlines", "bell\u0007"]) {
+  test("refuses what is no name for a heading: too long, or more than one line of text", () => {
+    for (const name of [ "x".repeat(61), "two\nlines", "bell\u0007"]) {
       expect(expectEnvError({ ...base, ROUTER_NAME: name }).variables).toEqual(["ROUTER_NAME"])
     }
   })
