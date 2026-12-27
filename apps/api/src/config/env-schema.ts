@@ -20,7 +20,6 @@ import {
   oidcUrl,
   pathList,
   serverIdleTimeoutSeconds,
-  shortName,
   usageBatchSize,
   wholeNumber,
 } from "./fields"
@@ -29,6 +28,7 @@ import { validateNumericBounds } from "./numeric-bounds"
 import { OPENROUTER_ENV_FIELDS } from "./openrouter-env"
 import { RECOVERY_ENV_FIELDS } from "./recovery"
 import { RELAY_LIFETIME_ENV_FIELDS } from "./relay-lifetimes"
+import { routerName } from "./router-name"
 import { RUNTIME_LIMIT_ENV_FIELDS } from "./runtime-limits"
 import { UPSTREAM_STREAM_ENV_FIELDS } from "./upstream-stream"
 import { USAGE_READ_ENV_FIELDS } from "./usage-read"
@@ -114,7 +114,7 @@ export const ENV_FIELDS = {
   SENTRY_DSN: z.string().optional(),
   SENTRY_ENVIRONMENT: z.string().optional(),
   PUBLIC_URL: absoluteUrl.optional(),
-  ROUTER_NAME: shortName.optional(),
+  ROUTER_NAME: routerName.optional(),
   ROUTER_REVISION: nonEmpty.optional(),
   WEB_ROOT: nonEmpty.optional(),
   POOL_ROSTER_PATH: nonEmpty.refine(isAbsolute, "must be an absolute path").optional(),
