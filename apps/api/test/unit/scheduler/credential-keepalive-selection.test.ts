@@ -20,7 +20,7 @@ import { accountRow } from "../../support/account-row"
 
 const NOW_MS = Date.parse("2026-10-04T12:00:00.000Z")
 const MIN = 60_000
-const POLICY = { leadMs: CLI_REFRESH_LEAD_MS, retryMs: 60 * MIN, batchSize: 2 }
+const POLICY = { leadMs: CLI_REFRESH_LEAD_MS, retryMs: 60 * MIN }
 
 function candidate(
   id: string,
@@ -95,7 +95,7 @@ describe("keepaliveVerdict", () => {
 })
 
 describe("selectKeepaliveTargets", () => {
-  test("soonest expiry first, bounded by the batch, the rest deferred", () => {
+  test("every due account, soonest expiry first", () => {
     const selection = selectKeepaliveTargets(
       [
         candidate("late", 4 * MIN),
@@ -107,8 +107,7 @@ describe("selectKeepaliveTargets", () => {
       POLICY,
       new Map(),
     )
-    expect(selection.due.map((c) => c.account.id)).toEqual(["expired", "mid"])
-    expect(selection.deferred).toBe(1)
+    expect(selection.due.map((c) => c.account.id)).toEqual(["expired", "mid", "late"])
     expect(selection.backingOff).toBe(0)
   })
 

@@ -61,6 +61,8 @@ interface HarnessOptions {
   /** What the CLI does on a turn: refresh (rewrite the file) or not. Default refresh. */
   readonly refreshes?: boolean
   readonly tested?: boolean
+  /** Accounts whose turn background admission declines at the last moment: a spent weekly window. */
+  readonly declined?: readonly string[]
   readonly eligible?: boolean
   readonly unreadable?: readonly string[]
 }
@@ -94,7 +96,8 @@ function harness(options: HarnessOptions) {
     readMetadata: (account) => reader.read(`/data/claude/${account.id}`),
     test: async (accountId) => {
       tested.push(accountId)
-      if (options.tested === false) return { tested: false }
+      if (options.tested === false || options.declined?.includes(accountId) === true)
+        return { tested: false }
       if (options.refreshes !== false) {
         files.set(
           `/data/claude/${accountId}/.credentials.json`,
@@ -104,12 +107,13 @@ function harness(options: HarnessOptions) {
       return { tested: true, outcome: "ok" }
     },
     models: IDLE_PROBE_MODELS,
-    policy: { leadMs: 5 * MIN, retryMs: 60 * MIN, batchSize: 5 },
+    policy: { leadMs: 5 * MIN, retryMs: 60 * MIN },
+    batchSize: 5,
     intervalMs: 3 * MIN,
   })
 
-  const run = (at: Date = NOW) =>
-    task.run({ now: at, logger, signal: new AbortController().signal })
+  const run = (at: Date = NOW, signal: AbortSignal = new AbortController().signal) =>
+    task.run({ now: at, logger, signal })
   const parsed = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>)
   return { task, run, tested, lines, parsed }
 }
@@ -204,6 +208,61 @@ describe("credential_keepalive", () => {
     const outcome = await h.run()
     expect([...h.tested].sort()).toEqual(["b", "c", "d", "e", "f"])
     expect(outcome.outcome).toBe("partial")
+  })
+
+  /** Prod 2026-12-28: five spent accounts, always the oldest, kept a serving one out for days. */
+  test("accounts whose turn is always declined take no place from one that can be renewed", async () => {
+    const spent = ["s1", "s2", "s3", "s4", "s5"]
+    const h = harness({
+      accounts: [...spent, "healthy"].map((id) => sub(id)),
+      expiresIn: { ...Object.fromEntries(spent.map((id) => [id, -HOUR])), healthy: 4 * MIN },
+      declined: spent,
+    })
+    const outcome = await h.run()
+
+    expect(h.tested).toContain("healthy")
+    expect(outcome).toEqual({ outcome: "success", itemsProcessed: 1 })
+    expect(h.parsed().find((entry) => entry.msg === "credential keepalive")).toMatchObject({
+      outcome: "success",
+      due: 6,
+      deferred: 0,
+      refreshed: 1,
+      probed: 1,
+      skipped: 5,
+    })
+  })
+
+  test("the batch still bounds the turns that run, and defers only what nobody looked at", async () => {
+    const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+    const h = harness({
+      accounts: ids.map((id) => sub(id)),
+      expiresIn: Object.fromEntries(ids.map((id, i) => [id, (i - 9) * MIN])),
+      declined: ["a", "c"],
+    })
+    const outcome = await h.run()
+
+    expect([...h.tested].sort()).toEqual(["a", "b", "c", "d", "e", "f", "g"])
+    expect(outcome).toEqual({ outcome: "partial", itemsProcessed: 5 })
+    expect(h.parsed().find((entry) => entry.msg === "credential keepalive")).toMatchObject({
+      due: 9,
+      deferred: 2,
+      probed: 5,
+      skipped: 2,
+    })
+  })
+
+  test("shutdown starts no further turn: what is left is deferred, and the run partial", async () => {
+    const stopping = new AbortController()
+    stopping.abort()
+    const h = harness({ accounts: [sub("due")], expiresIn: { due: MIN } })
+    const outcome = await h.run(NOW, stopping.signal)
+
+    expect(h.tested).toEqual([])
+    expect(outcome.outcome).toBe("partial")
+    expect(h.parsed().find((entry) => entry.msg === "credential keepalive")).toMatchObject({
+      due: 1,
+      deferred: 1,
+    })
   })
 
   test("no token value — before or after the rotation — appears in any log line", async () => {

@@ -6,8 +6,10 @@ import {
 } from "../../services/dataplane/translation-drop-log"
 import type { TranslationDrop } from "../../services/translate/shared/drops"
 import { CLI_REFRESH_LEAD_MS } from "../claude-sdk/credential-freshness"
+import { CREDENTIAL_REFRESH_CONTENDED } from "../claude-sdk/failure-rules-account"
 import type { SdkInvoker } from "../claude-sdk/invoke"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
+import { TOKEN_EXPIRY_MARGIN_MS } from "./credential"
 import { FastTransportError, failureReason } from "./failure"
 import { createFastFallback, createReissueNote } from "./fallback"
 import type { FastInvokerDeps } from "./invoker-types"
@@ -33,6 +35,10 @@ const DEFAULT_NATIVE_SCHEMA_MEMO_SIZE = 512
 
 /** Warm requests perform HTTP only. SDK fallback owns every credential refresh. */
 export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
+  const now = deps.now ?? Date.now
+  // The SDK fallback's turn renews a token inside the CLI's lead. Without one, nothing on the request
+  // path does, and refusing a token that is still valid only loses the request.
+  const expiryMarginMs = deps.sdk === undefined ? TOKEN_EXPIRY_MARGIN_MS : CLI_REFRESH_LEAD_MS
   const call = deps.fetch ?? ((request: Request) => fetch(request))
   const nativeTimeoutMs = deps.nativeSchemaTimeoutMs ?? DEFAULT_NATIVE_SCHEMA_TIMEOUT_MS
   const refusedSchemas = createNativeSchemaMemo(
@@ -41,7 +47,7 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
   const noteReissue = createReissueNote(deps.logger)
   const dropLog = createTranslationDropLog({
     windowMs: deps.dropLogWindowMs,
-    now: deps.now ?? Date.now,
+    now,
   })
   const reportDrops = (keyId: string) => dropReporter(dropLog, deps.logger, keyId)
   const fallback = createFastFallback(deps)
@@ -62,10 +68,7 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
     try {
       input.signal.throwIfAborted()
       const credential = await deps.credential(input.accountId, input.configDir)
-      if (
-        !credential ||
-        credential.expiresAt <= (deps.now?.() ?? Date.now()) + CLI_REFRESH_LEAD_MS
-      ) {
+      if (!credential || credential.expiresAt <= now() + expiryMarginMs) {
         release()
         return fallback(input, "credential")
       }
@@ -153,7 +156,14 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
         upstream: { readonly status: number; readonly headers: Headers },
         text: string,
       ): Response => {
-        const { failure, response } = fastRefusal(upstream, text)
+        // Inside its lead the CLI renews this login, so a 401 may be about a token just replaced: it
+        // fails over instead of parking the Account.
+        const renewing =
+          upstream.status === 401 && credential.expiresAt <= now() + CLI_REFRESH_LEAD_MS
+        const { failure, response } = fastRefusal(
+          upstream,
+          renewing ? `${CREDENTIAL_REFRESH_CONTENDED}: ${text}` : text,
+        )
         reportFastQuota(upstream.headers, input.onRateLimit, {
           requestAttributable: failure.classification.requestAttributable === true,
         })

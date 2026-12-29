@@ -103,8 +103,11 @@ export async function warm(
     })
     return "skipped"
   }
-  tally.warmed += 1
-  return keepAlive(deps, account, model, logger, tally)
+  const result = await keepAlive(deps, account, model, logger, tally)
+  // Only a turn that ran takes a place: the sweep walks one fixed order, so accounts that are always
+  // skipped would otherwise fill the batch ahead of the same others on every tick.
+  if (result !== "skipped") tally.warmed += 1
+  return result
 }
 
 /** The gauge read, free: a failure here is a reading not taken, logged and never a run outcome. */

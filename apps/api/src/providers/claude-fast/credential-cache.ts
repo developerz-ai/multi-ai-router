@@ -1,8 +1,7 @@
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
-import { CLI_REFRESH_LEAD_MS } from "../claude-sdk/credential-freshness"
 import { UpstreamAdmissionRefused } from "../upstream-admission"
-import type { FastCredential } from "./credential"
+import { type FastCredential, TOKEN_EXPIRY_MARGIN_MS } from "./credential"
 
 /**
  * The fast transport's credential, read under the metadata-owner fence only when it changed
@@ -15,10 +14,11 @@ import type { FastCredential } from "./credential"
  * spawn. The key is the file's identity `(ino, size, mtimeNs)`: a rewrite in place moves mtime, a
  * rename-over moves the inode, and either forces the fenced re-read.
  *
- * What is not trusted to the key, and re-read instead: an entry whose expiry is inside the CLI's
- * own refresh lead (the invoker sends those to the SDK fallback anyway), a different `configDir`,
- * an Account {@link FastCredentialCache.forget} was called for (a `401`/`403` answer), and an
- * Account whose directory was revoked on delete. A `stat` that fails drops the entry and goes to the fenced read, which decides.
+ * What is not trusted to the key, and re-read instead: an entry too close to its expiry to be sent
+ * ({@link TOKEN_EXPIRY_MARGIN_MS}), a different `configDir`, an Account
+ * {@link FastCredentialCache.forget} was called for (a `401`/`403` answer), and an Account whose
+ * directory was revoked on delete. A `stat` that fails drops the entry and goes to the fenced read,
+ * which decides.
  *
  * Requests that need the same read share one. Each used to start its own, and the reads of one Account
  * queue on its lock: when a process took the Accounts over with requests already waiting for them, 80
@@ -98,7 +98,7 @@ export function createFastCredentialCache(deps: FastCredentialCacheDeps): FastCr
         cached !== undefined &&
         cached.configDir === configDir &&
         cached.stamp === stamp &&
-        cached.credential.expiresAt > now() + CLI_REFRESH_LEAD_MS
+        cached.credential.expiresAt > now() + TOKEN_EXPIRY_MARGIN_MS
       )
         return cached.credential
       entries.delete(accountId)

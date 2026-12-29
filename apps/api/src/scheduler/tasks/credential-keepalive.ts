@@ -54,6 +54,8 @@ export interface CredentialKeepaliveDeps {
   readonly test: IdleAccountProbeDeps["test"]
   readonly models: Readonly<Record<string, string>>
   readonly policy: KeepalivePolicy
+  /** At most this many turns per tick, and at once. Each is a ~245 MB subprocess. */
+  readonly batchSize: number
   /** `CLAUDE_SDK_CREDENTIAL_KEEPALIVE_INTERVAL_SECONDS`, in ms. The runner jitters it. */
   readonly intervalMs: number
 }
@@ -83,23 +85,31 @@ export function createCredentialKeepaliveTask(deps: CredentialKeepaliveDeps): Sc
         if (selection.due.length === 0) return { outcome: "success", itemsProcessed: 0 }
 
         const tally = emptyTally()
+        const waiting = [...selection.due]
+        let refreshed = 0
+        // One place in the batch: it is used by a turn that ran, so an account whose turn is skipped
+        // hands it to the next one due. A spent account stays the oldest for days, and five of them
+        // kept a serving account from its refresh until its token expired (prod, 2026-12-28).
+        const place = async (): Promise<void> => {
+          while (!signal.aborted) {
+            const candidate = waiting.shift()
+            if (candidate === undefined) return
+            const turn = await keepOne(deps, candidate, now, attempts, logger, tally)
+            if (turn === "refreshed") refreshed += 1
+            if (turn !== "skipped") return
+          }
+        }
         // Concurrently: a tick that ran its turns one after another could stretch the gap to the
         // next tick past the CLI's lead. The SDK semaphore still bounds the subprocesses.
-        const results = await Promise.all(
-          selection.due.map((candidate) =>
-            signal.aborted
-              ? Promise.resolve(false)
-              : keepOne(deps, candidate, now, attempts, logger, tally),
-          ),
-        )
-        const warmed = results.filter(Boolean).length
-        const outcome = selection.deferred > 0 || signal.aborted ? "partial" : "success"
+        await Promise.all(Array.from({ length: deps.batchSize }, place))
+        const deferred = waiting.length
+        const outcome = deferred > 0 || signal.aborted ? "partial" : "success"
         logger.info("credential keepalive", {
           outcome,
           due: selection.due.length,
-          deferred: selection.deferred,
+          deferred,
           backingOff: selection.backingOff,
-          refreshed: warmed,
+          refreshed,
           probed: tally.probed,
           failed: tally.failed,
           skipped: tally.skipped,
@@ -114,7 +124,10 @@ export function createCredentialKeepaliveTask(deps: CredentialKeepaliveDeps): Sc
   }
 }
 
-/** One account's turn and its before/after line. True when the CLI refreshed. */
+/** `skipped`: no turn ran. `unchanged`: one did, and no later access-token expiry was read back. */
+type KeepaliveTurn = "refreshed" | "unchanged" | "skipped"
+
+/** One account's turn and its before/after line. */
 async function keepOne(
   deps: CredentialKeepaliveDeps,
   candidate: KeepaliveCandidate,
@@ -122,37 +135,37 @@ async function keepOne(
   attempts: Map<string, KeepaliveAttempt>,
   logger: Logger,
   tally: Tally,
-): Promise<boolean> {
+): Promise<KeepaliveTurn> {
   const { account, metadata: before } = candidate
   const model = deps.models[account.provider]
-  if (model === undefined || before.accessTokenExpiresAt === null) return false
+  if (model === undefined || before.accessTokenExpiresAt === null) return "skipped"
 
   const row = await deps.accounts.findById(account.id)
-  if (row === undefined) return false
+  if (row === undefined) return "skipped"
   const result: KeepAliveResult = await keepAlive(deps, row, model, logger, tally)
   // Nothing was spawned — not eligible right now, or a turn is already in flight. No backoff: a
   // turn that never ran says nothing about whether the next one would refresh.
-  if (result === "skipped") return false
+  if (result === "skipped") return "skipped"
   attempts.set(account.id, {
     atMs: now.getTime(),
     accessTokenExpiresAtMs: before.accessTokenExpiresAt.getTime(),
   })
 
   const after = await readQuietly(deps, account, logger)
-  if (after === null) return false
+  if (after === null) return "unchanged"
   const rotation = describeRotation(before, after)
   const fields = { accountId: account.id, provider: account.provider, turn: result, ...rotation }
   if (rotation.refreshed) {
     attempts.delete(account.id)
     logger.info("claude credential refreshed by keepalive", fields)
-    return true
+    return "refreshed"
   }
   // `warn`: the CLI was given its window and did not use it. Backed off for the retry interval.
   logger.warn("claude keepalive turn did not refresh the access token", {
     ...fields,
     hasTokens: after.hasTokens,
   })
-  return false
+  return "unchanged"
 }
 
 /** Unreadable is unknown — logged, never cold. The message names a path or errno at most. */

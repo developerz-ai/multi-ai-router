@@ -9,6 +9,12 @@ import {
 } from "./failure-rules-vocabulary"
 
 /**
+ * The CLI's own words for a refresh another process is doing. The fast transport says them of a `401`
+ * that came while the login was being renewed (`claude-fast/invoker.ts`), so both read as one failure.
+ */
+export const CREDENTIAL_REFRESH_CONTENDED = "another claude code process is refreshing"
+
+/**
  * The last four rows of the Agent-SDK failure classification table
  * (docs/idea/11-anthropic-agent-sdk.md §9), plus the honest fallback: the failures that are about
  * the *account* — a credential refresh that lost the CLI's own lock, a credential that no longer
@@ -41,11 +47,7 @@ export const SDK_ACCOUNT_FAILURE_RULES: readonly SdkRule[] = [
     status: 503,
     clientMessage:
       "the account's Claude credential was being refreshed by another process; retry shortly",
-    match: phrase(
-      "another claude code process is refreshing",
-      "exited mid-refresh",
-      "holding the refresh lock",
-    ),
+    match: phrase(CREDENTIAL_REFRESH_CONTENDED, "exited mid-refresh", "holding the refresh lock"),
   },
   {
     // Every spelling the CLI has for a credential that no longer works, from the 0.3.220 and
