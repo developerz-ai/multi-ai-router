@@ -137,11 +137,13 @@ describe("a model that requires thinking keeps it on (prod 2026-11-05, MiniMax 2
     })
   })
 
-  test("OpenCode Go names minimax-m3.1-flash too, on its anthropic surface (one-file rule)", () => {
+  test("OpenCode Go serves the same models under the same rule, on its anthropic surface", () => {
     const go = { id: "go", provider: "opencode-go" as const, dialect: "anthropic" as const }
     const requires = (model: string) => opencodeGoDriver.requiresThinking?.(go as never, model)
     expect(requires("minimax-m3.1-flash")).toBe(true)
+    expect(requires("minimax-m4")).toBe(true)
     expect(requires("minimax-m3")).toBe(false)
+    expect(requires("minimax-m2.7")).toBe(false)
     expect(requires("glm-5.3-flash")).toBe(false)
   })
 
@@ -155,15 +157,19 @@ describe("a model that requires thinking keeps it on (prod 2026-11-05, MiniMax 2
       expect(keepThinkingForRequiredModel(body)).toBe(body)
   })
 
-  test("MiniMax names the M3.1-Flash family only; MiniMax-M3 still accepts disabled", () => {
+  test("a MiniMax model is taken to need thinking unless it is known to run without", () => {
     const account = { id: "mm", provider: "minimax" as const, dialect: "anthropic" as const }
     const requires = (model: string) => miniMaxDriver.requiresThinking?.(account as never, model)
-    expect(requires("MiniMax-M3.1-Flash")).toBe(true)
-    expect(requires("MiniMax-M3.1-Flash-Preview")).toBe(true)
-    expect(requires("MiniMax-M3")).toBe(false)
-    expect(requires("MiniMax-M3.1-Flashy")).toBe(false)
+    for (const model of ["MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash-Preview", "MiniMax-M4"])
+      expect([model, requires(model)]).toEqual([model, true])
+    // Not out yet: the next one must not fail the way M4 did.
+    for (const model of ["MiniMax-M4.1", "MiniMax-M4-highspeed", "MiniMax-M5", "MiniMax-M10"])
+      expect([model, requires(model)]).toEqual([model, true])
+    const off = ["MiniMax-M1", "MiniMax-M2", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M3"]
+    for (const model of [...off, "MiniMax-M3-highspeed", "abab6.5s-chat", "MiniMax-Text-01"])
+      expect([model, requires(model)]).toEqual([model, false])
     // No alias: the client's own spelling reaches the upstream (`routing/model.ts`).
-    expect(requires("minimax-m3.1-flash")).toBe(true)
+    expect(requires("minimax-m4")).toBe(true)
     expect(requires("MINIMAX-M3.1-FLASH-PREVIEW")).toBe(true)
   })
 })
