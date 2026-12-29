@@ -98,7 +98,8 @@ describe("POST /v1/messages, forced tool, anthropic passthrough to MiniMax", () 
  * Prod 2026-11-05 from 22:41 UTC: 61 `400`s on developerz.ai's MiniMax-M3.1-Flash-Preview rung. The
  * model runs only with adaptive thinking, and the router stated `disabled` beside every forced tool.
  * The upstream below answers the way MiniMax did (message verbatim from the prod log, in the
- * dialect's error envelope) whenever thinking is stated disabled.
+ * dialect's error envelope) whenever thinking is stated disabled. MiniMax-M4 answered the same on
+ * 2026-12-29.
  */
 const REQUIRES_ADAPTIVE = (model: string) =>
   jsonResponse(400, {
@@ -110,7 +111,7 @@ const REQUIRES_ADAPTIVE = (model: string) =>
   })
 
 describe("POST /v1/messages, forced tool, MiniMax model that requires adaptive thinking", () => {
-  for (const model of ["MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash-Preview"]) {
+  for (const model of ["MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash-Preview", "MiniMax-M4"]) {
     test(`${model}: thinking is not stated disabled, the forced tool is kept, served`, async () => {
       let refused = 0
       const { app, upstream } = harness({
@@ -120,7 +121,7 @@ describe("POST /v1/messages, forced tool, MiniMax model that requires adaptive t
             const body = sent(upstream.calls.at(-1)?.body)
             if ((body.thinking as { type?: string } | undefined)?.type === "disabled") {
               refused++
-              return REQUIRES_ADAPTIVE("MiniMax-M3.1-Flash")
+              return REQUIRES_ADAPTIVE(model)
             }
             return ok()
           },

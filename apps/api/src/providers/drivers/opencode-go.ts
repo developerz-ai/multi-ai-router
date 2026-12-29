@@ -1,6 +1,7 @@
 import { createHttpDriver } from "../driver"
 import { messageRule } from "../failure/classify"
 import type { ProviderDriver } from "../types"
+import { MINIMAX_THINKING_REQUIRED } from "./minimax-thinking"
 import { OPENCODE_SESSION_HEADER, OPENCODE_USER_AGENT, opencodeRules } from "./opencode-failures"
 import { opencodeGoQuotaRead } from "./opencode-go-quota"
 import { opencodeModelListing } from "./opencode-models"
@@ -36,15 +37,6 @@ const BASE_URL = "https://opencode.ai/inference/go"
  */
 const NOT_ENTITLED = /\bGo Teams covers workspace members\b|\bAPI key belongs to the team\b/i
 
-/**
- * Provenance: Go relays MiniMax's own refusal, driven live on the anthropic surface 2026-11-06:
- * `thinking: {type: "disabled"}` answers `400 … model "minimax-m3.1-flash" requires adaptive
- * thinking … (2013)`; no `thinking`, `output_config.effort` `low` or `max`, and `adaptive` + `low`
- * all answer `200` with the forced tool. Go's listing states `effort: [low … max]` and no `toggle`
- * for it. Blast radius: a forced tool or `reasoning_effort: none` on this model, translated or not.
- */
-const THINKING_REQUIRED_MODELS = /^minimax-m3\.1-flash(?:-|$)/i
-
 const driver = createHttpDriver({
   id: "opencode-go",
   billing: "subscription",
@@ -59,7 +51,9 @@ const driver = createHttpDriver({
       baseUrl: `${BASE_URL}/anthropic`,
       anthropicAuth: "vendor-bearer",
       sessionHeader: OPENCODE_SESSION_HEADER,
-      thinkingRequiredModels: THINKING_REQUIRED_MODELS,
+      // Go relays MiniMax's own refusal, driven live on this surface 2026-11-06: `disabled` answers
+      // `400` (2013); no `thinking`, a bare effort, and `adaptive` + `low` answer with the tool.
+      thinkingRequiredModels: MINIMAX_THINKING_REQUIRED,
     },
     {
       dialect: "openai-responses",
