@@ -104,7 +104,8 @@ function harness(options: HarnessOptions) {
       return { tested: true, outcome: "ok" }
     },
     models: IDLE_PROBE_MODELS,
-    policy: { leadMs: 5 * MIN, retryMs: 60 * MIN, batchSize: 5 },
+    policy: { leadMs: 5 * MIN, retryMs: 60 * MIN },
+    batchSize: 5,
     intervalMs: 3 * MIN,
   })
 

@@ -54,8 +54,8 @@ export function createCredentialTasks(
         policy: {
           leadMs: CLI_REFRESH_LEAD_MS,
           retryMs: env.claudeLogin.keepaliveRetryMinutes * 60_000,
-          batchSize: env.scheduler.idleAccountProbeBatchSize,
         },
+        batchSize: env.scheduler.idleAccountProbeBatchSize,
         intervalMs: intervals.credential_keepalive,
       }),
     )

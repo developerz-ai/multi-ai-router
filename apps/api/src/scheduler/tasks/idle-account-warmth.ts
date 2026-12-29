@@ -84,6 +84,7 @@ export async function warm(
   account: AccountRow,
   logger: Logger,
   tally: Tally,
+  signal: AbortSignal,
 ): Promise<KeepAliveResult> {
   const model = deps.models[account.provider]
   const reason = !deps.warmCredentials
@@ -103,8 +104,11 @@ export async function warm(
     })
     return "skipped"
   }
-  tally.warmed += 1
-  return keepAlive(deps, account, model, logger, tally)
+  const result = await keepAlive(deps, account, model, logger, tally, signal)
+  // Only a turn that ran takes a place: the sweep walks one fixed order, so accounts that are always
+  // skipped would otherwise fill the batch ahead of the same others on every tick.
+  if (result !== "skipped") tally.warmed += 1
+  return result
 }
 
 /** The gauge read, free: a failure here is a reading not taken, logged and never a run outcome. */
@@ -154,8 +158,11 @@ export async function keepAlive(
   model: string,
   logger: Logger,
   tally: Tally,
+  signal: AbortSignal,
 ): Promise<KeepAliveResult> {
-  if ((await deps.accounts.readEligibleBackgroundAccount(account.id, account)) === undefined) {
+  const eligible = await deps.accounts.readEligibleBackgroundAccount(account.id, account)
+  // The signal is read last: a shutdown during the lookups before it must not start a turn.
+  if (eligible === undefined || signal.aborted) {
     tally.skipped++
     return "skipped"
   }

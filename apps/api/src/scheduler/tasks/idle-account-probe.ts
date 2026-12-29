@@ -148,7 +148,7 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
             // a turn-free read touch the directory. A cold account that could not be warmed is
             // left alone entirely — `openIdleQuery` would refuse it anyway.
             if (await isCold(deps, account, logger)) {
-              const warmed = await warm(deps, account, logger, tally)
+              const warmed = await warm(deps, account, logger, tally, signal)
               // A spent window fails the *turn*, not the refresh: the process ran to completion,
               // so the credential may well be warm now — and a spent account's gauge is the one
               // an operator most wants read. Asked again rather than assumed.
@@ -188,7 +188,7 @@ export function createIdleAccountProbeTask(deps: IdleAccountProbeDeps): Schedule
             continue
           }
 
-          await keepAlive(deps, account, model, logger, tally)
+          await keepAlive(deps, account, model, logger, tally, signal)
         }
 
         // A full batch means there may be more idle accounts than one tick bills: resumable, so
