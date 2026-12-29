@@ -22,18 +22,17 @@ const token = (accessToken: string, expiresAt: number): FastCredential => ({
   deviceId: "a".repeat(64),
   accountUuid: "11111111-1111-4111-8111-111111111111",
 })
-const input = (failures: SdkFailure[] = []): SdkInvocation => ({
+const request = {
+  model: "claude-opus-5",
+  max_tokens: 64,
+  stream: true,
+  messages: [{ role: "user", content: "hello" }],
+}
+const input = (failures: SdkFailure[] = [], body: object = request): SdkInvocation => ({
   accountId: "account",
   configDir: "/isolated/account",
   model: "claude-opus-5",
-  body: Buffer.from(
-    JSON.stringify({
-      model: "claude-opus-5",
-      max_tokens: 64,
-      stream: true,
-      messages: [{ role: "user", content: "hello" }],
-    }),
-  ),
+  body: Buffer.from(JSON.stringify(body)),
   signal: new AbortController().signal,
   session: { kind: "fresh", reason: "no-session" },
   onRefusal: (failure) => failures.push(failure),
@@ -88,6 +87,59 @@ describe("a token inside the CLI's refresh lead", () => {
       expect((await h.invoke(input())).status).toBe(503)
       expect(h.sent).toEqual([])
     }
+  })
+})
+
+describe("the re-send after a native schema Anthropic never answered", () => {
+  const schema = {
+    type: "object",
+    properties: { ok: { type: "boolean" } },
+    required: ["ok"],
+    additionalProperties: false,
+  }
+  const structured = {
+    tools: [{ name: "router_structured_output", input_schema: schema }],
+    tool_choice: { type: "tool", name: "router_structured_output" },
+  }
+  /** A token with 60 s left, and a first send that stalls for `stalledMs` of the injected clock. */
+  const stalled = async (stalledMs: number, sdk = false) => {
+    let clock = NOW
+    let sends = 0
+    const invoke = createFastInvoker({
+      concurrency: createSdkConcurrency({ global: 1, perAccount: 1 }),
+      errorMaxBytes: 4_096,
+      nativeSchemaTimeoutMs: 1,
+      now: () => clock,
+      // With an SDK fallback the first send needs more than the CLI's lead.
+      credential: async () => token("current", NOW + (sdk ? 6 * MIN : MIN)),
+      resolveModel: (_, model) => model,
+      ...(sdk ? { sdk: async () => new Response("sdk") } : {}),
+      fetch: (sent) => {
+        if (sends++ > 0)
+          return Promise.resolve(
+            new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream" } }),
+          )
+        clock += stalledMs
+        return new Promise((_, reject) =>
+          sent.signal.addEventListener("abort", () => reject(sent.signal.reason)),
+        )
+      },
+    })
+    const response = await invoke(input([], { ...request, ...structured }))
+    return { status: response.status, text: await response.text(), sends }
+  }
+
+  test("goes out while the token still has its margin", async () => {
+    expect(await stalled(20 * SECOND)).toMatchObject({ status: 200, sends: 2 })
+  })
+
+  test("never carries a token that ran out meanwhile", async () => {
+    expect(await stalled(30 * SECOND)).toMatchObject({ status: 503, sends: 1 })
+  })
+
+  test("inside the CLI's lead is still direct where there is an SDK, and the SDK's past the margin", async () => {
+    expect(await stalled(2 * MIN, true)).toMatchObject({ status: 200, sends: 2 })
+    expect(await stalled(6 * MIN, true)).toMatchObject({ text: "sdk", sends: 1 })
   })
 })
 

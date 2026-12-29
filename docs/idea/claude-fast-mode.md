@@ -54,10 +54,10 @@ normal router failover handles it. Failover never retries after response bytes r
 **The end of a token's life.** With the SDK fallback, a token inside the CLI's five-minute lead is
 not sent: the fallback's turn renews it. In fast-only mode nothing on the request path renews a
 token, the credential keepalive does ([11](11-anthropic-agent-sdk.md)), so the token serves until 30 s
-before it expires (`TOKEN_EXPIRY_MARGIN_MS`). The margin covers the one native-schema re-send (20 s by
-default), clocks that disagree and a slow connection. It leaves the keepalive 270 s of the lead, more
-than the widest gap between two of its ticks (216 s at the defaults). Until this rule each account
-was out for up to one keepalive interval every eight hours.
+before it expires (`TOKEN_EXPIRY_MARGIN_MS`). The margin covers clocks that disagree and a slow
+connection. It leaves the keepalive 270 s of the lead, more than the widest gap between two of its
+ticks (216 s at the defaults). Until this rule each account was out for up to one keepalive interval
+every eight hours.
 
 Requests now start while the keepalive renews the login, and one can reach Anthropic with the token
 that was replaced a moment before. Whether Anthropic still takes it then is not known. So a `401` on a
@@ -270,7 +270,8 @@ client's fields):
   client's original schema. It is the same
   Account and slot, and no byte has reached the client yet. One `UsageRecord`, one warn line
   (`header-timeout` or `schema-rejected`). The schema's hash is remembered in process (bounded,
-  oldest out), so a repeat goes straight to the tool. Any other `400` is relayed as before.
+  oldest out), so a repeat goes straight to the tool. Any other `400` is relayed as before. When the
+  token has 30 s or less left by then, nothing is re-sent: the request takes the `credential` fallback.
 - Any other structured-output schema stays the adapted forced tool from the first bullet. That
   includes `json_object`, whose schema is a bare `{type:"object"}`. Anthropic refuses such a
   schema natively: a local 2.55.0 router against a real subscription (claude-opus-5-5, 2026-11-09)

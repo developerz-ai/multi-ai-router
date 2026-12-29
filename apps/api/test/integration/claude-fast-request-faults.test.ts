@@ -79,6 +79,22 @@ describe("a status that is about the account still is", () => {
     })
 })
 
+/** Fast-only sends a token until 30 s before it expires, so while the keepalive may be renewing it. */
+test("a 401 on a token about to be renewed moves on and parks nobody", async () => {
+  let sends = 0
+  const h = fastRouter(
+    () => (sends++ === 0 ? refusal(401, "authentication_error", "nope") : sse(textWire)),
+    POOL,
+    { fastOnly: true, expiresInMs: 2 * 60_000 },
+  )
+  const response = await h.app.request("/v1/messages", messages())
+  await settle()
+  expect(response.status).toBe(200)
+  expect(h.sent).toHaveLength(2)
+  expect(new Set(h.usage.rows.map((row) => row.accountId)).size).toBe(2)
+  expect(states(h)).toEqual(WHOLE)
+})
+
 test("a 404 for the model asks the next account, which may serve it", async () => {
   let sends = 0
   const h = fastRouter(

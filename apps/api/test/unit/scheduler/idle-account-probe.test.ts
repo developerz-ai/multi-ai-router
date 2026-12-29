@@ -58,6 +58,8 @@ interface HarnessOptions {
   /** Accounts whose turn background admission declines at the last moment: a spent weekly window. */
   readonly declined?: readonly string[]
   readonly aborted?: boolean
+  /** Shutdown arrives while this account's admission is being read. */
+  readonly stoppedAdmitting?: string
   readonly batchSize?: number
   /** Defaults to on, so the keepalive cases below still exercise the billed half. */
   readonly paidTurn?: boolean
@@ -95,6 +97,7 @@ function harness(options: HarnessOptions) {
           .slice(0, limit)
       },
       readEligibleBackgroundAccount: async (id, expected) => {
+        if (id === options.stoppedAdmitting) controller.abort()
         const row = (options.all ?? options.idle).find((current) => current.id === id)
         return row !== undefined &&
           row.status === "active" &&
@@ -770,6 +773,12 @@ describe("the credential keepalive", () => {
       skipped: 1,
       cold: 0,
     })
+  })
+
+  test("shutdown during an account's admission starts no turn on it", async () => {
+    const h = harness({ idle: [account({ id: "a" })], outcome: "ok", stoppedAdmitting: "a" })
+    await h.run()
+    expect(h.tested).toEqual([])
   })
 
   test("a gauge that still answers cold after the turn is logged, never a failed sweep", async () => {

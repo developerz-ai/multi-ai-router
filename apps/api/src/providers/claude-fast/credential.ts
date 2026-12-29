@@ -15,9 +15,9 @@ const identitySchema = z.object({
 })
 
 /**
- * What an access token must have left to be sent at all. It covers the one re-send with the same token
- * (`nativeSchemaTimeoutMs`, 20 s by default), clocks that disagree and a slow connection. Small beside
- * the CLI's five-minute refresh lead, so the keepalive renews the token before requests lose it.
+ * What an access token must have left each time it is sent: clocks can disagree and a connection can be
+ * slow. Small beside the CLI's five-minute refresh lead, so the keepalive renews the token before
+ * requests lose it.
  */
 export const TOKEN_EXPIRY_MARGIN_MS = 30_000
 

@@ -200,10 +200,12 @@ export function createFastInvoker(deps: FastInvokerDeps): SdkInvoker {
             accountId: input.accountId,
             reason: outcome === "stalled" ? "header-timeout" : "schema-rejected",
           })
-          const viaTool = prepare(false)
+          // The wait is the operator's to set, so the token may have run out during it.
+          const expired = credential.expiresAt <= now() + TOKEN_EXPIRY_MARGIN_MS
+          const viaTool = expired ? null : prepare(false)
           if (!viaTool) {
             release()
-            return fallback(input, "profile")
+            return fallback(input, expired ? "credential" : "profile")
           }
           prepared = viaTool
           report(viaTool)

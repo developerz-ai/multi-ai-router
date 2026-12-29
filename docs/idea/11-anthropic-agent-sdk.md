@@ -416,8 +416,9 @@ is unaffected); never again for
 expiry; at most `IDLE_ACCOUNT_PROBE_BATCH_SIZE` turns per tick, run concurrently so one tick cannot
 stretch the gap past the lead. The batch counts turns that ran: an account whose turn background
 admission declines (a spent window, a recovery in progress) hands its place to the next one due, soonest
-expiry first, until the batch has run or nobody is left. The six-hourly sweep's warming counts the same
-way. Counted by accounts, five spent subscriptions held all five places on every tick, because their
+expiry first, until the batch has run or nobody is left. After an error or a shutdown no further
+account is taken, and the run ends only when its turns have. The six-hourly sweep's warming counts
+the same way. Counted by accounts, five spent subscriptions held all five places on every tick, because their
 expiry stays the oldest, and a sixth that was serving was never renewed (prod, 2026-12-28: 464 requests
 failed in 2.5 days). The env boundary refuses an explicit cadence whose jittered gap
 (`interval × (1 + SCHEDULER_JITTER_FRACTION)`) could step over the 300 s lead, and shrinks the

@@ -6,7 +6,11 @@ import { harness } from "./harness"
 
 export const TOKEN = "fast-selected-account-token"
 
-export function fastRouter(upstream: () => Response, accountIds: readonly string[] = ["sub"]) {
+export function fastRouter(
+  upstream: () => Response,
+  accountIds: readonly string[] = ["sub"],
+  options: { readonly fastOnly?: boolean; readonly expiresInMs?: number } = {},
+) {
   const sent: Record<string, unknown>[] = []
   const lines: Record<string, unknown>[] = []
   const invokeSdk = createFastInvoker({
@@ -14,12 +18,14 @@ export function fastRouter(upstream: () => Response, accountIds: readonly string
     errorMaxBytes: 4096,
     credential: async () => ({
       accessToken: TOKEN,
-      expiresAt: Date.now() + 3_600_000,
+      expiresAt: Date.now() + (options.expiresInMs ?? 3_600_000),
       deviceId: "a".repeat(64),
       accountUuid: "11111111-1111-4111-8111-111111111111",
     }),
     resolveModel: (_, model) => model,
-    sdk: async () => new Response("unexpected SDK fallback", { status: 500 }),
+    ...(options.fastOnly === true
+      ? {}
+      : { sdk: async () => new Response("unexpected SDK fallback", { status: 500 }) }),
     fetch: async (request) => {
       sent.push(JSON.parse(await request.text()))
       return upstream()
