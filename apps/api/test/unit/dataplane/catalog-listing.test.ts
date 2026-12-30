@@ -495,6 +495,32 @@ describe("the rich catalog listing", () => {
     expect(catalogListing(deps, scopedTo(["b"]), NOW)[0]?.pricing).toBeNull()
   })
 
+  test.each([
+    ["the cheap account first", ["a", "b"]],
+    ["the dear account first", ["b", "a"]],
+  ])("two prices for one model, %s: the dearest is published, whole", (_label, order) => {
+    const cheap = { inputPerMtok: 1, outputPerMtok: 2, cacheReadPerMtok: 0.5, cacheWritePerMtok: 1 }
+    const dear = {
+      inputPerMtok: 10,
+      outputPerMtok: 20,
+      cacheReadPerMtok: 0.1,
+      cacheWritePerMtok: 0,
+    }
+    const [row] = catalogListing(
+      {
+        catalog: catalog(order.map((id) => account(id, { provider: "openai-compatible" }))),
+        health: health(),
+        models: models({ a: { shared: {} }, b: { shared: {} } }),
+        prices: (_provider, _model, context) => (context?.accountId === "a" ? cheap : dear),
+      },
+      fullScope(),
+      NOW,
+    )
+
+    expect(row?.pricing).toEqual(dear)
+    expect(row?.offers[0]?.pricing).toEqual(dear)
+  })
+
   test.each([["disabled"], ["exhausted"], ["needs_reauth"]] as const)(
     "a %s account contributes nothing — the same rule /v1/models follows",
     (status) => {

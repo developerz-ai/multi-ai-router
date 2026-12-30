@@ -196,7 +196,10 @@ interface Mutable extends Sizes {
  * the request on any account behind the name, so the size a client can rely on is the one every
  * account can take; first-answer-wins published the first account's number and a prompt sized from
  * it failed on a smaller sibling. An unknown size says nothing about the account, so it never
- * shrinks a known one. A price is not a size: the first known one stands, as before.
+ * shrinks a known one.
+ *
+ * **The dearest known price wins**, for the same reason: two accounts may each have a price of their
+ * own, and a client that holds a spending limit against the cheaper one spends past it on the other.
  */
 function absorb(
   merged: Map<string, Mutable>,
@@ -243,7 +246,14 @@ function fold(sizes: Sizes, described: ModelDescriptor | null, pricing: ModelRat
   const output = described?.maxOutputTokens ?? null
   if (output !== null && (sizes.maxOutputTokens === null || output < sizes.maxOutputTokens))
     sizes.maxOutputTokens = output
-  sizes.pricing ??= pricing
+  sizes.pricing = dearer(sizes.pricing, pricing)
+}
+
+/** One of the two cards whole, never a mix: a card no account charges is nobody's price. */
+function dearer(left: ModelRates | null, right: ModelRates | null): ModelRates | null {
+  if (left === null || right === null) return left ?? right
+  const cost = (card: ModelRates) => card.inputPerMtok + card.outputPerMtok
+  return cost(right) > cost(left) ? right : left
 }
 
 function finish(row: Mutable): CatalogModel {
