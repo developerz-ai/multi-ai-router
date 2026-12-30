@@ -209,3 +209,55 @@ describe("an anthropic-api account's listing carries the thinking modes to the c
     ])
   })
 })
+
+describe("levels stated as flat fields on the row", () => {
+  // Rows as `GET https://api.refuseless.com/v1/models` answered on 2026-12-30, trimmed.
+  test("`reasoning_efforts` are the levels, `off` is the switch, `reasoning_default` the default", () => {
+    const listed = read({
+      data: [
+        {
+          id: "deepseek-v4.1-flash-1214",
+          context_length: 1_048_576,
+          max_output_tokens: 131_072,
+          reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
+          reasoning_default: "low",
+        },
+        {
+          id: "glm-5.4-abliterated",
+          reasoning_efforts: ["low", "high", "max"],
+          reasoning_default: "high",
+        },
+      ],
+    })
+
+    expect(listed).toEqual([
+      {
+        id: "deepseek-v4.1-flash-1214",
+        contextTokens: 1_048_576,
+        maxOutputTokens: 131_072,
+        reasoning: {
+          supported: true,
+          toggle: true,
+          effort: ["low", "medium", "high", "xhigh", "max"],
+          default: "low",
+        },
+      },
+      {
+        id: "glm-5.4-abliterated",
+        contextTokens: null,
+        maxOutputTokens: null,
+        reasoning: { supported: true, effort: ["low", "high", "max"], default: "high" },
+      },
+    ])
+  })
+
+  test.each([
+    ["a string", "high"],
+    ["null", null],
+    ["a list with a number", ["low", 3]],
+  ])("`reasoning_efforts` as %s: the row stays, without reasoning", (_label, efforts) => {
+    const [entry] = read({ data: [{ id: "x", reasoning_efforts: efforts }] })
+
+    expect(entry).toEqual({ id: "x", contextTokens: null, maxOutputTokens: null })
+  })
+})

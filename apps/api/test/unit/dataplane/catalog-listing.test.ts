@@ -4,6 +4,7 @@ import {
   CLAUDE_SUBSCRIPTION_MODELS,
   type ModelDescriptor,
 } from "@multi-ai-router/core"
+import { priceLookupForRows } from "../../../src/services/cost/book"
 import type { CatalogListingDeps, VerifiedKey } from "../../../src/services/dataplane"
 import { catalogListing } from "../../../src/services/dataplane"
 import { account, catalog, health, NOW, subscriptionAccount } from "./fixtures"
@@ -457,6 +458,41 @@ describe("the rich catalog listing", () => {
       cacheReadPerMtok: 0.1,
       cacheWritePerMtok: 0,
     })
+  })
+
+  test("a price set on one account is that account's price, and no other's", () => {
+    const row = {
+      id: crypto.randomUUID(),
+      accountId: "a",
+      provider: "openai-compatible" as const,
+      model: "deepseek-v4.1-flash-1214",
+      inputPerMtok: 0.016,
+      outputPerMtok: 0.08,
+      cacheReadPerMtok: 0.0022,
+      cacheWritePerMtok: 0.016,
+      createdAt: NOW,
+      updatedAt: NOW,
+    }
+    const deps = {
+      catalog: catalog([
+        account("a", { provider: "openai-compatible" }),
+        account("b", { provider: "openai-compatible" }),
+      ]),
+      health: health(),
+      models: models({
+        a: { "deepseek-v4.1-flash-1214": {} },
+        b: { "deepseek-v4.1-flash-1214": {} },
+      }),
+      prices: priceLookupForRows([row]),
+    }
+
+    expect(catalogListing(deps, scopedTo(["a"]), NOW)[0]?.pricing).toEqual({
+      inputPerMtok: 0.016,
+      outputPerMtok: 0.08,
+      cacheReadPerMtok: 0.0022,
+      cacheWritePerMtok: 0.016,
+    })
+    expect(catalogListing(deps, scopedTo(["b"]), NOW)[0]?.pricing).toBeNull()
   })
 
   test.each([["disabled"], ["exhausted"], ["needs_reauth"]] as const)(

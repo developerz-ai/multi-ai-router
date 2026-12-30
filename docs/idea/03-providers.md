@@ -1227,7 +1227,7 @@ spelling), labels the row `upstream`, and falls back to the shipped table (`serv
 | `together` | `GET /models` | `context_length` | — | — |
 | `groq` | `GET /models` | `context_window` | `max_completion_tokens` | — |
 | `mistral` | `GET /models` | `max_context_length` | — | — |
-| `openai-compatible` | `GET /models` | `max_model_len` (vLLM), or any spelling above | any spelling above | — |
+| `openai-compatible` | `GET /models` | `max_model_len` (vLLM), or any spelling above | any spelling above | `reasoning_efforts`, `reasoning_default` (Refuseless, read live 2026-12-30) |
 | `gemini` | OpenAI-compat `GET /models` | none — the compat surface omits the native `inputTokenLimit` | — | — |
 | `openai-api`, `zai`, `minimax` | `GET /models` | none (verified live) — shipped table | shipped table | — |
 | `kimi`, `deepseek`, `xai` | `GET /models` | any spelling above if stated (not verified live), else shipped table | same | — |
@@ -1236,10 +1236,11 @@ spelling), labels the row `upstream`, and falls back to the shipped table (`serv
 | `cerebras`, `nvidia`, `ollama`, `anthropic-compatible` | `GET /models` | whatever spelling above the endpoint uses, else `null` | same | `anthropic-compatible`: Anthropic's `capabilities` if the endpoint answers with `ModelInfo` |
 
 Thinking modes are kept on the same row (`ListedModel.reasoning` / `UpstreamModelEntry.reasoning`,
-optional, so a listing that states none changes nothing). Four listings state them: OpenCode's
+optional, so a listing that states none changes nothing). Five listings state them: OpenCode's
 `capabilities.reasoning` (`{supported, toggle?, effort?}` as is), the Codex listing's levels and
 default, OpenRouter's `reasoning` block (`supported_efforts`, where `none` is `toggle`, and
-`default_effort`; read live 2026-12-14), and Anthropic's `ModelInfo.capabilities` (@anthropic-ai/sdk 0.131.0 `resources/models.d.ts`).
+`default_effort`; read live 2026-12-14), the flat `reasoning_efforts` (where `off` is `toggle`) and
+`reasoning_default` of an `openai-compatible` host (Refuseless, read live 2026-12-30), and Anthropic's `ModelInfo.capabilities` (@anthropic-ai/sdk 0.131.0 `resources/models.d.ts`).
 Anthropic's is read by the stock parser beside `max_input_tokens`, so any Anthropic-shaped host
 answering with `ModelInfo` gets it too: `thinking.supported` is `supported` (a stated `false` is
 published as `false`), and `effort` names the levels whose `CapabilitySupport` says `supported`, in

@@ -9,7 +9,7 @@ import {
   type ProviderId,
 } from "@multi-ai-router/core"
 import { PROVIDER_REGISTRY } from "../../providers"
-import type { ModelRates } from "../cost"
+import type { ModelRates, RateLookup } from "../cost"
 import { type ModelCatalogStore, shippedSubscriptionModels } from "../models"
 import { advertisedModels, type BillingRule, resolveModel, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
@@ -82,7 +82,7 @@ export interface CatalogListingDeps {
   readonly health: HealthStore
   readonly models: Pick<ModelCatalogStore, "describe" | "modelsOf">
   /** The warm book, so an operator's price override shows up here as it does in a usage report. */
-  readonly prices: (provider: ProviderId, model: string) => ModelRates | null
+  readonly prices: RateLookup
   /** What no account may be billed for on the presenting key. Absent: no rule. */
   readonly billingRule?: BillingRule | undefined
 }
@@ -118,7 +118,8 @@ export function catalogListing(
         name,
         provider,
         deps.models.describe(account.id, upstream),
-        deps.prices(provider, upstream),
+        // With the account: an override may price one account only, as a usage record is priced.
+        deps.prices(provider, upstream, { accountId: account.id }),
       )
       row.cheapest = foldClass(row.cheapest, account.billing, servesNow(view, name, now))
       row.classes.add(account.billing)
