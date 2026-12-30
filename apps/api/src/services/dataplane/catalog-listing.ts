@@ -9,7 +9,7 @@ import {
   type ProviderId,
 } from "@multi-ai-router/core"
 import { PROVIDER_REGISTRY } from "../../providers"
-import type { ModelRates, RateLookup } from "../cost"
+import { type ModelRates, priceCeiling, type RateLookup } from "../cost"
 import { type ModelCatalogStore, shippedSubscriptionModels } from "../models"
 import { advertisedModels, type BillingRule, resolveModel, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
@@ -198,8 +198,9 @@ interface Mutable extends Sizes {
  * it failed on a smaller sibling. An unknown size says nothing about the account, so it never
  * shrinks a known one.
  *
- * **The dearest known price wins**, for the same reason: two accounts may each have a price of their
- * own, and a client that holds a spending limit against the cheaper one spends past it on the other.
+ * **Known prices fold to their ceiling** (`priceCeiling`), for the same reason: two accounts may each
+ * have a price of their own, and a client that holds a spending limit against the cheaper one spends
+ * past it on the other.
  */
 function absorb(
   merged: Map<string, Mutable>,
@@ -246,14 +247,8 @@ function fold(sizes: Sizes, described: ModelDescriptor | null, pricing: ModelRat
   const output = described?.maxOutputTokens ?? null
   if (output !== null && (sizes.maxOutputTokens === null || output < sizes.maxOutputTokens))
     sizes.maxOutputTokens = output
-  sizes.pricing = dearer(sizes.pricing, pricing)
-}
-
-/** One of the two cards whole, never a mix: a card no account charges is nobody's price. */
-function dearer(left: ModelRates | null, right: ModelRates | null): ModelRates | null {
-  if (left === null || right === null) return left ?? right
-  const cost = (card: ModelRates) => card.inputPerMtok + card.outputPerMtok
-  return cost(right) > cost(left) ? right : left
+  if (pricing !== null)
+    sizes.pricing = sizes.pricing === null ? pricing : priceCeiling(sizes.pricing, pricing)
 }
 
 function finish(row: Mutable): CatalogModel {

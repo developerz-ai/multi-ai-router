@@ -20,4 +20,4 @@ export type {
   RateLookupContext,
   ShippedRate,
 } from "./rates"
-export { modelLookupKeys } from "./rates"
+export { modelLookupKeys, priceCeiling } from "./rates"

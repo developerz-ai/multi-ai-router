@@ -496,29 +496,32 @@ describe("the rich catalog listing", () => {
   })
 
   test.each([
-    ["the cheap account first", ["a", "b"]],
-    ["the dear account first", ["b", "a"]],
-  ])("two prices for one model, %s: the dearest is published, whole", (_label, order) => {
-    const cheap = { inputPerMtok: 1, outputPerMtok: 2, cacheReadPerMtok: 0.5, cacheWritePerMtok: 1 }
-    const dear = {
-      inputPerMtok: 10,
-      outputPerMtok: 20,
-      cacheReadPerMtok: 0.1,
-      cacheWritePerMtok: 0,
+    ["a before b", ["a", "b"]],
+    ["b before a", ["b", "a"]],
+  ])("two prices for one model, %s: the higher of each rate is published", (_label, order) => {
+    const prices = {
+      a: { inputPerMtok: 10, outputPerMtok: 1, cacheReadPerMtok: 0.1, cacheWritePerMtok: 10 },
+      b: { inputPerMtok: 1, outputPerMtok: 20, cacheReadPerMtok: 0.5, cacheWritePerMtok: 0 },
     }
     const [row] = catalogListing(
       {
         catalog: catalog(order.map((id) => account(id, { provider: "openai-compatible" }))),
         health: health(),
         models: models({ a: { shared: {} }, b: { shared: {} } }),
-        prices: (_provider, _model, context) => (context?.accountId === "a" ? cheap : dear),
+        prices: (_provider, _model, context) => (context?.accountId === "a" ? prices.a : prices.b),
       },
       fullScope(),
       NOW,
     )
 
-    expect(row?.pricing).toEqual(dear)
-    expect(row?.offers[0]?.pricing).toEqual(dear)
+    const ceiling = {
+      inputPerMtok: 10,
+      outputPerMtok: 20,
+      cacheReadPerMtok: 0.5,
+      cacheWritePerMtok: 10,
+    }
+    expect(row?.pricing).toEqual(ceiling)
+    expect(row?.offers[0]?.pricing).toEqual(ceiling)
   })
 
   test.each([["disabled"], ["exhausted"], ["needs_reauth"]] as const)(

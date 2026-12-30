@@ -2,7 +2,7 @@
 
 ## Changed
 
-- **`pricing` on `/v1/catalog` is the dearest known price among the accounts a key reaches**, in the row and in each of `offers[]`. It was the first account's, so a client that holds a spending limit against it could spend past the limit on a dearer account.
+- **`pricing` on `/v1/catalog` is a ceiling: the highest known rate of each kind among the accounts a key reaches**, in the row and in each of `offers[]`. It was the first account's price, so a client that holds a spending limit against it could spend past the limit on a dearer account. Where every account has the same price nothing changes. Pinned by `test/unit/cost/price-ceiling.test.ts`.
 
 ## Fixed
 

@@ -100,6 +100,51 @@ export function tiered(standard: RateCard, fromPromptTokens: number, long: RateC
   return { ...standard, longContext: { fromPromptTokens, ...long } }
 }
 
+/** The higher of two cards, rate by rate. */
+function highest(left: RateCard, right: RateCard): RateCard {
+  const write1h = Math.max(left.cacheWrite1hPerMtok ?? 0, right.cacheWrite1hPerMtok ?? 0)
+  return {
+    inputPerMtok: Math.max(left.inputPerMtok, right.inputPerMtok),
+    outputPerMtok: Math.max(left.outputPerMtok, right.outputPerMtok),
+    cacheReadPerMtok: Math.max(left.cacheReadPerMtok, right.cacheReadPerMtok),
+    cacheWritePerMtok: Math.max(left.cacheWritePerMtok, right.cacheWritePerMtok),
+    ...(left.cacheWrite1hPerMtok === undefined && right.cacheWrite1hPerMtok === undefined
+      ? {}
+      : {
+          // A card without the 1-hour rate bills such a write at its ordinary one.
+          cacheWrite1hPerMtok: Math.max(write1h, left.cacheWritePerMtok, right.cacheWritePerMtok),
+        }),
+  }
+}
+
+/**
+ * The rates no request costs more than, whichever of two prices it is billed at: the higher of each
+ * rate, and from the lower of their long-context thresholds on, the higher of what either charges
+ * there. Two equal prices give that price.
+ */
+export function priceCeiling(left: ModelRates, right: ModelRates): ModelRates {
+  const standard = highest(left, right)
+  const from = Math.min(
+    left.longContext?.fromPromptTokens ?? Number.POSITIVE_INFINITY,
+    right.longContext?.fromPromptTokens ?? Number.POSITIVE_INFINITY,
+  )
+  if (from === Number.POSITIVE_INFINITY) return standard
+  return {
+    ...standard,
+    longContext: {
+      fromPromptTokens: from,
+      ...highest(cardFrom(left, from), cardFrom(right, from)),
+    },
+  }
+}
+
+/** The most one price charges for a prompt of `from` tokens or more. */
+function cardFrom(price: ModelRates, from: number): RateCard {
+  const long = price.longContext
+  if (long === undefined) return price
+  return long.fromPromptTokens <= from ? long : highest(price, long)
+}
+
 /**
  * A dated snapshot bills at its family's published rate, so `claude-haiku-4-5-20251001` prices as
  * `claude-haiku-4-5`. Stripping the date is not a guess — it is how the provider prices the pin.

@@ -106,9 +106,10 @@ account can take: `context_length` and `max_output_tokens` are each the minimum 
 won, and a prompt sized from a 204,800-token listing failed on the 128,000-token sibling. Each
 provider's own answer rides in **`offers[]`** — `{ provider, accounts, context_length,
 max_output_tokens, context_source, pricing }`, in provider order — an additive field, so a client
-that wants the largest window can see which provider holds it. `pricing` is the dearest known
-price among the accounts the key reaches, from the book usage records are priced with, so an override
-set for one account shows too and a spending limit held against it holds on every account.
+that wants the largest window can see which provider holds it. `pricing` is the ceiling of the
+known prices among the accounts the key reaches: the higher of each rate, from the book usage records
+are priced with. An override set for one account shows too, and a spending limit held against it holds
+on every account.
 
 **`/v1/providers`** answers `{ object: "list", data: [{ id, accounts, available, active, disabled,
 cooling_down, exhausted, needs_reauth, cooling, billing, windows, usage }] }`, one row per provider with an
