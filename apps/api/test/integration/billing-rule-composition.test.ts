@@ -5,7 +5,7 @@ import {
   ownDatabaseUrl,
 } from "../../../../packages/db/test/integration/own-database-fixture"
 import { createApp } from "../../src/app"
-import { createRuntime, type Runtime } from "../../src/composition"
+import { createRuntime, dataPlaneDeps, type Runtime } from "../../src/composition"
 import { parseEnv } from "../../src/config/env"
 import { silentLogger } from "../support/silent-logger"
 import { SUBSCRIPTION_ONLY_SETTING } from "../support/subscription-only-setting"
@@ -30,23 +30,24 @@ const VENDOR = "openai/gpt-6-luna"
 
 const logger = silentLogger()
 
+const environment = (): Record<string, string> => ({
+  DATABASE_URL: fixture.url(),
+  ADMIN_OIDC_ISSUER_URL: "https://sso.test",
+  ADMIN_OIDC_CLIENT_ID: "multi-ai-router-test",
+  ADMIN_OIDC_REDIRECT_URI: "https://router.test/api/admin/auth/oidc/callback",
+  ADMIN_OIDC_ADMIN_EMAIL: "admin@test",
+  ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+  SUBSCRIPTION_ONLY_MODELS: SUBSCRIPTION_ONLY_SETTING,
+  OPENROUTER_MAX_PRICE_KEYS: "*",
+  OPENROUTER_MAX_PRICE_PROMPT: "1",
+  OPENROUTER_MAX_PRICE_COMPLETION: "5",
+  ACCOUNT_TEST_NOW_COOLDOWN_SECONDS: "0",
+})
+
 function composed(overrides: Record<string, string> = {}): Runtime {
   const database = fixture.get()
   return createRuntime({
-    env: parseEnv({
-      DATABASE_URL: fixture.url(),
-      ADMIN_OIDC_ISSUER_URL: "https://sso.test",
-      ADMIN_OIDC_CLIENT_ID: "multi-ai-router-test",
-      ADMIN_OIDC_REDIRECT_URI: "https://router.test/api/admin/auth/oidc/callback",
-      ADMIN_OIDC_ADMIN_EMAIL: "admin@test",
-      ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
-      SUBSCRIPTION_ONLY_MODELS: SUBSCRIPTION_ONLY_SETTING,
-      OPENROUTER_MAX_PRICE_KEYS: "*",
-      OPENROUTER_MAX_PRICE_PROMPT: "1",
-      OPENROUTER_MAX_PRICE_COMPLETION: "5",
-      ACCOUNT_TEST_NOW_COOLDOWN_SECONDS: "0",
-      ...overrides,
-    }),
+    env: parseEnv({ ...environment(), ...overrides }),
     database: database.db,
     sql: database.sql,
     dbPoolStats: database.poolStats,
@@ -122,17 +123,7 @@ describe.skipIf(ownDatabaseUrl === "")("the billing rule, as the router is compo
         claudeCli: async () => "platform_package",
         shuttingDown: () => false,
       },
-      dataPlane: {
-        verifier: runtime.verifier,
-        dispatcher: runtime.dispatcher,
-        catalog: runtime.catalog,
-        health: runtime.health,
-        models: runtime.models,
-        prices: (provider, model) => runtime.prices.lookup(provider, model),
-        billingRule: runtime.billingRule,
-        keyUsage: runtime.keyUsage,
-        serverIdleTimeoutSeconds: 60,
-      },
+      dataPlane: dataPlaneDeps(runtime, parseEnv(environment())),
     })
   }, 60_000)
 
