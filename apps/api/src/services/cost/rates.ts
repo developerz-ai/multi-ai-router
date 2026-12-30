@@ -102,7 +102,6 @@ export function tiered(standard: RateCard, fromPromptTokens: number, long: RateC
 
 /** The higher of two cards, rate by rate. */
 function highest(left: RateCard, right: RateCard): RateCard {
-  const write1h = Math.max(left.cacheWrite1hPerMtok ?? 0, right.cacheWrite1hPerMtok ?? 0)
   return {
     inputPerMtok: Math.max(left.inputPerMtok, right.inputPerMtok),
     outputPerMtok: Math.max(left.outputPerMtok, right.outputPerMtok),
@@ -110,12 +109,12 @@ function highest(left: RateCard, right: RateCard): RateCard {
     cacheWritePerMtok: Math.max(left.cacheWritePerMtok, right.cacheWritePerMtok),
     ...(left.cacheWrite1hPerMtok === undefined && right.cacheWrite1hPerMtok === undefined
       ? {}
-      : {
-          // A card without the 1-hour rate bills such a write at its ordinary one.
-          cacheWrite1hPerMtok: Math.max(write1h, left.cacheWritePerMtok, right.cacheWritePerMtok),
-        }),
+      : { cacheWrite1hPerMtok: Math.max(write1h(left), write1h(right)) }),
   }
 }
+
+/** A card without a 1-hour rate bills such a write at its ordinary one. */
+const write1h = (card: RateCard): number => card.cacheWrite1hPerMtok ?? card.cacheWritePerMtok
 
 /**
  * The rates no request costs more than, whichever of two prices it is billed at: the higher of each
