@@ -14,6 +14,7 @@ import type { Runtime, RuntimeDeps } from "./runtime-types"
 import { createVendPlane } from "./vend"
 import { createWarmState } from "./warm-state"
 
+export { dataPlaneDeps } from "./data-plane"
 export type { Runtime, RuntimeDeps } from "./runtime-types"
 
 export function createRuntime(deps: RuntimeDeps): Runtime {

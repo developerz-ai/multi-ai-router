@@ -13,6 +13,7 @@ import {
   readEnv,
   warnOnInsecureSessionCookie,
 } from "./boot"
+import { dataPlaneDeps } from "./composition"
 import type { Env } from "./config/env"
 import { listenOptions } from "./config/listen"
 import { createLogger, type Logger } from "./logging/logger"
@@ -133,28 +134,7 @@ async function main(): Promise<void> {
     },
     admin: runtime.admin,
     metrics: { metrics: runtime.metrics, token: env.metricsToken },
-    dataPlane: {
-      verifier: runtime.verifier,
-      dispatcher: runtime.dispatcher,
-      catalog: runtime.catalog,
-      health: runtime.health,
-      // `GET /v1/catalog` only: a size and a price beside each reachable model. Both warm, both
-      // read synchronously — the listing never touches Postgres.
-      models: runtime.models,
-      prices: (provider, model) => runtime.prices.lookup(provider, model),
-      billingRule: runtime.billingRule,
-      // `GET /v1/providers` only, and the one listing that does: one bounded, indexed read.
-      keyUsage: runtime.keyUsage,
-      serverIdleTimeoutSeconds: env.serverIdleTimeoutSeconds,
-      // Requests refused before dispatch still count in router_requests_total.
-      onUndispatched: (sample) => runtime.metrics.observeRequest(sample),
-      // Key vending: `/v1/leases` and the pool status/events streams.
-      vend: {
-        leases: runtime.vend.leases,
-        events: runtime.vend.events,
-        keepaliveSeconds: env.vend.eventsKeepaliveSeconds,
-      },
-    },
+    dataPlane: dataPlaneDeps(runtime, env),
     trustProxy: env.trustProxy,
     trustProxyHops: env.trustProxyHops,
     sessionCookieInsecure: env.adminAuth.sessionCookieInsecure,
