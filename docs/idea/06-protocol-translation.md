@@ -77,8 +77,9 @@ cache_write_per_mtok }` from the shipped tables (`services/cost/tables/`) or the
 `null` where neither has one. A model priced in tiers adds **`long_context`** — the same four numbers
 plus `from_prompt_tokens` — the card that replaces the standard one, every token direction, once a
 request's total prompt (input + cache read + cache write) reaches that size; absent means one price
-whatever the prompt. These are the numbers the router's own usage records are priced by, so a client
-pricing its own usage from them gets the router's answer.
+whatever the prompt. These are the numbers the router's own usage records are priced by, so where the
+accounts behind a name share one price, a client pricing its own usage from them gets the router's
+answer. Where their prices differ it gets a ceiling (below), and a usage record may say less.
 
 **`billing_class`, `billing_classes` and `preferred_dialect`** mean here what they mean on
 `/v1/models` (below), over the accounts behind the row. Additive in 2.101.0: a passthrough account's
@@ -106,7 +107,10 @@ account can take: `context_length` and `max_output_tokens` are each the minimum 
 won, and a prompt sized from a 204,800-token listing failed on the 128,000-token sibling. Each
 provider's own answer rides in **`offers[]`** — `{ provider, accounts, context_length,
 max_output_tokens, context_source, pricing }`, in provider order — an additive field, so a client
-that wants the largest window can see which provider holds it.
+that wants the largest window can see which provider holds it. `pricing` is the ceiling of the
+known prices among the accounts the key reaches: the higher of each rate, an override set for one
+account included. No account with a known price bills more than it. An account without one is not in
+it: a spending limit held against the ceiling says nothing about what that account bills.
 
 **`/v1/providers`** answers `{ object: "list", data: [{ id, accounts, available, active, disabled,
 cooling_down, exhausted, needs_reauth, cooling, billing, windows, usage }] }`, one row per provider with an

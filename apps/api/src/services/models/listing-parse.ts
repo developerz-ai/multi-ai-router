@@ -87,6 +87,15 @@ const openRouterReasoning = z
   .nullish()
   .catch(undefined)
 
+/**
+ * The same facts as two flat fields on the row, `reasoning_efforts` and `reasoning_default`.
+ * Provenance: `GET https://api.refuseless.com/v1/models`, read 2026-12-30, e.g.
+ * `deepseek-v4.1-flash-1214`: `["off","low","medium","high","xhigh","max"]`, default `low`. Its word
+ * for no thinking is `off`. Blast radius as `anthropicCapabilities`.
+ */
+const flatEfforts = z.array(z.string().min(1)).nullish().catch(undefined)
+const flatDefault = z.string().min(1).nullish().catch(undefined)
+
 /** Anthropic's effort levels, in its own ascending order (the `EffortCapability` keys). */
 const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
@@ -120,6 +129,8 @@ const entrySchema = z.looseObject({
     .nullish(),
   capabilities: anthropicCapabilities,
   reasoning: openRouterReasoning,
+  reasoning_efforts: flatEfforts,
+  reasoning_default: flatDefault,
 })
 
 export const listingSchema = z.object({
@@ -155,7 +166,8 @@ export function toEntry(entry: ParsedEntry): UpstreamModelEntry {
       entry.max_tokens ??
       null,
     ...(listedAt == null ? {} : { listedAt }),
-    ...openRouterReasoningOf(entry.reasoning),
+    ...levelsOf(entry.reasoning_efforts, entry.reasoning_default),
+    ...levelsOf(entry.reasoning?.supported_efforts, entry.reasoning?.default_effort),
     ...reasoningOf(entry.capabilities),
   }
 }
@@ -182,24 +194,25 @@ function reasoningOf(
   return { reasoning }
 }
 
-function openRouterReasoningOf(
-  block: ParsedEntry["reasoning"],
+/** A list of levels and the preset one. The word for no thinking at all is the `toggle`, not a level. */
+function levelsOf(
+  levels: readonly string[] | null | undefined,
+  preset: string | null | undefined,
 ): Pick<UpstreamModelEntry, "reasoning"> {
-  if (block === null || block === undefined) return {}
-  const effort = block.supported_efforts.filter((level) => level !== OFF)
-  const preset = block.default_effort
+  if (levels === null || levels === undefined) return {}
+  const effort = levels.filter((level) => !OFF.has(level))
   return {
     reasoning: {
       supported: true,
-      ...(effort.length < block.supported_efforts.length ? { toggle: true } : {}),
+      ...(effort.length < levels.length ? { toggle: true } : {}),
       ...(effort.length === 0 ? {} : { effort }),
-      ...(preset === null || preset === undefined || preset === OFF ? {} : { default: preset }),
+      ...(preset === null || preset === undefined || OFF.has(preset) ? {} : { default: preset }),
     },
   }
 }
 
-/** OpenRouter's effort level that means no thinking at all. */
-const OFF = "none"
+/** The levels that mean no thinking at all: OpenRouter's word, and Refuseless's. */
+const OFF: ReadonlySet<string> = new Set(["none", "off"])
 
 /**
  * Deduplicated by id and sorted. An entry with no usable id is dropped rather than failing the
