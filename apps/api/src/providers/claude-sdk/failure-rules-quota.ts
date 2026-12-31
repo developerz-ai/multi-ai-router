@@ -5,6 +5,7 @@ import {
   CREDITS_SPENT,
   EXTRA_USAGE_GATED,
   EXTRA_USAGE_SPENT,
+  messagePhrase,
   pattern,
   phrase,
   type SdkRule,
@@ -65,6 +66,17 @@ export const SDK_MODEL_FAILURE_RULES: readonly SdkRule[] = [
  * overage-required because it is the more specific sentence.
  */
 export const SDK_QUOTA_FAILURE_RULES: readonly SdkRule[] = [
+  {
+    // CLI 2.1.358 keepalive, 2026-12-31. Only the full renewal notice in the answer is
+    // evidence of a billing hold. A subprocess can print unrelated diagnostics on stderr.
+    kind: "credits-exhausted",
+    signal: "claude-sdk:subscription-billing",
+    status: 402,
+    clientMessage: "Claude could not use this subscription. Check its renewal and payment status.",
+    match: messagePhrase(
+      "claude code can't use your claude subscription, usually because your plan has ended or a payment is past due",
+    ),
+  },
   {
     // The one condition non-negotiable 7 forbids conflating with a rate limit: the underlying
     // account is billing-dead, and no clock revives it. `402`, `exhausted`, never timer-retried.

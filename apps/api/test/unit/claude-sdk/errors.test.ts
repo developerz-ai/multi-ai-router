@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { classifySdkFailure, readSdkFailure, STDERR_TAIL_LIMIT } from "../../../src/providers"
+import { fastRefusal } from "../../../src/providers/claude-fast/response"
 import { SdkResultError } from "../../../src/providers/claude-sdk/result-error"
 import type { UpstreamFailureKind } from "../../../src/providers/types"
 import { failoverKind } from "../../../src/services/dataplane/attempt"
@@ -148,6 +149,35 @@ describe("classifying an Agent-SDK failure", () => {
       expect(classification.retryable).toBe(true)
       expect(clientMessage).not.toContain("Plans & Billing")
     }
+  })
+
+  test("Claude's renewal notice is a billing failure on SDK and fast paths", async () => {
+    const message =
+      "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://example.invalid"
+    const sdk = classifySdkFailure(new Error(message))
+    const fast = fastRefusal(
+      new Response(null, { status: 403 }),
+      JSON.stringify({ error: { type: "permission_error", message } }),
+    )
+    for (const result of [sdk, fast.failure]) {
+      expect(result.classification).toMatchObject({
+        kind: "credits-exhausted",
+        signal: "claude-sdk:subscription-billing",
+        status: 402,
+        retryable: true,
+        rateLimit: null,
+      })
+      expect(result.clientMessage).not.toContain("example.invalid")
+    }
+    expect(fast.response.status).toBe(402)
+    expect(await fast.response.text()).not.toContain("example.invalid")
+    expect(classifySdkFailure(crash("process exited", message)).classification.kind).toBe(
+      "subprocess-crash",
+    )
+    expect(
+      classifySdkFailure(new Error(`API Error: 400 invalid field "${message}"`)).classification
+        .kind,
+    ).toBe("invalid-request")
   })
 
   test("'credits' in a long-context sentence never reads as a dead balance", () => {
