@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { classifySdkFailure, readSdkFailure, STDERR_TAIL_LIMIT } from "../../../src/providers"
+import { fastRefusal } from "../../../src/providers/claude-fast/response"
 import { SdkResultError } from "../../../src/providers/claude-sdk/result-error"
 import type { UpstreamFailureKind } from "../../../src/providers/types"
 import { failoverKind } from "../../../src/services/dataplane/attempt"
@@ -129,8 +130,8 @@ describe("classifying an Agent-SDK failure", () => {
   })
 
   /**
-   * Non-negotiable 7's other half: out of credits is permanent until a human acts — `402`,
-   * `exhausted`, never timer-retried and never conflated with a window a clock reopens. The phrase
+   * Non-negotiable 7's other half: out of credits is a billing failure — `402`,
+   * `exhausted`, eligible for bounded rechecks and never conflated with a window a clock reopens. The phrase
    * is the CLI's own error constant ("Credit balance is too low", 0.3.220 binary), which is also
    * how the API's raw sentence words it.
    */
@@ -144,10 +145,43 @@ describe("classifying an Agent-SDK failure", () => {
       expect(classification.kind).toBe("credits-exhausted")
       expect(classification.status).toBe(402)
       expect(classification.signal).toBe("claude-sdk:credit-balance")
-      // Fail over, yes — the next account may be funded. Retry this one on a timer, never.
+      // Fail over, yes — the next account may be funded. Only the bounded recheck can retry this one automatically.
       expect(classification.retryable).toBe(true)
       expect(clientMessage).not.toContain("Plans & Billing")
     }
+  })
+
+  test("Claude's renewal notice is a billing failure on SDK and fast paths", async () => {
+    const message =
+      "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://example.invalid"
+    const sdk = classifySdkFailure(new Error(message))
+    const fast = fastRefusal(
+      new Response(null, { status: 403 }),
+      JSON.stringify({ error: { type: "permission_error", message } }),
+    )
+    const expected = "Claude could not use this subscription. Check its renewal and payment status."
+    for (const result of [sdk, fast.failure]) {
+      expect(result.classification).toMatchObject({
+        kind: "credits-exhausted",
+        signal: "claude-sdk:subscription-billing",
+        status: 402,
+        retryable: true,
+        rateLimit: null,
+      })
+      expect(result.clientMessage).toBe(expected)
+    }
+    expect(fast.response.status).toBe(402)
+    expect(await fast.response.json()).toEqual({
+      type: "error",
+      error: { type: "api_error", message: expected },
+    })
+    expect(classifySdkFailure(crash("process exited", message)).classification.kind).toBe(
+      "subprocess-crash",
+    )
+    expect(
+      classifySdkFailure(new Error(`API Error: 400 invalid field "${message}"`)).classification
+        .kind,
+    ).toBe("invalid-request")
   })
 
   test("'credits' in a long-context sentence never reads as a dead balance", () => {
