@@ -440,6 +440,7 @@ declared range resolves to a flagged one:
 
 | Pinned | Advisory that holds below it | Leaves when |
 |---|---|---|
+| `@sentry/bundler-plugins>glob` `15.0.15` | GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3 | Sentry accepts a patched glob release in its own range. Starting with 15.0.16, Ignore.ignored calls isDirectory(), which Sentry 11.24.0’s upload filter omits. |
 | `parse5` `8.1.1` | GHSA-wp8c-jm64-5g84 | the Solid Babel plugin accepts a patched version; it requires 7.x |
 | `@modelcontextprotocol/sdk>hono` `4.13.26` | GHSA-fchq-xxfc-3c5m: path confusion in the AWS Lambda adapters, which the router does not use; fixed in 4.13.26 | the MCP SDK's range resolves to a patched 4.x |
 | `@esbuild-kit/core-utils>esbuild` `0.25.12` | GHSA-67mh-4wv8-2f99: any website can send requests to the dev server and read the responses; fixed in 0.25.0 | `drizzle-kit` drops that toolchain |
