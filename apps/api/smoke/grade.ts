@@ -61,8 +61,7 @@ export type MessagesExpectation =
   | { readonly kind: "claude_code_turn" }
 
 export type OpenAiExpectation =
-  | { readonly kind: "chat_completions_required_tool" }
-  | { readonly kind: "responses_function_call" }
+  { readonly kind: "chat_completions_required_tool" } | { readonly kind: "responses_function_call" }
 
 export interface MessagesLeg {
   readonly endpoint: "/v1/messages"

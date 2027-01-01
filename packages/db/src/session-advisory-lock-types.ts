@@ -2,8 +2,7 @@ import type { PoolSample } from "./pool-metrics"
 
 /** Capacity is local admission pressure; busy means the same key is already owned. */
 export type SessionAdvisoryLockResult<T> =
-  | { acquired: true; value: T }
-  | { acquired: false; reason: "busy" | "capacity" | "aborted" }
+  { acquired: true; value: T } | { acquired: false; reason: "busy" | "capacity" | "aborted" }
 /**
  * One held advisory lock. A session lock lives on one reserved connection, so it must never
  * outlive that connection: `release` is idempotent, and the lease also releases itself when the

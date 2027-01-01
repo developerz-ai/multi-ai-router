@@ -28,11 +28,7 @@ import { join } from "node:path"
 
 /** The rungs, in the order they are tried. */
 export type CliSource =
-  | "env_override"
-  | "bundled_binary"
-  | "platform_package"
-  | "path_lookup"
-  | "legacy_install"
+  "env_override" | "bundled_binary" | "platform_package" | "path_lookup" | "legacy_install"
 
 /** Why a candidate was passed over. Each value maps to one operator action. */
 export type CliRejection = "not_configured" | "unresolved" | "missing" | "not_executable" | "stub"

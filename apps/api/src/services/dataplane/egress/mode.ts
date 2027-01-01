@@ -112,11 +112,7 @@ export interface EgressRejection {
 }
 
 export type EgressDecision =
-  | PassthroughEgress
-  | TranslateEgress
-  | AgentSdkEgress
-  | EstimateEgress
-  | EgressRejection
+  PassthroughEgress | TranslateEgress | AgentSdkEgress | EstimateEgress | EgressRejection
 
 /**
  * What a transport decision looks like before an operation narrows it.
@@ -126,10 +122,7 @@ export type EgressDecision =
  * compiler proves the estimate never reaches the embedding gate.
  */
 export type TransportDecision =
-  | PassthroughEgress
-  | TranslateEgress
-  | AgentSdkEgress
-  | EgressRejection
+  PassthroughEgress | TranslateEgress | AgentSdkEgress | EgressRejection
 
 export function resolveEgress(
   ingress: Dialect,

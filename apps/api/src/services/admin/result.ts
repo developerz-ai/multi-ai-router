@@ -31,8 +31,7 @@ export interface AdminFailure {
 }
 
 export type AdminResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly failure: AdminFailure }
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: AdminFailure }
 
 export function ok<T>(value: T): AdminResult<T> {
   return { ok: true, value }

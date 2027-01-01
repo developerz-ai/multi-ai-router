@@ -26,13 +26,7 @@ export interface VendorProxy {
 }
 
 export type VendorFailure =
-  | "off"
-  | "unauthorized"
-  | "unreachable"
-  | "timeout"
-  | "too_large"
-  | "unreadable"
-  | "http_error"
+  "off" | "unauthorized" | "unreachable" | "timeout" | "too_large" | "unreadable" | "http_error"
 
 export type VendorListing =
   | {

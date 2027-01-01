@@ -227,10 +227,7 @@ export interface OpenAiResponsesTool {
 }
 
 export type OpenAiResponsesToolChoice =
-  | "none"
-  | "auto"
-  | "required"
-  | { readonly type: "function"; readonly name: string }
+  "none" | "auto" | "required" | { readonly type: "function"; readonly name: string }
 
 /** `text.format` other than plain text — see `shared/structured-output.ts`. */
 export type OpenAiResponsesTextFormat =

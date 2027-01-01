@@ -46,5 +46,4 @@ export function advisoryLockKey(name: string): number {
 
 /** `acquired: false` means another replica holds the lock — not a failure. */
 export type AdvisoryLockRun<T> =
-  | { readonly acquired: true; readonly value: T }
-  | { readonly acquired: false }
+  { readonly acquired: true; readonly value: T } | { readonly acquired: false }

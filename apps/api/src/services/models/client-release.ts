@@ -25,8 +25,7 @@ import { readJsonCapped } from "./capped-json"
  */
 
 export type ClientReleaseVersion =
-  | { readonly ok: true; readonly version: string }
-  | { readonly ok: false; readonly message: string }
+  { readonly ok: true; readonly version: string } | { readonly ok: false; readonly message: string }
 
 export interface ClientReleaseLookup {
   version(release: ClientRelease): Promise<ClientReleaseVersion>

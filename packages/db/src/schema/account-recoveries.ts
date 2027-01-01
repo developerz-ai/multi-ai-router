@@ -2,12 +2,7 @@ import { sql } from "drizzle-orm"
 import { check, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core"
 import { accounts } from "./accounts"
 export type RecoveryState =
-  | "pending"
-  | "issued"
-  | "succeeded"
-  | "failed"
-  | "uncertain"
-  | "cancelled"
+  "pending" | "issued" | "succeeded" | "failed" | "uncertain" | "cancelled"
 export type RecoveryReason =
   | "operator-recheck"
   | "operator-enable"

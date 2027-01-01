@@ -6,11 +6,7 @@ import { awaitOAuthResponse, readOAuthResponse } from "../oauth-response"
 import { readStoredOAuth, type StoredOAuthCredential, writeStoredOAuth } from "./credential"
 
 export type RefreshFailure =
-  | "no-refresh-token"
-  | "unreadable-credential"
-  | "unreachable"
-  | "refused"
-  | "unreadable-tokens"
+  "no-refresh-token" | "unreadable-credential" | "unreachable" | "refused" | "unreadable-tokens"
 export type RefreshOutcome =
   /** `revived`: the refresh ran on a parked account and ended its `needs_reauth`. */
   | { readonly kind: "success"; readonly row: AccountRow; readonly revived: boolean }

@@ -22,11 +22,7 @@ import type { PoolRoster } from "../../config/pool-roster"
  */
 
 export type RosterDriftKind =
-  | "pool_missing"
-  | "missing_member"
-  | "unexpected_member"
-  | "no_overflow"
-  | "overflow_mismatch"
+  "pool_missing" | "missing_member" | "unexpected_member" | "no_overflow" | "overflow_mismatch"
 
 export interface RosterDriftItem {
   readonly kind: RosterDriftKind

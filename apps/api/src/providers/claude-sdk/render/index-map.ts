@@ -35,8 +35,7 @@ export interface OpenBlock {
 
 /** Forward this event under `index`, or drop it entirely. */
 export type BlockDecision =
-  | { readonly kind: "forward"; readonly index: number }
-  | { readonly kind: "drop" }
+  { readonly kind: "forward"; readonly index: number } | { readonly kind: "drop" }
 
 const DROP: BlockDecision = { kind: "drop" }
 

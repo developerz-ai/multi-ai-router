@@ -5,13 +5,7 @@ import type { AccountView } from "./types"
 export type ReplaceMode = "manual" | "on-failure"
 
 export type ProxyOutcome =
-  | "ok"
-  | "auth"
-  | "unreachable"
-  | "timeout"
-  | "refused"
-  | "not_listed"
-  | "vendor_invalid"
+  "ok" | "auth" | "unreachable" | "timeout" | "refused" | "not_listed" | "vendor_invalid"
 
 export type ProxyRepair = "idle" | "cooldown" | "no_candidate" | "vendor_unavailable"
 
