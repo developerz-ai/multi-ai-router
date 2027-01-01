@@ -5,6 +5,7 @@ import {
   CREDITS_SPENT,
   EXTRA_USAGE_GATED,
   EXTRA_USAGE_SPENT,
+  messagePhrase,
   pattern,
   phrase,
   type SdkRule,
@@ -66,13 +67,24 @@ export const SDK_MODEL_FAILURE_RULES: readonly SdkRule[] = [
  */
 export const SDK_QUOTA_FAILURE_RULES: readonly SdkRule[] = [
   {
-    // The one condition non-negotiable 7 forbids conflating with a rate limit: the underlying
-    // account is billing-dead, and no clock revives it. `402`, `exhausted`, never timer-retried.
+    // CLI 2.1.358 keepalive, 2026-12-31. Only the full renewal notice in the answer is
+    // evidence of a billing hold. A subprocess can print unrelated diagnostics on stderr.
+    kind: "credits-exhausted",
+    signal: "claude-sdk:subscription-billing",
+    status: 402,
+    clientMessage: "Claude could not use this subscription. Check its renewal and payment status.",
+    match: messagePhrase(
+      "claude code can't use your claude subscription, usually because your plan has ended or a payment is past due",
+    ),
+  },
+  {
+    // A depleted balance requires operator action or a successful bounded recheck.
+    // A window reset alone cannot return this account to rotation.
     // Provenance: the CLI's error constant "Credit balance is too low" (0.3.220 and 2.1.261);
     // "Your organization is out of usage credits. Contact your admin to add more." and "Your
     // group's usage limit is set to $0" (2.1.261, the credits-era caps an admin must raise —
     // Meridian #909/#929). Matched as full phrases, because a wrong match here parks a healthy
-    // account at `402` until a human intervenes — the one misclassification worse than `unknown`.
+    // account at `402` until the next successful check.
     kind: "credits-exhausted",
     signal: "claude-sdk:credit-balance",
     status: 402,

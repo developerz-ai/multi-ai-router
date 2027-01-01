@@ -55,6 +55,8 @@ export interface VerifiedKey {
   /** Per-key ceiling. Null means no per-key limit. */
   readonly rateLimitRequests: number | null
   readonly rateLimitWindowSeconds: number | null
+  /** Database policy revision, carried to shared admission without request-time I/O. */
+  readonly updatedAt?: Date
   readonly expiresAt: Date | null
   /** Handed out by the console login (`api_keys.via_connect`). Absent: minted like any other. */
   readonly viaConnect?: boolean
@@ -186,6 +188,7 @@ export function createRouterKeyVerifier(deps: RouterKeyVerifierDeps): RouterKeyV
         scope,
         rateLimitRequests: row.rateLimitRequests,
         rateLimitWindowSeconds: row.rateLimitWindowSeconds,
+        updatedAt: row.updatedAt,
         expiresAt: row.expiresAt,
         viaConnect: row.viaConnect,
       }

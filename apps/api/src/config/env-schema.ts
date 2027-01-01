@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path"
 import { z } from "zod"
 import { adminApiTokenProblem } from "../services/admin-auth"
+import { keyRateToken } from "../services/dataplane/key-rate-authority"
 import { ADMIN_BODY_ENV_FIELDS } from "./admin-bodies"
 import { BACKGROUND_ENV_FIELDS } from "./background"
 import { CLAUDE_LOGIN_ENV_FIELDS } from "./claude-login"
@@ -209,6 +210,17 @@ export const ENV_FIELDS = {
   SESSION_COOKIE_INSECURE: flag.optional(),
   CATALOG_REFRESH_SECONDS: atLeastOne.optional(),
   KEY_CACHE_MAX: atLeastOne.optional(),
+  KEY_RATE_AUTHORITY_URL: z.url().optional(),
+  KEY_RATE_AUTHORITY_TOKEN: keyRateToken.optional(),
+  KEY_RATE_RIGHTS_LEASE_MS: atLeastOne
+    .refine((ms) => ms <= 60_000, "must be at most 60000")
+    .optional(),
+  KEY_RATE_RIGHTS_REFRESH_MS: atLeastOne
+    .refine((ms) => ms <= 60_000, "must be at most 60000")
+    .optional(),
+  KEY_RATE_AUTHORITY_TIMEOUT_MS: atLeastOne
+    .refine((ms) => ms <= 1000, "must be at most 1000")
+    .optional(),
   KEY_CACHE_TTL_SECONDS: atLeastOne.optional(),
   KEY_CACHE_NEGATIVE_TTL_SECONDS: wholeNumber.optional(),
   SESSION_CACHE_MAX: atLeastOne.optional(),

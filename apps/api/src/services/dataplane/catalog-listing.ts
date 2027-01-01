@@ -9,7 +9,7 @@ import {
   type ProviderId,
 } from "@multi-ai-router/core"
 import { PROVIDER_REGISTRY } from "../../providers"
-import type { ModelRates } from "../cost"
+import { type ModelRates, priceCeiling, type RateLookup } from "../cost"
 import { type ModelCatalogStore, shippedSubscriptionModels } from "../models"
 import { advertisedModels, type BillingRule, resolveModel, resolveScope } from "../routing"
 import type { VerifiedKey } from "./auth/verifier"
@@ -82,7 +82,7 @@ export interface CatalogListingDeps {
   readonly health: HealthStore
   readonly models: Pick<ModelCatalogStore, "describe" | "modelsOf">
   /** The warm book, so an operator's price override shows up here as it does in a usage report. */
-  readonly prices: (provider: ProviderId, model: string) => ModelRates | null
+  readonly prices: RateLookup
   /** What no account may be billed for on the presenting key. Absent: no rule. */
   readonly billingRule?: BillingRule | undefined
 }
@@ -118,7 +118,8 @@ export function catalogListing(
         name,
         provider,
         deps.models.describe(account.id, upstream),
-        deps.prices(provider, upstream),
+        // With the account: an override may price one account only, as a usage record is priced.
+        deps.prices(provider, upstream, { accountId: account.id }),
       )
       row.cheapest = foldClass(row.cheapest, account.billing, servesNow(view, name, now))
       row.classes.add(account.billing)
@@ -195,7 +196,11 @@ interface Mutable extends Sizes {
  * the request on any account behind the name, so the size a client can rely on is the one every
  * account can take; first-answer-wins published the first account's number and a prompt sized from
  * it failed on a smaller sibling. An unknown size says nothing about the account, so it never
- * shrinks a known one. A price is not a size: the first known one stands, as before.
+ * shrinks a known one.
+ *
+ * **Known prices fold to their ceiling** (`priceCeiling`), for the same reason: two accounts may each
+ * have a price of their own, and a client that holds a spending limit against the cheaper one spends
+ * past it on the other.
  */
 function absorb(
   merged: Map<string, Mutable>,
@@ -242,7 +247,8 @@ function fold(sizes: Sizes, described: ModelDescriptor | null, pricing: ModelRat
   const output = described?.maxOutputTokens ?? null
   if (output !== null && (sizes.maxOutputTokens === null || output < sizes.maxOutputTokens))
     sizes.maxOutputTokens = output
-  sizes.pricing ??= pricing
+  if (pricing !== null)
+    sizes.pricing = sizes.pricing === null ? pricing : priceCeiling(sizes.pricing, pricing)
 }
 
 function finish(row: Mutable): CatalogModel {

@@ -28,9 +28,13 @@ plus CSRF token, or `ADMIN_API_TOKEN`).
 3. **Scope** the key to a pool rather than `all`. The three forms are `all`, one or more pools, or
    an explicit account list. Leaving `scope` out of a create request means `all`. Scope is
    intersected with pool membership and never widened.
-4. Optionally set a **rate limit**: `requests` per `windowSeconds`. It is enforced per replica, in
-   memory, so N replicas together admit up to N times the ceiling. Over it the key gets `429`
-   `key_rate_limited`.
+4. Optionally set a **rate limit**: `requests` per `windowSeconds`. By default each replica counts
+   in memory, so N replicas admit up to N times the ceiling. [Shared admission](idea/09-deployment.md#shared-key-admission)
+   keeps one window across an overlap only while the same authority serves both images. A spent
+   key gets `429 key_rate_limited` with conservative `Retry-After`. Shared admission consumes local
+   preallocated rights without request-path I/O; refills, missing rights or an unavailable authority
+   can return `503` even with unused allowance reserved elsewhere. Lost rights remain charged until
+   their last possible use plus the window. Retry with bounded backoff, never assume a fresh budget.
 5. Optionally set an expiry (`expiresAt`). Keys have no expiry by default.
 
 An attribution field can be changed later with **Edit** (`PATCH /api/admin/keys/:id`); `null`

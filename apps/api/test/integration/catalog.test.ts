@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { CLAUDE_SUBSCRIPTION_MODELS, type ModelDescriptor } from "@multi-ai-router/core"
 import type { DataPlaneRoutesDeps } from "../../src/routes/v1"
+import { listingSchema, toEntry } from "../../src/services/models/listing-parse"
 import type { PoolSnapshot } from "../../src/services/routing"
 import { account, jsonResponse, subscriptionAccount } from "../unit/dataplane/fixtures"
 import { bearer, CRYPTOR, harness, KEY } from "./harness"
@@ -192,6 +193,45 @@ describe("GET /v1/catalog", () => {
 
     expect(body.data.find((row) => row.id === "glm-4.6")).toMatchObject({ reasoning })
     expect(body.data.find((row) => row.id === "glm-4.5")).not.toHaveProperty("reasoning")
+  })
+
+  test("a metered gateway's `reasoning_efforts` reach both listings for a model it declares, and the catalog alone for one it does not", async () => {
+    // The row as `GET https://api.refuseless.com/v1/models` answered on 2026-12-30, through the parse.
+    const entry = toEntry(
+      listingSchema.parse({
+        data: [
+          {
+            id: "deepseek-v4.1-flash-1214",
+            reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
+            reasoning_default: "low",
+          },
+        ],
+      }).data[0] ?? {},
+    )
+    if (entry.reasoning === undefined) throw new Error("the listing row states no reasoning")
+    const { reasoning } = entry
+    const read = async (path: string, supportedModels: readonly string[] | undefined) => {
+      const { app } = harness({
+        accounts: [
+          account("acct-gw", {
+            apiKey: "sk-one",
+            cipher: CRYPTOR,
+            provider: "openai-compatible",
+            snapshot: { billing: "metered", ...(supportedModels && { supportedModels }) },
+          }),
+        ],
+        responses: [() => jsonResponse(200, {})],
+        models: models({ "acct-gw": { [entry.id]: { reasoning } } }),
+      })
+      const res = await app.request(path, { headers: bearer() })
+      return ((await res.json()) as { data: { id: string; reasoning?: unknown }[] }).data
+    }
+    const published = [expect.objectContaining({ id: entry.id, reasoning })]
+
+    expect(await read("/v1/catalog", [entry.id])).toEqual(published)
+    expect(await read("/v1/models", [entry.id])).toEqual(published)
+    expect(await read("/v1/catalog", undefined)).toEqual(published)
+    expect(await read("/v1/models", undefined)).toEqual([])
   })
 
   /**

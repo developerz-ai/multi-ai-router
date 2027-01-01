@@ -18,7 +18,7 @@
 
 6. **Key scope is enforced as an intersection.** Scope is `all` | pools | explicit account list. Candidates = pool members ∩ key scope, always. Empty set → a specific error naming why. Never widen.
 
-7. **`cooling_down` ≠ `exhausted`.** Rate limited / window spent is temporary → `429` + `Retry-After`. Out of credits / billing dead needs a human → `402`; no inference request is ever routed to it and it carries no reset. LLM accounts exit via the operator or a **bounded re-test**: the operator's own "Re-check now", run by `cooldown_recheck` first after `EXHAUSTED_RECHECK_FIRST_MINUTES` (1 h), then doubling and stopping one worst-case `cooldown_recheck` timer-and-two-runs span below `EXHAUSTED_RECHECK_MAX_MINUTES` (24 h). Actual re-tests stay within the cap; each one an alert line. For `generic-key` vend accounts, `vend_refill` reads the balance without spending every `VEND_REFILL_INTERVAL_MINUTES`; a balance above `VEND_REFILL_MIN_BALANCE` returns the account to ready. Without a balance profile, the same bounded ladder runs in process inside `vend_refill`. A new credential also clears vend `exhausted`. A wall never reaches the client as a `2xx`. Nothing in scope → `403`. Never a generic `500`.
+7. **`cooling_down` ≠ `exhausted`.** Rate limited / window spent is temporary → `429` + `Retry-After`. Out of credits / billing dead (including Claude’s ended-plan or past-due notice) needs a human → `402`; no inference request is ever routed to it and it carries no reset. LLM accounts exit via the operator or a **bounded re-test**: the operator's own "Re-check now", run by `cooldown_recheck` first after `EXHAUSTED_RECHECK_FIRST_MINUTES` (1 h), then doubling and stopping one worst-case `cooldown_recheck` timer-and-two-runs span below `EXHAUSTED_RECHECK_MAX_MINUTES` (24 h). Actual re-tests stay within the cap; each one an alert line. For `generic-key` vend accounts, `vend_refill` reads the balance without spending every `VEND_REFILL_INTERVAL_MINUTES`; a balance above `VEND_REFILL_MIN_BALANCE` returns the account to ready. Without a balance profile, the same bounded ladder runs in process inside `vend_refill`. A new credential also clears vend `exhausted`. A wall never reaches the client as a `2xx`. Nothing in scope → `403`. Never a generic `500`.
 
 8. **Overhead is a budget: <5 ms added p99, zero added time-to-first-token.** Never buffer a stream. Never parse a passthrough body. Nothing touches Postgres on the critical path — warm in-memory caches, single indexed query on miss. Usage writes batch off-path. Connections pooled and warm. `router_overhead_seconds` is a first-class metric; a regression in it is a bug. The Agent-SDK path is the labeled exception.
 
@@ -147,6 +147,7 @@ One reason to change per layer. Don't blur.
 - **No `any`. No non-null `!` on unvalidated data.** Biome is the floor, not the ceiling.
 - **Provider drivers behind one interface (Open/Closed).** See non-negotiable 12.
 - **Repositories own SQL.** Services never write queries inline.
+- **Shared admission:** off-path fenced rights, usage retained on edits. For `exclusive-reattach`, start the authority and set `KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN` before upgrade; retain it through rollback. Optional only under `local`.
 - **No premature abstraction.** The **second** real implementation earns the interface. Concrete first.
 - **Same logic a second time → lift to a shared helper.** Helpers stay SRP; no `utils` grab-bag.
 - **Structured JSON logs with a request id propagated end to end.** No `console.log`.
@@ -159,7 +160,7 @@ One reason to change per layer. Don't blur.
 
 Changes are made the way a senior engineer on this codebase would make them.
 
-- **Evidence before code.** For a "why did prod do X", read the pod log, the `usage_records` rows and the DB state around the timestamp first. A theory the evidence doesn't support isn't a finding.
+- **Evidence before code.** For a "why did prod do X", read the pod log, the `usage_records` rows and the DB state around the timestamp first. Rows come through the db gateway (read-only, audited): in Claude Code the `db-gateway` MCP server (set `DB_GATEWAY_URL`; the first call opens SSO), in a developerz.ai run the `db_*` tools (`db_list_servers` shows the names, then `db_query` on `multi_ai_router`; name the columns on `accounts` and `admin_sessions`; `db-gateway` does not answer there). Direct database access is the fallback while it is down, read only. A theory the evidence doesn't support isn't a finding.
 - **Fix the mechanism, not the symptom.** Find the state machine that produced the bad outcome and fix it there. Don't add a special case where it surfaced.
 - **The router's job is to serve.** When accounts go bad, wait briefly and reroute to a good one; slower is fine. A router-made `429` while an eligible account is in scope is a bug, except a capacity answer after the bounded gate wait (`CLAUDE_SDK_QUEUE_WAIT_MS`): every eligible account was at its in-flight limit, or the replica at its global one, for the whole wait. Bookkeeping (recovery permits, probe holds, bindings) must never keep a healthy account out of rotation.
 - **Every gate needs an exit.** Any state that blocks routing or background work must name what clears it and when. A state that only a request can clear needs that request to actually arrive.
@@ -221,4 +222,4 @@ Do not use git worktrees — work directly in this checkout. If a task needs sub
 
 ## Reader notice
 
-> **Every agent run on this repository loads CLAUDE.md as its project brain.** The PR body names this reader: any agent iteration begins by reading CLAUDE.md for stack, commands, structure and conventions. Non-negotiables lead; tables over prose. If a rule belongs in code (non-negotiable, convention, lint, type), it belongs here — never scattered in issue comments or separate docs that can drift. The same PR updates CLAUDE.md first; all other docs follow in the same change.
+> **Every agent run reads CLAUDE.md first** for stack, commands and conventions. Non-negotiables lead; tables over prose. Keep rules here, not in issue comments or drifting docs. Update CLAUDE.md first, then all affected docs in the same PR.

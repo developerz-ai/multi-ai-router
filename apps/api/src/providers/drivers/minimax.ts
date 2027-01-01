@@ -9,6 +9,7 @@ import type {
   UpstreamFailureKind,
 } from "../types"
 import { miniMaxQuotaRead } from "./minimax-quota"
+import { MINIMAX_THINKING_REQUIRED } from "./minimax-thinking"
 
 /**
  * `minimax` — Anthropic-compatible surface, prepaid balance, own model ids.
@@ -65,17 +66,6 @@ const KIND_BY_CODE: ReadonlyMap<string, UpstreamFailureKind> = new Map(
  */
 const TOKEN_PLAN_LIMIT = /token plan usage limit|\(2056\)\s*$/i
 
-/**
- * Provenance: MiniMax's own refusal, prod 2026-11-05 22:41Z onward (61 `400`s): `model
- * "MiniMax-M3.1-Flash" requires adaptive thinking; thinking.type="disabled" (including
- * reasoning.effort=none) is not allowed (2013)`. The client named it `MiniMax-M3.1-Flash-Preview`,
- * so the pattern covers the family and its suffixed ids, in any case: with no alias the client's
- * spelling is what goes upstream (`routing/model.ts`). MiniMax-M3 itself accepts `disabled`
- * (measured 2026-10-15). Blast radius: a model matched here keeps thinking on beside a forced tool;
- * a model missed here is refused `400` (2013) on every forced-tool request.
- */
-const THINKING_REQUIRED_MODELS = /^MiniMax-M3\.1-Flash(?:-|$)/i
-
 const MiniMaxEnvelope = z.object({
   base_resp: z.object({
     status_code: z.number(),
@@ -120,7 +110,7 @@ export const miniMaxDriver: ProviderDriver = {
         baseUrl: BASE_URL,
         anthropicAuth: "vendor-bearer",
         thinkingOnByDefault: true,
-        thinkingRequiredModels: THINKING_REQUIRED_MODELS,
+        thinkingRequiredModels: MINIMAX_THINKING_REQUIRED,
       },
     ],
     readFacts: readMiniMaxFacts,

@@ -31,6 +31,7 @@ import { generationOwnedCredentials } from "./credential-ownership"
 import { createDirectoryTurns } from "./directory-turns"
 import { dispatchOptionsFromEnv } from "./dispatch-options"
 import { announceFastProfile } from "./fast-profile"
+import { createKeyAdmission } from "./key-admission"
 import { ownedInvoker } from "./owned-invoker"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 import type { createRuntimeTelemetry } from "./runtime-telemetry"
@@ -68,8 +69,9 @@ export function createRequestServices(
     onVerified: stampLastUsed(keys, logger, now),
   })
 
-  // Per replica by design (`limits.ts`); sized off the key cache — one window per verified key.
+  // Standalone admission and its key-revocation forget hook stay local.
   const limiter = createRateLimiter({ maxKeys: env.dataPlane.keyCacheMax })
+  const { keyRights, startKeyRights } = createKeyAdmission(env.dataPlane, keys, now)
 
   // Postgres is the truth, the LRU pair in front of it is the cache. A binding says where a
   // conversation physically lives upstream, so no policy may overrule it and no hash recomputes it.
@@ -250,6 +252,7 @@ export function createRequestServices(
     cipher,
     usage,
     limiter,
+    ...(keyRights === undefined ? {} : { sharedKeyRateCheck: keyRights.check }),
     invokeSdk: invokeSubscription,
     sdkIsHttp: fastInvoker !== undefined || env.claudeFastOnly,
     quota: sdkQuota,
@@ -274,6 +277,8 @@ export function createRequestServices(
     } as const,
     verifier,
     limiter,
+    keyRights,
+    startKeyRights,
     sessionStore,
     backgroundStartGuard,
     cooldownRecheckGuard,

@@ -1,6 +1,6 @@
 {
   "name": "multi-ai-router",
-  "version": "2.107.0",
+  "version": "2.108.5",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -32,6 +32,7 @@
   "overrides": {
     "@esbuild-kit/core-utils>esbuild": "0.25.12",
     "@modelcontextprotocol/sdk>hono": "4.13.26",
+    "@sentry/bundler-plugins>glob": "15.0.15",
     "parse5": "8.1.1"
   }
 }

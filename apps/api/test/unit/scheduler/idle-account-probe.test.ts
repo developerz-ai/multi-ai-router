@@ -55,7 +55,11 @@ interface HarnessOptions {
   /** Ids the turn itself warms: cold when first asked, warm once tested — whatever the turn answered. */
   readonly warmedByTurn?: readonly string[]
   readonly tested?: boolean
+  /** Accounts whose turn background admission declines at the last moment: a spent weekly window. */
+  readonly declined?: readonly string[]
   readonly aborted?: boolean
+  /** Shutdown arrives while this account's admission is being read. */
+  readonly stoppedAdmitting?: string
   readonly batchSize?: number
   /** Defaults to on, so the keepalive cases below still exercise the billed half. */
   readonly paidTurn?: boolean
@@ -93,6 +97,7 @@ function harness(options: HarnessOptions) {
           .slice(0, limit)
       },
       readEligibleBackgroundAccount: async (id, expected) => {
+        if (id === options.stoppedAdmitting) controller.abort()
         const row = (options.all ?? options.idle).find((current) => current.id === id)
         return row !== undefined &&
           row.status === "active" &&
@@ -107,7 +112,7 @@ function harness(options: HarnessOptions) {
     test: async (accountId, model) => {
       tested.push({ accountId, model })
       return {
-        tested: options.tested ?? true,
+        tested: options.declined?.includes(accountId) === true ? false : (options.tested ?? true),
         ...(options.outcome === undefined ? {} : { outcome: options.outcome }),
         ...(options.message === undefined ? {} : { message: options.message }),
         ...(options.failureKind === undefined ? {} : { failureKind: options.failureKind }),
@@ -747,6 +752,33 @@ describe("the credential keepalive", () => {
           line.fields.accountId === "c",
       )?.fields.reason,
     ).toBe("keepalive batch is full for this tick")
+  })
+
+  test("an account whose turn is declined takes no place in the batch", async () => {
+    const h = harness({
+      idle: [],
+      all: [account({ id: "spent" }), account({ id: "healthy" })],
+      loggedIn: true,
+      cold: ["spent", "healthy"],
+      declined: ["spent"],
+      outcome: "ok",
+      batchSize: 1,
+    })
+
+    await h.run()
+
+    expect(h.tested.map((entry) => entry.accountId)).toEqual(["spent", "healthy"])
+    expect(h.logs.find((line) => line.msg === "idle account probe")?.fields).toMatchObject({
+      warmed: 1,
+      skipped: 1,
+      cold: 0,
+    })
+  })
+
+  test("shutdown during an account's admission starts no turn on it", async () => {
+    const h = harness({ idle: [account({ id: "a" })], outcome: "ok", stoppedAdmitting: "a" })
+    await h.run()
+    expect(h.tested).toEqual([])
   })
 
   test("a gauge that still answers cold after the turn is logged, never a failed sweep", async () => {

@@ -14,6 +14,7 @@ import type { VerifiedKey } from "./auth/verifier"
 import type { BillingRules } from "./billing-rule"
 import type { BodyReadOptions } from "./body/read"
 import type { HealthStore } from "./health"
+import type { KeyRateCheck } from "./key-rate-authority"
 import type { RateLimiter } from "./limits"
 import type { RecoveryAccess } from "./recovery-access"
 import type { TranslationMemoryOptions } from "./translation-memory"
@@ -164,6 +165,8 @@ export interface DispatcherDeps {
    * one behaves exactly as this router did before limits were enforced.
    */
   readonly limiter?: Pick<RateLimiter, "check">
+  /** Synchronous local rights consumption, never I/O or an independently resettable fallback. */
+  readonly sharedKeyRateCheck?: KeyRateCheck
   /** Injected so tests need no network and no live provider. Defaults to global `fetch`. */
   readonly fetch?: FetchLike
   /**

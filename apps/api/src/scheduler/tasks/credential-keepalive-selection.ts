@@ -40,8 +40,6 @@ export interface KeepalivePolicy {
   readonly leadMs: number
   /** `CLAUDE_SDK_CREDENTIAL_KEEPALIVE_RETRY_MINUTES`, in ms. */
   readonly retryMs: number
-  /** At most this many turns per tick. Each is a ~245 MB subprocess. */
-  readonly batchSize: number
 }
 
 export type KeepaliveVerdict =
@@ -50,7 +48,7 @@ export type KeepaliveVerdict =
 export function keepaliveVerdict(
   candidate: KeepaliveCandidate,
   nowMs: number,
-  policy: Pick<KeepalivePolicy, "leadMs" | "retryMs">,
+  policy: KeepalivePolicy,
   lastAttempt: KeepaliveAttempt | undefined,
 ): KeepaliveVerdict {
   if (candidate.account.status !== "active") return "not-active"
@@ -68,10 +66,11 @@ export function keepaliveVerdict(
 }
 
 export interface KeepaliveSelection {
-  /** Soonest expiry first, at most `batchSize`. */
+  /**
+   * Every due account, soonest expiry first. The batch is the task's to apply: it counts turns that
+   * ran, and only running one tells whether background admission lets it.
+   */
   readonly due: readonly KeepaliveCandidate[]
-  /** Due, but over this tick's batch: the next tick takes them. */
-  readonly deferred: number
   readonly backingOff: number
 }
 
@@ -89,11 +88,7 @@ export function selectKeepaliveTargets(
     else if (verdict === "backing-off") backingOff += 1
   }
   due.sort((a, b) => expiryMs(a) - expiryMs(b) || a.account.id.localeCompare(b.account.id))
-  return {
-    due: due.slice(0, policy.batchSize),
-    deferred: Math.max(0, due.length - policy.batchSize),
-    backingOff,
-  }
+  return { due, backingOff }
 }
 
 function expiryMs(candidate: KeepaliveCandidate): number {

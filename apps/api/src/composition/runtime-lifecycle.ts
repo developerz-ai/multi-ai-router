@@ -94,6 +94,7 @@ export function assembleRuntimeLifecycle(
     handingOver ??= (async () => {
       stopReconciling()
       request.closeBackgroundAdmission()
+      await request.keyRights?.stop()
       await Promise.all([stopScheduler(), drain(() => admin.connect.stop()), reconciling])
       const kept = await ownership.handOver(directoryTurns)
       handedOver = kept.length === 0
@@ -114,6 +115,7 @@ export function assembleRuntimeLifecycle(
     start: async (assertStarting) => {
       // Awaited: an empty catalog would look exactly like a deployment with no accounts.
       await catalog.refresh()
+      await request.startKeyRights()
       assertStarting()
       replicaLease.start()
       // Complete the initial snapshot in bounded batches before any background reader starts.
@@ -169,6 +171,7 @@ export function assembleRuntimeLifecycle(
     phases: [
       [
         { name: "request-admission", run: () => activeRequests.closeAdmission() },
+        { name: "key-rate-rights", run: () => request.keyRights?.stop() },
         {
           name: "replica-reconciliation",
           run: () => {

@@ -2,8 +2,8 @@
 
 Status: **implemented**, except where a row says otherwise — the two planes, admin auth with CSRF
 and OIDC callback throttling, key mint/reveal/revoke, both header styles, and scope enforced as an
-intersection all work, as does `GET /api/admin/usage`. Per-key rate limits are enforced in memory,
-per replica. `/api/admin/settings` reads the deployment's configuration and edits the price-override
+intersection all work, as does `GET /api/admin/usage`. Per-key rate limits use process-local memory
+by default or shared admission (required for `exclusive-reattach`). `/api/admin/settings` reads the deployment's configuration and edits the price-override
 table; the retention windows and the log level are environment variables and are shown, not
 editable. Connect/reconnect is built for both logins — the
 `claude` CLI's own for Claude subscriptions, and the authorization-code flow the router drives for
@@ -275,7 +275,7 @@ Every key carries a **scope** — the set of Accounts it may reach — in one of
 | Owner, owner kind | slug + `person` / `service`, optional | Who the key was issued to. A **label for usage attribution**, never a principal: no login, no role, nothing on the request path reads it. Slug rule `^[a-z0-9][a-z0-9._-]{0,63}$` |
 | Tool | slug, optional | What the key is used from (`claude-code`, `ci`). Same slug rule |
 | Purpose | free text, optional | Trimmed, at most 500 characters; blank stores as unset; must not contain U+0000 (`400`) |
-| Rate limit | requests per window | Enforced as an **exact sliding window** over accepted requests, in memory, before the request body is read — a refusal must cost less than the request it refuses. Over the ceiling → `429` `key_rate_limited` + `Retry-After`, and never `quota_exhausted`: one key spending its allowance is not the pool running out. **Per replica**, deliberately: a shared counter would put a round trip on the request path, so two replicas admit up to twice the ceiling |
+| Rate limit | requests per window | Standalone uses an **exact sliding window** over admitted requests. [Shared key admission](09-deployment.md#shared-key-admission), required for exclusive-reattach, consumes fenced preallocated rights synchronously in memory. Only the background pump contacts the authority. Outstanding rights and settled use conservatively bound the aggregate ceiling; missing rights return `503`, confirmed exhaustion returns `429 key_rate_limited` with conservative `Retry-After`, never `quota_exhausted`. Crashes can temporarily strand allowance, never reset it. |
 | Expiry | timestamp, optional | a key past expiry is rejected like a revoked one, `401` `key_revoked`, and whoever presents its exact value is told the day it expired. A new or **changed** expiry must lie in the future (`expiry_in_past`); an edit that resends the stored one is accepted, so an expired key can still be renamed or re-scoped; the console shows it as `expired`, not `active`, and does not count it among active keys |
 | Revoked | flag | one-way |
 

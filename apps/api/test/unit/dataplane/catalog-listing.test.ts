@@ -4,6 +4,7 @@ import {
   CLAUDE_SUBSCRIPTION_MODELS,
   type ModelDescriptor,
 } from "@multi-ai-router/core"
+import { priceLookupForRows } from "../../../src/services/cost/book"
 import type { CatalogListingDeps, VerifiedKey } from "../../../src/services/dataplane"
 import { catalogListing } from "../../../src/services/dataplane"
 import { account, catalog, health, NOW, subscriptionAccount } from "./fixtures"
@@ -457,6 +458,70 @@ describe("the rich catalog listing", () => {
       cacheReadPerMtok: 0.1,
       cacheWritePerMtok: 0,
     })
+  })
+
+  test("a price set on one account is that account's price, and no other's", () => {
+    const row = {
+      id: crypto.randomUUID(),
+      accountId: "a",
+      provider: "openai-compatible" as const,
+      model: "deepseek-v4.1-flash-1214",
+      inputPerMtok: 0.016,
+      outputPerMtok: 0.08,
+      cacheReadPerMtok: 0.0022,
+      cacheWritePerMtok: 0.016,
+      createdAt: NOW,
+      updatedAt: NOW,
+    }
+    const deps = {
+      catalog: catalog([
+        account("a", { provider: "openai-compatible" }),
+        account("b", { provider: "openai-compatible" }),
+      ]),
+      health: health(),
+      models: models({
+        a: { "deepseek-v4.1-flash-1214": {} },
+        b: { "deepseek-v4.1-flash-1214": {} },
+      }),
+      prices: priceLookupForRows([row]),
+    }
+
+    expect(catalogListing(deps, scopedTo(["a"]), NOW)[0]?.pricing).toEqual({
+      inputPerMtok: 0.016,
+      outputPerMtok: 0.08,
+      cacheReadPerMtok: 0.0022,
+      cacheWritePerMtok: 0.016,
+    })
+    expect(catalogListing(deps, scopedTo(["b"]), NOW)[0]?.pricing).toBeNull()
+  })
+
+  test.each([
+    ["a before b", ["a", "b"]],
+    ["b before a", ["b", "a"]],
+  ])("two prices for one model, %s: the higher of each rate is published", (_label, order) => {
+    const prices = {
+      a: { inputPerMtok: 10, outputPerMtok: 1, cacheReadPerMtok: 0.1, cacheWritePerMtok: 10 },
+      b: { inputPerMtok: 1, outputPerMtok: 20, cacheReadPerMtok: 0.5, cacheWritePerMtok: 0 },
+    }
+    const [row] = catalogListing(
+      {
+        catalog: catalog(order.map((id) => account(id, { provider: "openai-compatible" }))),
+        health: health(),
+        models: models({ a: { shared: {} }, b: { shared: {} } }),
+        prices: (_provider, _model, context) => (context?.accountId === "a" ? prices.a : prices.b),
+      },
+      fullScope(),
+      NOW,
+    )
+
+    const ceiling = {
+      inputPerMtok: 10,
+      outputPerMtok: 20,
+      cacheReadPerMtok: 0.5,
+      cacheWritePerMtok: 10,
+    }
+    expect(row?.pricing).toEqual(ceiling)
+    expect(row?.offers[0]?.pricing).toEqual(ceiling)
   })
 
   test.each([["disabled"], ["exhausted"], ["needs_reauth"]] as const)(

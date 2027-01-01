@@ -1619,7 +1619,10 @@ The access-token keepalive (`credential_keepalive`) writes, per turn it spends:
 `claude credential refreshed by keepalive` (`info`) or `claude keepalive turn did not refresh the
 access token` (`warn`, then backed off for `CLAUDE_SDK_CREDENTIAL_KEEPALIVE_RETRY_MINUTES`), each
 with `accessExpiresAtBefore/After`, `loginExpiresAtBefore/After` and `loginExpiryMoved` —
-timestamps only. The field names avoid `token`, which the redactor masks by name.
+timestamps only. The field names avoid `token`, which the redactor masks by name. Each tick with a due
+account ends in one `credential keepalive` line: `due` is every due account, `skipped` those whose turn
+background admission declined, `probed` the turns that ran, and `deferred` the due accounts nobody
+looked at because the batch had run (`outcome: partial`).
 
 Both metadata tasks write `credential owner cannot be launched for this account` (`error`) when an
 account's owner process could not be spawned because its directory or the helper is missing, with

@@ -30,8 +30,8 @@ const MARKER = new TextEncoder().encode('"tool_choice"')
 const DISABLED = new TextEncoder().encode('"disabled"')
 
 /**
- * A model that runs only with thinking on (`ProviderSurface.thinkingRequiredModels`, MiniMax-M3.1-
- * Flash, prod 2026-11-05: `400` 2013 on every `thinking.type="disabled"`). For it the dial yields the
+ * A model that runs only with thinking on (`ProviderSurface.thinkingRequiredModels`: MiniMax
+ * past M3, `400` 2013 on every `thinking.type="disabled"`). For it the dial yields the
  * other way: a stated `disabled`, whether the client's own or the translator's (a forced tool, a
  * structured output, `reasoning_effort: none`), becomes `adaptive` at the **lowest** effort — the
  * nearest thing to "off" the model takes — unless the body already states an effort the vendor
