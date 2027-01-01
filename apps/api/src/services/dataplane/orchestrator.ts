@@ -41,11 +41,9 @@ import { emptyChainOutcome } from "./unservable-scope"
  * selects from a warm snapshot. Every authenticated refusal is accounted for; unknown facts stay
  * null and no account is charged for preparation.
  *
- * One chain can end without an upstream: a scope holding nothing but Claude subscriptions cannot be
- * asked for a token count — the Agent SDK states no such call — so the router answers with its own
- * labelled estimate instead of a refusal (`count-estimate.ts`).
+ * The Agent SDK has no token count call, so the router can answer with a labelled estimate
+ * instead of a refusal when no upstream can count (`count-estimate.ts`).
  */
-
 export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   const clock = deps.clock ?? SYSTEM_CLOCK
   const call = deps.fetch ?? ((request, init) => fetch(request, init))
@@ -73,7 +71,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     const { startedAt, requestStarted } = progress
     const operation = input.operation ?? "messages"
 
-    const limit = deps.limiter?.check(input.key, startedAt.getTime())
+    const limit =
+      deps.sharedKeyRateCheck &&
+      input.key.rateLimitRequests !== null &&
+      input.key.rateLimitWindowSeconds !== null
+        ? await deps.sharedKeyRateCheck(input.key, input.request.signal)
+        : deps.limiter?.check(input.key, startedAt.getTime())
     if (limit !== undefined && !limit.allowed) throw keyRateLimitedError(input.key, limit)
 
     refuseEncodedBody(input.request.headers)

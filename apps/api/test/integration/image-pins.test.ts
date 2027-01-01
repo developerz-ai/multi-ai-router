@@ -264,9 +264,15 @@ describe("the runtime stage carries no node_modules", () => {
 
   test("bin/build refuses a bundle that still imports a package by name", () => {
     const build = readFileSync(`${ROOT}bin/build`, "utf8")
-    expect(build).toMatch(
-      /assert-bundles-self-contained\.ts \\\n\s+dist\/api\/index\.js dist\/api\/admin\.js dist\/libexec\/claude-profile-check\.js/,
-    )
+    const commands = build.replaceAll("\\\n", "")
+    const checker = commands.match(/^bun bin\/lib\/assert-bundles-self-contained\.ts ([^\n]+)$/m)
+    const checkedBundles = checker?.[1]?.trim().split(/\s+/) ?? []
+    expect(checkedBundles.sort()).toEqual([
+      "dist/api/admin.js",
+      "dist/api/index.js",
+      "dist/api/key-rate-authority.js",
+      "dist/libexec/claude-profile-check.js",
+    ])
   })
 
   test("the CI image job checks the built image, not only the Dockerfile text", () => {

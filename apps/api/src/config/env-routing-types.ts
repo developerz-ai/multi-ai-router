@@ -1,3 +1,4 @@
+import type { KeyRateAuthorityConfig } from "../services/dataplane/key-rate-authority"
 import type { BoundCooldownBehavior } from "../services/routing"
 
 /**
@@ -16,6 +17,8 @@ export interface DataPlaneConfig {
   readonly catalogRefreshSeconds: number
   /** Verified router keys held in memory. The ceiling is memory, not correctness. */
   readonly keyCacheMax: number
+  /** Private admission connection. Never part of the admin settings view. */
+  readonly keyRateAuthority?: KeyRateAuthorityConfig
   /** How long a successful key verification is reused. Revocation invalidates immediately. */
   readonly keyCacheTtlSeconds: number
   /**

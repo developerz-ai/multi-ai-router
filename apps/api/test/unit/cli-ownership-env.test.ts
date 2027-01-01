@@ -96,13 +96,28 @@ test("exclusive attachment requires identity and helper and rejects shared RWX",
     { CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH: "/opt/router/attach" },
   ])
     expect(() => parseEnv({ ...exclusive, ...partial })).toThrow("requires both")
-  expect(
-    parseEnv({
-      ...exclusive,
-      CLAUDE_OWNERSHIP_STORAGE_IDENTITY: "volume-a",
-      CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH: "/opt/router/attach",
-    }).cliOwnership.replicaLease.storageAttachment,
-  ).toBe("exclusive-reattach")
+  const attached = {
+    ...exclusive,
+    CLAUDE_OWNERSHIP_STORAGE_IDENTITY: "volume-a",
+    CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH: "/opt/router/attach",
+  }
+  const authorityUrl = "https://private-authority.test"
+  const authorityToken = "fixture-authority-token".repeat(2)
+  for (const partial of [
+    {},
+    { KEY_RATE_AUTHORITY_URL: authorityUrl },
+    { KEY_RATE_AUTHORITY_TOKEN: authorityToken },
+  ])
+    expect(() => parseEnv({ ...attached, ...partial })).toThrow(
+      "exclusive-reattach requires KEY_RATE_AUTHORITY_URL and KEY_RATE_AUTHORITY_TOKEN",
+    )
+  const env = parseEnv({
+    ...attached,
+    KEY_RATE_AUTHORITY_URL: authorityUrl,
+    KEY_RATE_AUTHORITY_TOKEN: authorityToken,
+  })
+  expect(env.cliOwnership.replicaLease.storageAttachment).toBe("exclusive-reattach")
+  expect(env.dataPlane.keyRateAuthority?.url).toBe(authorityUrl)
   expect(() =>
     parseEnv({ ...base, CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH: "/opt/router/attach" }),
   ).toThrow("requires CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=exclusive-reattach")

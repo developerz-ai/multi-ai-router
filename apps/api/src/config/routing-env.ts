@@ -1,6 +1,8 @@
 import type { ProviderPreferences } from "@multi-ai-router/core"
+import type { z } from "zod"
 import { DEFAULT_MAX_BODY_BYTES } from "../services/dataplane/body/read"
 import { DEFAULT_UPSTREAM_TIMEOUT_MS } from "../services/dataplane/dispatcher-config"
+import type { KeyRateAuthorityConfig } from "../services/dataplane/key-rate-authority"
 import {
   DEFAULT_HUNG_MODEL_AFTER_MS,
   DEFAULT_HUNG_MODEL_HOLD_MS,
@@ -11,8 +13,58 @@ import type { ParsedEnv } from "./env-schema"
 import { type OpenRouterPriceCeiling, readOpenRouterEnv } from "./openrouter-env"
 import { readVendEnv, type VendConfig } from "./vend"
 
+function readKeyRateAuthority(
+  raw: ParsedEnv,
+  ctx: z.RefinementCtx,
+): KeyRateAuthorityConfig | undefined {
+  const {
+    KEY_RATE_AUTHORITY_URL: endpoint,
+    KEY_RATE_AUTHORITY_TOKEN: token,
+    KEY_RATE_AUTHORITY_TIMEOUT_MS: timeoutMs,
+  } = raw
+  const requiresAuthority = raw.CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT === "exclusive-reattach"
+  if (
+    !requiresAuthority &&
+    endpoint === undefined &&
+    token === undefined &&
+    timeoutMs === undefined
+  )
+    return undefined
+  if (endpoint === undefined || token === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["KEY_RATE_AUTHORITY_URL"],
+      message: requiresAuthority
+        ? "exclusive-reattach requires KEY_RATE_AUTHORITY_URL and KEY_RATE_AUTHORITY_TOKEN"
+        : "URL and KEY_RATE_AUTHORITY_TOKEN must be configured together",
+    })
+    return undefined
+  }
+  const url = new URL(endpoint)
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/" ||
+    !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["KEY_RATE_AUTHORITY_URL"],
+      message:
+        "must be a private HTTPS origin or an isolated 127.0.0.1 HTTP origin, without credentials, path, query or fragment",
+    })
+    return undefined
+  }
+  return { url: url.origin, token, timeoutMs: timeoutMs ?? 50 }
+}
+
 /** The request path's caches, writer, failover and translation knobs — split from `env-reader.ts`. */
-export function readRoutingEnv(raw: ParsedEnv): {
+export function readRoutingEnv(
+  raw: ParsedEnv,
+  ctx: z.RefinementCtx,
+): {
   readonly dataPlane: DataPlaneConfig
   readonly failover: FailoverConfig
   readonly translation: TranslationConfig
@@ -29,6 +81,7 @@ export function readRoutingEnv(raw: ParsedEnv): {
     readonly preferences: ProviderPreferences
   }
 } {
+  const authority = readKeyRateAuthority(raw, ctx)
   return {
     ...readVendEnv(raw),
     ...readOpenRouterEnv(raw),
@@ -37,6 +90,7 @@ export function readRoutingEnv(raw: ParsedEnv): {
     dataPlane: {
       catalogRefreshSeconds: raw.CATALOG_REFRESH_SECONDS ?? 30,
       keyCacheMax: raw.KEY_CACHE_MAX ?? 4_096,
+      ...(authority === undefined ? {} : { keyRateAuthority: authority }),
       keyCacheTtlSeconds: raw.KEY_CACHE_TTL_SECONDS ?? 60,
       keyCacheNegativeTtlSeconds: raw.KEY_CACHE_NEGATIVE_TTL_SECONDS ?? 5,
       sessionCacheMax: raw.SESSION_CACHE_MAX ?? 4_096,

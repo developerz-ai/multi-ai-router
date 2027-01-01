@@ -17,6 +17,7 @@ import {
 } from "../services/dataplane"
 import { createActiveRequestRegistry } from "../services/dataplane/active-requests"
 import { billingRuleFor } from "../services/dataplane/billing-rule"
+import { createKeyRateClient } from "../services/dataplane/key-rate-authority"
 import type { CeilingKey } from "../services/dataplane/price-ceiling"
 import {
   type CatalogRefreshDeps,
@@ -68,8 +69,9 @@ export function createRequestServices(
     onVerified: stampLastUsed(keys, logger, now),
   })
 
-  // Per replica by design (`limits.ts`); sized off the key cache — one window per verified key.
+  // Standalone admission and its key-revocation forget hook stay local.
   const limiter = createRateLimiter({ maxKeys: env.dataPlane.keyCacheMax })
+  const authority = env.dataPlane.keyRateAuthority
 
   // Postgres is the truth, the LRU pair in front of it is the cache. A binding says where a
   // conversation physically lives upstream, so no policy may overrule it and no hash recomputes it.
@@ -250,6 +252,7 @@ export function createRequestServices(
     cipher,
     usage,
     limiter,
+    ...(authority === undefined ? {} : { sharedKeyRateCheck: createKeyRateClient(authority) }),
     invokeSdk: invokeSubscription,
     sdkIsHttp: fastInvoker !== undefined || env.claudeFastOnly,
     quota: sdkQuota,

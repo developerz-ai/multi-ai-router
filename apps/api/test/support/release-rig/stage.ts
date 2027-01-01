@@ -15,7 +15,10 @@ const ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64")
 const API_TOKEN = "r".repeat(48)
 
 /** One deployment: a provider, three accounts, one Claude volume, and the routers started over it. */
-export async function releaseStage(fixture: { get(): DatabaseHandle; url(): string }) {
+export async function releaseStage(
+  fixture: { get(): DatabaseHandle; url(): string },
+  options: { readonly storageIdentity?: string } = {},
+) {
   const provider = startProvider()
   const root = await mkdtemp(join(tmpdir(), "release-rig-"))
   const { db } = fixture.get()
@@ -25,7 +28,7 @@ export async function releaseStage(fixture: { get(): DatabaseHandle; url(): stri
   })
   const accounts = createAccountRepository(db)
   const cipher = createCredentialCipherFromEnv({ encryptionKey: ENCRYPTION_KEY })
-  await accounts.create({
+  const compatible = await accounts.create({
     label: "compatible",
     provider: "openai-compatible",
     authMaterial: cipher.encrypt("rig-key"),
@@ -48,6 +51,9 @@ export async function releaseStage(fixture: { get(): DatabaseHandle; url(): stri
   const claude = crypto.randomUUID()
   const configDir = join(root, claude)
   await mkdir(configDir, { mode: 0o700 })
+  if (options.storageIdentity !== undefined) {
+    await writeFile(join(configDir, ".storage-identity"), options.storageIdentity, { mode: 0o600 })
+  }
   const credentials = join(configDir, ".credentials.json")
   /** The Claude login on the volume, good for `leftMs`. */
   const claudeLogin = async (leftMs: number) => {
@@ -74,7 +80,7 @@ export async function releaseStage(fixture: { get(): DatabaseHandle; url(): stri
   // Beside the volume, padded: the router refuses a CLI small enough to be an install stub.
   const tools = await mkdtemp(join(tmpdir(), "release-rig-cli-"))
   const cli = join(tools, "claude")
-  const command = `exec "${process.execPath}" "${join(import.meta.dir, "claude.ts")}" "$@"`
+  const command = `exec "${process.execPath}" --no-env-file "${join(import.meta.dir, "claude.ts")}" "$@"`
   await writeFile(
     cli,
     `#!/bin/sh\nexport RIG_PROVIDER_URL=${provider.url}\n${command}\n#${"-".repeat(70_000)}\n`,
@@ -83,7 +89,18 @@ export async function releaseStage(fixture: { get(): DatabaseHandle; url(): stri
 
   return {
     provider,
+    root,
+    claude,
+    compatible: compatible.id,
     claudeLogin,
+    loginMatchesIssuer: async () => {
+      const value = JSON.parse(await readFile(credentials, "utf8"))
+      return value.claudeAiOauth.refreshToken === provider.claude.current()
+    },
+    configIntact: async () => {
+      const value = JSON.parse(await readFile(join(configDir, ".claude.json"), "utf8"))
+      return value.oauthAccount?.accountUuid === "11111111-1111-4111-8111-111111111111"
+    },
     /** The refresh token on the volume: the login the next process would renew with. */
     savedClaudeLogin: async (): Promise<string> =>
       JSON.parse(await readFile(credentials, "utf8")).claudeAiOauth.refreshToken,
@@ -109,15 +126,29 @@ export async function releaseStage(fixture: { get(): DatabaseHandle; url(): stri
         RIG_PROVIDER_URL: provider.url,
         ...overrides,
       }),
-    createKey: async (base: string, name = "rig"): Promise<string> => {
+    createKey: async (
+      base: string,
+      name = "rig",
+      options: {
+        readonly accountId?: string
+        readonly rateLimit?: { readonly requests: number; readonly windowSeconds: number }
+      } = {},
+    ): Promise<string> => {
       const answer = await fetch(`${base}/api/admin/keys`, {
         method: "POST",
         headers: { authorization: `Bearer ${API_TOKEN}`, "content-type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({
+          name,
+          rateLimit: options.rateLimit,
+          scope: options.accountId
+            ? { kind: "accounts", accountIds: [options.accountId] }
+            : undefined,
+        }),
       })
+      if (answer.status !== 201) throw new Error(`no router key: HTTP ${answer.status}`)
       const body = JSON.stringify(await answer.json())
       const key = /"(?:value|key)":"([^"]+)"/.exec(body)?.[1]
-      if (answer.status !== 201 || key === undefined) throw new Error(`no router key: ${body}`)
+      if (key === undefined) throw new Error("key creation response lacked a value")
       return key
     },
     async close() {
