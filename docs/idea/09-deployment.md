@@ -114,18 +114,79 @@ Run `bin/smoke --url URL --model ID --key-env NAME` against a deployed router, w
 
 Account ownership is not general cross-node multi-replica support. On one node sharing one RWO
 volume, a rolling update keeps one ready endpoint throughout
-(`maxSurge: 1`, `maxUnavailable: 0`). Process-local rate limits, pending login flows and in-flight
-session coordination have different overlap guarantees. The rate limiter is per replica: two
-stable replicas can accept up to twice the configured per-key limit per window, and restarts or
-cache eviction can raise that further. Operators needing a strict aggregate ceiling must enforce
-it at a shared ingress; adjust per-replica limits for the expected overlap. This trade avoids a
-database call on the request path (`apps/api/src/services/dataplane/limits.ts`). Pending Claude logins are
+(`maxSurge: 1`, `maxUnavailable: 0`). By default per-key windows are local: two stable replicas can
+accept twice the ceiling, and a restart or eviction can raise that further. For planned overlap with
+one budget, configure [shared key admission](#shared-key-admission). Pending Claude logins are
 row-locked in Postgres (`0056_pending_claude_logins.sql`), and session claims and credential
 refreshes each hold a Postgres advisory lock (`packages/db/src/session-advisory-lock.ts`,
-`packages/db/src/credential-refresh-lock.ts`). No shared request-path counter is used, preserving
-the overhead budget. The pinned class is proven by
+`packages/db/src/credential-refresh-lock.ts`). Neither mode uses a Postgres request-path counter.
+Account exclusion is exercised by
 `apps/api/test/integration/replica-ownership.test.ts`, which drives two processes over one DB and
 asserts that never both own, or run login/refresh for, the same `CLAUDE_CONFIG_DIR`.
+
+### Shared key admission
+
+Run one independent authority outside the serving node's maintenance failure domain. From the
+image, override its entrypoint to run `bun --no-env-file dist/api/key-rate-authority.js`. It binds
+only `127.0.0.1`; put a private TLS proxy in the same network namespace, restrict clients to the
+router deployments, and do not expose it at public ingress. Inject `KEY_RATE_AUTHORITY_TOKEN`
+from the deployment secret store (32 to 128 URL-safe characters); do not log or trace it. The
+authority also requires `KEY_RATE_LISTEN_PORT`, `KEY_RATE_MAX_KEYS`, `KEY_RATE_MAX_PENDING` and
+`KEY_RATE_REQUEST_TIMEOUT_MS`. Those knobs are only for the authority process. Both routers set
+the same `KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN`; the timeout is optional.
+**Upgrade requirement for existing `exclusive-reattach` deployments:** start the authority first,
+then set both connection settings on the forward and rollback routers before upgrading. Boot now
+refuses this ownership mode if either setting is absent. Shared admission remains optional only
+under `local` ownership. Apply the legacy-window cutover below before opening limited traffic.
+
+Version 2 is `POST /v2/rights`, called only by a lifecycle-owned background pump. Requests consume
+preallocated rights synchronously in local memory, with no admission network call. Envelopes carry
+only the verified key UUID, policy revision (`updatedAt` milliseconds), count, window, random grant
+identifier and cumulative used count when surrendering a grant. No raw key, inference payload or
+provider credential is transmitted. Version 1 routers are refused, never mixed with rights clients.
+
+The authority bounds aggregate admissions by counting outstanding reservations plus settled use.
+The router fences a grant locally before surrendering it, and never retries a lost exchange. Duplicate
+settlements and grants are refused. Local deadlines begin before sending, use a monotonic clock and
+never extend for a delayed reply. Unreported rights stay charged until their last possible use plus
+the key window. Settled use is charged at receipt or lease expiry, whichever is earlier, then
+compacted into bounded time buckets charged at the latest instant in each bucket. Consequently
+unused rights can temporarily strand allowance: cold keys, exhausted local batches, refills, capacity
+and partitions return `503 key_verification_unavailable`, not a request-time wait or local fallback.
+Only a fresh authority snapshot with settled exhaustion returns `429 key_rate_limited`; Retry-After
+is conservative, not an exact oldest-request countdown. A warm grant remains usable until its fence
+even during an authority outage. Handoff and shutdown surrender unused rights off-path; crashes
+retain the conservative charge. No request is retried or charged by two local grants.
+
+Routers configure `KEY_RATE_RIGHTS_LEASE_MS` (default 2000, maximum 60000) and
+`KEY_RATE_RIGHTS_REFRESH_MS` (default 100, maximum 60000). The authority also accepts
+`KEY_RATE_RIGHTS_LEASE_MS` (2000), `KEY_RATE_RIGHTS_BATCH_SIZE` (32) and
+`KEY_RATE_RIGHTS_MAX_GRANTS` (4096 per key). The router uses the smaller of its lease and the
+authority lease. Unused rights survive idle sweeps until near expiry. Refills keep live rights usable
+while the replacement is in flight. Each sweep skips empty idle entries, runs at most 16 exchanges
+concurrently and stops launching work after half a lease, with deferred keys visited first next time.
+The exchange timeout bounds remaining in-flight work. Lease length must exceed normal network delay
+and sweep duration. Increasing the batch reduces refill frequency but can strand more rights.
+Unreported grants remain charged through their last possible use plus the current window. Settled
+grants become at most `KEY_RATE_RIGHTS_MAX_GRANTS` usage buckets per key, independent of traffic count;
+bucket width derives from the policy window and that bound. Empty settlements remove
+the grant, so replayed settlements fail. Grant capacity bounds outstanding, not historical, grants.
+
+Newer policy revisions preserve charges, but wait for unsurrendered old grants to expire before
+activation. Stale or conflicting equal revisions fail closed. A pending old-policy response cannot
+restore local rights after a policy change. Do not remove limits during handoff: replicas' verified-key
+caches can temporarily disagree on whether a limit exists. Startup warms existing limited policies
+off-path up to `KEY_CACHE_MAX`, never failing boot because more keys exist. An unwarmed or newly
+created key may receive `503` until tracking capacity and a demand-driven background refill are available.
+
+Before overlap, stop legacy limited admissions for at least the longest affected window, or block
+each affected key for its remaining full window, including any admitted work during cutover. Only
+then open shared admission. Both the forward and rollback images must support this protocol and
+point to the same live authority. Roll back the router image, not the authority. Its state is in
+memory; there is no durable or HA failover. If its history is lost, block limited traffic until
+every window plus grant lease that could have been live at loss has expired (use the maximum configured window if
+the last admitted times are unknown). Never promote an empty authority earlier or fall back to a
+legacy binary during maintenance.
 
 Migration `0054` adds a Postgres TTL ownership row per account, with a process-unique owner
 incarnation, monotonic bigint fencing generation, persistent storage identity and lifecycle state.
@@ -160,8 +221,11 @@ Ownership environment settings:
 | `CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH` | Unset | Absolute path |
 
 Without the shared `CLAUDE_OWNERSHIP_` prefix: `LEASE_TTL_MS` must exceed three `HEARTBEAT_MS` intervals plus `SAFETY_MARGIN_MS`.
-`exclusive-reattach` requires both `STORAGE_IDENTITY` and `ATTACHMENT_HELPER_PATH`.
-`local` refuses either setting: its identity is generated and persisted on the original volume,
+`exclusive-reattach` requires both `STORAGE_IDENTITY` and `ATTACHMENT_HELPER_PATH`, plus
+`KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN`. Existing deployments must start the
+private authority first and add both settings before upgrading either router image; omission now
+fails boot. Preserve the same running authority through forward handoff and rollback.
+`local` refuses either storage setting: its identity is generated and persisted on the original volume,
 not supplied through configuration. Preserve `.replica-storage-identity` across restarts.
 Configuration alone does not prove attachment: runtime must verify exclusive attachment before
 serving. Neither shared RWX storage nor a path string fences a paused host; `local` does not
@@ -231,8 +295,9 @@ old one still has the volume, and no request is lost
 - **Two versions run on one schema** for as long as the drain lasts. A migration only adds; one that
   takes something away waits for a release whose predecessor does not use it, and says so
   (`packages/db/test/unit/migration-guards.test.ts`).
-- **What is per process is doubled or lost for that time**: a router key's rate limit counts in each,
-  and a sign-in or `/v1/connect` approval in progress on the old process has to be started again.
+- **What is per process is doubled or lost for that time**: without shared admission, a router
+  key's limit counts in each replica. A sign-in or `/v1/connect` approval in progress on the old
+  process may have to be started again even with shared admission.
 - **A version from before this one never becomes ready beside a live process.** Release this one with
   the strategy you have and change the strategy afterwards. Rolling back past it is [its own
   procedure](#rolling-back-to-a-version-that-cannot-overlap).
@@ -304,9 +369,21 @@ handoff request for an account it yielded, so two live replicas cannot trade one
 account up while it still serves, so a config-dir stream open at that moment is cut. Under `local`
 none of this runs: a second process on a volume in use touches no lease row and asks for no handoff.
 
-A controlled Service `/readyz` rehearsal (probed five times a second, before replacement startup through old-pod exit, zero 503s)
-is in `apps/api/test/integration/handoff-readyz-rehearsal.test.ts`. Cross-node movement still needs storage-level fencing and is not
-part of this contract.
+The maintenance preflight must verify the successor is on an eligible different node and returns
+`/readyz` 200 with ownership `acquired` for a deployment with persisted config-dir accounts.
+`waiting` is a same-volume rollout signal, not cross-node readiness. Refuse eviction if this
+proof is absent; keep the incumbent's endpoint registered. Use the same persistent Postgres data,
+encryption configuration, assigned account storage identity and config path on both images. The
+attachment authority must fence the old writer independently of the lease before confirming the
+successor. After acquired readiness and endpoint registration, drain the old router normally.
+Apply exactly the same preflight for rollback to a fresh incarnation. A ready incumbent can have
+already yielded a specific account; readiness does not promise uninterrupted account streams or
+that a pending initial login survives the transition.
+
+`apps/api/test/integration/cross-node-handoff.test.ts` models receipt gating on loopback with
+isolated account data, real router processes and mocked upstreams. The Service readiness smoke in
+`apps/api/test/integration/handoff-readyz-rehearsal.test.ts` also uses loopback. Neither proves
+physical off-node placement, storage exclusion, legacy cutover, public probes or alert delivery.
 
 ### Attachment authority and directory allocation
 
@@ -614,6 +691,11 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `SESSION_COOKIE_INSECURE` | no | `false` | Drops `Secure` and the `__Host-` prefix from the admin session cookie. The escape hatch for a **plain-HTTP install** (`http://192.168.1.50:8080` on a LAN), which is otherwise unusable: a browser silently discards a `Secure` cookie sent over `http://`, so login answers `200` and every request after it is `401`. `HttpOnly`, `SameSite=Strict` and the CSRF token are unaffected. What you give up is confidentiality on the wire and the `__Host-` guarantee that no sibling host under this domain can plant a session cookie — so unset it once HTTPS is in front. Leaving it unset on a plain-HTTP install is diagnosed for you: the login logs a `warn` naming this variable. Turning it on logs a `warn` on every boot while it is on. See [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie). |
 | `CATALOG_REFRESH_SECONDS` | no | `30` | How long the warm routing catalog — and the operator's price overrides, which are the same kind of admin-edited configuration — may lag a write made by **another replica**. A write by this replica refreshes both immediately, so this bounds only the multi-replica case. **`0` refused at boot**: it puts the catalog query on a 1 ms loop, and the request path's budget forbids Postgres anywhere near it. |
 | `KEY_CACHE_MAX` | no | `4096` | Verified router keys held in memory. The ceiling is memory, not correctness — an evicted key costs one indexed lookup. **`0` refused at boot**: a cache of no entries answers nothing and every request pays the lookup it exists to avoid. |
+| `KEY_RATE_AUTHORITY_URL` | for `exclusive-reattach` | unset | Private HTTPS origin for shared admission. Plain HTTP is allowed only on isolated IPv4 loopback. Required when `CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=exclusive-reattach`, optional only under `local`; set both the URL and token together. To upgrade an existing `exclusive-reattach` deployment, start the private authority first, then set both on the forward and rollback routers before upgrading. Boot refuses if either is missing in `exclusive-reattach` mode or if only one is set in `local` mode. Keep the same authority running through handoff and rollback. |
+| `KEY_RATE_AUTHORITY_TOKEN` | for `exclusive-reattach` | unset | Dedicated secret for the private authority, never a router API key or admin token. Required when `CLAUDE_OWNERSHIP_STORAGE_ATTACHMENT=exclusive-reattach`, optional only under `local`; set both the URL and token together. To upgrade an existing `exclusive-reattach` deployment, start the private authority first, then set both on the forward and rollback routers before upgrading. Boot refuses if either is missing in `exclusive-reattach` mode or if only one is set in `local` mode. Keep the same authority running through handoff and rollback. |
+| `KEY_RATE_AUTHORITY_TIMEOUT_MS` | no | 50 ms when configured | Background rights-exchange deadline, 1 through 1000 ms, never awaited by a request. **`0` is refused**; omit along with both connection settings to stay local. |
+| `KEY_RATE_RIGHTS_LEASE_MS` | no | `2000` | Local monotonic grant lifetime cap, 1 through 60000 ms. Uses the smaller of this cap and the authority's lease. **`0` is refused** because no grant could be consumed. |
+| `KEY_RATE_RIGHTS_REFRESH_MS` | no | `100` | Background rights sweep cadence, 1 through 60000 ms. **`0` is refused** to prevent a busy exchange loop. Failed exchanges back off exponentially per key, doubling from the sweep cadence up to the larger of the cadence and lease. New grants are not requested once a key has been idle for a lease. |
 | `KEY_CACHE_TTL_SECONDS` | no | `60` | How long a successful verification is reused. Revocation and edits (scope, limits) invalidate immediately on the replica that served the admin request, so a single-replica deployment is never stale; on several replicas this bounds both, for every other replica Postgres answers ([how fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). **`0` refused at boot** — entries expiring at the instant they are written is the same cache, differently disabled. |
 | `KEY_CACHE_NEGATIVE_TTL_SECONDS` | no | `5` | How long a failed lookup is remembered. Short on purpose: it stops a flood of bad keys becoming a flood of queries, and a just-minted key must start working quickly. `0` is legal and means *do not cache a miss at all*. |
 | `KEY_CACHE_NEGATIVE_MAX` | no | `1024` | Failed lookups remembered, in a cache of their own: unknown keys can never evict a verified one. |
@@ -762,7 +844,7 @@ Two operational consequences:
 
 | | |
 |---|---|
-| **One replica, not a horizontal fleet** | Task-level safety only: before doing work, each background task takes a Postgres advisory lock named for that task (`apps/api/src/scheduler/lock.ts:4`); no two replicas run the same sweep at once, and the ones that lose the lock skip. Account ownership adds a separate fenced TTL lease, while durable account breaker clocks, half-open probe holds and existing Postgres recovery generations/single-use permits cover cooldown persistence, probe admission and designated recovery admission. This is not general multi-replica safety. Continue running **one replica**: warm caches, key/session bindings, per-key rate-limit windows and pending login/OAuth device-flow state remain per-process. Admin login budgets are shared in Postgres, but password concurrency remains per-process. A horizontal fleet still requires shared per-key rate limits, durable pending login/device flows and shared SDK in-flight session coordination. Account storage additionally requires the exclusive attachment contract above. |
+| **One replica, not a horizontal fleet** | Task-level Postgres advisory locks exclude duplicate sweeps; account work has a separate fenced TTL lease, and refreshes use their own advisory locks. Durable breaker clocks, half-open probe holds and recovery generations cover their own admission. [Shared key admission](#shared-key-admission) is opt-in for planned overlap: warm caches, key/session bindings, password concurrency and some pending login/device-flow state are still local. Continue with one steady-state router. Cross-node account storage additionally requires the exclusive attachment contract above. |
 | **Every run is recorded** | Task, start, finish, outcome, and items processed land in a `ScheduledTaskRun` row, surfaced in the admin UI. That record is how you tell a task that is idle from one that is wedged — see Troubleshooting. |
 
 ### Breaker propagation is conditional, not immediate
@@ -1063,8 +1145,9 @@ longest a call in flight survives a roll; anything longer is cut. Measure your c
 long tool loops sees p99s of 90 s and more, which a 20 s drain cuts on every roll — then raise the
 orchestrator grace to the complete budget above. Under a rolling update a long drain costs nothing
 but one idle process: the new one serves meanwhile, so size it by the longest stream you want to
-keep, not by the p99. The router is run as one replica: warm caches, rate limits and model holds are
-per process, and the config-dir accounts belong to one process at a time.
+keep, not by the p99. Warm caches, default rate limits and model holds are per process;
+[shared key admission](#shared-key-admission) keeps one budget during planned overlap, and config-dir
+accounts belong to one process at a time.
 
 **A crash is a shutdown too.** An uncaught exception logs one redacted line, reaches GlitchTip, runs
 the same ordered shutdown and exits `1`; an unhandled promise rejection logs and is captured, and
@@ -1344,7 +1427,7 @@ same-dialect passthrough (the common case) does no body parsing at all; see
 | A sweep hasn't run — the DB keeps growing | The scheduler runs in-process, so a wedged or crashed task is invisible unless you look at its last-run record | Check the task's last `ScheduledTaskRun` (admin UI, or the row directly): a stale `startedAt` with a null `finishedAt` means a run was killed halfway or is stuck holding the advisory lock; a stale `startedAt` with `outcome: failed` names the error. `outcome: partial` is normal and means the batch limit was hit and the next run continues. If every replica shows nothing, no replica is acquiring the lock — check Postgres connectivity and `JANITOR_INTERVAL_MINUTES`. |
 | `/readyz` red, `/healthz` green | Postgres unreachable, config-directory accounts not acquired yet (`local`: only when the volume itself is refused, never because another process holds it), or a shutdown in progress. Never the accounts: `/readyz` reports a pool with none healthy and stays `200` | Read `reason` in the `/readyz` body, then `docker compose ps postgres`. See [08-observability.md](08-observability.md). |
 | `GET /metrics` returns `401` | `METRICS_TOKEN` is set and Prometheus (or your scrape client) is not sending it, or is sending it as the wrong header | `/metrics` has its own credential, separate from both the admin session and router keys — neither is accepted here. Send `Authorization: Bearer <METRICS_TOKEN>`. Leaving `METRICS_TOKEN` unset removes the check entirely; that is the intended posture for a single-host deployment where `/metrics` is not reachable outside its own network — see [08-observability.md](08-observability.md). |
-| A revoked or edited router key still authenticates for a while, on some but not all replicas | Verified keys are cached in memory per process so verification does not round-trip Postgres on every request; admin revoke/edit calls `invalidate()` on the replica that served the request, and only on that one | Expected, and bounded: the key is dead at once on the replica that served the request, within `KEY_CACHE_TTL_SECONDS` on every other, and up to `KEY_CACHE_STALE_ON_ERROR_SECONDS` later than that on one Postgres does not answer ([How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). Read both from your own environment rather than assuming the defaults. If a key must be dead sooner on every replica, roll them all: a restart empties a replica's key cache. A roll gives in-flight requests on each replica up to `SHUTDOWN_DRAIN_MS` and then ends the rest (long streams included), for every key, and resets in-memory per-key rate-limit windows, so it beats waiting only when the TTL is longer than the roll takes. Lowering the TTL needs a restart too, and only shortens future windows, at a Postgres round-trip per uncached verification. See [`docs/KEYS.md`](../KEYS.md#leaked-or-lost-key). See [04-api-keys-and-access.md](04-api-keys-and-access.md#verification-path). |
+| A revoked or edited router key still authenticates for a while, on some but not all replicas | Verified keys are cached per process; admin revoke/edit invalidates only the replica that served the request | See [How fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect) for `KEY_CACHE_TTL_SECONDS` and `KEY_CACHE_STALE_ON_ERROR_SECONDS`. A router restart empties that replica's verification cache and local rate-limit windows, but not shared authority windows. Rolling may still cut long streams, so compare `SHUTDOWN_DRAIN_MS` and the cache TTL before using it to accelerate a revoke. |
 
 ## Read next
 

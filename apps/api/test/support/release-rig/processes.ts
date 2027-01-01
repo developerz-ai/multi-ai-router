@@ -9,7 +9,13 @@ export type Line = Readonly<Record<string, unknown>>
 export function startRouter(env: Record<string, string>) {
   const lines: Line[] = []
   const child = Bun.spawn(
-    [process.execPath, "--preload", join(import.meta.dir, "hosts-preload.ts"), "src/main.ts"],
+    [
+      process.execPath,
+      "--no-env-file",
+      "--preload",
+      join(import.meta.dir, "hosts-preload.ts"),
+      "src/main.ts",
+    ],
     {
       cwd: API,
       // Nothing inherited but the path: a developer's .env must not reach the rig.
@@ -18,7 +24,17 @@ export function startRouter(env: Record<string, string>) {
       stderr: "pipe",
     },
   )
-  const stderr = new Response(child.stderr).text()
+  const drained = (async () => {
+    // Keep the pipe moving without retaining or echoing process output that may contain fixtures.
+    const reader = child.stderr.getReader()
+    try {
+      while (!(await reader.read()).done) {
+        // Discard.
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  })()
   const reading = (async () => {
     let rest = ""
     const decoder = new TextDecoder()
@@ -36,7 +52,8 @@ export function startRouter(env: Record<string, string>) {
     for (;;) {
       const found = await ask()
       if (found !== undefined) return found
-      if (child.exitCode !== null) throw new Error(`router exited before ${what}: ${await stderr}`)
+      if (child.exitCode !== null)
+        throw new Error(`router exited before ${what}: code ${child.exitCode}`)
       if (Date.now() > deadline) throw new Error(`router: no ${what} in 30 s`)
       await Bun.sleep(100)
     }
@@ -66,7 +83,7 @@ export function startRouter(env: Record<string, string>) {
     terminate: () => child.kill("SIGTERM"),
     kill: () => child.kill("SIGKILL"),
     exited: child.exited.then(async (code) => {
-      await reading
+      await Promise.all([reading, drained])
       return code
     }),
   }

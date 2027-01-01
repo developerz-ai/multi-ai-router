@@ -294,6 +294,6 @@ export function readParsedEnv(raw: ParsedEnv, ctx: z.RefinementCtx): Env {
       sessionCookieInsecure: raw.SESSION_COOKIE_INSECURE ?? false,
       localLoginAllowPublic: raw.ADMIN_LOCAL_LOGIN_ALLOW_PUBLIC ?? false,
     },
-    ...readRoutingEnv(raw),
+    ...readRoutingEnv(raw, ctx),
   }
 }

@@ -13,11 +13,8 @@
  * it, and refused requests are not recorded: a client hammering a spent window must not be able to
  * push its own reset further away.
  *
- * Pure over an injected clock and its own map — no timers, no I/O, nothing on the way to Postgres
- * (CLAUDE.md non-negotiable 8). In-memory, and therefore **per replica**: two replicas admit up to
- * twice the ceiling. Stated rather than hidden, because the alternative is a shared counter on the
- * request path, and that trade — a database round trip per request to make a ceiling exact — is the
- * one thing the performance budget forbids.
+ * Pure over an injected clock and its own map. Standalone routers keep one map per process.
+ * An optional private admission authority owns a single strict map for overlapping routers.
  */
 
 import { KeyRateLimitedError } from "@multi-ai-router/core"
@@ -28,6 +25,7 @@ export interface RateLimitedKey {
   /** Null means no per-key ceiling: the limiter answers `allowed` without touching its map. */
   readonly rateLimitRequests: number | null
   readonly rateLimitWindowSeconds: number | null
+  readonly updatedAt?: Date
 }
 
 export type RateLimitDecision =
@@ -60,6 +58,8 @@ export interface RateLimiterOptions {
    * verify, and a deployment's key inventory is its own, not a caller's.
    */
   readonly maxKeys?: number
+  /** Fence stale policy revisions and refuse live eviction. */
+  readonly strict?: boolean
 }
 
 export const DEFAULT_RATE_LIMIT_MAX_KEYS = 4_096
@@ -71,9 +71,10 @@ export const DEFAULT_RATE_LIMIT_MAX_KEYS = 4_096
 const COMPACT_SLACK = 64
 
 interface Window {
-  /** The ceiling and window this list was collected under. A changed one starts fresh. */
+  /** Shared policies retain instants across newer revisions; standalone edits start fresh. */
   readonly limit: number
   readonly windowMs: number
+  readonly revision: number
   /** Accepted instants, ascending. Live entries start at `head`. */
   instants: number[]
   head: number
@@ -81,20 +82,27 @@ interface Window {
 
 const ALLOWED: RateLimitDecision = { allowed: true }
 
+export class LiveKeyWindowError extends Error {
+  constructor() {
+    super("Live key window cannot be replaced")
+    this.name = "LiveKeyWindowError"
+  }
+}
+
 export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter {
   const maxKeys = options.maxKeys ?? DEFAULT_RATE_LIMIT_MAX_KEYS
   const windows = new Map<string, Window>()
 
   /**
-   * Forgets drained windows, then, if that freed nothing, the oldest tracked one. Eviction only
-   * forgets history: the evicted key starts a fresh window, so the ceiling can be exceeded once
-   * more than configured — which beats refusing traffic because a map is full.
+   * Forgets drained windows. Standalone mode can also forget the oldest tracked one. The shared
+   * authority instead refuses new keys so a full map never resets a live budget.
    */
   const evict = (nowMs: number): void => {
     for (const [keyId, window] of windows) {
       if (drained(window, nowMs)) windows.delete(keyId)
     }
     if (windows.size < maxKeys) return
+    if (options.strict) throw new LiveKeyWindowError()
     const oldest = windows.keys().next()
     if (!oldest.done) windows.delete(oldest.value)
   }
@@ -108,12 +116,24 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
       if (limit === null || windowSeconds === null || limit < 1 || windowSeconds < 1) return ALLOWED
 
       const windowMs = windowSeconds * 1_000
+      const revision = key.updatedAt?.getTime() ?? 0
       let window = windows.get(key.id)
-      if (window === undefined || window.limit !== limit || window.windowMs !== windowMs) {
+      const changed =
+        window !== undefined && (window.limit !== limit || window.windowMs !== windowMs)
+      if (options.strict && window !== undefined) {
+        if (revision < window.revision || (revision === window.revision && changed))
+          throw new LiveKeyWindowError()
+      }
+      if (window === undefined || changed || (options.strict && revision > window.revision)) {
         if (window === undefined && windows.size >= maxKeys) evict(nowMs)
-        // An edited ceiling starts a fresh window rather than reinterpreting instants collected
-        // under the old one: the operator raised or lowered a limit, they did not backdate it.
-        window = { limit, windowMs, instants: [], head: 0 }
+        window = {
+          limit,
+          windowMs,
+          revision,
+          instants:
+            options.strict && window !== undefined ? window.instants.slice(window.head) : [],
+          head: 0,
+        }
         windows.set(key.id, window)
       }
 
