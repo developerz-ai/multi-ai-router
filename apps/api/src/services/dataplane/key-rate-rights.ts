@@ -35,6 +35,7 @@ interface Local {
   expires: number
   demand: boolean
   exhaustedUntil?: number
+  retry?: { after: number; delay: number }
   touched: number
 }
 
@@ -96,6 +97,9 @@ export function createLocalKeyRights(options: {
           // Move visited entries behind deferred ones so a duration cap cannot starve them.
           keys.delete(entry.key.id)
           keys.set(entry.key.id, entry)
+          const at = now()
+          if (at - entry.touched >= options.leaseMs) entry.demand = false
+          if (!closing && entry.retry && at < entry.retry.after) continue
           if (closing) for (const grant of entry.grants) grant.expires = 0
           const retired = entry.grants.findIndex(
             (g) => g.expires <= now() || g.used === g.reply.count,
@@ -111,11 +115,13 @@ export function createLocalKeyRights(options: {
             )
           )
             continue
-          if (entry.grants.length === 0 && !entry.demand) continue
           if (!closing && entry.exhaustedUntil && entry.expires > now() && retired < 0) continue
+          const wanted =
+            !closing &&
+            (entry.demand || (entry.grants.length > 0 && at - entry.touched < options.leaseMs))
+          if (!wanted && retired < 0) continue
           // Only fenced rights can be settled. Live rights remain usable during the round trip.
           const grant = retired < 0 ? undefined : entry.grants.splice(retired, 1)[0]
-          const wanted = !closing && (entry.demand || now() - entry.touched < options.leaseMs)
           entry.demand = false
           const sent = now()
           const policyKey = entry.key
@@ -130,6 +136,7 @@ export function createLocalKeyRights(options: {
               release: !wanted,
               ...(grant ? { settle: { grant: grant.reply.grant, used: grant.used } } : {}),
             })
+            entry.retry = undefined
             // Anchor to send time, not receive time. A delayed response never extends the fence.
             const expires = sent + Math.min(options.leaseMs, reply.leaseMs)
             const valid = !closing && entry.key === policyKey && now() < expires
@@ -142,6 +149,11 @@ export function createLocalKeyRights(options: {
             }
           } catch {
             // A lost settlement/grant remains charged remotely; there is no replay or local fallback.
+            const delay = Math.min(
+              (entry.retry?.delay ?? options.refreshMs) * 2,
+              Math.max(options.refreshMs, options.leaseMs),
+            )
+            entry.retry = { after: now() + delay, delay }
             entry.demand ||= wanted
           }
         }

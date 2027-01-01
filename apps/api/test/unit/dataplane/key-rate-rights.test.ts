@@ -67,17 +67,59 @@ test("idle empty keys cost no exchange and a sweep yields at its duration budget
     now: () => at,
     exchange: async (request) => {
       calls++
-      at += 100
+      at += 4
       return { grant: request.grant, count: 0, leaseMs: 2000, retryAfterMs: 2000, exhausted: false }
     },
   })
   for (let i = 0; i < 400; i++) local.track({ ...key, id: crypto.randomUUID() })
   await local.refresh()
-  expect(calls).toBeLessThan(30)
-  for (let i = 0; i < 50; i++) await local.refresh()
+  expect(calls).toBeLessThan(270)
+  await local.refresh()
   expect(calls).toBe(400)
   await local.refresh()
   expect(calls).toBe(400)
+  await local.stop()
+})
+
+test("failed warmups back off per key and stop after one lease without traffic", async () => {
+  let at = 0
+  let recovering = false
+  const attempts: number[] = []
+  const healthy = { ...key, id: "22222222-2222-4222-8222-222222222222" }
+  const local = createLocalKeyRights({
+    maxKeys: 2,
+    leaseMs: 2000,
+    refreshMs: 100,
+    now: () => at,
+    exchange: async (request) => {
+      if (request.id === key.id) {
+        attempts.push(at)
+        if (!recovering) throw new Error("fixture outage")
+      }
+      return {
+        grant: request.grant,
+        count: request.release ? 0 : 1,
+        leaseMs: 2000,
+        retryAfterMs: 2000,
+        exhausted: false,
+      }
+    },
+  })
+  local.track(key)
+  await local.refresh()
+  at = 100
+  local.track(healthy)
+  await local.refresh()
+  expect(local.check(healthy)).toEqual({ allowed: true })
+  for (at = 200; at <= 4000; at += 100) await local.refresh()
+  expect(attempts).toEqual([0, 200, 600, 1400])
+
+  recovering = true
+  expect(() => local.check(key)).toThrow("Shared key admission unavailable")
+  expect(attempts).toHaveLength(4)
+  await local.refresh()
+  expect(attempts).toEqual([0, 200, 600, 1400, 4100])
+  expect(local.check(key)).toEqual({ allowed: true })
   await local.stop()
 })
 
@@ -129,6 +171,7 @@ test("settled traffic uses bounded conservative buckets throughout a long window
 test("renewal preserves unused rights during a failed exchange", async () => {
   let at = 0
   let fail = false
+  const settlements: number[] = []
   let local: ReturnType<typeof createLocalKeyRights>
   local = createLocalKeyRights({
     maxKeys: 1,
@@ -140,6 +183,7 @@ test("renewal preserves unused rights during a failed exchange", async () => {
         expect(local.check(key)).toEqual({ allowed: true })
         throw new Error("fixture outage")
       }
+      if (request.settle) settlements.push(request.settle.used)
       return {
         grant: request.grant,
         count: request.release ? 0 : 10,
@@ -157,6 +201,7 @@ test("renewal preserves unused rights during a failed exchange", async () => {
   expect(local.check(key)).toEqual({ allowed: true })
   fail = false
   await local.stop()
+  expect(settlements).toEqual([2])
 })
 
 test("a reply arriving during stop is surrendered unused", async () => {

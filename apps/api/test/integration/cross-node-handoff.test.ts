@@ -15,6 +15,8 @@ import { KINDS } from "../support/release-rig/traffic"
 const fixture = ownDatabaseFixture("cross_node_handoff", 4)
 const storageIdentity = "fixture-persistent-storage"
 const token = "fixture-cross-node-admission-token"
+const admissionLeaseMs = 2000
+const admissionWindowSeconds = 60
 type NodeIncarnation = "a" | "b" | "rollback"
 const attachmentRequest = z.strictObject({
   version: z.literal(1),
@@ -37,7 +39,7 @@ async function rehearse() {
     maxKeys: 16,
     maxPending: 16,
     timeoutMs: 1000,
-    leaseMs: 2000,
+    leaseMs: admissionLeaseMs,
     batchSize: 1,
     now: () => now,
   })
@@ -175,6 +177,10 @@ process.stdout.write(await result.text());
       if (result.status === 503) return undefined
       expect(result.status).toBe(429)
       expect(result.code).toBe("key_rate_limited")
+      // Only the router clock runs between authority replies; a cached reply counts down.
+      expect(Number.isInteger(result.retryAfter)).toBe(true)
+      expect(result.retryAfter).toBeGreaterThan(admissionWindowSeconds - admissionLeaseMs / 1000)
+      expect(result.retryAfter).toBeLessThanOrEqual(admissionWindowSeconds)
       return result
     })
   }
@@ -196,7 +202,7 @@ process.stdout.write(await result.text());
     const api = await base(a)
     const limited = await stage.createKey(api, "fixture-shared-window", {
       accountId: stage.compatible,
-      rateLimit: { requests: 2, windowSeconds: 60 },
+      rateLimit: { requests: 2, windowSeconds: admissionWindowSeconds },
     })
     const login = await stage.createKey(api, "fixture-account-login", { accountId: stage.claude })
     const refresh = stage.provider.claude.asked()
@@ -231,7 +237,7 @@ process.stdout.write(await result.text());
     expect(overlap.filter((reply) => reply.status === 200).length).toBeLessThanOrEqual(1)
     expect(overlap.every((reply) => [200, 429, 503].includes(reply.status))).toBe(true)
     if (!overlap.some((reply) => reply.status === 200)) await admitted(b, limited)
-    expect((await exhausted(b, limited)).retryAfter).toBe(60)
+    await exhausted(b, limited)
     expect((await send(b, "claude", login)).status).toBe(200)
     expect(stage.provider.claude.spent.length).toBe(refreshesBeforeOverlap + 1)
     await stop(a)
@@ -256,7 +262,7 @@ process.stdout.write(await result.text());
     expect(third.generation > second.generation).toBe(true)
     expect(new Set([first.owner, second.owner, third.owner]).size).toBe(3)
     expect(await repo.heartbeat(second, 30_000)).toBe(false)
-    expect((await exhausted(rollback, limited)).retryAfter).toBe(60)
+    await exhausted(rollback, limited)
     expect((await send(rollback, "claude", login)).status).toBe(200)
     await stop(b)
 
@@ -268,7 +274,7 @@ process.stdout.write(await result.text());
     expect((await send(rollback, "claude", login)).status).toBe(200)
     admissionAvailable = true
     // Unreported rights can be spent until lease expiry, not only their issue instant.
-    now += 62_001
+    now += admissionWindowSeconds * 1000 + admissionLeaseMs + 1
     await admitted(rollback, limited, true)
     await admitted(rollback, limited)
     await exhausted(rollback, limited)
