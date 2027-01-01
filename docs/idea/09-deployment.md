@@ -149,7 +149,8 @@ The authority bounds aggregate admissions by counting outstanding reservations p
 The router fences a grant locally before surrendering it, and never retries a lost exchange. Duplicate
 settlements and grants are refused. Local deadlines begin before sending, use a monotonic clock and
 never extend for a delayed reply. Unreported rights stay charged until their last possible use plus
-the key window. Settled use is timestamped conservatively at receipt, not backdated. Consequently
+the key window. Settled use is charged at receipt or lease expiry, whichever is earlier, then
+compacted into bounded time buckets charged at the latest instant in each bucket. Consequently
 unused rights can temporarily strand allowance: cold keys, exhausted local batches, refills, capacity
 and partitions return `503 key_verification_unavailable`, not a request-time wait or local fallback.
 Only a fresh authority snapshot with settled exhaustion returns `429 key_rate_limited`; Retry-After
@@ -161,18 +162,22 @@ Routers configure `KEY_RATE_RIGHTS_LEASE_MS` (default 2000, maximum 60000) and
 `KEY_RATE_RIGHTS_REFRESH_MS` (default 100, maximum 60000). The authority also accepts
 `KEY_RATE_RIGHTS_LEASE_MS` (2000), `KEY_RATE_RIGHTS_BATCH_SIZE` (32) and
 `KEY_RATE_RIGHTS_MAX_GRANTS` (4096 per key). The router uses the smaller of its lease and the
-authority lease. Refresh comfortably before expiry; each bounded sweep has at most one envelope in
-flight. Lease length must exceed normal network delay and sweep duration. Increasing the batch
-reduces refill frequency but can strand more rights. Charged grants are retained through their
-current policy window, extended for a newer window while still live. Empty surrendered grants retain
-only a lease-length replay fence. A full ledger fails closed until records expire; capacity must
-cover expected grants over the largest active key window.
+authority lease. Unused rights survive idle sweeps until near expiry. Refills keep live rights usable
+while the replacement is in flight. Each sweep skips empty idle entries, runs at most 16 exchanges
+concurrently and stops launching work after half a lease, with deferred keys visited first next time.
+The exchange timeout bounds remaining in-flight work. Lease length must exceed normal network delay
+and sweep duration. Increasing the batch reduces refill frequency but can strand more rights.
+Unreported grants remain charged through their last possible use plus the current window. Settled
+grants become at most `KEY_RATE_RIGHTS_MAX_GRANTS` usage buckets per key, independent of traffic count;
+bucket width derives from the policy window and that bound. Empty settlements remove
+the grant, so replayed settlements fail. Grant capacity bounds outstanding, not historical, grants.
 
 Newer policy revisions preserve charges, but wait for unsurrendered old grants to expire before
 activation. Stale or conflicting equal revisions fail closed. A pending old-policy response cannot
 restore local rights after a policy change. Do not remove limits during handoff: replicas' verified-key
 caches can temporarily disagree on whether a limit exists. Startup warms existing limited policies
-off-path; a newly created key may receive `503` until the next demand-driven background refill.
+off-path up to `KEY_CACHE_MAX`, never failing boot because more keys exist. An unwarmed or newly
+created key may receive `503` until tracking capacity and a demand-driven background refill are available.
 
 Before overlap, stop legacy limited admissions for at least the longest affected window, or block
 each affected key for its remaining full window, including any admitted work during cutover. Only
@@ -686,8 +691,8 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `SESSION_COOKIE_INSECURE` | no | `false` | Drops `Secure` and the `__Host-` prefix from the admin session cookie. The escape hatch for a **plain-HTTP install** (`http://192.168.1.50:8080` on a LAN), which is otherwise unusable: a browser silently discards a `Secure` cookie sent over `http://`, so login answers `200` and every request after it is `401`. `HttpOnly`, `SameSite=Strict` and the CSRF token are unaffected. What you give up is confidentiality on the wire and the `__Host-` guarantee that no sibling host under this domain can plant a session cookie — so unset it once HTTPS is in front. Leaving it unset on a plain-HTTP install is diagnosed for you: the login logs a `warn` naming this variable. Turning it on logs a `warn` on every boot while it is on. See [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie). |
 | `CATALOG_REFRESH_SECONDS` | no | `30` | How long the warm routing catalog — and the operator's price overrides, which are the same kind of admin-edited configuration — may lag a write made by **another replica**. A write by this replica refreshes both immediately, so this bounds only the multi-replica case. **`0` refused at boot**: it puts the catalog query on a 1 ms loop, and the request path's budget forbids Postgres anywhere near it. |
 | `KEY_CACHE_MAX` | no | `4096` | Verified router keys held in memory. The ceiling is memory, not correctness — an evicted key costs one indexed lookup. **`0` refused at boot**: a cache of no entries answers nothing and every request pays the lookup it exists to avoid. |
-| `KEY_RATE_AUTHORITY_URL` | for `exclusive-reattach` | unset | Private HTTPS origin for shared admission. Plain HTTP is allowed only on isolated IPv4 loopback. Required together with the dedicated token. Start the authority before upgrading existing exclusive-reattach routers. |
-| `KEY_RATE_AUTHORITY_TOKEN` | for `exclusive-reattach` | unset | Dedicated secret for the private authority, running before router upgrade. Required with the URL; never a router API key or an admin token. |
+| `KEY_RATE_AUTHORITY_URL` | for `exclusive-reattach` | unset | Private HTTPS origin for shared admission. Plain HTTP is allowed only on isolated IPv4 loopback. Required together with the dedicated token. Start the authority before upgrading existing exclusive-reattach routers; preserve the same running authority through upgrade and rollback. |
+| `KEY_RATE_AUTHORITY_TOKEN` | for `exclusive-reattach` | unset | Dedicated secret for the private authority, running before router upgrade and rollback. Required with the URL; omission of either refuses boot. Never a router API key or an admin token. |
 | `KEY_RATE_AUTHORITY_TIMEOUT_MS` | no | 50 ms when configured | Background rights-exchange deadline, 1 through 1000 ms, never awaited by a request. **`0` is refused**; omit along with both connection settings to stay local. |
 | `KEY_RATE_RIGHTS_LEASE_MS` | no | `2000` | Local monotonic grant lifetime cap, 1 through 60000 ms. Uses the smaller of this cap and the authority's lease. **`0` is refused** because no grant could be consumed. |
 | `KEY_RATE_RIGHTS_REFRESH_MS` | no | `100` | Background rights sweep cadence, 1 through 60000 ms. **`0` is refused** to prevent a busy exchange loop. |

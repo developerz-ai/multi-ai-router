@@ -13,3 +13,6 @@
   removing admission network latency from dispatch. Refills and stranded reservations return `503`;
   reported exhaustion uses conservative Retry-After. Forward and rollback images must use protocol
   v2 with the same running authority. Lost grants remain charged through the lease plus window.
+- Shared admission retains idle rights until near expiry and keeps live rights usable during refills
+  and exchange failures. Bounded concurrent sweeps skip empty idle keys, startup warming respects
+  capacity, late replies are surrendered, and settled usage is compacted into conservative time buckets.

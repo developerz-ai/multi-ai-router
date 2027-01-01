@@ -147,7 +147,7 @@ One reason to change per layer. Don't blur.
 - **No `any`. No non-null `!` on unvalidated data.** Biome is the floor, not the ceiling.
 - **Provider drivers behind one interface (Open/Closed).** See non-negotiable 12.
 - **Repositories own SQL.** Services never write queries inline.
-- **Shared admission is local.** Off-path exchange fences rights; edits retain usage (`updatedAt`).
+- **Shared admission:** off-path fenced rights, usage retained on edits. For `exclusive-reattach`, start the authority and set `KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN` before upgrade; retain it through rollback. Optional only under `local`.
 - **No premature abstraction.** The **second** real implementation earns the interface. Concrete first.
 - **Same logic a second time → lift to a shared helper.** Helpers stay SRP; no `utils` grab-bag.
 - **Structured JSON logs with a request id propagated end to end.** No `console.log`.
@@ -222,4 +222,4 @@ Do not use git worktrees — work directly in this checkout. If a task needs sub
 
 ## Reader notice
 
-> **Every agent run on this repository loads CLAUDE.md as its project brain.** The PR body names this reader: any agent iteration begins by reading CLAUDE.md for stack, commands, structure and conventions. Non-negotiables lead; tables over prose. If a rule belongs in code (non-negotiable, convention, lint, type), it belongs here — never scattered in issue comments or separate docs that can drift. The same PR updates CLAUDE.md first; all other docs follow in the same change.
+> **Every agent run reads CLAUDE.md first** for stack, commands and conventions. Non-negotiables lead; tables over prose. Keep rules here, not in issue comments or drifting docs. Update CLAUDE.md first, then all affected docs in the same PR.

@@ -23,14 +23,18 @@ export function createKeyAdmission(
     keyRights,
     startKeyRights: async () => {
       if (!keyRights) return
+      let warmed = 0
       for (const key of await keys.listSummaries()) {
+        if (warmed >= config.keyCacheMax) break
         if (
           !key.revoked &&
           (!key.expiresAt || key.expiresAt.getTime() > now().getTime()) &&
           key.rateLimitRequests !== null &&
           key.rateLimitWindowSeconds !== null
-        )
+        ) {
           keyRights.track(key)
+          warmed++
+        }
       }
       await keyRights.start()
     },

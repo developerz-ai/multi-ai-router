@@ -156,11 +156,16 @@ process.stdout.write(await result.text());
     expect(attached.get(row.generation)).toBe(node)
     return { accountId: stage.claude, owner: row.owner, generation: BigInt(row.generation) }
   }
-  const admitted = async (router: RouterProcess, key: string) => {
+  const admitted = async (router: RouterProcess, key: string, afterClockAdvance = false) => {
     return router.until("local admission rights", async () => {
       const result = await send(router, "chat", key)
       if (result.status === 503) return undefined
-      expect(result.status).toBe(200)
+      // The authority clock jumps independently of the router's monotonic snapshot fence.
+      if (afterClockAdvance && result.status === 429) return undefined
+      expect(
+        result.status,
+        `admission for router ${await router.port}, clock advance ${afterClockAdvance}`,
+      ).toBe(200)
       return result
     })
   }
@@ -262,8 +267,9 @@ process.stdout.write(await result.text());
     )
     expect((await send(rollback, "claude", login)).status).toBe(200)
     admissionAvailable = true
-    now += 60_000
-    await admitted(rollback, limited)
+    // Unreported rights can be spent until lease expiry, not only their issue instant.
+    now += 62_001
+    await admitted(rollback, limited, true)
     await admitted(rollback, limited)
     await exhausted(rollback, limited)
     await stop(rollback)

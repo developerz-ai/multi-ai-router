@@ -25,111 +25,14 @@ export const rightsReply = z.strictObject({
 })
 export type RightsRequest = z.output<typeof rightsRequest>
 export type RightsReply = z.output<typeof rightsReply>
-interface Grant {
-  readonly id: string
-  readonly count: number
-  readonly expires: number
-  retainUntil: number
-  settled?: { readonly used: number; readonly at: number }
-}
-interface Policy {
-  revision: number
-  limit: number
-  windowMs: number
-  readonly grants: Map<string, Grant>
-}
-const unavailable = () => new KeyVerificationUnavailableError("Shared key admission unavailable")
+export { createRightsLedger } from "./key-rate-ledger"
 
-/** Unreported rights are charged until their final possible use plus the current window. */
-export function createRightsLedger(options: {
-  readonly maxKeys: number
-  readonly maxGrants: number
-  readonly leaseMs: number
-  readonly batchSize: number
-}) {
-  const keys = new Map<string, Policy>()
-  return {
-    exchange(request: Omit<RightsRequest, "version">, now: number): RightsReply {
-      for (const [id, policy] of keys) {
-        for (const [grant, value] of policy.grants)
-          if (value.retainUntil <= now) policy.grants.delete(grant)
-        if (policy.grants.size === 0) keys.delete(id)
-      }
-      let policy = keys.get(request.id)
-      if (!policy) {
-        if (keys.size >= options.maxKeys) throw unavailable()
-        policy = {
-          revision: request.revision,
-          limit: request.limit,
-          windowMs: request.windowMs,
-          grants: new Map(),
-        }
-        keys.set(request.id, policy)
-      }
-      if (request.settle) {
-        const prior = policy.grants.get(request.settle.grant)
-        if (!prior || prior.settled || request.settle.used > prior.count) throw unavailable()
-        // The client synchronously fences the grant before sending this settlement.
-        prior.settled = { used: request.settle.used, at: now }
-        prior.retainUntil =
-          request.settle.used === 0 ? Math.max(now, prior.expires) : now + policy.windowMs
-      }
-      if (request.revision < policy.revision) throw unavailable()
-      const changed = request.limit !== policy.limit || request.windowMs !== policy.windowMs
-      if (request.revision === policy.revision && changed) throw unavailable()
-      if (request.revision > policy.revision) {
-        // Outstanding old rights cannot be recalled over a partition. Wait out their short leases.
-        if ([...policy.grants.values()].some((g) => !g.settled && g.expires > now))
-          throw unavailable()
-        policy.revision = request.revision
-        policy.limit = request.limit
-        policy.windowMs = request.windowMs
-        for (const grant of policy.grants.values()) {
-          const at = grant.settled?.at ?? grant.expires
-          grant.retainUntil = Math.max(grant.retainUntil, at + policy.windowMs)
-        }
-      }
-      if (policy.grants.has(request.grant) || policy.grants.size >= options.maxGrants)
-        throw unavailable()
-      let charged = 0
-      let uncertain = false
-      let reset = now + options.leaseMs
-      for (const grant of policy.grants.values()) {
-        const at = grant.settled?.at ?? grant.expires
-        const count = grant.settled?.used ?? grant.count
-        if (at + policy.windowMs > now && count > 0) {
-          charged += count
-          if (!grant.settled) uncertain = true
-          reset = Math.max(reset, at + policy.windowMs)
-        }
-      }
-      const count = request.release
-        ? 0
-        : Math.min(options.batchSize, Math.max(0, policy.limit - charged))
-      // Zero grants need no replay record: they convey no usable rights.
-      if (count > 0)
-        policy.grants.set(request.grant, {
-          id: request.grant,
-          count,
-          expires: now + options.leaseMs,
-          retainUntil: now + options.leaseMs + policy.windowMs,
-        })
-      return {
-        grant: request.grant,
-        count,
-        leaseMs: options.leaseMs,
-        retryAfterMs: Math.max(1, reset - now),
-        exhausted: count === 0 && !uncertain && charged >= policy.limit,
-      }
-    },
-  }
-}
+const unavailable = () => new KeyVerificationUnavailableError("Shared key admission unavailable")
 
 interface Local {
   key: RateLimitedKey
-  grant?: RightsReply
+  readonly grants: { reply: RightsReply; expires: number; used: number }[]
   expires: number
-  used: number
   demand: boolean
   exhaustedUntil?: number
   touched: number
@@ -154,12 +57,16 @@ export function createLocalKeyRights(options: {
     if (!entry) {
       if (keys.size >= options.maxKeys) {
         for (const [id, prior] of keys) {
-          if (prior.expires <= now() && !prior.grant && now() - prior.touched >= options.leaseMs)
+          if (
+            prior.expires <= now() &&
+            prior.grants.length === 0 &&
+            now() - prior.touched >= options.leaseMs
+          )
             keys.delete(id)
         }
       }
       if (keys.size >= options.maxKeys) throw unavailable()
-      entry = { key, expires: 0, used: 0, demand: true, touched: now() }
+      entry = { key, grants: [], expires: 0, demand: true, touched: now() }
       keys.set(key.id, entry)
     } else if ((key.updatedAt?.getTime() ?? 0) >= (entry.key.updatedAt?.getTime() ?? 0)) {
       if (
@@ -168,6 +75,7 @@ export function createLocalKeyRights(options: {
         key.rateLimitWindowSeconds !== entry.key.rateLimitWindowSeconds
       ) {
         entry.expires = 0
+        for (const grant of entry.grants) grant.expires = 0
         entry.exhaustedUntil = undefined
         entry.key = key
       }
@@ -178,39 +86,67 @@ export function createLocalKeyRights(options: {
   }
   const refresh = () => {
     pending ??= (async () => {
-      // Bounded by maxKeys, one envelope in flight; never an unbounded Promise.all.
-      for (const entry of keys.values()) {
-        const grant = entry.grant
-        const used = entry.used
-        const wanted = entry.demand && !closing
-        entry.grant = undefined
-        entry.used = 0
-        entry.exhaustedUntil = undefined
-        entry.demand = false
-        const sent = now()
-        const policyKey = entry.key
-        try {
-          const reply = await options.exchange({
-            version: 2,
-            id: entry.key.id,
-            revision: entry.key.updatedAt?.getTime() ?? 0,
-            limit: entry.key.rateLimitRequests ?? 1,
-            windowMs: (entry.key.rateLimitWindowSeconds ?? 1) * 1000,
-            grant: crypto.randomUUID(),
-            release: !wanted,
-            ...(grant && grant.count > 0 ? { settle: { grant: grant.grant, used } } : {}),
-          })
-          // Anchor to send time, not receive time. A delayed response never extends the fence.
-          const expires = sent + Math.min(options.leaseMs, reply.leaseMs)
-          if (!closing && entry.key === policyKey && now() < expires) {
-            entry.grant = reply.count > 0 ? reply : undefined
-            entry.expires = expires
-            if (wanted && reply.exhausted) entry.exhaustedUntil = sent + reply.retryAfterMs
+      const deadline = now() + options.leaseMs / 2
+      const entries = [...keys.values()]
+      let index = 0
+      const pump = async () => {
+        while (index < entries.length && (closing || now() < deadline)) {
+          const entry = entries[index++]
+          if (!entry) continue
+          // Move visited entries behind deferred ones so a duration cap cannot starve them.
+          keys.delete(entry.key.id)
+          keys.set(entry.key.id, entry)
+          if (closing) for (const grant of entry.grants) grant.expires = 0
+          const retired = entry.grants.findIndex(
+            (g) => g.expires <= now() || g.used === g.reply.count,
+          )
+          const live = entry.grants.filter((g) => g.expires > now() && g.used < g.reply.count)
+          if (retired < 0 && live.length >= 2 && !closing) continue
+          if (
+            retired < 0 &&
+            live.some(
+              (g) =>
+                g.expires - now() > options.refreshMs * 2 &&
+                g.reply.count - g.used > g.reply.count / 4,
+            )
+          )
+            continue
+          if (entry.grants.length === 0 && !entry.demand) continue
+          if (!closing && entry.exhaustedUntil && entry.expires > now() && retired < 0) continue
+          // Only fenced rights can be settled. Live rights remain usable during the round trip.
+          const grant = retired < 0 ? undefined : entry.grants.splice(retired, 1)[0]
+          const wanted = !closing && (entry.demand || now() - entry.touched < options.leaseMs)
+          entry.demand = false
+          const sent = now()
+          const policyKey = entry.key
+          try {
+            const reply = await options.exchange({
+              version: 2,
+              id: entry.key.id,
+              revision: entry.key.updatedAt?.getTime() ?? 0,
+              limit: entry.key.rateLimitRequests ?? 1,
+              windowMs: (entry.key.rateLimitWindowSeconds ?? 1) * 1000,
+              grant: crypto.randomUUID(),
+              release: !wanted,
+              ...(grant ? { settle: { grant: grant.reply.grant, used: grant.used } } : {}),
+            })
+            // Anchor to send time, not receive time. A delayed response never extends the fence.
+            const expires = sent + Math.min(options.leaseMs, reply.leaseMs)
+            const valid = !closing && entry.key === policyKey && now() < expires
+            if (reply.count > 0 && wanted)
+              entry.grants.push({ reply, used: 0, expires: valid ? expires : 0 })
+            if (valid) {
+              entry.expires = expires
+              entry.exhaustedUntil =
+                wanted && reply.exhausted ? sent + reply.retryAfterMs : undefined
+            }
+          } catch {
+            // A lost settlement/grant remains charged remotely; there is no replay or local fallback.
+            entry.demand ||= wanted
           }
-        } catch {
-          // A lost settlement/grant remains charged remotely; there is no replay or local fallback.
         }
       }
+      await Promise.all(Array.from({ length: Math.min(16, entries.length) }, pump))
     })().finally(() => {
       pending = undefined
     })
@@ -232,8 +168,9 @@ export function createLocalKeyRights(options: {
       entry.demand = true
       entry.touched = now()
       const at = now()
-      if (entry.grant && at < entry.expires && entry.used < entry.grant.count) {
-        entry.used++
+      const grant = entry.grants.find((g) => at < g.expires && g.used < g.reply.count)
+      if (grant) {
+        grant.used++
         return { allowed: true }
       }
       if (entry.exhaustedUntil && at < entry.expires && entry.exhaustedUntil > at) {
@@ -255,7 +192,7 @@ export function createLocalKeyRights(options: {
       closing = true
       clearTimeout(timer)
       await pending
-      await refresh()
+      while ([...keys.values()].some((entry) => entry.grants.length > 0)) await refresh()
     },
   }
 }
