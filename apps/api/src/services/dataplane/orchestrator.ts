@@ -75,7 +75,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       deps.sharedKeyRateCheck &&
       input.key.rateLimitRequests !== null &&
       input.key.rateLimitWindowSeconds !== null
-        ? await deps.sharedKeyRateCheck(input.key, input.request.signal)
+        ? deps.sharedKeyRateCheck(input.key)
         : deps.limiter?.check(input.key, startedAt.getTime())
     if (limit !== undefined && !limit.allowed) throw keyRateLimitedError(input.key, limit)
 

@@ -115,6 +115,7 @@ function runtimeFor(
     { replicaLease, ownership: { closeAdmission: noop, stop: () => replicaLease.stop(asyncNoop) } },
     { usage: writer, unownedAccounts: { check: noop } },
     {
+      startKeyRights: asyncNoop,
       activeRequests: { closeAdmission: noop, stop: stopRequest },
       closeBackgroundAdmission: noop,
       egressCheckNudge: { stop: noop },

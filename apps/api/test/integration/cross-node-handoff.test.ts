@@ -37,6 +37,8 @@ async function rehearse() {
     maxKeys: 16,
     maxPending: 16,
     timeoutMs: 1000,
+    leaseMs: 2000,
+    batchSize: 1,
     now: () => now,
   })
   let admissionAvailable = true
@@ -154,6 +156,23 @@ process.stdout.write(await result.text());
     expect(attached.get(row.generation)).toBe(node)
     return { accountId: stage.claude, owner: row.owner, generation: BigInt(row.generation) }
   }
+  const admitted = async (router: RouterProcess, key: string) => {
+    return router.until("local admission rights", async () => {
+      const result = await send(router, "chat", key)
+      if (result.status === 503) return undefined
+      expect(result.status).toBe(200)
+      return result
+    })
+  }
+  const exhausted = async (router: RouterProcess, key: string) => {
+    return router.until("settled shared budget", async () => {
+      const result = await send(router, "chat", key)
+      if (result.status === 503) return undefined
+      expect(result.status).toBe(429)
+      expect(result.code).toBe("key_rate_limited")
+      return result
+    })
+  }
   const handoff = async (from: RouterProcess, node: NodeIncarnation) => {
     const next = await launch(node)
     await next.until("attachment request", () => requested.has(node) || undefined)
@@ -182,21 +201,34 @@ process.stdout.write(await result.text());
       "saved rotated login",
       async () => (await stage.loginMatchesIssuer()) || undefined,
     )
+    // The shared rig normally makes renewals due again after four seconds. This rehearsal
+    // ages them explicitly, so elapsed gate time must not trigger unrelated renewals.
+    await stage.claudeLogin(6 * 3_600_000)
     expect((await send(a, "claude", login)).status).toBe(200)
-    expect((await send(a, "chat", limited)).status).toBe(200)
+    await admitted(a, limited)
 
     const b = await handoff(a, "b")
     const second = await acquired(b, "b")
+    const refreshesBeforeOverlap = stage.provider.claude.spent.length
+    const overlapRefresh = stage.provider.claude.asked()
+    await stage.claudeLogin(60_000)
+    await overlapRefresh
+    await b.until(
+      "saved overlap login",
+      async () => (await stage.loginMatchesIssuer()) || undefined,
+    )
+    await stage.claudeLogin(6 * 3_600_000)
+    expect(stage.provider.claude.spent.length).toBe(refreshesBeforeOverlap + 1)
     const repo = createAccountReplicaLeaseRepository(fixture.get().db)
     expect(second.generation > first.generation).toBe(true)
     expect(await repo.heartbeat(first, 30_000)).toBe(false)
     const overlap = await Promise.all([send(a, "chat", limited), send(b, "chat", limited)])
-    expect(overlap.map((reply) => reply.status).sort()).toEqual([200, 429])
-    expect(overlap.find((reply) => reply.status === 429)).toMatchObject({
-      code: "key_rate_limited",
-      retryAfter: 60,
-    })
+    expect(overlap.filter((reply) => reply.status === 200).length).toBeLessThanOrEqual(1)
+    expect(overlap.every((reply) => [200, 429, 503].includes(reply.status))).toBe(true)
+    if (!overlap.some((reply) => reply.status === 200)) await admitted(b, limited)
+    expect((await exhausted(b, limited)).retryAfter).toBe(60)
     expect((await send(b, "claude", login)).status).toBe(200)
+    expect(stage.provider.claude.spent.length).toBe(refreshesBeforeOverlap + 1)
     await stop(a)
 
     const missingAuthority = await launch("rollback", false)
@@ -212,31 +244,28 @@ process.stdout.write(await result.text());
     expect(requested.has("rollback")).toBe(false)
     expect((await fetch(`${await base(b)}/readyz`)).status).toBe(200)
     expect((await lease())?.owner).toBe(second.owner)
-    expect(await send(b, "chat", limited)).toMatchObject({ status: 429, code: "key_rate_limited" })
+    await exhausted(b, limited)
 
     const rollback = await handoff(b, "rollback")
     const third = await acquired(rollback, "rollback")
     expect(third.generation > second.generation).toBe(true)
     expect(new Set([first.owner, second.owner, third.owner]).size).toBe(3)
     expect(await repo.heartbeat(second, 30_000)).toBe(false)
-    expect(await send(rollback, "chat", limited)).toMatchObject({
-      status: 429,
-      code: "key_rate_limited",
-      retryAfter: 60,
-    })
+    expect((await exhausted(rollback, limited)).retryAfter).toBe(60)
     expect((await send(rollback, "claude", login)).status).toBe(200)
     await stop(b)
 
     admissionAvailable = false
-    expect((await send(rollback, "chat", limited)).status).toBe(503)
+    await rollback.until(
+      "expired admission snapshot",
+      async () => (await send(rollback, "chat", limited)).status === 503 || undefined,
+    )
     expect((await send(rollback, "claude", login)).status).toBe(200)
     admissionAvailable = true
-    now += 59_999
-    expect(await send(rollback, "chat", limited)).toMatchObject({ status: 429, retryAfter: 1 })
-    now++
-    expect((await send(rollback, "chat", limited)).status).toBe(200)
-    expect((await send(rollback, "chat", limited)).status).toBe(200)
-    expect((await send(rollback, "chat", limited)).status).toBe(429)
+    now += 60_000
+    await admitted(rollback, limited)
+    await admitted(rollback, limited)
+    await exhausted(rollback, limited)
     await stop(rollback)
     expect(await stage.configIntact()).toBe(true)
     expect(await stage.loginMatchesIssuer()).toBe(true)

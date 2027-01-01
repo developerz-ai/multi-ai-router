@@ -147,6 +147,7 @@ One reason to change per layer. Don't blur.
 - **No `any`. No non-null `!` on unvalidated data.** Biome is the floor, not the ceiling.
 - **Provider drivers behind one interface (Open/Closed).** See non-negotiable 12.
 - **Repositories own SQL.** Services never write queries inline.
+- **Shared admission is local.** Off-path exchange fences rights; edits retain usage (`updatedAt`).
 - **No premature abstraction.** The **second** real implementation earns the interface. Concrete first.
 - **Same logic a second time → lift to a shared helper.** Helpers stay SRP; no `utils` grab-bag.
 - **Structured JSON logs with a request id propagated end to end.** No `console.log`.

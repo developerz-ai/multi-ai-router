@@ -1,47 +1,31 @@
 import { timingSafeEqual } from "node:crypto"
 import { KeyVerificationUnavailableError } from "@multi-ai-router/core"
 import { z } from "zod"
-import { rateLimitInput } from "../keys/schemas"
 import {
-  createRateLimiter,
-  LiveKeyWindowError,
-  type RateLimitDecision,
-  type RateLimitedKey,
-} from "./limits"
+  createRightsLedger,
+  type RightsRequest,
+  rightsReply,
+  rightsRequest,
+} from "./key-rate-rights"
+import type { RateLimitDecision, RateLimitedKey } from "./limits"
 
-export const KEY_RATE_PATH = "/v1/admit"
+export const KEY_RATE_PATH = "/v2/rights"
 export const KEY_RATE_BODY_BYTES = 512
 export const keyRateToken = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/)
-const MAX_WINDOW_SECONDS = 86_400
-const admission = z.strictObject({
-  version: z.literal(1),
-  id: z.uuid(),
-  rateLimitRequests: rateLimitInput.shape.requests,
-  rateLimitWindowSeconds: rateLimitInput.shape.windowSeconds,
-})
-const decision = z.discriminatedUnion("allowed", [
-  z.strictObject({ version: z.literal(1), allowed: z.literal(true) }),
-  z.strictObject({
-    version: z.literal(1),
-    allowed: z.literal(false),
-    retryAfterSeconds: z.int().min(1).max(MAX_WINDOW_SECONDS),
-    resetsAtMs: z.int().min(0).max(8_640_000_000_000_000),
-  }),
-])
-
 export interface KeyRateAuthorityConfig {
   readonly url: string
   readonly token: string
   readonly timeoutMs: number
+  readonly rightsLeaseMs?: number
+  readonly rightsRefreshMs?: number
 }
+export type KeyRateCheck = (key: RateLimitedKey) => RateLimitDecision
 
-export type KeyRateCheck = (key: RateLimitedKey, signal?: AbortSignal) => Promise<RateLimitDecision>
-
-/** This protocol never reads inference bodies, only tiny private request and decision envelopes. */
+/** Only tiny private rights envelopes, never inference bodies. */
 async function readEnvelope(input: Request | Response, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted()
   const reader = input.body?.getReader()
-  if (reader === undefined) return undefined
+  if (!reader) return undefined
   const cancel = () => void reader.cancel().catch(() => {})
   signal.addEventListener("abort", cancel, { once: true })
   try {
@@ -63,69 +47,23 @@ async function readEnvelope(input: Request | Response, signal: AbortSignal): Pro
   }
 }
 
-export function createKeyRateClient(
-  config: KeyRateAuthorityConfig,
-  send: (url: URL, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
-): KeyRateCheck {
-  const url = new URL(KEY_RATE_PATH, config.url)
-  const headers = {
-    authorization: `Bearer ${config.token}`,
-    "content-type": "application/json",
-  }
-  return async (key, caller) => {
-    const deadline = AbortSignal.timeout(config.timeoutMs)
-    const signal = caller === undefined ? deadline : AbortSignal.any([caller, deadline])
-    try {
-      signal.throwIfAborted()
-      const reply = await send(url, {
-        method: "POST",
-        redirect: "error",
-        headers,
-        signal,
-        body: JSON.stringify({
-          version: 1,
-          id: key.id,
-          rateLimitRequests: key.rateLimitRequests,
-          rateLimitWindowSeconds: key.rateLimitWindowSeconds,
-        }),
-      })
-      if (reply.status === 200) {
-        const parsed = decision.safeParse(await readEnvelope(reply, signal))
-        if (parsed.success) {
-          const value = parsed.data
-          return value.allowed
-            ? { allowed: true }
-            : {
-                allowed: false,
-                retryAfterSeconds: value.retryAfterSeconds,
-                resetsAt: new Date(value.resetsAtMs),
-              }
-        }
-      } else {
-        void reply.body?.cancel().catch(() => {})
-      }
-    } catch {
-      // The charge may already have committed. Never retry or use a local window.
-      caller?.throwIfAborted()
-    }
-    throw new KeyVerificationUnavailableError("Shared key admission unavailable")
-  }
-}
-
-interface AuthorityOptions {
+export function createKeyRateAuthority(options: {
   readonly token: string
   readonly maxKeys: number
   readonly maxPending: number
   readonly timeoutMs: number
   readonly now?: () => number
-}
-
-export function createKeyRateAuthority(
-  options: AuthorityOptions,
-): (request: Request) => Promise<Response> {
+  readonly leaseMs?: number
+  readonly batchSize?: number
+  readonly maxGrants?: number
+}): (request: Request) => Promise<Response> {
   const authorization = Buffer.from(`Bearer ${options.token}`)
-  const limiter = createRateLimiter({ strict: true, maxKeys: options.maxKeys })
-  // Anchor the epoch once so a wall-clock correction cannot shorten a live budget.
+  const rights = createRightsLedger({
+    maxKeys: options.maxKeys,
+    maxGrants: options.maxGrants ?? 4096,
+    leaseMs: options.leaseMs ?? 2000,
+    batchSize: options.batchSize ?? 32,
+  })
   const epoch = Date.now() - performance.now()
   const now = options.now ?? (() => Math.floor(epoch + performance.now()))
   let pending = 0
@@ -139,24 +77,39 @@ export function createKeyRateAuthority(
     pending++
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(options.timeoutMs)])
-      const parsed = admission.safeParse(await readEnvelope(request, signal))
+      const parsed = rightsRequest.safeParse(await readEnvelope(request, signal))
       if (!parsed.success) return new Response(null, { status: 400 })
       signal.throwIfAborted()
-      const result = limiter.check(parsed.data, now())
-      return Response.json(
-        result.allowed
-          ? { version: 1, allowed: true }
-          : {
-              version: 1,
-              allowed: false,
-              retryAfterSeconds: result.retryAfterSeconds,
-              resetsAtMs: result.resetsAt.getTime(),
-            },
-      )
-    } catch (error) {
-      return new Response(null, { status: error instanceof LiveKeyWindowError ? 503 : 400 })
+      return Response.json(rights.exchange(parsed.data, now()))
+    } catch {
+      return new Response(null, { status: 503 })
     } finally {
       pending--
     }
+  }
+}
+
+/** Only the background pump may call this; dispatch receives a synchronous check instead. */
+export function createRightsExchange(
+  config: KeyRateAuthorityConfig,
+  send: (url: URL, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
+) {
+  return async (request: RightsRequest) => {
+    const signal = AbortSignal.timeout(config.timeoutMs)
+    const response = await send(new URL(KEY_RATE_PATH, config.url), {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { authorization: `Bearer ${config.token}`, "content-type": "application/json" },
+      body: JSON.stringify(request),
+    })
+    if (response.status !== 200) {
+      await response.body?.cancel()
+      throw new KeyVerificationUnavailableError("Shared key admission unavailable")
+    }
+    const parsed = rightsReply.safeParse(await readEnvelope(response, signal))
+    if (!parsed.success || parsed.data.grant !== request.grant)
+      throw new KeyVerificationUnavailableError("Shared key admission unavailable")
+    return parsed.data
   }
 }

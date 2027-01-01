@@ -212,6 +212,12 @@ export const ENV_FIELDS = {
   KEY_CACHE_MAX: atLeastOne.optional(),
   KEY_RATE_AUTHORITY_URL: z.url().optional(),
   KEY_RATE_AUTHORITY_TOKEN: keyRateToken.optional(),
+  KEY_RATE_RIGHTS_LEASE_MS: atLeastOne
+    .refine((ms) => ms <= 60_000, "must be at most 60000")
+    .optional(),
+  KEY_RATE_RIGHTS_REFRESH_MS: atLeastOne
+    .refine((ms) => ms <= 60_000, "must be at most 60000")
+    .optional(),
   KEY_RATE_AUTHORITY_TIMEOUT_MS: atLeastOne
     .refine((ms) => ms <= 1000, "must be at most 1000")
     .optional(),

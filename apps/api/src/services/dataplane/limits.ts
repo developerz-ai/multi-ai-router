@@ -25,6 +25,7 @@ export interface RateLimitedKey {
   /** Null means no per-key ceiling: the limiter answers `allowed` without touching its map. */
   readonly rateLimitRequests: number | null
   readonly rateLimitWindowSeconds: number | null
+  readonly updatedAt?: Date
 }
 
 export type RateLimitDecision =
@@ -57,7 +58,7 @@ export interface RateLimiterOptions {
    * verify, and a deployment's key inventory is its own, not a caller's.
    */
   readonly maxKeys?: number
-  /** Refuse to replace a live window, including when replicas report different policies. */
+  /** Fence stale policy revisions and refuse live eviction. */
   readonly strict?: boolean
 }
 
@@ -70,9 +71,10 @@ export const DEFAULT_RATE_LIMIT_MAX_KEYS = 4_096
 const COMPACT_SLACK = 64
 
 interface Window {
-  /** The ceiling and window this list was collected under. A changed one starts fresh. */
+  /** Shared policies retain instants across newer revisions; standalone edits start fresh. */
   readonly limit: number
   readonly windowMs: number
+  readonly revision: number
   /** Accepted instants, ascending. Live entries start at `head`. */
   instants: number[]
   head: number
@@ -114,14 +116,24 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
       if (limit === null || windowSeconds === null || limit < 1 || windowSeconds < 1) return ALLOWED
 
       const windowMs = windowSeconds * 1_000
+      const revision = key.updatedAt?.getTime() ?? 0
       let window = windows.get(key.id)
-      if (window === undefined || window.limit !== limit || window.windowMs !== windowMs) {
-        if (options.strict && window !== undefined && !drained(window, nowMs))
+      const changed =
+        window !== undefined && (window.limit !== limit || window.windowMs !== windowMs)
+      if (options.strict && window !== undefined) {
+        if (revision < window.revision || (revision === window.revision && changed))
           throw new LiveKeyWindowError()
+      }
+      if (window === undefined || changed || (options.strict && revision > window.revision)) {
         if (window === undefined && windows.size >= maxKeys) evict(nowMs)
-        // An edited ceiling starts a fresh window rather than reinterpreting instants collected
-        // under the old one: the operator raised or lowered a limit, they did not backdate it.
-        window = { limit, windowMs, instants: [], head: 0 }
+        window = {
+          limit,
+          windowMs,
+          revision,
+          instants:
+            options.strict && window !== undefined ? window.instants.slice(window.head) : [],
+          head: 0,
+        }
         windows.set(key.id, window)
       }
 

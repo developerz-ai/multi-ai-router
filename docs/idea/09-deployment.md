@@ -134,24 +134,52 @@ from the deployment secret store (32 to 128 URL-safe characters); do not log or 
 authority also requires `KEY_RATE_LISTEN_PORT`, `KEY_RATE_MAX_KEYS`, `KEY_RATE_MAX_PENDING` and
 `KEY_RATE_REQUEST_TIMEOUT_MS`. Those knobs are only for the authority process. Both routers set
 the same `KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN`; the timeout is optional.
+**Upgrade requirement for existing `exclusive-reattach` deployments:** start the authority first,
+then set both connection settings on the forward and rollback routers before upgrading. Boot now
+refuses this ownership mode if either setting is absent. Shared admission remains optional only
+under `local` ownership. Apply the legacy-window cutover below before opening limited traffic.
 
-Version 1 is `POST /v1/admit`. The authenticated router sends the verified key UUID and its
-request count and window in seconds. No raw key, inference payload or provider credential is
-transmitted. The single authority clocks and charges the exact sliding window. An exhausted key
-still gets `429 key_rate_limited` and `Retry-After`. Malformed or lost replies, capacity, conflicting
-live policies and other authority failures fail closed with `503`. A timeout may already have
-spent an allowance, so a router neither replays the request to the authority nor falls back locally.
-An unlimited key or standalone router does not call it. Do not mutate limited-key policies during
-handoff: the replicas' verified-key caches can temporarily disagree, including on whether a limit
-exists. Confirm the private network path's latency before use; loopback does not establish the
-deployment's overhead budget.
+Version 2 is `POST /v2/rights`, called only by a lifecycle-owned background pump. Requests consume
+preallocated rights synchronously in local memory, with no admission network call. Envelopes carry
+only the verified key UUID, policy revision (`updatedAt` milliseconds), count, window, random grant
+identifier and cumulative used count when surrendering a grant. No raw key, inference payload or
+provider credential is transmitted. Version 1 routers are refused, never mixed with rights clients.
+
+The authority bounds aggregate admissions by counting outstanding reservations plus settled use.
+The router fences a grant locally before surrendering it, and never retries a lost exchange. Duplicate
+settlements and grants are refused. Local deadlines begin before sending, use a monotonic clock and
+never extend for a delayed reply. Unreported rights stay charged until their last possible use plus
+the key window. Settled use is timestamped conservatively at receipt, not backdated. Consequently
+unused rights can temporarily strand allowance: cold keys, exhausted local batches, refills, capacity
+and partitions return `503 key_verification_unavailable`, not a request-time wait or local fallback.
+Only a fresh authority snapshot with settled exhaustion returns `429 key_rate_limited`; Retry-After
+is conservative, not an exact oldest-request countdown. A warm grant remains usable until its fence
+even during an authority outage. Handoff and shutdown surrender unused rights off-path; crashes
+retain the conservative charge. No request is retried or charged by two local grants.
+
+Routers configure `KEY_RATE_RIGHTS_LEASE_MS` (default 2000, maximum 60000) and
+`KEY_RATE_RIGHTS_REFRESH_MS` (default 100, maximum 60000). The authority also accepts
+`KEY_RATE_RIGHTS_LEASE_MS` (2000), `KEY_RATE_RIGHTS_BATCH_SIZE` (32) and
+`KEY_RATE_RIGHTS_MAX_GRANTS` (4096 per key). The router uses the smaller of its lease and the
+authority lease. Refresh comfortably before expiry; each bounded sweep has at most one envelope in
+flight. Lease length must exceed normal network delay and sweep duration. Increasing the batch
+reduces refill frequency but can strand more rights. Charged grants are retained through their
+current policy window, extended for a newer window while still live. Empty surrendered grants retain
+only a lease-length replay fence. A full ledger fails closed until records expire; capacity must
+cover expected grants over the largest active key window.
+
+Newer policy revisions preserve charges, but wait for unsurrendered old grants to expire before
+activation. Stale or conflicting equal revisions fail closed. A pending old-policy response cannot
+restore local rights after a policy change. Do not remove limits during handoff: replicas' verified-key
+caches can temporarily disagree on whether a limit exists. Startup warms existing limited policies
+off-path; a newly created key may receive `503` until the next demand-driven background refill.
 
 Before overlap, stop legacy limited admissions for at least the longest affected window, or block
 each affected key for its remaining full window, including any admitted work during cutover. Only
 then open shared admission. Both the forward and rollback images must support this protocol and
 point to the same live authority. Roll back the router image, not the authority. Its state is in
 memory; there is no durable or HA failover. If its history is lost, block limited traffic until
-every window that could have been live at loss has expired (use the maximum configured window if
+every window plus grant lease that could have been live at loss has expired (use the maximum configured window if
 the last admitted times are unknown). Never promote an empty authority earlier or fall back to a
 legacy binary during maintenance.
 
@@ -188,8 +216,11 @@ Ownership environment settings:
 | `CLAUDE_OWNERSHIP_ATTACHMENT_HELPER_PATH` | Unset | Absolute path |
 
 Without the shared `CLAUDE_OWNERSHIP_` prefix: `LEASE_TTL_MS` must exceed three `HEARTBEAT_MS` intervals plus `SAFETY_MARGIN_MS`.
-`exclusive-reattach` requires both `STORAGE_IDENTITY` and `ATTACHMENT_HELPER_PATH`.
-`local` refuses either setting: its identity is generated and persisted on the original volume,
+`exclusive-reattach` requires both `STORAGE_IDENTITY` and `ATTACHMENT_HELPER_PATH`, plus
+`KEY_RATE_AUTHORITY_URL` and `KEY_RATE_AUTHORITY_TOKEN`. Existing deployments must start the
+private authority first and add both settings before upgrading either router image; omission now
+fails boot. Preserve the same running authority through forward handoff and rollback.
+`local` refuses either storage setting: its identity is generated and persisted on the original volume,
 not supplied through configuration. Preserve `.replica-storage-identity` across restarts.
 Configuration alone does not prove attachment: runtime must verify exclusive attachment before
 serving. Neither shared RWX storage nor a path string fences a paused host; `local` does not
@@ -655,9 +686,11 @@ and fails the build for any numeric knob that is neither refused nor explained
 | `SESSION_COOKIE_INSECURE` | no | `false` | Drops `Secure` and the `__Host-` prefix from the admin session cookie. The escape hatch for a **plain-HTTP install** (`http://192.168.1.50:8080` on a LAN), which is otherwise unusable: a browser silently discards a `Secure` cookie sent over `http://`, so login answers `200` and every request after it is `401`. `HttpOnly`, `SameSite=Strict` and the CSRF token are unaffected. What you give up is confidentiality on the wire and the `__Host-` guarantee that no sibling host under this domain can plant a session cookie — so unset it once HTTPS is in front. Leaving it unset on a plain-HTTP install is diagnosed for you: the login logs a `warn` naming this variable. Turning it on logs a `warn` on every boot while it is on. See [04-api-keys-and-access.md](04-api-keys-and-access.md#session-cookie). |
 | `CATALOG_REFRESH_SECONDS` | no | `30` | How long the warm routing catalog — and the operator's price overrides, which are the same kind of admin-edited configuration — may lag a write made by **another replica**. A write by this replica refreshes both immediately, so this bounds only the multi-replica case. **`0` refused at boot**: it puts the catalog query on a 1 ms loop, and the request path's budget forbids Postgres anywhere near it. |
 | `KEY_CACHE_MAX` | no | `4096` | Verified router keys held in memory. The ceiling is memory, not correctness — an evicted key costs one indexed lookup. **`0` refused at boot**: a cache of no entries answers nothing and every request pays the lookup it exists to avoid. |
-| `KEY_RATE_AUTHORITY_URL` | no | unset | Private HTTPS origin for shared admission. Plain HTTP is allowed only on isolated IPv4 loopback. Required together with the dedicated token. |
-| `KEY_RATE_AUTHORITY_TOKEN` | no | unset | Dedicated secret for the private authority. Never a router API key or an admin token. |
-| `KEY_RATE_AUTHORITY_TIMEOUT_MS` | no | 50 ms when configured | End-to-end admission deadline, 1 through 1000 ms. **`0` is refused**; omit along with both connection settings to stay local. |
+| `KEY_RATE_AUTHORITY_URL` | for `exclusive-reattach` | unset | Private HTTPS origin for shared admission. Plain HTTP is allowed only on isolated IPv4 loopback. Required together with the dedicated token. Start the authority before upgrading existing exclusive-reattach routers. |
+| `KEY_RATE_AUTHORITY_TOKEN` | for `exclusive-reattach` | unset | Dedicated secret for the private authority, running before router upgrade. Required with the URL; never a router API key or an admin token. |
+| `KEY_RATE_AUTHORITY_TIMEOUT_MS` | no | 50 ms when configured | Background rights-exchange deadline, 1 through 1000 ms, never awaited by a request. **`0` is refused**; omit along with both connection settings to stay local. |
+| `KEY_RATE_RIGHTS_LEASE_MS` | no | `2000` | Local monotonic grant lifetime cap, 1 through 60000 ms. Uses the smaller of this cap and the authority's lease. **`0` is refused** because no grant could be consumed. |
+| `KEY_RATE_RIGHTS_REFRESH_MS` | no | `100` | Background rights sweep cadence, 1 through 60000 ms. **`0` is refused** to prevent a busy exchange loop. |
 | `KEY_CACHE_TTL_SECONDS` | no | `60` | How long a successful verification is reused. Revocation and edits (scope, limits) invalidate immediately on the replica that served the admin request, so a single-replica deployment is never stale; on several replicas this bounds both, for every other replica Postgres answers ([how fast a revoke takes effect](04-api-keys-and-access.md#how-fast-a-revoke-takes-effect)). **`0` refused at boot** — entries expiring at the instant they are written is the same cache, differently disabled. |
 | `KEY_CACHE_NEGATIVE_TTL_SECONDS` | no | `5` | How long a failed lookup is remembered. Short on purpose: it stops a flood of bad keys becoming a flood of queries, and a just-minted key must start working quickly. `0` is legal and means *do not cache a miss at all*. |
 | `KEY_CACHE_NEGATIVE_MAX` | no | `1024` | Failed lookups remembered, in a cache of their own: unknown keys can never evict a verified one. |

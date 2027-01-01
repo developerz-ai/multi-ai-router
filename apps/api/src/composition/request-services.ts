@@ -17,7 +17,6 @@ import {
 } from "../services/dataplane"
 import { createActiveRequestRegistry } from "../services/dataplane/active-requests"
 import { billingRuleFor } from "../services/dataplane/billing-rule"
-import { createKeyRateClient } from "../services/dataplane/key-rate-authority"
 import type { CeilingKey } from "../services/dataplane/price-ceiling"
 import {
   type CatalogRefreshDeps,
@@ -32,6 +31,7 @@ import { generationOwnedCredentials } from "./credential-ownership"
 import { createDirectoryTurns } from "./directory-turns"
 import { dispatchOptionsFromEnv } from "./dispatch-options"
 import { announceFastProfile } from "./fast-profile"
+import { createKeyAdmission } from "./key-admission"
 import { ownedInvoker } from "./owned-invoker"
 import type { createRuntimeRepositories } from "./runtime-repositories"
 import type { createRuntimeTelemetry } from "./runtime-telemetry"
@@ -71,7 +71,7 @@ export function createRequestServices(
 
   // Standalone admission and its key-revocation forget hook stay local.
   const limiter = createRateLimiter({ maxKeys: env.dataPlane.keyCacheMax })
-  const authority = env.dataPlane.keyRateAuthority
+  const { keyRights, startKeyRights } = createKeyAdmission(env.dataPlane, keys, now)
 
   // Postgres is the truth, the LRU pair in front of it is the cache. A binding says where a
   // conversation physically lives upstream, so no policy may overrule it and no hash recomputes it.
@@ -252,7 +252,7 @@ export function createRequestServices(
     cipher,
     usage,
     limiter,
-    ...(authority === undefined ? {} : { sharedKeyRateCheck: createKeyRateClient(authority) }),
+    ...(keyRights === undefined ? {} : { sharedKeyRateCheck: keyRights.check }),
     invokeSdk: invokeSubscription,
     sdkIsHttp: fastInvoker !== undefined || env.claudeFastOnly,
     quota: sdkQuota,
@@ -277,6 +277,8 @@ export function createRequestServices(
     } as const,
     verifier,
     limiter,
+    keyRights,
+    startKeyRights,
     sessionStore,
     backgroundStartGuard,
     cooldownRecheckGuard,

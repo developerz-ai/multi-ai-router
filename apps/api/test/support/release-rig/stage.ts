@@ -57,7 +57,13 @@ export async function releaseStage(
   const credentials = join(configDir, ".credentials.json")
   /** The Claude login on the volume, good for `leftMs`. */
   const claudeLogin = async (leftMs: number) => {
-    const claudeAiOauth = { ...FIRST_CLAUDE_LOGIN, expiresAt: Date.now() + leftMs }
+    const saved = await Bun.file(credentials)
+      .json()
+      .catch(() => null)
+    const claudeAiOauth = {
+      ...(saved?.claudeAiOauth ?? FIRST_CLAUDE_LOGIN),
+      expiresAt: Date.now() + leftMs,
+    }
     await writeFile(`${credentials}.new`, JSON.stringify({ claudeAiOauth }), { mode: 0o600 })
     await rename(`${credentials}.new`, credentials)
   }

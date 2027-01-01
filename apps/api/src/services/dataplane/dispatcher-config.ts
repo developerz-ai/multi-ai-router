@@ -165,7 +165,7 @@ export interface DispatcherDeps {
    * one behaves exactly as this router did before limits were enforced.
    */
   readonly limiter?: Pick<RateLimiter, "check">
-  /** When configured, each limited key uses this exactly once, without a local fallback. */
+  /** Synchronous local rights consumption, never I/O or an independently resettable fallback. */
   readonly sharedKeyRateCheck?: KeyRateCheck
   /** Injected so tests need no network and no live provider. Defaults to global `fetch`. */
   readonly fetch?: FetchLike

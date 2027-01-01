@@ -11,6 +11,9 @@ const settings = z.object({
   KEY_RATE_MAX_KEYS: z.coerce.number().int().min(1).max(100_000),
   KEY_RATE_MAX_PENDING: z.coerce.number().int().min(1).max(1024),
   KEY_RATE_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1).max(1000),
+  KEY_RATE_RIGHTS_LEASE_MS: z.coerce.number().int().min(1).max(60_000).default(2000),
+  KEY_RATE_RIGHTS_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000_000).default(32),
+  KEY_RATE_RIGHTS_MAX_GRANTS: z.coerce.number().int().min(1).max(1_000_000).default(4096),
 })
 
 const parsed = settings.safeParse(process.env)
@@ -32,6 +35,9 @@ try {
       maxKeys: env.KEY_RATE_MAX_KEYS,
       maxPending: env.KEY_RATE_MAX_PENDING,
       timeoutMs: env.KEY_RATE_REQUEST_TIMEOUT_MS,
+      leaseMs: env.KEY_RATE_RIGHTS_LEASE_MS,
+      batchSize: env.KEY_RATE_RIGHTS_BATCH_SIZE,
+      maxGrants: env.KEY_RATE_RIGHTS_MAX_GRANTS,
     }),
   })
 } catch {

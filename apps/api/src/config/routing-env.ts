@@ -57,7 +57,13 @@ function readKeyRateAuthority(
     })
     return undefined
   }
-  return { url: url.origin, token, timeoutMs: timeoutMs ?? 50 }
+  return {
+    url: url.origin,
+    token,
+    timeoutMs: timeoutMs ?? 50,
+    rightsLeaseMs: raw.KEY_RATE_RIGHTS_LEASE_MS ?? 2000,
+    rightsRefreshMs: raw.KEY_RATE_RIGHTS_REFRESH_MS ?? 100,
+  }
 }
 
 /** The request path's caches, writer, failover and translation knobs — split from `env-reader.ts`. */
